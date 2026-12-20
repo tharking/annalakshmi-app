@@ -1,0 +1,21 @@
+# Railway config for the Annalakshmi backend service.
+# In Railway: service Root Directory = backend (the Dockerfile COPY
+# paths assume the backend folder is the build context). Railway reads
+# this file from that root. Full guide: docs/railway-deployment.md.
+#
+# Cron services (reminders) are separate Railway services reusing this
+# repo/image with a cron schedule and a start command override; they
+# are configured in the dashboard per the guide, because one
+# railway.toml describes one service.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+# Migrations run once per deploy, before new code serves traffic.
+preDeployCommand = "python manage.py migrate --noinput"
+healthcheckPath = "/healthz/"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

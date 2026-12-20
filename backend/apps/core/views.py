@@ -1,5 +1,7 @@
 """Branded coordinator/admin web pages (server-rendered, staff only)."""
 from django.contrib.admin.views.decorators import staff_member_required
+from django.db import connection
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
@@ -72,3 +74,20 @@ def family_list(request):
     families = (Family.objects.filter(is_active=True)
                 .prefetch_related("members", "service_records").order_by("name"))
     return render(request, "core/families.html", {"families": families})
+
+
+def healthz(request):
+    """Unauthenticated liveness/readiness probe for Railway healthchecks.
+
+    Returns 200 only when the database answers; no user data, no auth.
+    Exempt from the HTTPS redirect (SECURE_REDIRECT_EXEMPT) because
+    platform healthchecks arrive over plain HTTP inside the network.
+    """
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        return JsonResponse({"status": "error", "database": "unavailable"},
+                            status=503)
+    return JsonResponse({"status": "ok", "database": "ok"})

@@ -575,3 +575,34 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
         self.assertEqual(consented_tags(post, "facebook"), [])
         Consent.objects.create(member=member, kind="social_tagging", granted=True)
         self.assertEqual(consented_tags(post, "facebook"), ["fb.parent"])
+
+
+class HealthzTests(AnnalakshmiAPITestCase):
+    def test_healthz_ok_without_auth(self):
+        resp = self.client.get("/healthz/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok", "database": "ok"})
+
+    @override_settings(SECURE_SSL_REDIRECT=True,
+                       SECURE_REDIRECT_EXEMPT=[r"^healthz/$"])
+    def test_healthz_not_redirected_to_https(self):
+        # Railway healthchecks arrive over plain HTTP.
+        resp = self.client.get("/healthz/", secure=False)
+        self.assertEqual(resp.status_code, 200)
+
+    def test_production_validation_accepts_railway_wildcard_host(self):
+        from config.settings import production_config_errors
+        cfg = {
+            "DEBUG": False, "SECRET_KEY": "x" * 64,
+            "PUBLIC_BASE_URL": "https://annalakshmi.up.railway.app",
+            "PUBLIC_SIGNUP_URL": "https://annalakshmi.up.railway.app/signup",
+            "ALLOWED_HOSTS": [".up.railway.app"],
+            "DATABASE_CONFIGURED": True,
+            "WHATSAPP_PROVIDER": "program",
+            "WHATSAPP_OTP_TEMPLATE": "annalakshmi_otp",
+            "WHATSAPP_OFFER_TEMPLATE": "shift_offer",
+            "WHATSAPP_REMINDER_1MONTH_TEMPLATE": "reminder_1month",
+            "WHATSAPP_REMINDER_1WEEK_TEMPLATE": "reminder_1week",
+            "MEDIA_STORAGE_BACKEND": "local",
+        }
+        self.assertEqual(production_config_errors(cfg), [])

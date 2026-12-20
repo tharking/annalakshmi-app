@@ -1,8 +1,10 @@
 # Deployment
 
 How Annalakshmi gets from this repo to real volunteers. **No hosting
-provider has been chosen yet** — this document compares options and
-gives the criteria, so owners can decide deliberately. Prices and free
+provider had been chosen when this was written** — this document
+compares options and gives the criteria. **Decision (Dec 20, 2026):
+Railway Pro, Railway subdomain first, custom domain later.** The
+step-by-step guide is [railway-deployment.md](railway-deployment.md). Prices and free
 tiers change often; check current pricing before deciding, and do not
 quote numbers from this doc.
 

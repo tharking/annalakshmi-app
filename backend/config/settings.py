@@ -11,7 +11,7 @@ required value is missing or still a placeholder.
 """
 import os
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -37,7 +37,19 @@ ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,testserver
 
 # Public URLs are configuration, never code: point these at whatever
 # domain is chosen, on whatever host serves it.
-PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+# Railway injects RAILWAY_PUBLIC_DOMAIN (e.g. annalakshmi-staging.up.railway.app)
+# for services with a generated domain. Use it as the public origin until
+# a custom domain is chosen, so signup/action links and CSRF work with
+# zero manual domain config. Explicit PUBLIC_BASE_URL always wins.
+RAILWAY_PUBLIC_DOMAIN = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+if RAILWAY_PUBLIC_DOMAIN:
+    for _host in (RAILWAY_PUBLIC_DOMAIN, ".up.railway.app"):
+        if _host not in ALLOWED_HOSTS:
+            ALLOWED_HOSTS.append(_host)
+PUBLIC_BASE_URL = os.environ.get(
+    "PUBLIC_BASE_URL",
+    f"https://{RAILWAY_PUBLIC_DOMAIN}" if RAILWAY_PUBLIC_DOMAIN
+    else "http://localhost:8000").rstrip("/")
 PUBLIC_SIGNUP_URL = os.environ.get(
     "PUBLIC_SIGNUP_URL", f"{PUBLIC_BASE_URL}/signup")
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
@@ -98,11 +110,15 @@ TEMPLATES = [{
 _db_url = os.environ.get("DATABASE_URL", "")
 if _db_url:
     _u = urlparse(_db_url)
+    _sslmode = parse_qs(_u.query).get("sslmode", [""])[0]
     DATABASES = {"default": {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": _u.path.lstrip("/"), "USER": _u.username or "",
-        "PASSWORD": _u.password or "", "HOST": _u.hostname or "localhost",
+        "NAME": unquote(_u.path.lstrip("/")),
+        "USER": unquote(_u.username or ""),
+        "PASSWORD": unquote(_u.password or ""),
+        "HOST": _u.hostname or "localhost",
         "PORT": str(_u.port or 5432),
+        **({"OPTIONS": {"sslmode": _sslmode}} if _sslmode else {}),
     }}
 elif os.environ.get("PGDATABASE"):
     DATABASES = {"default": {
@@ -118,6 +134,19 @@ else:
         "NAME": os.environ.get("SQLITE_PATH", BASE_DIR / "db.sqlite3"),
     }}
 
+# Cache: REDIS_URL (Railway Redis plugin / compose) -> shared Redis cache
+# (rate limits in action links + Meta connect must be shared across
+# processes); unset -> per-process local memory (local dev/tests).
+REDIS_URL = os.environ.get("REDIS_URL", "")
+if REDIS_URL:
+    CACHES = {"default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+    }}
+else:
+    CACHES = {"default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+
 AUTH_PASSWORD_VALIDATORS = []
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "America/Los_Angeles"
@@ -130,7 +159,9 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, MinIO...)
 # in staging/production, selected purely by env.
 MEDIA_STORAGE_BACKEND = os.environ.get("MEDIA_STORAGE_BACKEND", "local").lower()
-MEDIA_ROOT = BASE_DIR / "media"
+# MEDIA_ROOT env lets a Railway volume mount (e.g. /data/media)
+# persist photos on staging; production should use S3 (see docs).
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", BASE_DIR / "media"))
 AWS_STORAGE_BUCKET_NAME = os.environ.get("AWS_STORAGE_BUCKET_NAME", "")
 AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "")
 AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", "")
@@ -283,6 +314,9 @@ if not DEBUG:
     SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "31536000"))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    # Railway healthchecks hit the container over plain HTTP; exempt
+    # /healthz/ from the HTTPS redirect or deploys never go healthy.
+    SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
 
 
 # --- Production configuration validation ---
@@ -330,7 +364,8 @@ def production_config_errors(cfg=None):
         errors.append("PUBLIC_SIGNUP_URL must be the real signup URL")
     hosts = cfg.get("ALLOWED_HOSTS") or []
     base_host = urlparse(base).hostname or ""
-    if base_host and base_host not in hosts:
+    if base_host and base_host not in hosts and not any(
+            h.startswith(".") and base_host.endswith(h) for h in hosts):
         errors.append("DJANGO_ALLOWED_HOSTS must include the PUBLIC_BASE_URL host")
     if not cfg.get("DATABASE_CONFIGURED", True):
         errors.append("DATABASE_URL (or PGDATABASE) must point at production Postgres")
