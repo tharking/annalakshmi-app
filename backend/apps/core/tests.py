@@ -405,3 +405,142 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
         resp = self.client.get("/api/v1/shelters/", secure=False)
         self.assertEqual(resp.status_code, 301)
         self.assertTrue(resp["Location"].startswith("https://"))
+
+
+class ConfigAndSocialTests(AnnalakshmiAPITestCase):
+    """Deployment/account configurability: validation + social safety."""
+
+    def _prod_cfg(self, **overrides):
+        cfg = {
+            "SECRET_KEY": "x" * 50, "DEBUG": False,
+            "ALLOWED_HOSTS": ["api.sewa.example.net"],
+            "PUBLIC_BASE_URL": "https://api.sewa.example.net",
+            "PUBLIC_SIGNUP_URL": "https://join.sewa.example.net/signup",
+            "DATABASE_CONFIGURED": True,
+            "WHATSAPP_PROVIDER": "cloud",
+            "WHATSAPP_ACCESS_TOKEN": "token", "WHATSAPP_PHONE_NUMBER_ID": "123",
+            "WHATSAPP_OTP_TEMPLATE": "otp", "WHATSAPP_OFFER_TEMPLATE": "offer",
+            "WHATSAPP_REMINDER_1MONTH_TEMPLATE": "r1",
+            "WHATSAPP_REMINDER_1WEEK_TEMPLATE": "r2",
+            "MEDIA_STORAGE_BACKEND": "local",
+            "SOCIAL_POSTING_ENABLED": False, "SOCIAL_POSTING_MODE": "dry_run",
+            "FACEBOOK_POSTING_ENABLED": False, "INSTAGRAM_POSTING_ENABLED": False,
+        }
+        cfg.update(overrides)
+        return cfg
+
+    def test_production_config_accepts_complete_config(self):
+        from config.settings import production_config_errors
+
+        self.assertEqual(production_config_errors(self._prod_cfg()), [])
+
+    def test_production_config_rejects_placeholders_and_console(self):
+        from config.settings import production_config_errors
+
+        errors = production_config_errors(self._prod_cfg(
+            SECRET_KEY="dev-only-insecure-change-me", DEBUG=True,
+            PUBLIC_BASE_URL="https://example.org",
+            PUBLIC_SIGNUP_URL="https://example.org/signup",
+            ALLOWED_HOSTS=["localhost"], DATABASE_CONFIGURED=False,
+            WHATSAPP_PROVIDER="console", WHATSAPP_ACCESS_TOKEN=""))
+        joined = " ".join(errors)
+        for needle in ("DJANGO_DEBUG", "DJANGO_SECRET_KEY", "PUBLIC_BASE_URL",
+                       "DATABASE_URL", "WHATSAPP_PROVIDER", "WHATSAPP_ACCESS_TOKEN"):
+            self.assertIn(needle, joined)
+
+    def test_production_config_requires_social_credentials_when_live(self):
+        from config.settings import production_config_errors
+
+        errors = production_config_errors(self._prod_cfg(
+            SOCIAL_POSTING_ENABLED=True, SOCIAL_POSTING_MODE="live",
+            FACEBOOK_POSTING_ENABLED=True, FACEBOOK_PAGE_ID="",
+            FACEBOOK_PAGE_ACCESS_TOKEN="",
+            INSTAGRAM_POSTING_ENABLED=True, INSTAGRAM_BUSINESS_ACCOUNT_ID="",
+            INSTAGRAM_ACCESS_TOKEN=""))
+        self.assertTrue(any("FACEBOOK_PAGE_ID" in e for e in errors))
+        self.assertTrue(any("INSTAGRAM_BUSINESS_ACCOUNT_ID" in e for e in errors))
+
+    def _draft_post(self, family=None):
+        from apps.recognition.models import RecognitionPost
+
+        return RecognitionPost.objects.create(
+            title="Thank you", body="Grateful to our families. Join us!",
+            family=family, signup_url="https://join.sewa.example.net/signup")
+
+    def test_social_disabled_by_default_keeps_draft(self):
+        from apps.recognition.services import publish_recognition_post
+
+        post = self._draft_post()
+        results = publish_recognition_post(post)
+        self.assertEqual([r.status for r in results],
+                         ["skipped_disabled", "skipped_disabled"])
+        post.refresh_from_db()
+        self.assertEqual(post.status, "draft")
+
+    @override_settings(SOCIAL_POSTING_ENABLED=True, FACEBOOK_POSTING_ENABLED=True,
+                       INSTAGRAM_POSTING_ENABLED=True, SOCIAL_POSTING_MODE="dry_run")
+    def test_social_dry_run_never_calls_network(self):
+        from unittest.mock import patch
+
+        from apps.recognition.services import publish_recognition_post
+
+        post = self._draft_post()
+        with patch("apps.communications.social.urllib.request.urlopen") as mock_open:
+            results = publish_recognition_post(post)
+        mock_open.assert_not_called()
+        self.assertEqual([r.status for r in results], ["dry_run", "dry_run"])
+        post.refresh_from_db()
+        self.assertEqual(post.status, "draft")
+
+    @override_settings(SOCIAL_POSTING_ENABLED=True, FACEBOOK_POSTING_ENABLED=True,
+                       SOCIAL_POSTING_MODE="live", FACEBOOK_PAGE_ID="page123",
+                       FACEBOOK_PAGE_ACCESS_TOKEN="secret-token")
+    def test_facebook_live_post_mocked_marks_published(self):
+        import io
+        import json
+        from unittest.mock import patch
+
+        from apps.recognition.services import publish_recognition_post
+
+        post = self._draft_post()
+        fake = io.BytesIO(json.dumps({"id": "page123_456"}).encode())
+        fake.__enter__ = lambda s: s
+        fake.__exit__ = lambda s, *a: False
+        with patch("apps.communications.social.urllib.request.urlopen",
+                   return_value=fake) as mock_open:
+            results = publish_recognition_post(post, channels=("facebook",))
+        self.assertEqual(results[0].status, "posted")
+        self.assertEqual(results[0].external_id, "page123_456")
+        request = mock_open.call_args[0][0]
+        self.assertIn("page123/feed", request.full_url)
+        post.refresh_from_db()
+        self.assertEqual(post.status, "published")
+        self.assertIsNotNone(post.published_at)
+
+    @override_settings(SOCIAL_POSTING_ENABLED=True, INSTAGRAM_POSTING_ENABLED=True,
+                       SOCIAL_POSTING_MODE="live",
+                       INSTAGRAM_BUSINESS_ACCOUNT_ID="ig123",
+                       INSTAGRAM_ACCESS_TOKEN="secret-token")
+    def test_instagram_without_image_is_skipped_not_failed(self):
+        from apps.recognition.services import publish_recognition_post
+
+        results = publish_recognition_post(self._draft_post(),
+                                           channels=("instagram",))
+        self.assertEqual(results[0].status, "skipped_no_image")
+
+    def test_tags_only_with_consent_and_adults_only(self):
+        from apps.families.models import Consent
+        from apps.recognition.services import consented_tags
+
+        fam, member = make_family("Tag Family", phone="+14255550500")
+        member.facebook_id = "fb.parent"
+        member.save()
+        child = FamilyMember.objects.create(
+            family=fam, name="Kid", relationship="child",
+            facebook_id="fb.kid", is_minor_override=True)
+        Consent.objects.create(member=child, kind="social_tagging", granted=True)
+        post = self._draft_post(family=fam)
+        # No consent from the adult yet; minor is never tagged.
+        self.assertEqual(consented_tags(post, "facebook"), [])
+        Consent.objects.create(member=member, kind="social_tagging", granted=True)
+        self.assertEqual(consented_tags(post, "facebook"), ["fb.parent"])
