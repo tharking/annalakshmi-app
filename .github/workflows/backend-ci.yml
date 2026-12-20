@@ -1,0 +1,125 @@
+# Backend CI: runs only when backend code (or this workflow) changes,
+# so docs-only and mobile-only PRs stay fast.
+name: Backend CI
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Django checks, lint, and tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: annalakshmi_test
+          POSTGRES_USER: annalakshmi
+          POSTGRES_PASSWORD: annalakshmi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U annalakshmi -d annalakshmi_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      # Test-only values. Never put real secrets in workflow files.
+      DJANGO_SECRET_KEY: ci-only-not-a-secret
+      DJANGO_DEBUG: "false"
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DATABASE_URL: postgres://annalakshmi:annalakshmi@localhost:5432/annalakshmi_test
+      REDIS_URL: redis://localhost:6379/0
+      # Console OTP: CI must never send real WhatsApp messages.
+      WHATSAPP_PROVIDER: console
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Detect backend layout
+        id: layout
+        run: |
+          if [ -f requirements.txt ]; then echo "requirements=true" >> "$GITHUB_OUTPUT"; else echo "requirements=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f manage.py ]; then echo "manage=true" >> "$GITHUB_OUTPUT"; else echo "manage=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f pyproject.toml ] || [ -f ruff.toml ] || [ -f .ruff.toml ] || grep -qs "\[tool.ruff" pyproject.toml 2>/dev/null; then
+            echo "ruff_config=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ruff_config=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Cache only when requirements.txt exists; a missing
+      # cache-dependency-path file can fail the setup step.
+      - name: Set up Python (with pip cache)
+        if: steps.layout.outputs.requirements == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Set up Python (no requirements.txt yet)
+        if: steps.layout.outputs.requirements != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: steps.layout.outputs.requirements == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Warn if backend is not scaffolded yet
+        if: steps.layout.outputs.requirements != 'true' || steps.layout.outputs.manage != 'true'
+        run: |
+          echo "::warning::backend/requirements.txt or backend/manage.py not found yet; skipping Django steps."
+
+      - name: Lint with ruff (only if configured)
+        if: steps.layout.outputs.ruff_config == 'true'
+        run: |
+          python -m pip install ruff
+          ruff check .
+          ruff format --check . || echo "::warning::ruff format check failed or formatter not adopted yet"
+
+      - name: Django system checks
+        if: steps.layout.outputs.manage == 'true'
+        run: python manage.py check
+
+      - name: Check for missing migrations
+        if: steps.layout.outputs.manage == 'true'
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run tests
+        if: steps.layout.outputs.manage == 'true'
+        run: python manage.py test --verbosity=2
