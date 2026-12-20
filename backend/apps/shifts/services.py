@@ -622,7 +622,10 @@ def notify_family(family, body, program=None, reference_id="", shift=None):
 @transaction.atomic
 def confirm_replacement(req, actor=None):
     """Move the assignment to the claiming family (original released)."""
-    req = ReplacementRequest.objects.select_for_update().select_related(
+    # of=("self",): claimed_by_family is nullable, so select_related makes
+    # an outer join and Postgres rejects FOR UPDATE on its nullable side.
+    req = ReplacementRequest.objects.select_for_update(
+        of=("self",)).select_related(
         "shift", "shift__shelter", "claimed_by_family",
         "requested_by_family").get(pk=req.pk)
     if req.status != ReplacementRequest.Status.CLAIMED \
