@@ -1,0 +1,88 @@
+# Mobile CI: runs only when mobile code (or this workflow) changes,
+# so docs-only and backend-only PRs stay fast.
+name: Mobile CI
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-ci.yml"
+  pull_request:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mobile:
+    name: TypeScript typecheck
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Detect mobile layout
+        id: layout
+        run: |
+          if [ -f package.json ]; then echo "package=true" >> "$GITHUB_OUTPUT"; else echo "package=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f package-lock.json ]; then echo "lockfile=true" >> "$GITHUB_OUTPUT"; else echo "lockfile=false" >> "$GITHUB_OUTPUT"; fi
+
+      # Cache only when a lockfile exists; setup-node errors on a missing
+      # cache-dependency-path file.
+      - name: Set up Node (with npm cache)
+        if: steps.layout.outputs.lockfile == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up Node (no lockfile yet)
+        if: steps.layout.outputs.lockfile != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Warn if mobile is not scaffolded yet
+        if: steps.layout.outputs.package != 'true'
+        run: echo "::warning::mobile/package.json not found yet; skipping install and typecheck."
+
+      - name: Install dependencies (npm ci)
+        if: steps.layout.outputs.package == 'true' && steps.layout.outputs.lockfile == 'true'
+        run: npm ci
+
+      - name: Install dependencies (npm install, no lockfile yet)
+        if: steps.layout.outputs.package == 'true' && steps.layout.outputs.lockfile != 'true'
+        run: npm install
+
+      - name: Typecheck
+        if: steps.layout.outputs.package == 'true'
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.typecheck ? 0 : 1)"; then
+            npm run typecheck
+          elif [ -f tsconfig.json ]; then
+            npx tsc --noEmit
+          else
+            echo "::warning::No typecheck script or tsconfig.json in mobile/ yet; skipping."
+          fi
+
+      - name: Lint (only if a lint script exists)
+        if: steps.layout.outputs.package == 'true'
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.lint ? 0 : 1)"; then
+            npm run lint
+          else
+            echo "No lint script in mobile/package.json yet; skipping."
+          fi
