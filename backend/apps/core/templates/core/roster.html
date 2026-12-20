@@ -1,0 +1,10 @@
+{% extends "core/base.html" %}{% block title %}Roster{% endblock %}
+{% block content %}<h1>Roster — upcoming Sundays</h1>
+<table><tr><th>Date</th><th>Shelter</th><th>Status</th><th>Family</th></tr>
+{% for s in shifts %}<tr><td>{{ s.date }}</td><td>{{ s.shelter.name }}</td><td>{{ s.get_status_display }}</td>
+<td>{% for o in s.offers.all %}{% if o.status == "accepted" or o.status == "offered" %}{{ o.family.name }} ({{ o.status }}) {% endif %}{% empty %}—{% endfor %}</td></tr>
+{% empty %}<tr><td colspan="4">No upcoming shifts.</td></tr>{% endfor %}</table>
+<h2>Fair-scheduling ranking</h2><p>Least-served first; target 2–3 services per family per year.</p>
+<table><tr><th>Family</th><th>Score</th><th>Services (12m)</th><th>Why</th></tr>
+{% for r in ranking %}<tr><td>{{ r.family.name }}</td><td>{{ r.score }}</td><td>{{ r.services_last_12m }}</td><td>{{ r.reasons|join:"; " }}</td></tr>
+{% empty %}<tr><td colspan="4">No families yet.</td></tr>{% endfor %}</table>{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "core/base.html" %}{% block title %}Dashboard{% endblock %}
+{% block content %}<h1>Coordinator dashboard</h1>
+<div class="cards">
+<div class="card"><div class="n">{{ shelter_count }}</div><div class="l">Active shelters</div></div>
+<div class="card"><div class="n">{{ family_count }}</div><div class="l">Families</div></div>
+<div class="card"><div class="n">{{ open_shifts }}</div><div class="l">Open Sunday shifts</div></div>
+<div class="card"><div class="n">{{ pending_offers }}</div><div class="l">Offers awaiting reply</div></div>
+<div class="card"><div class="n">{{ waitlist_count }}</div><div class="l">On waitlist</div></div>
+<div class="card"><div class="n">{{ services_12m }}</div><div class="l">Services, last 12 months</div></div>
+</div>
+<h2>Upcoming Sundays</h2>
+<table><tr><th>Date</th><th>Shelter</th><th>Meals</th><th>Status</th></tr>
+{% for s in upcoming %}<tr><td>{{ s.date }}</td><td>{{ s.shelter.name }}</td><td>{{ s.meals_needed }}</td><td>{{ s.get_status_display }}</td></tr>
+{% empty %}<tr><td colspan="4">No upcoming shifts yet. Generate them via the API (POST /api/v1/shifts/generate/) or Django admin.</td></tr>{% endfor %}</table>
+<h2>Top families (rolling 12 months)</h2>
+<table><tr><th>#</th><th>Family</th><th>Services</th><th>Tier</th></tr>
+{% for a in awards %}<tr><td>{{ a.rank }}</td><td>{{ a.family_name }}</td><td>{{ a.services_last_12m }}</td><td>{{ a.tier|title }}</td></tr>
+{% empty %}<tr><td colspan="4">No verified services yet.</td></tr>{% endfor %}</table>
+{% endblock %}

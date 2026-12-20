@@ -1,0 +1,340 @@
+# Data model
+
+Entities, relationships, and state lifecycles for Annalakshmi. This is
+the shared vocabulary for backend models, the API ([api.md](api.md)),
+and the mobile app. Field lists are the important fields, not an
+exhaustive schema — the Django models and migrations are the source of
+truth once built. Privacy classification for each entity is in
+[privacy.md](privacy.md).
+
+## Entity-relationship overview
+
+```mermaid
+erDiagram
+    USER ||--o| FAMILY_MEMBER : "is (adults)"
+    FAMILY ||--|{ FAMILY_MEMBER : has
+    FAMILY ||--o{ SHIFT_OFFER : receives
+    FAMILY ||--o{ WAITLIST_ENTRY : joins
+    FAMILY ||--o{ PARTY_JOIN_REQUEST : requests
+    FAMILY ||--o{ SERVICE_RECORD : earns
+    SHELTER ||--|{ SHIFT : hosts
+    SHIFT ||--o{ SHIFT_OFFER : "offered via"
+    SHIFT ||--o| COOKING_PARTY : "fulfilled by"
+    SHIFT ||--o| DELIVERY_RUN : "delivered by"
+    COOKING_PARTY ||--o{ PARTY_JOIN_REQUEST : receives
+    COOKING_PARTY }o--|| FAMILY : "hosted by"
+    MENU ||--o{ COOKING_PARTY : "cooked from"
+    DELIVERY_RUN ||--o{ PHOTO : has
+    COOKING_PARTY ||--o{ PHOTO : has
+    SHIFT ||--o| RECOGNITION_POST : "celebrated in"
+    SHELTER ||--o{ AWARD : "ranked in"
+    FAMILY ||--o{ AWARD : earns
+    IMPORT_BATCH ||--|{ IMPORT_ROW : contains
+    USER ||--o{ OTP_CHALLENGE : "signs in with"
+```
+
+## Entities
+
+### User
+
+A person who can sign in. Identity is the WhatsApp phone number.
+
+| Field | Notes |
+| --- | --- |
+| `phone` | E.164, unique; the login identity |
+| `display_name` | As shown to coordinators/party members |
+| `role` | `volunteer`, `coordinator`, `admin` |
+| `whatsapp_opt_in_at` | Consent timestamp for WhatsApp messages |
+| `is_active`, `created_at`, `last_login_at` | Standard account fields |
+
+### OtpChallenge
+
+One sign-in attempt. Store the code **hashed**, never in plain text.
+
+| Field | Notes |
+| --- | --- |
+| `phone`, `code_hash` | Lookup by phone; compare hash |
+| `expires_at`, `attempts`, `consumed_at` | Short TTL, attempt cap, single use |
+| `provider` | `console` (dev) or `whatsapp` |
+
+### Family
+
+The scheduling unit. Registration is optional but recommended; a solo
+volunteer is a family of one for scheduling purposes.
+
+| Field | Notes |
+| --- | --- |
+| `name` | e.g. "Sharma Family" (display/recognition name) |
+| `primary_contact` | FK to User; receives offers/reminders |
+| `preferred_shelter` | FK to Shelter, nullable |
+| `home_area` | Coarse area only (city/neighbourhood), **not** a street address on the family record |
+| `joined_at`, `is_active` | Lifecycle |
+
+### FamilyMember
+
+| Field | Notes |
+| --- | --- |
+| `family` | FK |
+| `user` | FK, nullable — only verified adults have a login |
+| `name`, `relationship` | e.g. spouse, son, daughter, parent |
+| `phone` | Adults verify their own phone before it is used |
+| `date_of_birth` | Optional, finish-later; used for minor protection and age-appropriate recognition only |
+| `facebook_id`, `instagram_id`, `whatsapp_id` | Optional, finish-later; private by default (see privacy doc) |
+| `is_minor` | Derived from DOB where known; minors are never contacted or displayed directly |
+| `profile_completed_at` | Null while finish-later fields are outstanding |
+
+### Shelter
+
+Starting five: Porchlight, Helen's Place, Auburn Shelter, Friends of
+Youth, Sophia's Way. New shelters are added as data (add-a-shelter
+flow), never as code.
+
+| Field | Notes |
+| --- | --- |
+| `name`, `slug` | Unique slug for links/API |
+| `address`, `delivery_instructions` | Shown to the assigned delivery family, not public by default |
+| `contact_name`, `contact_phone` | Shelter-side contact; coordinator-visible |
+| `meal_count` / capacity notes | How many meals, dietary constraints |
+| `is_active` | Inactive shelters keep history but get no new shifts |
+
+### Shift
+
+One Sunday cook-and-delivery slot at one shelter.
+
+| Field | Notes |
+| --- | --- |
+| `shelter`, `date` | Unique together with slot if a shelter ever has two |
+| `status` | See lifecycle below |
+| `assigned_family` | FK, nullable until accepted |
+| `menu` | FK, nullable until chosen |
+| `notes` | Coordinator notes |
+
+### ShiftOffer
+
+An offer of a shift (plus alternates) to a family. The fairness record.
+
+| Field | Notes |
+| --- | --- |
+| `shift`, `family` | The offered slot and recipient |
+| `alternate_shifts` | Up to 3 alternate Shift FKs offered alongside |
+| `status` | See lifecycle below |
+| `sent_at`, `responded_at`, `expires_at` | WhatsApp + in-app share this state |
+| `channel` | Where the response came from (`whatsapp`, `app`, `coordinator`) |
+| `ranking_snapshot` | Why this family was offered (services in window, last served, …) for fairness questions |
+
+### WaitlistEntry
+
+| Field | Notes |
+| --- | --- |
+| `family`, `shelter` | Shelter nullable = any shelter |
+| `joined_at`, `status` | `waiting`, `offered`, `placed`, `withdrawn`, `expired` |
+| `earliest_date`, `notes` | Availability constraints |
+
+Created when a new volunteer cannot be placed within 3 months, or on
+request. Promotion creates a ShiftOffer; it does not silently assign.
+
+### CookingParty
+
+A group cooking together for a shift, hosted by a family.
+
+| Field | Notes |
+| --- | --- |
+| `shift`, `host_family` | One party per shift (initially) |
+| `menu` | FK to Menu |
+| `host_address` | **Private.** Shared only with accepted joiners; never in list/public payloads |
+| `capacity` | How many joiner families/spots |
+| `status` | `planned`, `confirmed`, `completed`, `cancelled` |
+| `party_card` | Generated shareable summary (date, shelter, menu, host first name) — no address |
+
+### PartyJoinRequest
+
+| Field | Notes |
+| --- | --- |
+| `party`, `family` | Requester |
+| `status` | See lifecycle below |
+| `message`, `requested_at`, `decided_at`, `decided_by` | Host decides |
+| `service_record` | Created on completion; joining counts as a service |
+
+### Menu
+
+Reusable menu library entries.
+
+| Field | Notes |
+| --- | --- |
+| `name`, `description`, `items` | What is cooked |
+| `serves`, `dietary_tags` | Portions; vegetarian/vegan/allergen notes |
+| `recipe_notes`, `shopping_list` | Practical help for the cooking family |
+| `created_by`, `is_active` | Provenance |
+
+### DeliveryRun
+
+Pickup-to-shelter tracking for a shift.
+
+| Field | Notes |
+| --- | --- |
+| `shift`, `family` | Who is delivering |
+| `status` | See lifecycle below |
+| `pickup_at`, `delivered_at` | Timestamps set by status transitions |
+| `shelter_contact_confirmed` | Handoff confirmation |
+| `notes` | Issues (late, shelter closed, …) |
+
+### Photo
+
+| Field | Notes |
+| --- | --- |
+| `party` / `delivery_run` | What it belongs to |
+| `image`, `caption`, `uploaded_by` | File in media storage |
+| `consent_confirmed` | Required before recognition use; minors need guardian consent |
+| `is_public` | Only public photos may appear in recognition posts |
+
+### RecognitionPost
+
+| Field | Notes |
+| --- | --- |
+| `shift`, `shelter` | What is being celebrated |
+| `text`, `photos` | Generated draft, coordinator-edited before posting |
+| `named_families` | Who is thanked (consent-checked) |
+| `signup_link` | Public signup deep link with shelter/campaign parameters |
+| `status` | `draft`, `approved`, `posted`, `archived` |
+| `posted_at`, `external_url` | Where it went live |
+
+### ServiceRecord
+
+The countable unit for fairness and awards. Created when a family
+completes a cook+delivery, joins a party, or an imported past meal is
+approved.
+
+| Field | Notes |
+| --- | --- |
+| `family`, `shelter`, `date` | Who, where, when |
+| `kind` | `cook_delivery`, `party_join`, `imported` |
+| `source` | FK to Shift / PartyJoinRequest / ImportRow for audit |
+| `verified_by` | Coordinator who confirmed completion |
+
+### Award
+
+Computed per shelter over a rolling 12-month window; stored as a
+snapshot so a published award does not silently change.
+
+| Field | Notes |
+| --- | --- |
+| `shelter`, `family` | Ranked pair |
+| `period_start`, `period_end` | Rolling window used |
+| `service_count`, `rank` | Inputs and result |
+| `tier` | `platinum` (top 5), `gold` (next 10), `silver` (rest) |
+| `computed_at` | Recompute creates a new snapshot |
+
+Tie handling must be explicit and tested (e.g. tied families share a
+tier boundary rather than an arbitrary cut). Coordinators own the rule.
+
+### ImportBatch / ImportRow
+
+Past-meals import with approval.
+
+| Field | Notes |
+| --- | --- |
+| `uploaded_by`, `source_name`, `status` | Batch lifecycle below |
+| Row: `raw_data` | As uploaded, for audit |
+| Row: `matched_family`, `matched_shelter`, `date` | Parsed/matched values |
+| Row: `status` | `pending`, `duplicate`, `conflict`, `approved`, `rejected` |
+| Row: `conflict_reason`, `decided_by`, `decided_at` | Why it needs a human |
+
+Approved rows create ServiceRecords (`kind=imported`). Duplicates
+(same family/shelter/date already recorded) and conflicts (ambiguous
+family match, date clash) never auto-approve.
+
+## State lifecycles
+
+### Shift
+
+```mermaid
+stateDiagram-v2
+    [*] --> open: generated
+    open --> offered: offer sent
+    offered --> assigned: family accepts
+    offered --> open: declined / expired
+    assigned --> confirmed: reminder acknowledged
+    assigned --> open: dropout (replacement flow)
+    confirmed --> completed: delivery done
+    confirmed --> cancelled: coordinator cancels
+    open --> cancelled: coordinator cancels
+    completed --> [*]
+    cancelled --> [*]
+```
+
+### ShiftOffer
+
+```mermaid
+stateDiagram-v2
+    [*] --> sent
+    sent --> accepted: Yes (app or WhatsApp)
+    sent --> declined: No
+    sent --> alternate_chosen: picks 1 of 3 alternates
+    sent --> expired: no reply by deadline
+    sent --> withdrawn: coordinator / shift filled
+    alternate_chosen --> [*]: new offer/assignment for chosen date
+    accepted --> [*]
+    declined --> [*]
+    expired --> [*]
+    withdrawn --> [*]
+```
+
+Accepting (or choosing an alternate) assigns the shift, creates the
+cooking party + delivery run, and withdraws competing offers for that
+shift. Declining records the reason if given — it must not punish the
+family in future ranking beyond the documented fairness rules.
+
+### PartyJoinRequest
+
+```mermaid
+stateDiagram-v2
+    [*] --> requested
+    requested --> accepted: host accepts (address now shared)
+    requested --> declined: host declines (no address shared)
+    requested --> withdrawn: requester withdraws
+    accepted --> completed: party happens (service counts)
+    accepted --> withdrawn: requester drops out
+```
+
+### DeliveryRun
+
+```mermaid
+stateDiagram-v2
+    [*] --> scheduled
+    scheduled --> picked_up
+    picked_up --> en_route
+    en_route --> delivered
+    scheduled --> cancelled
+    picked_up --> issue: problem reported
+    en_route --> issue
+    issue --> delivered: resolved
+    delivered --> [*]
+```
+
+### ImportBatch
+
+```mermaid
+stateDiagram-v2
+    [*] --> uploaded
+    uploaded --> previewed: parsed, dedupe + conflicts flagged
+    previewed --> approved: coordinator approves rows
+    previewed --> rejected: coordinator rejects batch
+    approved --> [*]: ServiceRecords created
+```
+
+## Invariants worth testing
+
+- A shift has at most one assigned family; competing offers are
+  withdrawn on acceptance.
+- A host address is never serialised to anyone except the host,
+  coordinators, and accepted joiners.
+- Minors have no login, receive no messages, and are not named/photo'd
+  publicly without guardian consent.
+- ServiceRecords are created exactly once per completed service,
+  including approved imports (idempotent re-approval).
+- Award tiers: top 5 Platinum, next 10 Gold, rest Silver, per shelter,
+  rolling 12 months, deterministic tie handling.
+- Fairness target: offers trend each family toward 2–3 services/year;
+  no family is offered again while waitlisted families for that shelter
+  have never served, unless coordinators override with a recorded
+  reason.

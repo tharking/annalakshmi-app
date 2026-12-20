@@ -1,0 +1,23 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Annalakshmi{% endblock %} · Sewa Seattle</title>
+<link rel="stylesheet" href="{% static 'core/style.css' %}"></head>
+<body>
+<header class="topbar">
+  <img class="logo" src="{% static 'core/img/annalakshmi-logo.png' %}" alt="Annalakshmi logo">
+  <div><div class="brand">Annalakshmi</div><div class="tag">Sewa Seattle · cook, deliver, serve together</div></div>
+  <img class="logo right" src="{% static 'core/img/sewa-seattle-logo.jpg' %}" alt="Sewa Seattle logo">
+</header>
+<nav class="nav">
+  <a href="{% url 'web-dashboard' %}">Dashboard</a>
+  <a href="{% url 'web-shelters' %}">Shelters</a>
+  <a href="{% url 'web-shelter-add' %}">Add shelter</a>
+  <a href="{% url 'web-roster' %}">Roster</a>
+  <a href="{% url 'web-families' %}">Families</a>
+  <a href="/admin/">Django admin</a>
+  <a href="/api/docs/">API docs</a>
+</nav>
+<main>{% block content %}{% endblock %}</main>
+<footer>Annalakshmi · Sewa Seattle — demo contacts are masked; no real personal data in seed data.</footer>
+</body></html>

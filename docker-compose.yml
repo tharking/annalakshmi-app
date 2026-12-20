@@ -1,0 +1,95 @@
+# Annalakshmi local development stack.
+#
+#   cp .env.example .env
+#   docker compose up --build        (or: make up)
+#
+# Services:
+#   postgres  PostgreSQL 16 — the app's database
+#   redis     Redis 7 — cache today; reserved for background tasks
+#             (reminders, WhatsApp sends) when the backend adds a worker
+#   backend   Django + DRF API on http://localhost:8000
+#
+# The mobile app is NOT containerised: Expo runs on your machine so it can
+# reach a phone/simulator. See README "Path B", step 3.
+#
+# A Celery/worker service is deliberately not defined yet. When the
+# backend adopts Celery (or similar), add a `worker` service here using
+# the same image/build as `backend`, e.g.:
+#
+#   worker:
+#     build: ./backend
+#     command: celery -A config worker --loglevel=info
+#     env_file: [.env]
+#     depends_on: [postgres, redis]
+#
+# Until then Redis is available for caching and future task queues, and
+# scheduled work (1-month / 1-week reminders) can run via management
+# commands / cron. See docs/architecture.md.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-annalakshmi}
+      POSTGRES_USER: ${POSTGRES_USER:-annalakshmi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-annalakshmi}
+    ports:
+      # Exposed for local tools (psql, TablePlus, …). Local dev only.
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-annalakshmi} -d $${POSTGRES_DB:-annalakshmi}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    # Local-dev command: apply migrations, then serve with auto-reload.
+    # Production uses the image's own CMD (gunicorn) — see
+    # docs/deployment.md. If backend/Dockerfile already runs migrations
+    # or a different server, align this command with it.
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py runserver 0.0.0.0:8000"
+    env_file:
+      - .env
+    environment:
+      # Inside Compose, the database/cache hosts are service names,
+      # regardless of what a developer put in .env for local runs.
+      DATABASE_URL: postgres://${POSTGRES_USER:-annalakshmi}:${POSTGRES_PASSWORD:-annalakshmi}@postgres:5432/${POSTGRES_DB:-annalakshmi}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    volumes:
+      # Uploaded photos etc. survive container rebuilds.
+      # Path assumes the backend image WORKDIR is /app — verify against
+      # backend/Dockerfile and adjust if it differs.
+      - backend_media:/app/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:
+  backend_media:

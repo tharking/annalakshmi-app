@@ -1,0 +1,6 @@
+{% extends "core/base.html" %}{% block title %}Families{% endblock %}
+{% block content %}<h1>Families</h1>
+<p>Coordinator view. Phone numbers are masked here; full contact detail lives in Django admin / the family's own app view.</p>
+<table><tr><th>Family</th><th>Area</th><th>Members</th><th>Services</th><th>Demo?</th></tr>
+{% for f in families %}<tr><td>{{ f.name }}</td><td>{{ f.area }}</td><td>{{ f.members.count }}</td><td>{{ f.service_records.count }}</td><td>{{ f.is_demo|yesno:"Demo,—" }}</td></tr>
+{% empty %}<tr><td colspan="5">No families yet.</td></tr>{% endfor %}</table>{% endblock %}

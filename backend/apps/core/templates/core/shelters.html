@@ -1,0 +1,5 @@
+{% extends "core/base.html" %}{% block title %}Shelters{% endblock %}
+{% block content %}<h1>Shelters</h1><p><a class="btn" href="{% url 'web-shelter-add' %}">Add a shelter</a></p>
+<table><tr><th>Name</th><th>City / area</th><th>Meals needed</th><th>Active</th></tr>
+{% for s in shelters %}<tr><td>{{ s.name }}</td><td>{{ s.city }}{% if s.area %} · {{ s.area }}{% endif %}</td><td>{{ s.meals_needed }}</td><td>{{ s.is_active|yesno:"Yes,No" }}</td></tr>
+{% empty %}<tr><td colspan="4">No shelters yet. Run <code>python manage.py seed_demo</code>.</td></tr>{% endfor %}</table>{% endblock %}

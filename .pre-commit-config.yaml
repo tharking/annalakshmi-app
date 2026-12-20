@@ -1,0 +1,33 @@
+# Optional local hooks — CI is the source of truth (see CONTRIBUTING.md).
+# Install:  pip install pre-commit && pre-commit install
+# Update pinned versions periodically:  pre-commit autoupdate
+#
+# Ruff is scoped to backend/ so docs/mobile commits are not slowed down.
+# When mobile/ adopts Prettier/ESLint config, add the matching hook here
+# scoped to ^mobile/ — do not add formatters the app has not configured,
+# or every commit will fight the existing code style.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+        # GitHub workflow files use the "on" key; exclude them if the
+        # YAML 1.1 boolean quirk ever causes false positives.
+        exclude: ^\.github/workflows/
+      - id: check-json
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: detect-private-key
+      - id: check-merge-conflict
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      - id: ruff
+        files: ^backend/.*\.py$
+        args: [--fix]
+      - id: ruff-format
+        files: ^backend/.*\.py$

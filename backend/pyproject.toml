@@ -1,0 +1,14 @@
+[project]
+name = "annalakshmi-backend"
+version = "0.1.0"
+description = "Annalakshmi (Sewa Seattle) backend: Django + DRF"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["migrations", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

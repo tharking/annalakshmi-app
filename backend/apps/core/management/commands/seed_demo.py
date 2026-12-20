@@ -1,0 +1,117 @@
+"""Seed the five starting shelters + clearly labelled DEMO data.
+
+All demo people use 555-01xx numbers (reserved fictional range) and
+"Demo ..." names. No real personal data. Idempotent: safe to re-run.
+Demo coordinator login: phone +1 555-010-0001 via OTP (dev_code in DEBUG).
+"""
+from datetime import timedelta
+
+from django.core.management.base import BaseCommand
+from django.utils import timezone
+
+from apps.accounts.models import User
+from apps.families.models import Family, FamilyMember
+from apps.shelters.models import STARTING_SHELTERS, CoordinatorAssignment, Shelter
+from apps.shifts.models import CookingParty, MenuItem, ServiceRecord
+from apps.shifts.services import generate_shifts
+
+SHELTER_INFO = {
+    "Porchlight": ("Seattle", "Seattle", 60),
+    "Helen's Place": ("Kirkland", "Eastside", 40),
+    "Auburn Shelter": ("Auburn", "South King", 50),
+    "Friends of Youth": ("Kirkland", "Eastside", 35),
+    "Sophia's Way": ("Bellevue", "Bellevue", 45),
+}
+AREAS = ["Bellevue", "Redmond", "Kirkland", "Bothell", "Seattle", "Auburn",
+         "Issaquah", "Sammamish"]
+MENUS = [
+    ("Vegetable Biryani", "main", "Fragrant rice with seasonal vegetables and raita."),
+    ("Dal Tadka", "main", "Yellow lentils tempered with ghee, garlic and cumin."),
+    ("Chole Masala", "main", "Chickpeas simmered in tomato-onion masala."),
+    ("Jeera Rice", "bread", "Basmati rice with cumin."),
+    ("Whole Wheat Roti", "bread", "Soft hand-rolled rotis."),
+    ("Mixed Vegetable Sabzi", "side", "Seasonal vegetables, mild spices."),
+    ("Cucumber Raita", "side", "Yogurt, cucumber and roasted cumin."),
+    ("Gulab Jamun", "dessert", "Warm milk dumplings in rose syrup."),
+    ("Masala Chai", "drink", "Spiced tea with milk."),
+]
+
+
+class Command(BaseCommand):
+    help = "Seed five shelters, demo families (masked contacts), menus, shifts."
+
+    def handle(self, *args, **options):
+        shelters = {}
+        for name in STARTING_SHELTERS:
+            city, area, meals = SHELTER_INFO[name]
+            shelter, _ = Shelter.objects.update_or_create(
+                name=name, defaults={"city": city, "area": area, "meals_needed": meals,
+                                     "is_active": True,
+                                     "notes": "Starting shelter (seed). Confirm address "
+                                              "and contact with the shelter."})
+            shelters[name] = shelter
+        self.stdout.write(f"Shelters: {', '.join(shelters)}")
+
+        coordinator, _ = User.objects.get_or_create(
+            phone="+15550100001",
+            defaults={"name": "Demo Coordinator", "is_staff": True})
+        if not coordinator.is_staff:
+            coordinator.is_staff = True
+            coordinator.save(update_fields=["is_staff"])
+        for shelter in shelters.values():
+            CoordinatorAssignment.objects.get_or_create(user=coordinator, shelter=shelter)
+
+        for name, category, desc in MENUS:
+            MenuItem.objects.update_or_create(
+                name=name, defaults={"category": category, "description": desc})
+
+        today = timezone.localdate()
+        shelter_list = list(shelters.values())
+        families = []
+        for i in range(1, 19):  # 18 demo families -> Platinum/Gold/Silver spread
+            fam, _ = Family.objects.update_or_create(
+                name=f"Demo Family {i:02d}",
+                defaults={"city": AREAS[i % len(AREAS)], "area": AREAS[i % len(AREAS)],
+                          "preferred_shelter": shelter_list[i % len(shelter_list)],
+                          "is_demo": True, "is_active": True,
+                          "home_address": f"{100 + i} Demo Street (fictional)"})
+            phone = f"+1555010{i:04d}"  # 555-010-xxxx fictional range
+            user, _ = User.objects.get_or_create(
+                phone=phone, defaults={"name": f"Demo Parent {i:02d}"})
+            FamilyMember.objects.update_or_create(
+                family=fam, phone=phone,
+                defaults={"user": user, "name": f"Demo Parent {i:02d}",
+                          "relationship": "self", "phone_verified": True,
+                          "is_primary": True})
+            FamilyMember.objects.update_or_create(
+                family=fam, name=f"Demo Child {i:02d}",
+                defaults={"relationship": "child", "is_minor_override": True})
+            families.append(fam)
+
+        # Past services: family 01 served most, tapering down, across shelters.
+        created = 0
+        for idx, fam in enumerate(families):
+            count = max(1, 9 - idx // 2)
+            for j in range(count):
+                service_date = today - timedelta(days=20 + j * 35 + idx)
+                _, was = ServiceRecord.objects.get_or_create(
+                    family=fam, shelter=shelter_list[(idx + j) % len(shelter_list)],
+                    service_date=service_date, kind=ServiceRecord.Kind.COOK_DELIVERY,
+                    defaults={"meals_served": 50, "source": "seed_demo"})
+                created += int(was)
+        # One cooking-party join so that path is visible in demo data.
+        party_date = today + timedelta(days=(6 - today.weekday()) % 7 or 7)
+        party, _ = CookingParty.objects.get_or_create(
+            host_family=families[0], date=party_date,
+            defaults={"title": "Demo Sunday Cooking Party",
+                      "address": "101 Demo Street (fictional, host-only until accepted)",
+                      "city": "Bellevue", "area": "Bellevue", "capacity_guests": 8})
+        party.menu_items.set(MenuItem.objects.all()[:4])
+
+        shifts_created = 0
+        for shelter in shelter_list:
+            shifts_created += len(generate_shifts(shelter, weeks=12))
+        self.stdout.write(self.style.SUCCESS(
+            f"Seeded {len(shelters)} shelters, {len(families)} demo families, "
+            f"{created} demo service records, {shifts_created} new Sunday shifts. "
+            f"Demo coordinator phone +15550100001 (OTP; dev_code shown in DEBUG)."))

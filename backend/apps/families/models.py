@@ -1,0 +1,105 @@
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+
+from apps.core.models import TimeStampedUUIDModel
+
+
+class Family(TimeStampedUUIDModel):
+    """The scheduling unit. A family serves together, 2-3 times a year."""
+
+    name = models.CharField(max_length=160, help_text="e.g. 'The Sharma Family' (demo names "
+                                                      "are clearly labelled in seed data).")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="created_families")
+    home_address = models.CharField(max_length=255, blank=True,
+                                    help_text="Private: coordinator + same-shift helpers only.")
+    city = models.CharField(max_length=80, blank=True)
+    area = models.CharField(max_length=80, blank=True, db_index=True,
+                            help_text="Area proxy for distance in fair scheduling.")
+    preferred_shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
+                                          on_delete=models.SET_NULL, related_name="preferred_by")
+    target_services_per_year = models.PositiveSmallIntegerField(default=3)
+    is_demo = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True, db_index=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name_plural = "families"
+
+    def __str__(self):
+        return self.name
+
+
+class FamilyMember(TimeStampedUUIDModel):
+    class Relationship(models.TextChoices):
+        SELF = "self", "Self"
+        SPOUSE = "spouse", "Spouse / partner"
+        CHILD = "child", "Child"
+        PARENT = "parent", "Parent"
+        SIBLING = "sibling", "Sibling"
+        OTHER = "other", "Other"
+
+    family = models.ForeignKey(Family, on_delete=models.CASCADE, related_name="members")
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                on_delete=models.SET_NULL, related_name="family_member")
+    name = models.CharField(max_length=120)
+    relationship = models.CharField(max_length=20, choices=Relationship.choices,
+                                    default=Relationship.SELF)
+    phone = models.CharField(max_length=20, blank=True, db_index=True)
+    phone_verified = models.BooleanField(default=False)
+    # DOB and social IDs are finish-later and consent-gated (see Consent).
+    date_of_birth = models.DateField(null=True, blank=True)
+    facebook_id = models.CharField(max_length=120, blank=True)
+    instagram_id = models.CharField(max_length=120, blank=True)
+    whatsapp_id = models.CharField(max_length=120, blank=True)
+    is_primary = models.BooleanField(default=False)
+    is_minor_override = models.BooleanField(null=True, blank=True,
+                                            help_text="Set when DOB is not yet provided.")
+
+    class Meta:
+        ordering = ["-is_primary", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["family", "phone"],
+                                    condition=models.Q(phone__gt=""),
+                                    name="uniq_member_phone_per_family"),
+        ]
+
+    @property
+    def is_minor(self) -> bool:
+        if self.date_of_birth:
+            today = timezone.localdate()
+            age = today.year - self.date_of_birth.year - (
+                (today.month, today.day) < (self.date_of_birth.month, self.date_of_birth.day))
+            return age < 18
+        return bool(self.is_minor_override)
+
+    @property
+    def profile_complete(self) -> bool:
+        return bool(self.date_of_birth and (self.facebook_id or self.instagram_id
+                                            or self.whatsapp_id))
+
+    def __str__(self):
+        return f"{self.name} ({self.family.name})"
+
+
+class Consent(TimeStampedUUIDModel):
+    """Explicit, revocable consent. Defaults are all OFF."""
+
+    class Kind(models.TextChoices):
+        BIRTHDAY = "birthday", "Birthday wishes (month/day only, never year)"
+        SOCIAL_TAGGING = "social_tagging", "Tag me in recognition posts"
+        PHOTO = "photo", "Use my photo in posts"
+        CONTACT_SHARING = "contact_sharing", "Share my phone with my shift team"
+
+    member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE, related_name="consents")
+    kind = models.CharField(max_length=30, choices=Kind.choices)
+    granted = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["member", "kind"],
+                                               name="uniq_consent_per_member_kind")]
+
+    def __str__(self):
+        return f"{self.member.name}: {self.kind}={'yes' if self.granted else 'no'}"
