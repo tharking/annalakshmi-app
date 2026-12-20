@@ -104,8 +104,10 @@ before an accepted shift (`send_reminders`), with a replacement path.
 
 ## Known stubs / next steps
 
-- WhatsApp Cloud provider sends template messages; free-form offer
-  yes/no replies need a Meta webhook (not included) — offers are answered
-  in-app today, messages are notifications.
+- WhatsApp Cloud provider sends template messages; inbound keyword
+  replies (welcome opt-in choices, STOP) are handled by the signed
+  webhook. Offer Yes/No replies need WhatsApp button payloads.
+- Multi-program roles, non-user volunteers and opt-in guardrails are
+  documented in `../docs/roles.md`.
 - Photo upload stores files locally (`MEDIA_ROOT`); use S3/GCS in prod.
 - No Celery: reminders are a management command for cron.
