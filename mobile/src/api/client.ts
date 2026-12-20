@@ -4,7 +4,9 @@ import type {
   ClaimEventAction, ConfirmDetailsResult, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
   FamilyMember, Id, ImportConfirm, ImportPreview,
-  JoinRequest, Menu, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Party, Photo,
+  JoinRequest, Menu, MetaConnectChannel, MetaConnectSelectPayload,
+  MetaConnectSelectResult, MetaConnectSession, MetaConnectStart,
+  MetaConnectStatus, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Party, Photo,
   Program, ProgramMembership, ProgramSupervisor, Recognition,
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftRole,
@@ -314,6 +316,31 @@ export const api = {
     request<ChannelTestResult>(
       `programs/${enc(slug)}/channel-config/test-${channel}/`,
       { method: 'POST', body: confirm ? { confirm: true } : {} }),
+
+  // --- One-tap Meta connect (supervisor). Connecting stores the
+  // account/token only; it never enables a channel or live posting.
+  /** Start a connect session. 503 code meta_connect_not_configured
+   * when the operator has not configured the Meta app yet. */
+  metaConnectStart: (slug: string, channel: MetaConnectChannel) =>
+    request<MetaConnectStart>(`programs/${enc(slug)}/meta-connect/start/`,
+      { method: 'POST', body: { channel } }),
+  metaConnectStatus: (slug: string) =>
+    request<MetaConnectStatus>(`programs/${enc(slug)}/meta-connect/status/`),
+  metaConnectSession: (slug: string, sessionId: string) =>
+    request<MetaConnectSession>(
+      `programs/${enc(slug)}/meta-connect/sessions/${enc(sessionId)}/`),
+  metaConnectSelect: (slug: string, sessionId: string,
+    body: MetaConnectSelectPayload) =>
+    request<MetaConnectSelectResult>(
+      `programs/${enc(slug)}/meta-connect/sessions/${enc(sessionId)}/select/`,
+      { method: 'POST', body }),
+  /** Disconnect one channel (Instagram can go on its own). Returns
+   * the fresh status payload. */
+  metaConnectDisconnect: (slug: string,
+    channel: MetaConnectChannel | 'instagram', revoke = false) =>
+    request<MetaConnectStatus>(
+      `programs/${enc(slug)}/meta-connect/disconnect/`,
+      { method: 'POST', body: { channel, ...(revoke ? { revoke: true } : {}) } }),
 
   // --- Shelters
   shelters: (programSlug?: string) => list<Shelter>(

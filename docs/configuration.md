@@ -28,6 +28,7 @@ off, and the current app identity.
 | WhatsApp template names | `WHATSAPP_OTP_TEMPLATE`, `WHATSAPP_OFFER_TEMPLATE`, `WHATSAPP_CONFIRMED_TEMPLATE`, `WHATSAPP_REMINDER_1MONTH_TEMPLATE`, `WHATSAPP_REMINDER_1WEEK_TEMPLATE`, `WHATSAPP_RECOGNITION_TEMPLATE`, `WHATSAPP_FAMILY_INVITE_TEMPLATE` | Host env | Current default names; rename to match whichever account's approved templates |
 | Facebook Page for posting (per program) | Supervisor in-app: page ID/handle, enable switch, dry-run/live, token (encrypted). Env fallback: `SOCIAL_POSTING_ENABLED`, `FACEBOOK_POSTING_ENABLED`, `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`, `SOCIAL_POSTING_MODE`, `META_GRAPH_API_VERSION` | In-app (per program) / host secret manager (fallback) | Posting off; recognition posts stay drafts for manual posting |
 | Instagram account for posting (per program) | Supervisor in-app: account ID/handle, enable switch, dry-run/live, token (encrypted). Env fallback: `SOCIAL_POSTING_ENABLED`, `INSTAGRAM_POSTING_ENABLED`, `INSTAGRAM_BUSINESS_ACCOUNT_ID`, `INSTAGRAM_ACCESS_TOKEN`, `SOCIAL_POSTING_MODE` | In-app (per program) / host secret manager (fallback) | Posting off; drafts only. Instagram also needs a photo per post |
+| One-tap Meta connect (supervisor connects WhatsApp / FB Page / IG from Channel Settings) | `META_APP_ID`, `META_APP_SECRET` (falls back to `WHATSAPP_APP_SECRET`), `META_EMBEDDED_SIGNUP_CONFIG_ID`, `META_FACEBOOK_LOGIN_CONFIG_ID`, `META_CONNECT_REDIRECT_URI` (default `PUBLIC_BASE_URL` + `/api/v1/meta/connect/callback/`), `META_CONNECT_APP_RETURN_URL` (default `annalakshmi://meta-connect`), optional `META_WHATSAPP_REGISTER_PIN`. See [meta-connect.md](meta-connect.md) | Host secret manager (app ID/config IDs are not secret, the app secret is); redirect URI + app domains also registered in the Meta console | Connect unavailable: start returns `503 meta_connect_not_configured`, app shows the manual-fallback note; manual token paste and everything else keep working. Connecting never enables a channel or live posting (dry-run/triple-safety unchanged) |
 | Mobile API domain | `EXPO_PUBLIC_API_BASE_URL` | Local `.env`; **EAS environment variables** per profile (preview/production) | `http://localhost:8000/api/v1` (dev only) |
 | App name / slug / scheme / version | `EXPO_PUBLIC_APP_NAME`, `EXPO_SLUG`, `EXPO_SCHEME`, `EXPO_PUBLIC_APP_VERSION` | Local `.env` / EAS env | `Annalakshmi` / `annalakshmi` / `annalakshmi` / `0.1.0` |
 | iOS bundle ID (Apple account) | `IOS_BUNDLE_IDENTIFIER` | EAS env | `org.sewaseattle.annalakshmi` |
@@ -88,7 +89,16 @@ non-consenting members.
 - **New WhatsApp number/account:** swap token/number/WABA IDs and
   template names in host env; restart.
 - **Different FB Page / IG account:** swap page/account IDs + tokens;
-  restart. No code change.
+  restart. No code change. (Per program, a supervisor can instead
+  disconnect/reconnect in Channel Settings — see
+  [meta-connect.md](meta-connect.md).)
+- **Meta connect app/configurations:** update `META_APP_ID`,
+  `META_APP_SECRET`, and the two configuration IDs in host env,
+  register the (possibly new) redirect URI + app domains in the Meta
+  console, restart. Already-connected programs keep their stored
+  tokens; supervisors reconnect only if the old app's access is
+  revoked. Changing the mobile scheme means updating
+  `META_CONNECT_APP_RETURN_URL` to match.
 - **Different store account:** link EAS Submit to that account; keep
   bundle ID/package stable once a listing exists.
 
@@ -102,8 +112,10 @@ non-consenting members.
   Page, Instagram account, posting dry-run/live, branding shown on
   signup links (`/signup/<program-slug>/<shelter-slug>`).
 - **Per deployment (environment):** host, domain, database, storage,
-  store identity, encryption key, and the fallback WhatsApp/social
-  accounts used when a program has not configured its own.
+  store identity, encryption key, the Meta connect app/configurations
+  supervisors connect through ([meta-connect.md](meta-connect.md)),
+  and the fallback WhatsApp/social accounts used when a program has
+  not configured its own.
 - **Resolution order** for every send/post: program channel config
   (when enabled) → env config → console/dry-run. OTP from a signup
   link uses that program's WhatsApp account; returning-user login

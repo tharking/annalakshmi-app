@@ -1,9 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { api } from '../api/client';
-import type { ChannelConfig, ChannelTestResult } from '../api/types';
+import * as WebBrowser from 'expo-web-browser';
+import { ApiError, api } from '../api/client';
+import type {
+  ChannelConfig, ChannelTestResult, MetaConnectChannel,
+  MetaConnectHealth, MetaConnectSelectPayload, MetaConnectSession,
+  MetaConnectStatus, MetaPage, MetaWhatsAppAccount,
+  MetaWhatsAppPhoneNumber,
+} from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
   Notice, Screen, TextField, ToggleRow,
@@ -134,6 +140,91 @@ const SECRET_FIELDS = [
   ['instagram_access_token', 'Instagram access token'],
 ] as const;
 
+/** Deep link the backend Meta callback redirects back to. Must match
+ * the app scheme in app.config.ts (annalakshmi). */
+const META_CONNECT_REDIRECT = 'annalakshmi://meta-connect';
+
+const META_NOT_CONFIGURED_NOTE =
+  "One-tap connect isn't set up by the operator yet — use manual tokens below.";
+
+/** Parse session_id/status/error out of the auth redirect URL
+ * (annalakshmi://meta-connect?session_id=..&status=assets_pending). */
+function parseMetaConnectRedirect(url: string): {
+  sessionId?: string; status?: string; error?: string;
+} {
+  const params: Record<string, string> = {};
+  const query = url.split('?')[1]?.split('#')[0] ?? '';
+  for (const pair of query.split('&')) {
+    if (!pair) continue;
+    const [rawKey, ...rest] = pair.split('=');
+    try {
+      params[decodeURIComponent(rawKey)] =
+        decodeURIComponent(rest.join('=').replace(/\+/g, ' '));
+    } catch { /* keep the raw pair out; session fallback covers us */ }
+  }
+  return {
+    sessionId: params.session_id || undefined,
+    status: params.status || undefined,
+    error: params.error || params.detail || undefined,
+  };
+}
+
+function metaSessionError(session: MetaConnectSession): string | undefined {
+  if (!session.error) return undefined;
+  return typeof session.error === 'string'
+    ? session.error : session.error.detail;
+}
+
+function metaHealthText(health: MetaConnectHealth | null | undefined):
+  string | undefined {
+  if (!health) return undefined;
+  if (health.valid === false) {
+    return 'Token check failed: it may be expired or revoked. Reconnect to refresh it.';
+  }
+  if (health.valid === true) {
+    const expiry = health.expires_at
+      ? `, expires ${health.expires_at.slice(0, 10)}` : '';
+    return `Token verified${expiry}.`;
+  }
+  return undefined;
+}
+
+interface WhatsAppOption {
+  key: string; account: MetaWhatsAppAccount;
+  phone: MetaWhatsAppPhoneNumber; label: string;
+}
+
+/** Flatten WABAs x phone numbers into the selectable options. */
+function whatsAppOptions(session: MetaConnectSession): WhatsAppOption[] {
+  const options: WhatsAppOption[] = [];
+  for (const account of session.assets?.whatsapp_accounts ?? []) {
+    for (const phone of account.phone_numbers ?? []) {
+      const parts = [
+        phone.display_number ?? phone.verified_name ?? 'WhatsApp number',
+        phone.verified_name && phone.display_number
+          ? phone.verified_name : undefined,
+        account.name ?? undefined,
+        phone.status ?? undefined,
+      ].filter(Boolean);
+      options.push({
+        key: `${account.waba_id}:${phone.id}`,
+        account, phone, label: parts.join(' · '),
+      });
+    }
+  }
+  return options;
+}
+
+function pageLabel(page: MetaPage): string {
+  const parts = [
+    page.name ?? page.handle ?? 'Facebook Page',
+    page.handle && page.name ? page.handle : undefined,
+    page.instagram
+      ? `Instagram @${page.instagram.username ?? 'linked'}` : undefined,
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
 /**
  * Supervisor: this program's own WhatsApp account and Facebook /
  * Instagram handles. Secrets are write-only — the server returns only
@@ -151,6 +242,42 @@ export function ChannelSettingsScreen() {
   const [actionError, setActionError] = useState<string | undefined>();
   const [testing, setTesting] = useState<string | undefined>();
   const [testResults, setTestResults] = useState<ChannelTestResult[]>([]);
+  // One-tap Meta connect state (status, in-flight action, picker).
+  const [metaStatus, setMetaStatus] = useState<MetaConnectStatus | undefined>();
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaBusy, setMetaBusy] = useState<string | undefined>();
+  const [metaNotice, setMetaNotice] = useState<string | undefined>();
+  const [metaNoticeTone, setMetaNoticeTone] =
+    useState<'info' | 'success'>('success');
+  const [metaError, setMetaError] = useState<string | undefined>();
+  const [setupNotes, setSetupNotes] = useState<string[]>([]);
+  const [pendingSession, setPendingSession] =
+    useState<MetaConnectSession | undefined>();
+  const [selectedWhatsAppKey, setSelectedWhatsAppKey] =
+    useState<string | undefined>();
+  const [selectedPageId, setSelectedPageId] = useState<string | undefined>();
+  const [connectInstagram, setConnectInstagram] = useState(true);
+
+  const refreshMetaStatus = useCallback(async () => {
+    if (!slug) return;
+    setMetaLoading(true);
+    try {
+      setMetaStatus(await api.metaConnectStatus(slug));
+    } catch (e) {
+      // Manual settings below stay usable even if status cannot load.
+      setMetaError(e instanceof Error ? e.message
+        : 'Could not load Meta connection status.');
+    } finally { setMetaLoading(false); }
+  }, [slug]);
+
+  useEffect(() => {
+    // A program switch drops any half-finished connect flow.
+    setMetaStatus(undefined); setMetaNotice(undefined);
+    setMetaError(undefined); setSetupNotes([]);
+    setPendingSession(undefined); setSelectedWhatsAppKey(undefined);
+    setSelectedPageId(undefined); setConnectInstagram(true);
+    void refreshMetaStatus();
+  }, [refreshMetaStatus]);
 
   useEffect(() => {
     if (data) {
@@ -291,6 +418,200 @@ export function ChannelSettingsScreen() {
         : `The ${channel} test did not go through.`);
     } finally { setTesting(undefined); }
   };
+
+  // --- One-tap Meta connect. Connecting stores the account/token
+  // only; enabling the channel / live posting stays manual below.
+  const finishSelect = async (
+    session: MetaConnectSession, payload: MetaConnectSelectPayload,
+  ) => {
+    setMetaBusy('select'); setMetaError(undefined); setMetaNotice(undefined);
+    try {
+      const result = await api.metaConnectSelect(
+        currentProgram.slug, session.session_id, payload);
+      setPendingSession(undefined);
+      setSelectedWhatsAppKey(undefined); setSelectedPageId(undefined);
+      setSetupNotes(result.setup?.notes ?? []);
+      setMetaNoticeTone('success');
+      setMetaNotice(
+        'Connected. Channel stays off/dry-run until you enable it below.');
+      await refreshMetaStatus();
+      await reload();
+    } catch (e) {
+      setMetaError(e instanceof Error ? e.message
+        : 'Could not finish connecting. Please try again.');
+    } finally { setMetaBusy(undefined); }
+  };
+
+  /** Assets are in: auto-select a single choice, else show the
+   * picker. A lone Page with a linked Instagram still goes through
+   * the picker so the Instagram toggle is the supervisor's call. */
+  const handleMetaSession = async (session: MetaConnectSession) => {
+    if (session.status === 'completed') {
+      setMetaNoticeTone('success');
+      setMetaNotice(
+        'Connected. Channel stays off/dry-run until you enable it below.');
+      await refreshMetaStatus();
+      await reload();
+      return;
+    }
+    if (session.status === 'failed' || session.status === 'expired') {
+      setMetaError(metaSessionError(session)
+        ?? (session.status === 'expired'
+          ? 'That Meta sign-in expired before it finished. Please try connecting again.'
+          : 'Meta connect did not finish. Please try connecting again.'));
+      return;
+    }
+    if (session.status === 'pending_auth') {
+      setMetaError('Meta sign-in did not finish, so nothing was '
+        + 'connected. Please try connecting again.');
+      return;
+    }
+    // assets_pending
+    if (session.channel === 'whatsapp') {
+      const options = whatsAppOptions(session);
+      if (options.length === 0) {
+        setMetaError('No WhatsApp numbers came back from Meta. Check '
+          + 'that the account you signed in with manages a WhatsApp '
+          + 'Business account with a registered number, then try again.');
+        return;
+      }
+      if (options.length === 1) {
+        await finishSelect(session, {
+          waba_id: options[0].account.waba_id,
+          phone_number_id: options[0].phone.id,
+        });
+        return;
+      }
+    } else {
+      const pages = session.assets?.pages ?? [];
+      if (pages.length === 0) {
+        setMetaError('No Facebook Pages came back from Meta. Check '
+          + 'that the account you signed in with manages this '
+          + "program's Page, then try again.");
+        return;
+      }
+      if (pages.length === 1 && !pages[0].instagram) {
+        await finishSelect(session, {
+          page_id: pages[0].page_id, connect_instagram: false,
+        });
+        return;
+      }
+      if (pages.length === 1) setSelectedPageId(pages[0].page_id);
+    }
+    setPendingSession(session);
+  };
+
+  const connectMeta = async (channel: MetaConnectChannel) => {
+    setMetaBusy(channel); setMetaError(undefined); setMetaNotice(undefined);
+    setSetupNotes([]); setPendingSession(undefined);
+    setSelectedWhatsAppKey(undefined); setSelectedPageId(undefined);
+    setConnectInstagram(true);
+    try {
+      const start = await api.metaConnectStart(currentProgram.slug, channel);
+      const result = await WebBrowser.openAuthSessionAsync(
+        start.authorization_url, META_CONNECT_REDIRECT);
+      if (result.type !== 'success') {
+        setMetaNoticeTone('info');
+        setMetaNotice('Meta sign-in was cancelled. Nothing was connected.');
+        return;
+      }
+      const redirect = parseMetaConnectRedirect(result.url);
+      const sessionId = redirect.sessionId ?? start.session_id;
+      // The callback may land a beat before assets are ready.
+      let session = await api.metaConnectSession(
+        currentProgram.slug, sessionId);
+      for (let attempt = 0;
+        session.status === 'pending_auth' && attempt < 3; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        session = await api.metaConnectSession(
+          currentProgram.slug, sessionId);
+      }
+      if (redirect.status === 'error' || redirect.error) {
+        setMetaError(metaSessionError(session) ?? redirect.error
+          ?? 'Meta sign-in did not finish. Nothing was connected.');
+        return;
+      }
+      await handleMetaSession(session);
+    } catch (e) {
+      if (e instanceof ApiError
+        && e.code === 'meta_connect_not_configured') {
+        setMetaError(META_NOT_CONFIGURED_NOTE);
+        void refreshMetaStatus();
+      } else {
+        setMetaError(e instanceof Error ? e.message
+          : 'Could not start Meta connect. Please try again.');
+      }
+    } finally { setMetaBusy(undefined); }
+  };
+
+  const confirmMetaSelection = async () => {
+    if (!pendingSession) return;
+    if (pendingSession.channel === 'whatsapp') {
+      const option = whatsAppOptions(pendingSession)
+        .find((o) => o.key === selectedWhatsAppKey);
+      if (!option) return;
+      await finishSelect(pendingSession, {
+        waba_id: option.account.waba_id,
+        phone_number_id: option.phone.id,
+      });
+    } else {
+      const page = (pendingSession.assets?.pages ?? [])
+        .find((p) => p.page_id === selectedPageId);
+      if (!page) return;
+      await finishSelect(pendingSession, {
+        page_id: page.page_id,
+        connect_instagram: Boolean(page.instagram && connectInstagram),
+      });
+    }
+  };
+
+  const disconnectMeta = async (
+    channel: MetaConnectChannel | 'instagram', label: string,
+  ) => {
+    const ok = await confirmAction(`Disconnect ${label}?`,
+      `This removes the connected ${label} account/token for this `
+      + 'program, so the channel stops using it. You can reconnect '
+      + 'later, or paste a manual token below.',
+      'Disconnect');
+    if (!ok) return;
+    setMetaBusy(`disconnect-${channel}`);
+    setMetaError(undefined); setMetaNotice(undefined); setSetupNotes([]);
+    try {
+      setMetaStatus(await api.metaConnectDisconnect(
+        currentProgram.slug, channel));
+      setMetaNoticeTone('success');
+      setMetaNotice(`${label} disconnected.`);
+      await reload();
+    } catch (e) {
+      setMetaError(e instanceof Error ? e.message
+        : `Could not disconnect ${label}. Please try again.`);
+    } finally { setMetaBusy(undefined); }
+  };
+
+  const metaStatusLine = (
+    label: string,
+    entry: {
+      connected: boolean; enabled: boolean; token_configured: boolean;
+      health: MetaConnectHealth | null;
+    } | undefined,
+    identity?: string | null,
+  ) => {
+    if (!entry) {
+      return metaLoading ? `${label}: checking…`
+        : `${label}: status unavailable`;
+    }
+    if (!entry.connected) {
+      return `${label}: Not connected`
+        + (entry.token_configured ? ' (manual token configured)' : '');
+    }
+    return `${label}: Connected${identity ? ` (${identity})` : ''}`
+      + (entry.enabled ? ' · enabled' : ' · off');
+  };
+  const selectedPage = pendingSession?.channel === 'facebook'
+    ? (pendingSession.assets?.pages ?? [])
+      .find((p) => p.page_id === selectedPageId)
+    : undefined;
+
   return (
     <Screen>
       <Text style={typography.title}>WhatsApp / Facebook / Instagram</Text>
@@ -299,6 +620,151 @@ export function ChannelSettingsScreen() {
         {' '}only. Tokens are stored encrypted and never shown again.
         Posting stays in dry-run until you switch it to live.
       </Text>
+      <Card>
+        <Text style={typography.heading}>Connect accounts</Text>
+        <Text style={typography.small}>
+          One-tap connect signs you in with Meta and stores the account
+          for this program. Connecting does not turn anything on: the
+          channel stays off/dry-run until you enable it below.
+        </Text>
+        <Text style={typography.body}>
+          {metaStatusLine('WhatsApp', metaStatus?.whatsapp,
+            metaStatus?.whatsapp.display_number
+            ?? (metaStatus?.whatsapp.phone_number_id_masked
+              ? `number ID ${metaStatus.whatsapp.phone_number_id_masked}`
+              : undefined))}
+        </Text>
+        {metaHealthText(metaStatus?.whatsapp.health) ? (
+          <Text style={typography.small}>
+            {metaHealthText(metaStatus?.whatsapp.health)}
+          </Text>
+        ) : null}
+        <Text style={typography.body}>
+          {metaStatusLine('Facebook', metaStatus?.facebook,
+            metaStatus?.facebook.handle
+            ?? (metaStatus?.facebook.page_id_masked
+              ? `Page ID ${metaStatus.facebook.page_id_masked}`
+              : undefined))}
+        </Text>
+        {metaHealthText(metaStatus?.facebook.health) ? (
+          <Text style={typography.small}>
+            {metaHealthText(metaStatus?.facebook.health)}
+          </Text>
+        ) : null}
+        <Text style={typography.body}>
+          {metaStatusLine('Instagram', metaStatus?.instagram,
+            metaStatus?.instagram.handle
+            ?? (metaStatus?.instagram.account_id_masked
+              ? `account ID ${metaStatus.instagram.account_id_masked}`
+              : undefined))}
+        </Text>
+        {metaHealthText(metaStatus?.instagram.health) ? (
+          <Text style={typography.small}>
+            {metaHealthText(metaStatus?.instagram.health)}
+          </Text>
+        ) : null}
+        {metaStatus && !metaStatus.configured.whatsapp ? (
+          <Notice message={`WhatsApp: ${META_NOT_CONFIGURED_NOTE}`} />
+        ) : null}
+        {metaStatus && !metaStatus.configured.facebook ? (
+          <Notice message={`Facebook / Instagram: ${META_NOT_CONFIGURED_NOTE}`} />
+        ) : null}
+        <Button
+          title={metaStatus?.whatsapp.connected
+            ? 'Reconnect WhatsApp' : 'Connect WhatsApp'}
+          loading={metaBusy === 'whatsapp'}
+          disabled={metaBusy !== undefined || metaLoading
+            || metaStatus?.configured.whatsapp === false}
+          onPress={() => void connectMeta('whatsapp')} />
+        <Button
+          title={metaStatus?.facebook.connected
+            ? 'Reconnect Facebook & Instagram'
+            : 'Connect Facebook & Instagram'}
+          loading={metaBusy === 'facebook'}
+          disabled={metaBusy !== undefined || metaLoading
+            || metaStatus?.configured.facebook === false}
+          onPress={() => void connectMeta('facebook')} />
+        {metaStatus?.whatsapp.connected ? (
+          <Button title="Disconnect WhatsApp" variant="danger"
+            loading={metaBusy === 'disconnect-whatsapp'}
+            disabled={metaBusy !== undefined}
+            onPress={() => void disconnectMeta('whatsapp', 'WhatsApp')} />
+        ) : null}
+        {metaStatus?.facebook.connected ? (
+          <Button title="Disconnect Facebook" variant="danger"
+            loading={metaBusy === 'disconnect-facebook'}
+            disabled={metaBusy !== undefined}
+            onPress={() => void disconnectMeta('facebook', 'Facebook')} />
+        ) : null}
+        {metaStatus?.instagram.connected ? (
+          <Button title="Disconnect Instagram" variant="danger"
+            loading={metaBusy === 'disconnect-instagram'}
+            disabled={metaBusy !== undefined}
+            onPress={() => void disconnectMeta('instagram', 'Instagram')} />
+        ) : null}
+        {pendingSession ? (
+          <View style={{ gap: 8 }}>
+            <Text style={typography.body}>
+              {pendingSession.channel === 'whatsapp'
+                ? 'Pick the WhatsApp number for this program:'
+                : 'Pick the Facebook Page for this program:'}
+            </Text>
+            {pendingSession.channel === 'whatsapp'
+              ? whatsAppOptions(pendingSession).map((option) => (
+                <Chip key={option.key} label={option.label}
+                  selected={option.key === selectedWhatsAppKey}
+                  onPress={() => setSelectedWhatsAppKey(option.key)} />
+              ))
+              : (pendingSession.assets?.pages ?? []).map((page) => (
+                <Chip key={page.page_id} label={pageLabel(page)}
+                  selected={page.page_id === selectedPageId}
+                  onPress={() => setSelectedPageId(page.page_id)} />
+              ))}
+            {selectedPage?.instagram ? (
+              <ToggleRow
+                label={`Also connect Instagram @${
+                  selectedPage.instagram.username ?? 'linked account'}`}
+                value={connectInstagram}
+                onChange={setConnectInstagram}
+                description="Uses the Instagram business account linked to this Page. Posting still stays off/dry-run until you enable it below." />
+            ) : null}
+            <Button
+              title={pendingSession.channel === 'whatsapp'
+                ? 'Use selected number' : 'Use selected Page'}
+              loading={metaBusy === 'select'}
+              disabled={metaBusy !== undefined
+                || (pendingSession.channel === 'whatsapp'
+                  ? !selectedWhatsAppKey : !selectedPageId)}
+              onPress={() => void confirmMetaSelection()} />
+            <Button title="Cancel selection" variant="ghost"
+              disabled={metaBusy !== undefined}
+              onPress={() => {
+                setPendingSession(undefined);
+                setMetaNoticeTone('info');
+                setMetaNotice(
+                  'Selection cancelled. Nothing was connected yet.');
+              }} />
+          </View>
+        ) : null}
+        {setupNotes.length > 0 ? (
+          <View style={{ gap: 4 }}>
+            <Text style={typography.body}>Setup notes</Text>
+            {setupNotes.map((note, i) => (
+              <Text key={`${i}-${note}`} style={typography.small}>
+                {'• '}{note}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        {metaNotice ? <Notice message={metaNotice} tone={metaNoticeTone} /> : null}
+        {metaError ? <Notice message={metaError} tone="error" /> : null}
+        {!metaStatus && !metaLoading && metaError ? (
+          <Button title="Retry connection status" variant="secondary"
+            onPress={() => {
+              setMetaError(undefined); void refreshMetaStatus();
+            }} />
+        ) : null}
+      </Card>
       <Card>
         <Text style={typography.heading}>WhatsApp account</Text>
         <ToggleRow label="WhatsApp enabled for this program"
@@ -389,7 +855,15 @@ export function ChannelSettingsScreen() {
           description="Recognition posts publish only when this is on and the channel is enabled." />
       </Card>
       <Card>
-        <Text style={typography.heading}>Secret tokens (write-only)</Text>
+        <Text style={typography.heading}>
+          Advanced: manual tokens (fallback)
+        </Text>
+        <Text style={typography.small}>
+          Only needed if one-tap connect above is unavailable, or you
+          manage Meta tokens yourself. Tokens are write-only: leave a
+          field blank to keep the stored value. Saving a manual token
+          does not enable the channel either.
+        </Text>
         {SECRET_FIELDS.map(([key, label]) => (
           <TextField key={key} label={label} value={secrets[key] ?? ''}
             onChangeText={(v) => setSecrets((s) => ({ ...s, [key]: v }))}

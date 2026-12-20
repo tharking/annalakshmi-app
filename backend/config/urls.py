@@ -25,6 +25,15 @@ from apps.families.views import (
     MyFamilyView,
 )
 from apps.imports.views import ImportApproveView, ImportCreateView, ImportPreviewView
+from apps.programs.meta_views import (
+    MetaConnectCallbackView,
+    MetaConnectCompleteView,
+    MetaConnectDisconnectView,
+    MetaConnectSelectView,
+    MetaConnectSessionView,
+    MetaConnectStartView,
+    MetaConnectStatusView,
+)
 from apps.programs.role_views import (
     ChannelTestView,
     ClaimConflictResolveView,
@@ -177,6 +186,23 @@ api = [
     path("programs/<slug:slug>/channel-config/test-instagram/",
          ChannelTestView.as_view(channel="instagram"),
          name="channel-test-instagram"),
+    # One-tap Meta connect (WhatsApp Embedded Signup / Facebook Login).
+    path("programs/<slug:slug>/meta-connect/start/",
+         MetaConnectStartView.as_view(), name="meta-connect-start"),
+    path("programs/<slug:slug>/meta-connect/status/",
+         MetaConnectStatusView.as_view(), name="meta-connect-status"),
+    path("programs/<slug:slug>/meta-connect/complete/",
+         MetaConnectCompleteView.as_view(), name="meta-connect-complete"),
+    path("programs/<slug:slug>/meta-connect/sessions/<uuid:session_id>/",
+         MetaConnectSessionView.as_view(), name="meta-connect-session"),
+    path("programs/<slug:slug>/meta-connect/sessions/<uuid:session_id>/select/",
+         MetaConnectSelectView.as_view(), name="meta-connect-select"),
+    path("programs/<slug:slug>/meta-connect/disconnect/",
+         MetaConnectDisconnectView.as_view(), name="meta-connect-disconnect"),
+    # Public OAuth callback (signed state is the credential); Meta
+    # redirects here, we redirect on to the app deep link.
+    path("meta/connect/callback/", MetaConnectCallbackView.as_view(),
+         name="meta-connect-callback"),
     path("auth/otp/request/", OTPRequestView.as_view(), name="otp-request"),
     path("auth/otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("auth/me/", MeView.as_view(), name="auth-me"),

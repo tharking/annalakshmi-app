@@ -18,8 +18,11 @@ Design decisions (Kamal, Dec 20 2026):
 - Signup links carry the program slug, so joiners land in the right
   program when they pick a shelter.
 """
+import json
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.core.models import TimeStampedUUIDModel
@@ -374,3 +377,76 @@ class DuplicatePhoneReview(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"Duplicate phone {self.phone} in {self.program.name} ({self.status})"
+
+
+class MetaConnectSession(TimeStampedUUIDModel):
+    """One one-tap Meta connect attempt (WhatsApp Embedded Signup or
+    Facebook Login for Business) by a Program Supervisor.
+
+    Lifecycle: pending_auth (waiting for the OAuth code) ->
+    assets_pending (code exchanged, connectable assets fetched, waiting
+    for the supervisor to pick one) -> completed (selection persisted
+    into ProgramChannelConfig) | failed | expired.
+
+    Fetched assets include access tokens, so they are stored only as
+    Fernet-encrypted JSON in assets_enc (same key as channel secrets,
+    see secrets.py) and wiped on completion/expiry. Tokens are never
+    returned by the API: asset payloads are rebuilt field by field
+    without them (see meta_connect.session_payload).
+    """
+
+    class Channel(models.TextChoices):
+        WHATSAPP = "whatsapp", "WhatsApp"
+        FACEBOOK = "facebook", "Facebook"
+
+    class Status(models.TextChoices):
+        PENDING_AUTH = "pending_auth", "Waiting for authorization"
+        ASSETS_PENDING = "assets_pending", "Waiting for asset selection"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+        EXPIRED = "expired", "Expired"
+
+    program = models.ForeignKey(Program, on_delete=models.CASCADE,
+                                related_name="meta_connect_sessions")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL,
+                             on_delete=models.CASCADE,
+                             related_name="meta_connect_sessions")
+    channel = models.CharField(max_length=20, choices=Channel.choices)
+    status = models.CharField(max_length=20, choices=Status.choices,
+                              default=Status.PENDING_AUTH, db_index=True)
+    # Random nonce bound into the signed OAuth state; the callback must
+    # present a state whose nonce matches this row, so a state minted
+    # for one session cannot be replayed against another.
+    state_nonce = models.CharField(max_length=128, unique=True)
+    # Encrypted JSON: fetched assets incl. tokens. Never serialize.
+    assets_enc = models.TextField(blank=True)
+    # Stable machine-readable failure code (never a Graph error body,
+    # which can echo request details).
+    error_code = models.CharField(max_length=80, blank=True)
+    expires_at = models.DateTimeField()
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["program", "status", "-created_at"])]
+
+    def set_assets(self, assets):
+        self.assets_enc = encrypt_secret(json.dumps(assets)) if assets else ""
+
+    def get_assets(self):
+        raw = decrypt_secret(self.assets_enc)
+        if not raw:
+            return {}
+        try:
+            assets = json.loads(raw)
+        except ValueError:
+            return {}
+        return assets if isinstance(assets, dict) else {}
+
+    @property
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+    def __str__(self):
+        return (f"Meta connect ({self.channel}, {self.status}) "
+                f"for {self.program.name}")

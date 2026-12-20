@@ -240,6 +240,42 @@ INSTAGRAM_POSTING_ENABLED = env_bool("INSTAGRAM_POSTING_ENABLED", False)
 INSTAGRAM_BUSINESS_ACCOUNT_ID = os.environ.get("INSTAGRAM_BUSINESS_ACCOUNT_ID", "")
 INSTAGRAM_ACCESS_TOKEN = os.environ.get("INSTAGRAM_ACCESS_TOKEN", "")
 
+# --- One-tap Meta connect (WhatsApp Embedded Signup / Facebook Login) ---
+# A Program Supervisor connects their program's own WhatsApp Business
+# account or Facebook Page (+ linked Instagram) from the app instead of
+# pasting tokens. This is deployment configuration for the Meta app
+# that runs the signup/login flows; the resulting per-program tokens
+# are stored encrypted in ProgramChannelConfig (see
+# apps/programs/meta_connect.py). Connecting never enables a channel
+# or flips posting_mode: going live stays a deliberate supervisor act.
+# Connect is enabled per channel only when app id + app secret + that
+# channel's config id are all set; otherwise the API returns 503.
+META_APP_ID = os.environ.get("META_APP_ID", "")
+# Same Meta app as the WhatsApp webhook in most deployments, so the
+# secret falls back to WHATSAPP_APP_SECRET when not set separately.
+META_APP_SECRET = os.environ.get("META_APP_SECRET", "") or WHATSAPP_APP_SECRET
+# Embedded Signup configuration id (WhatsApp) and Facebook Login for
+# Business configuration id (Facebook Page / Instagram), from the
+# Meta app dashboard. Permissions come from these configurations,
+# never from a scope parameter in code.
+META_EMBEDDED_SIGNUP_CONFIG_ID = os.environ.get(
+    "META_EMBEDDED_SIGNUP_CONFIG_ID", "")
+META_FACEBOOK_LOGIN_CONFIG_ID = os.environ.get(
+    "META_FACEBOOK_LOGIN_CONFIG_ID", "")
+# OAuth redirect target registered in the Meta app; must be https in
+# production. Defaults to this deployment's callback endpoint.
+META_CONNECT_REDIRECT_URI = os.environ.get(
+    "META_CONNECT_REDIRECT_URI",
+    f"{PUBLIC_BASE_URL}/api/v1/meta/connect/callback/")
+# Deep link the callback redirects to so the app can resume the flow
+# (session_id + status only; never codes or tokens).
+META_CONNECT_APP_RETURN_URL = os.environ.get(
+    "META_CONNECT_APP_RETURN_URL", "annalakshmi://meta-connect")
+# Optional 6-digit PIN used to register a newly connected WhatsApp
+# phone number (POST /{phone-number-id}/register). Unset = skip
+# registration and report it in the setup notes instead of failing.
+META_WHATSAPP_REGISTER_PIN = os.environ.get("META_WHATSAPP_REGISTER_PIN", "")
+
 if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
     SESSION_COOKIE_SECURE = True
@@ -277,7 +313,9 @@ def production_config_errors(cfg=None):
             "SOCIAL_POSTING_MODE", "FACEBOOK_POSTING_ENABLED",
             "FACEBOOK_PAGE_ID", "FACEBOOK_PAGE_ACCESS_TOKEN",
             "INSTAGRAM_POSTING_ENABLED", "INSTAGRAM_BUSINESS_ACCOUNT_ID",
-            "INSTAGRAM_ACCESS_TOKEN")}
+            "INSTAGRAM_ACCESS_TOKEN", "META_APP_ID", "META_APP_SECRET",
+            "WHATSAPP_APP_SECRET", "META_EMBEDDED_SIGNUP_CONFIG_ID",
+            "META_FACEBOOK_LOGIN_CONFIG_ID", "META_CONNECT_REDIRECT_URI")}
         cfg["DATABASE_CONFIGURED"] = bool(
             os.environ.get("DATABASE_URL") or os.environ.get("PGDATABASE"))
     errors = []
@@ -327,6 +365,21 @@ def production_config_errors(cfg=None):
                 and cfg.get("INSTAGRAM_ACCESS_TOKEN")):
             errors.append("INSTAGRAM_BUSINESS_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN "
                           "are required for live Instagram posting")
+    # One-tap Meta connect is optional, but half-configured is a boot
+    # error: once any piece is set, the app secret and an https
+    # redirect URI must be there too, or supervisors hit a broken
+    # OAuth flow in production instead of a clean "not configured".
+    if any(cfg.get(name) for name in (
+            "META_APP_ID", "META_EMBEDDED_SIGNUP_CONFIG_ID",
+            "META_FACEBOOK_LOGIN_CONFIG_ID")):
+        if not (cfg.get("META_APP_SECRET") or cfg.get("WHATSAPP_APP_SECRET")):
+            errors.append("META_APP_SECRET (or WHATSAPP_APP_SECRET) is required "
+                          "when Meta connect is configured")
+        redirect_uri = cfg.get("META_CONNECT_REDIRECT_URI") or (
+            f"{base}/api/v1/meta/connect/callback/")
+        if not redirect_uri.startswith("https://"):
+            errors.append("META_CONNECT_REDIRECT_URI must be an https URL "
+                          "when Meta connect is configured")
     return errors
 
 

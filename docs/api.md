@@ -304,6 +304,46 @@ List endpoints (`shelters`, `shifts`, `parties`, `recognition`,
 caller's programs.
 
 
+## Meta connect (one-tap WhatsApp / Facebook / Instagram)
+
+Supervisor-only flow for connecting a program's WhatsApp account
+(Meta Embedded Signup) or Facebook Page + linked Instagram account
+(Facebook Login for Business) from Channel Settings, instead of
+pasting tokens by hand. Full guide: [meta-connect.md](meta-connect.md).
+Manual channel-config entry above remains the advanced fallback.
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `POST /api/v1/programs/<slug>/meta-connect/start/` | supervisor/admin | Body names the channel to connect (`whatsapp` or `facebook`). Creates a short-lived connect session and returns what the client needs to launch Meta's login flow (authorization URL / JS SDK parameters). If Meta connect is not configured on this deployment: `503` with code `meta_connect_not_configured`; clients show the manual-fallback note |
+| `GET /api/v1/programs/<slug>/meta-connect/status/` | supervisor/admin | Per-channel connection state: connected or not, which WABA/number or Page/Instagram account is connected (IDs, display number/handle), and whether connect is configured on this deployment. **Tokens are never returned** — at most configured/masked indicators, as with channel-config secrets |
+| `POST /api/v1/programs/<slug>/meta-connect/complete/` | supervisor/admin | Body carries the authorization `code` from Meta's JS SDK flow (plus the session/state it belongs to). Backend exchanges the code server-side; the resulting tokens are stored encrypted per program and never echoed back. Bad or mismatched state → error code `invalid_state` |
+| `GET /api/v1/programs/<slug>/meta-connect/sessions/<id>/` | supervisor/admin | One connect session: state (pending / awaiting selection / completed / expired / failed) and, when Meta returned several assets, the selectable WABAs/numbers or Pages/Instagram accounts (IDs and display names only, no tokens). Expired session → error code `session_expired`; start again |
+| `POST /api/v1/programs/<slug>/meta-connect/sessions/<id>/select/` | supervisor/admin | Body identifies the chosen asset (WABA + phone number, or Page + optional linked Instagram account) from the session's options. Finalises the connection for that channel. Selecting an asset not offered by the session is rejected; expired session → `session_expired` |
+| `POST /api/v1/programs/<slug>/meta-connect/disconnect/` | supervisor/admin | Body names the channel. Removes the stored connection (tokens + IDs) for that program/channel. Does not delete anything in Meta, and does not change recorded opt-ins/opt-outs |
+| `GET /api/v1/meta/connect/callback/` | public (Meta redirect) | OAuth redirect target registered in the Meta console (`META_CONNECT_REDIRECT_URI`). Validates `state` (`invalid_state` on mismatch), completes the server-side exchange, then redirects back into the app (`META_CONNECT_APP_RETURN_URL`, default `annalakshmi://meta-connect`). Carries no program data beyond the opaque state |
+
+Rules:
+
+- **Supervisor-only:** every `programs/<slug>/meta-connect/…` call
+  requires supervisor (or admin) of that program; other programs
+  return `404`, non-supervisors in the program `403`, as elsewhere.
+  Only the callback is public, and it is authorised by its opaque,
+  single-use `state`, not by a login token.
+- **Tokens never returned:** no response in this section (or anywhere)
+  contains an access token. Tokens live encrypted in the database
+  (`PROGRAM_SECRETS_ENCRYPTION_KEY`), like manually pasted ones.
+- **Connecting enables nothing:** a completed connection leaves the
+  channel off and posting in dry-run; enabling/live remain separate
+  channel-config changes under the existing triple safety.
+- **Error codes:** `meta_connect_not_configured` (`503`, operator
+  has not set the `META_*` connect env vars — see
+  [configuration.md](configuration.md)), `invalid_state` (state
+  mismatch/replay on complete or callback), `session_expired`
+  (login/selection session timed out; nothing half-saved, start
+  again). Errors use the standard body shape plus a `code` field.
+- Connect/disconnect/select are audit-logged (who, when, which
+  channel/asset — never token values).
+
 ## Role endpoints (supervisor / coordinator / volunteer)
 
 See [roles.md](roles.md) for the full model (program-first, user ≠

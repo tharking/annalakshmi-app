@@ -9,6 +9,20 @@ this setup as production-critical.
 Local development needs none of this: `WHATSAPP_PROVIDER=console` prints
 codes to backend logs. This guide is for staging and production.
 
+**Supervisors normally do not follow the manual steps below.** With
+one-tap Meta connect configured, a Program Supervisor connects their
+program's WhatsApp account from Channel Settings in the app (Meta
+Embedded Signup: log into Facebook, pick the WABA and number, tokens
+stored encrypted server-side) — no system user, no permanent token to
+generate or paste. See [meta-connect.md](meta-connect.md) for the
+supervisor guide and the one-time operator setup. The manual path in
+this guide remains the advanced fallback (and the env-fallback
+account), and everything else here still applies either way:
+business verification, approved templates **per WABA**, display-name
+approval, webhook, messaging limits, and quality rating. Connecting
+an account does not approve templates, verify the business, or enable
+sending.
+
 ## How it fits together
 
 ```mermaid
@@ -192,11 +206,13 @@ Template rules of thumb:
 
 ## Per-program WhatsApp accounts
 
-Each program has its own WhatsApp Business account/number, entered by
-its Program Supervisor in the app (Profile → WhatsApp/Facebook/
-Instagram settings): phone-number ID, WABA ID, display number,
+Each program has its own WhatsApp Business account/number, connected
+by its Program Supervisor in the app (Profile → WhatsApp/Facebook/
+Instagram settings) via one-tap Meta connect
+([meta-connect.md](meta-connect.md)), or entered manually as the
+advanced fallback: phone-number ID, WABA ID, display number,
 template names, and the access token (Fernet-encrypted at rest,
-write-only in the API). Sends resolve program config first, then the
+write-only in the API, never returned). Sends resolve program config first, then the
 deployment env account, then console. Signup-link OTP uses that
 program's account; returning-user login uses the env/default account
 (no program context yet). Each program's templates must be approved

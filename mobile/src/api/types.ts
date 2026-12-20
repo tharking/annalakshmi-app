@@ -384,6 +384,108 @@ export interface ChannelTestResult {
   external_id?: string; error?: string;
 }
 
+/* --- One-tap Meta connect (supervisor) ---
+ * Connecting stores the account/token only: it never enables the
+ * channel or switches posting to live. Enabling stays a separate,
+ * explicit step in Channel settings below. */
+
+/** Channels that can be started through the Meta auth flow.
+ * Instagram rides along with the Facebook Page flow (and can be
+ * disconnected on its own). */
+export type MetaConnectChannel = 'whatsapp' | 'facebook';
+
+/** POST programs/<slug>/meta-connect/start/ response. When the
+ * operator has not configured the Meta app the API returns
+ * 503 {detail, code: 'meta_connect_not_configured'} instead. */
+export interface MetaConnectStart {
+  session_id: string; channel: MetaConnectChannel;
+  authorization_url: string;
+  sdk_config: {
+    app_id: string; config_id: string;
+    extras?: Record<string, unknown> | null;
+  };
+  redirect_uri: string; expires_at: string;
+}
+
+/** Token health from the status payload; null when never checked. */
+export interface MetaConnectHealth {
+  checked?: boolean | string | null; valid?: boolean | null;
+  expires_at?: string | null; scopes?: string[];
+}
+
+/** GET programs/<slug>/meta-connect/status/ (also the disconnect
+ * response). Ids/handles arrive masked; tokens never leave the API. */
+export interface MetaConnectStatus {
+  configured: { whatsapp: boolean; facebook: boolean };
+  whatsapp: {
+    connected: boolean; enabled: boolean;
+    display_number?: string | null;
+    phone_number_id_masked?: string | null;
+    business_account_id_masked?: string | null;
+    token_configured: boolean; health: MetaConnectHealth | null;
+  };
+  facebook: {
+    connected: boolean; enabled: boolean;
+    page_id_masked?: string | null; handle?: string | null;
+    token_configured: boolean; health: MetaConnectHealth | null;
+  };
+  instagram: {
+    connected: boolean; enabled: boolean;
+    account_id_masked?: string | null; handle?: string | null;
+    token_configured: boolean; health: MetaConnectHealth | null;
+  };
+}
+
+export interface MetaWhatsAppPhoneNumber {
+  id: string; display_number?: string | null;
+  verified_name?: string | null; status?: string | null;
+}
+
+/** One WhatsApp Business account offered after auth. */
+export interface MetaWhatsAppAccount {
+  waba_id: string; name?: string | null;
+  phone_numbers: MetaWhatsAppPhoneNumber[];
+}
+
+/** One Facebook Page offered after auth, with its linked Instagram
+ * business account when the Page has one. */
+export interface MetaPage {
+  page_id: string; name?: string | null; handle?: string | null;
+  instagram: { id: string; username?: string | null } | null;
+}
+
+export type MetaConnectSessionStatus =
+  | 'pending_auth' | 'assets_pending' | 'completed' | 'failed' | 'expired';
+
+/** GET programs/<slug>/meta-connect/sessions/<session_id>/ — after
+ * the auth redirect the session is assets_pending and `assets`
+ * lists what the supervisor can pick from. */
+export interface MetaConnectSession {
+  session_id: string; channel: MetaConnectChannel;
+  status: MetaConnectSessionStatus;
+  assets: {
+    whatsapp_accounts: MetaWhatsAppAccount[];
+    pages: MetaPage[];
+  };
+  error?: string | { detail?: string; code?: string } | null;
+}
+
+/** POST .../sessions/<session_id>/select/ body, per channel. */
+export type MetaConnectSelectPayload =
+  | { waba_id: string; phone_number_id: string }
+  | { page_id: string; connect_instagram: boolean };
+
+/** Select response: setup steps the backend ran (webhook subscribe,
+ * phone registration) plus human-readable notes to show as-is. */
+export interface MetaConnectSelectResult {
+  status: 'completed';
+  setup: {
+    webhook_subscribed?: boolean; phone_registered?: boolean;
+    notes: string[];
+  };
+  channel_config: ChannelConfig;
+}
+
 export interface Consent { id?: Id; kind: string; granted: boolean; }
 export interface FamilyMember {
   id?: Id; name: string; relationship?: string; phone?: string;

@@ -3,6 +3,7 @@ from django.contrib import admin
 from .models import (
     ChannelConfigAuditLog,
     DuplicatePhoneReview,
+    MetaConnectSession,
     Program,
     ProgramChannelConfig,
     ProgramMembership,
@@ -72,6 +73,23 @@ class ChannelConfigAuditLogAdmin(admin.ModelAdmin):
     list_display = ["program", "changed_by", "changed_fields", "created_at"]
     readonly_fields = ["id", "program", "changed_by", "changed_fields",
                        "created_at", "updated_at"]
+
+
+@admin.register(MetaConnectSession)
+class MetaConnectSessionAdmin(admin.ModelAdmin):
+    """Connect attempts: encrypted assets and the state nonce are
+    never shown, even to staff."""
+
+    list_display = ["program", "user", "channel", "status", "error_code",
+                    "expires_at", "completed_at", "created_at"]
+    list_filter = ["channel", "status"]
+    readonly_fields = ["id", "program", "user", "channel", "status",
+                       "error_code", "expires_at", "completed_at",
+                       "created_at", "updated_at"]
+
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        return [f for f in fields if f not in ("assets_enc", "state_nonce")]
 
 
 @admin.register(DuplicatePhoneReview)
