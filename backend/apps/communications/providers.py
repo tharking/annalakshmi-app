@@ -56,11 +56,13 @@ class WhatsAppCloudProvider:
             "messaging_product": "whatsapp",
             "to": phone.lstrip("+"),
             "type": "template",
-            "template": {"name": template, "language": {"code": "en_US"},
+            "template": {"name": template,
+                         "language": {"code": settings.WHATSAPP_TEMPLATE_LANGUAGE},
                          "components": [{"type": "body", "parameters": params}] if params else []},
         }
         req = urllib.request.Request(
-            f"https://graph.facebook.com/v21.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages",
+            f"https://graph.facebook.com/{settings.WHATSAPP_API_VERSION}"
+            f"/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages",
             data=json.dumps(data).encode(),
             headers={"Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}",
                      "Content-Type": "application/json"},
