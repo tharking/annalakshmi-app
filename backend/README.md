@@ -113,3 +113,5 @@ before an accepted shift (`send_reminders`), with a replacement path.
 - No Celery: reminders are a management command for cron.
 
 One-tap Meta connect for supervisors: see `../docs/meta-connect.md`.
+
+Railway deployment guide: docs/railway-deployment.md
