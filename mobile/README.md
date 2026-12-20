@@ -94,3 +94,5 @@ npx eas-cli build --profile production --platform all
 `expo install` for SDK 52-compatible versions.
 
 Program-first role model and capabilities: see `../docs/roles.md`.
+
+One-tap Meta connect for supervisors: see `../docs/meta-connect.md`.
