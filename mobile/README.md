@@ -92,3 +92,5 @@ npx eas-cli build --profile production --platform all
 `expo-image-picker` (party photo upload), `expo-document-picker` +
 `expo-file-system` (CSV volunteer upload), installed with
 `expo install` for SDK 52-compatible versions.
+
+Program-first role model and capabilities: see `../docs/roles.md`.
