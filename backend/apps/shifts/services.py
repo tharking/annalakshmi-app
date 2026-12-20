@@ -8,6 +8,7 @@ is returned so a coordinator can see *why* a family ranks where it does.
 """
 from datetime import timedelta
 
+from django.conf import settings
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 
@@ -113,7 +114,7 @@ def offer_shift_to_next_family(shift, exclude_family_ids=()):
         offer = ShiftOffer.objects.create(shift=shift, family=fam)
         shift.status = Shift.Status.OFFERED
         shift.save(update_fields=["status", "updated_at"])
-        _notify_family(fam, "shift_offer",
+        _notify_family(fam, settings.WHATSAPP_OFFER_TEMPLATE,
                        f"Namaste {fam.name}! Would your family like to cook + deliver "
                        f"for {shift.shelter.name} on Sunday {shift.date:%b %d}? "
                        f"Reply YES to accept or NO and we will suggest 3 other Sundays.",
@@ -142,7 +143,7 @@ def accept_offer(offer):
     DeliveryRun.objects.get_or_create(shift=shift, defaults={"family": offer.family})
     WaitlistEntry.objects.filter(family=offer.family, status=WaitlistEntry.Status.WAITING) \
         .update(status=WaitlistEntry.Status.PLACED)
-    _notify_family(offer.family, "shift_confirmed",
+    _notify_family(offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
                    f"Thank you! Your family is confirmed for {shift.shelter.name} "
                    f"on Sunday {shift.date:%b %d}. Reminders will follow.",
                    reference_id=offer.id)
@@ -193,7 +194,7 @@ def send_due_reminders(today=None):
     for offer in offers:
         days = (offer.shift.date - today).days
         if days <= 30 and offer.reminder_1month_sent_at is None:
-            _notify_family(offer.family, "reminder_1month",
+            _notify_family(offer.family, settings.WHATSAPP_REMINDER_1MONTH_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"on Sunday {offer.shift.date:%b %d} (about a month away). "
                            f"Need a replacement? Reply and we will help.",
@@ -202,7 +203,7 @@ def send_due_reminders(today=None):
             offer.save(update_fields=["reminder_1month_sent_at", "updated_at"])
             sent += 1
         if days <= 7 and offer.reminder_1week_sent_at is None:
-            _notify_family(offer.family, "reminder_1week",
+            _notify_family(offer.family, settings.WHATSAPP_REMINDER_1WEEK_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"this Sunday {offer.shift.date:%b %d}. "
                            f"Need a replacement? Reply and we will help.",
