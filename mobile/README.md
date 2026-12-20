@@ -25,8 +25,12 @@ Physical phone with Expo Go: your computer's LAN IP, e.g.
 ## EAS builds
 
 `eas.json` has `development` (dev client, internal), `preview` (internal,
-Android APK), and `production` profiles. Replace the placeholder
-`api.example.org` URLs before building preview/production:
+Android APK), and `production` profiles. App identity (name, slug,
+scheme, bundle ID, package, EAS owner/project) comes from environment
+variables in `app.config.ts` with current values as defaults, and the
+preview/production API URL is an EAS environment variable
+(`EXPO_PUBLIC_API_BASE_URL` per profile) — no placeholder URLs are
+baked in. See [../docs/configuration.md](../docs/configuration.md).
 
 ```bash
 npx eas-cli build --profile preview --platform android
