@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from apps.accounts.models import OTPChallenge, User
 from apps.accounts.services import OTPError, request_otp, verify_otp
@@ -22,6 +22,25 @@ from apps.shifts.services import (
 )
 
 
+class SecureAPIClient(APIClient):
+    """Test client that speaks HTTPS by default, like production.
+
+    With DJANGO_DEBUG=false (as in CI) settings enable SECURE_SSL_REDIRECT,
+    so plain-HTTP test requests all 301 to HTTPS and never reach the views.
+    Defaulting to secure requests keeps the suite green under both debug
+    and production-like settings without weakening the redirect itself;
+    pass secure=False explicitly to test the redirect.
+    """
+
+    def generic(self, method, path, data="",
+                content_type="application/octet-stream", secure=True, **extra):
+        return super().generic(method, path, data, content_type, secure, **extra)
+
+
+class AnnalakshmiAPITestCase(APITestCase):
+    client_class = SecureAPIClient
+
+
 def make_user(phone, name="Test", staff=False):
     return User.objects.create_user(phone=phone, name=name, is_staff=staff)
 
@@ -34,7 +53,7 @@ def make_family(name, area="Bellevue", phone=None, user=None, address="1 Private
     return fam, member
 
 
-class OTPTests(APITestCase):
+class OTPTests(AnnalakshmiAPITestCase):
     @override_settings(DEBUG=True)
     def test_request_verify_creates_user_and_token(self):
         resp = self.client.post("/api/v1/auth/otp/request/", {"phone": "425-555-0100"},
@@ -87,7 +106,7 @@ class OTPTests(APITestCase):
         self.assertNotIn("dev_code", resp.data)
 
 
-class FamilyPrivacyTests(APITestCase):
+class FamilyPrivacyTests(AnnalakshmiAPITestCase):
     def setUp(self):
         self.user = make_user("+14255550200", "Asha")
         self.family, self.member = make_family(
@@ -173,7 +192,7 @@ class FamilyPrivacyTests(APITestCase):
         self.assertEqual(resp.data["phone"], "+14255550298")
 
 
-class SchedulingTests(APITestCase):
+class SchedulingTests(AnnalakshmiAPITestCase):
     def setUp(self):
         self.shelter = Shelter.objects.create(name="Porchlight", area="Seattle",
                                               city="Seattle")
@@ -250,7 +269,7 @@ class SchedulingTests(APITestCase):
         self.assertEqual(Shift.objects.get(pk=shift.pk).status, Shift.Status.COMPLETED)
 
 
-class AwardTests(APITestCase):
+class AwardTests(AnnalakshmiAPITestCase):
     def test_top5_platinum_next10_gold_rest_silver(self):
         shelter = Shelter.objects.create(name="Sophia's Way", area="Bellevue")
         today = timezone.localdate()
@@ -282,7 +301,7 @@ class AwardTests(APITestCase):
         self.assertIn("awards", resp.data)
 
 
-class ImportTests(APITestCase):
+class ImportTests(AnnalakshmiAPITestCase):
     def setUp(self):
         self.coordinator = make_user("+14255550400", "Coord", staff=True)
         self.shelter = Shelter.objects.create(name="Auburn Shelter", area="South King")
@@ -321,7 +340,7 @@ class ImportTests(APITestCase):
         self.assertEqual(resp.status_code, 403)
 
 
-class ContractSmokeTests(APITestCase):
+class ContractSmokeTests(AnnalakshmiAPITestCase):
     def test_shelters_public_and_add_requires_coordinator(self):
         Shelter.objects.create(name="Helen's Place", area="Eastside")
         resp = self.client.get("/api/v1/shelters/")
@@ -379,3 +398,10 @@ class ContractSmokeTests(APITestCase):
         self.assertEqual(self.client.get("/shelters/").status_code, 200)
         self.assertEqual(self.client.get("/roster/").status_code, 200)
         self.assertEqual(self.client.get("/families/").status_code, 200)
+
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_http_redirects_to_https(self):
+        # Production (DEBUG=false) forces HTTPS; plain HTTP must 301 there.
+        resp = self.client.get("/api/v1/shelters/", secure=False)
+        self.assertEqual(resp.status_code, 301)
+        self.assertTrue(resp["Location"].startswith("https://"))
