@@ -101,8 +101,12 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
     if (!looksLikePhone(phone)) { setError('Please enter a valid mobile number, including country code.'); return; }
     setBusy(true); setError(undefined);
     try {
-      await api.requestOtp(phone.trim(), route.params?.programSlug);
-      navigation.navigate('OtpVerify', { phone: phone.trim(), ...route.params });
+      const result = await api.requestOtp(phone.trim(), route.params?.programSlug);
+      navigation.navigate('OtpVerify', {
+        ...route.params, phone: phone.trim(),
+        // Demo code is dev-only: never carry it in production builds.
+        devCode: __DEV__ ? result.dev_code : undefined,
+      });
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
     finally { setBusy(false); }
   };
@@ -126,7 +130,11 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
 export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerify'>) {
   const { phone } = route.params;
   const { signInWithOtp } = useAuth();
-  const [code, setCode] = useState('');
+  // Demo code (backend DEBUG only, dev builds only): shown in a notice
+  // below and prefilled so the demo flow needs no WhatsApp delivery.
+  const [devCode, setDevCode] = useState<string | undefined>(
+    __DEV__ ? route.params.devCode : undefined);
+  const [code, setCode] = useState(__DEV__ ? route.params.devCode ?? '' : '');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -139,7 +147,16 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
   };
   const resend = async () => {
     setError(undefined);
-    try { await api.requestOtp(phone, route.params.programSlug); setNotice('A new code was sent on WhatsApp.'); }
+    try {
+      const result = await api.requestOtp(phone, route.params.programSlug);
+      if (__DEV__ && result.dev_code) {
+        setDevCode(result.dev_code); setCode(result.dev_code);
+        setNotice('A new demo code is shown below.');
+      } else {
+        if (__DEV__) setDevCode(undefined); // clear any stale demo code
+        setNotice('A new code was sent on WhatsApp.');
+      }
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not resend the code.'); }
   };
   return (
@@ -147,6 +164,9 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       <LogoHeader compact />
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>We sent a one-time code to {phone} on WhatsApp.</Text>
+      {__DEV__ && devCode ? (
+        <Notice message={`Demo code (DEBUG only, not sent on WhatsApp): ${devCode}`} />
+      ) : null}
       <TextField label="One-time code" value={code} onChangeText={setCode}
         keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456" />
       {notice ? <Notice message={notice} tone="success" /> : null}

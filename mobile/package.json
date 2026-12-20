@@ -20,6 +20,7 @@
     "expo-asset": "~11.0.1",
     "expo-document-picker": "~13.0.3",
     "expo-file-system": "~18.0.12",
+    "expo-font": "~13.0.4",
     "expo-image-picker": "~16.0.6",
     "expo-secure-store": "~14.0.1",
     "expo-status-bar": "~2.0.0",

@@ -123,7 +123,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     opts: { forceSelection?: boolean } = {},
   ): Promise<User> => {
     const me = await api.me();
-    setUser(me);
     let list: Program[];
     try {
       list = await api.myPrograms();
@@ -141,6 +140,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       list = programsFromMe(me);
     }
     await applyPrograms(list, opts);
+    // Set user LAST: setting it earlier mounts the onboarding
+    // ("Join a program") stack before programs/roles load, and the
+    // root navigator then sticks on that stack.
+    setUser(me);
     return me;
   }, [applyPrograms]);
 
@@ -167,7 +170,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithOtp = useCallback(async (phone: string, code: string) => {
     const result = await api.verifyOtp(phone, code);
     await tokenStore.set(result.token);
-    setUser(result.user);
+    // Do not setUser(result.user) here: loadSession sets the user last,
+    // after programs/roles are applied (see loadSession).
     // Program-first: auth/me programs carry roles; programs/mine confirms.
     // Several programs -> selection screen first; one -> auto-select.
     // A supervisor/coordinator with no family goes straight to their

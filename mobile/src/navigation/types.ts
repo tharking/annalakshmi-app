@@ -7,7 +7,9 @@ export type SignupParams = {
 export type AuthStackParamList = {
   PublicSignup: SignupParams | undefined;
   SignIn: SignupParams | undefined;
-  OtpVerify: { phone: string } & SignupParams;
+  /** devCode: demo OTP from the API, only ever set in __DEV__ builds
+   * when the backend has DEBUG on (it withholds dev_code otherwise). */
+  OtpVerify: { phone: string; devCode?: string } & SignupParams;
 };
 /** Join-program path for a signed-in user with no roles/memberships.
  * Supervisor/coordinator users never see this as a wall. */
