@@ -38,8 +38,12 @@ class RecognitionGenerateView(APIView):
         shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
         if shelter_id:
             shelter = get_object_or_404(Shelter, pk=shelter_id)
-        posts = services.generate_recognition_posts(
-            shelter=shelter, publish=bool(request.data.get("publish")))
+        posts = services.generate_recognition_posts(shelter=shelter, publish=False)
+        if request.data.get("publish"):
+            # Draft/manual by default: channels post only when social
+            # posting is explicitly enabled + live in configuration.
+            for post in posts:
+                services.publish_recognition_post(post)
         return Response(RecognitionPostSerializer(posts, many=True).data, status=201)
 
 
