@@ -13,6 +13,8 @@ class ImportBatch(TimeStampedUUIDModel):
 
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                     on_delete=models.SET_NULL, related_name="import_batches")
+    program = models.ForeignKey("programs.Program", null=True, blank=True,
+                                on_delete=models.SET_NULL, related_name="import_batches")
     filename = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.UPLOADED, db_index=True)

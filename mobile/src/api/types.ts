@@ -1,52 +1,497 @@
-// Types mirror the Django REST API serializers (see docs/api.md).
+// Types mirror the Django REST API serializers (see docs/api.md and
+// docs/roles.md). Role model: program-first; user != volunteer. A login
+// user may supervise/coordinate with no family/volunteer profile at all.
 export type Id = number | string;
-export interface User { id: Id; phone?: string; name?: string; is_coordinator?: boolean; is_admin?: boolean; is_staff?: boolean; role?: string; }
+
+/** Roles a user can hold *in one program* (same person, different
+ * roles per program). Highest first, as the API returns them. */
+export type Role = 'admin' | 'supervisor' | 'coordinator' | 'volunteer';
+export type ShiftRole = 'cook' | 'delivery' | 'cook_delivery';
+
+export interface Program {
+  id: Id; name: string; slug: string; description?: string; city?: string;
+  region?: string; brand_name?: string; tagline?: string; logo_url?: string;
+  is_active?: boolean; is_default?: boolean; signup_url?: string;
+  shelter_count?: number; member_family_count?: number;
+  /** Highest role in this program (auth/me programs + programs/mine). */
+  my_role?: Role | null;
+  /** Every role held in this program, highest first. */
+  roles?: Role[];
+  /** Shelters this user coordinates in this program (string ids). */
+  coordinator_shelter_ids?: string[];
+  shelters?: Shelter[]; selected_shelter_slug?: string;
+}
+
+/** One entry of auth/me `program_roles`. */
+export interface ProgramRoleEntry {
+  program_id: string; program_slug: string; program_name: string;
+  roles: Role[]; coordinator_shelter_ids: string[];
+  is_supervisor: boolean; is_coordinator: boolean;
+  is_volunteer: boolean; is_admin: boolean;
+}
+
+export interface User {
+  id: Id; phone?: string; name?: string; is_coordinator?: boolean;
+  is_admin?: boolean; is_staff?: boolean; role?: string;
+  /** Null for a supervisor/coordinator with no volunteer profile. */
+  family_id?: string | null; has_family?: boolean;
+  programs?: Program[]; supervised_program_slugs?: string[];
+  program_roles?: ProgramRoleEntry[];
+  volunteer_program_slugs?: string[];
+}
+
 export interface Shelter {
   id: Id; name: string; slug?: string; address?: string; city?: string; area?: string;
   meals_needed?: number; notes?: string; is_active?: boolean;
+  contact_name?: string; contact_phone?: string;
+  program?: Id; program_slug?: string; program_name?: string;
 }
+
+/** Privacy-safe family view used in lists (no phone/address/DOB). */
+export interface PublicFamily {
+  id: Id; name: string; city?: string; area?: string; member_count?: number;
+}
+
+/** One shelter mapping inside a program-member row (this program
+ * only; inactive/left rows included, flagged by is_active). */
+export interface ProgramMemberShelterMapping {
+  id: string; shelter_id: string; shelter_name: string;
+  shelter_slug?: string; eligible: boolean; preferred: boolean;
+  is_active: boolean; source?: string;
+}
+
+/** Privacy-safe program volunteer row from GET programs/<slug>/members/
+ * (supervisor/admin, or a coordinator of any shelter in the program,
+ * read-only). No phone/email/DOB/social/address: a coordinator needing
+ * a phone uses their own shelter's volunteer-mapping list. */
+export interface ProgramMembership {
+  id: Id; program?: Id; program_slug?: string;
+  family?: PublicFamily; family_id?: string; family_name?: string;
+  role?: string; status?: string; membership_status?: string;
+  shelter_mappings?: ProgramMemberShelterMapping[];
+  /** Guardrails: opt-in status + scheduling mode on list rows
+   * (basis/attester/welcome-batch detail is supervisor detail-only). */
+  whatsapp_opt_in_status?: WhatsAppOptInStatus;
+  whatsapp_scheduling_mode?: SchedulingMode;
+  /** Present only if the API sends the full payload on a list row. */
+  whatsapp_opt_in?: WhatsAppOptIn;
+  joined_via?: string; created_at?: string; updated_at?: string;
+}
+
+/** Supervisor view of one volunteer family (privacy-safe contact fields). */
+export interface SupervisorFamily {
+  family_id: string; name: string; city?: string; area?: string;
+  contact_email?: string; preferred_shelter_id?: string | null;
+  primary_name?: string; primary_phone?: string; member_count?: number;
+  membership_status?: string | null; joined_via?: string | null;
+  is_active?: boolean;
+  whatsapp_opt_in?: WhatsAppOptIn;
+}
+
+/* --- WhatsApp guardrails (docs/roles.md, docs/api.md) --- */
+
+/** unknown: no basis, no shift messages. attested: supervisor attested
+ * the existing volunteer agreed. confirmed: volunteer confirmed.
+ * opted_out: LEAVE/STOP — a supervisor can never override STOP. */
+export type WhatsAppOptInStatus =
+  | 'unknown' | 'attested' | 'confirmed' | 'opted_out';
+/** Two-level opt-out: auto (offer messages) vs manual_only (MANUAL —
+ * no auto-scheduling offers; manual picking + confirmations kept).
+ * Program opt-out is status opted_out + inactive membership. */
+export type SchedulingMode = 'auto' | 'manual_only';
+export type OptInStrictness = 'attestation_allowed' | 'confirmation_required';
+/** What a supervisor may record via whatsapp-opt-in/ (basis mandatory). */
+export type RecordableOptInStatus =
+  | 'attested' | 'confirmed' | 'opted_out' | 'manual_only' | 'auto';
+
+export interface WelcomeBatchState {
+  batch_id: string; batch_status: WhatsAppBatchStatus;
+  welcome_status: string; outcome: string; cleanup_marked: boolean;
+}
+
+/** Full supervisor opt-in payload (member detail / opt-in record). */
+export interface WhatsAppOptIn {
+  status: WhatsAppOptInStatus; basis?: string; source?: string;
+  recorded_by_phone?: string | null; recorded_at?: string | null;
+  opted_out_at?: string | null; intro_sent_at?: string | null;
+  auto_scheduling_opted_out?: boolean;
+  scheduling_mode?: SchedulingMode;
+  auto_scheduling_changed_at?: string | null;
+  auto_scheduling_source?: string;
+  welcome_batch?: WelcomeBatchState | null;
+  strictness?: OptInStrictness;
+}
+
+export type WhatsAppBatchStatus =
+  | 'awaiting_review' | 'warning' | 'paused' | 'completed';
+
+export interface WhatsAppBatchMetrics {
+  total: number; queued: number; sent: number; delivered: number;
+  read: number; replies: number; stay: number; manual_only: number;
+  program_opt_outs: number; stops: number; blocks_reports: number;
+  invalid_numbers: number; negative_rate_percent?: number;
+}
+
+/** Staged welcome trial batch. First chunk sends on upload; the next
+ * chunk never auto-sends — a supervisor continues after review, and
+ * past a high-opt-out warning only with explicit confirmation. */
+export interface WhatsAppSendBatch {
+  id: string; program_id?: string; program_slug?: string;
+  kind?: string; status: WhatsAppBatchStatus;
+  batch_size: number; opt_out_threshold_percent: number;
+  metrics: WhatsAppBatchMetrics;
+  warning_active: boolean; warning_message?: string;
+  last_continued_by_phone?: string | null; last_continued_at?: string | null;
+  warning_acknowledged_by_phone?: string | null;
+  warning_acknowledged_at?: string | null;
+  created_at?: string; updated_at?: string;
+  /** Only on the cleanup response. */
+  cleanup_affected_family_ids?: string[];
+  /* Trial-batch gates (docs/api.md): observation window +
+   * per-chunk warnings, snapshotted at batch creation. */
+  chunks?: WhatsAppBatchChunk[];
+  warning_reasons?: WhatsAppWarningReason[];
+  observation_window_hours?: number;
+  block_report_threshold_count?: number;
+  opt_out_threshold_count?: number;
+  invalid_threshold_count?: number;
+  last_chunk_sent_at?: string | null;
+  observation_unlock_at?: string | null;
+  observation_locked?: boolean;
+  continue_locked?: boolean;
+  observation?: {
+    window_hours?: number; enabled?: boolean;
+    unlock_at?: string | null; locked?: boolean;
+    override_by_phone?: string | null; override_at?: string | null;
+    override_reason?: string;
+  };
+}
+
+/** One per-chunk warning trigger that fired (judged per chunk;
+ * cumulative totals never clear a bad chunk). */
+export interface WhatsAppWarningReason {
+  code?: string; chunk_number?: number; count?: number;
+  threshold?: number; message?: string; detail?: string;
+}
+
+/** Per-chunk metrics + warning state inside a trial batch. */
+export interface WhatsAppBatchChunk {
+  chunk_number?: number;
+  metrics?: Partial<WhatsAppBatchMetrics>;
+  warning_active?: boolean;
+  warning_reasons?: WhatsAppWarningReason[];
+  sent_at?: string | null;
+  [key: string]: unknown;
+}
+
+export type DuplicateReviewReason =
+  | 'already_in_program' | 'other_family' | 'duplicate_in_file';
+export type DuplicateReviewAction =
+  | 'merge_into_existing' | 'create_separate' | 'discard';
+
+/** Duplicate-phone upload row queued for supervisor merge review —
+ * never silently skipped, merged, or duplicated. */
+export interface DuplicatePhoneReview {
+  id: string; program?: Id; program_slug?: string;
+  phone: string; reason: DuplicateReviewReason;
+  status: 'open' | 'resolved' | 'discarded';
+  incoming_name?: string; incoming_family_name?: string;
+  incoming_email?: string; incoming_shelter?: Id | null;
+  incoming_shelter_name?: string; opt_in_basis?: string;
+  existing_family?: Id | null; existing_family_name?: string;
+  existing_member?: Id | null; uploaded_by_phone?: string | null;
+  resolution_action?: string; resolved_family?: Id | null;
+  resolved_by_phone?: string | null; resolved_at?: string | null;
+  resolution_note?: string; created_at?: string; updated_at?: string;
+}
+
+export type ClaimEventStatus =
+  | 'claimed' | 'flagged' | 'link_revoked' | 'cleared';
+export type ClaimEventAction = 'flag' | 'revoke_link' | 'clear';
+
+/** Phone-only record claimed via OTP, for supervisor review. OTP is
+ * the proof; normal claims need no action. No history contents. */
+export interface ClaimEvent {
+  id: string; phone: string; status: ClaimEventStatus;
+  signup_name?: string; record_name?: string;
+  name_mismatch: boolean; has_sensitive_history: boolean;
+  needs_review: boolean;
+  family_id?: string | null; family_name?: string;
+  member_id?: string | null; user_id?: string | null; user_name?: string;
+  programs?: { id: string; slug: string; name: string }[];
+  review_note?: string; reviewed_at?: string | null;
+  created_at?: string;
+}
+
+export interface ServiceRecord {
+  id: Id; family?: PublicFamily; shelter?: Id; shift?: Id | null;
+  party?: Id | null; service_date?: string; kind?: string;
+  meals_served?: number; verified?: boolean; source?: string;
+  created_at?: string;
+  // Defensive extras for cross-program history payloads.
+  shelter_name?: string; program_slug?: string; program_name?: string;
+}
+
+export interface VolunteerHistory {
+  family: SupervisorFamily;
+  upcoming_shifts: Offer[]; past_shifts: Offer[]; offers: Offer[];
+  service_records: ServiceRecord[];
+  counts: { upcoming: number; past: number; service_records: number; meals_served: number };
+}
+
+export interface HistoryCounts {
+  upcoming: number; past: number; offers: number;
+  service_records: number; meals_served: number; services_last_12m: number;
+}
+export interface ProgramHistory {
+  program: { id: string; slug: string; name: string; brand_name?: string };
+  membership_status?: string | null; joined_via?: string | null;
+  upcoming_shifts: Offer[]; past_shifts: Offer[]; offers: Offer[];
+  service_records: ServiceRecord[];
+  award?: Award | null; counts: HistoryCounts;
+}
+/** GET /me/history/ — own history grouped per program, claimed
+ * phone-only history included. No family -> empty programs/totals. */
+export interface MyHistory {
+  family_id: string | null; family_name?: string;
+  programs: ProgramHistory[]; totals: HistoryCounts;
+}
+
+/** One row of the supervisor program roster. */
+export interface RosterRow {
+  shift_id: Id; date?: string; start_time?: string; status?: string;
+  meals_needed?: number;
+  shelter: { id: string; name: string };
+  cook_family: PublicFamily | null; delivery_family: PublicFamily | null;
+  party_id: string | null; delivery_run_status?: string | null;
+}
+
+export interface ImportRow {
+  row: number; name: string; family_name?: string; phone: string;
+  email?: string; shelter_preference?: string; shelter_id?: string | null;
+  /** Preview: create | duplicate_review | error. Confirm: created |
+   * queued_for_review | error. Duplicate phones queue for merge
+   * review — they are never silently skipped or merged. */
+  status: 'create' | 'duplicate_review' | 'error'
+    | 'created' | 'queued_for_review';
+  errors: string[]; family_id?: string | null;
+  duplicate_reason?: DuplicateReviewReason;
+  duplicate_review_id?: string; existing_family_id?: string | null;
+  /** Per-row opt-in preview/result: attested when a basis covers the
+   * row (its own column or the confirm-level attestation), else
+   * unknown (no shift messages until a basis is recorded). */
+  whatsapp_opt_in_basis?: string;
+  whatsapp_opt_in_status?: WhatsAppOptInStatus;
+}
+export interface ImportPreview {
+  summary: { total: number; create: number; duplicate_review: number; error: number };
+  rows: ImportRow[];
+  /** Standard attestation wording to pre-fill for existing-volunteer
+   * uploads; the supervisor confirms/edits it and is the attester. */
+  suggested_whatsapp_opt_in_basis?: string;
+}
+export interface ImportConfirm {
+  summary: { total: number; created: number; queued: number; errors: number };
+  created: ImportRow[]; queued: ImportRow[]; errors: ImportRow[];
+  /** Staged welcome trial batch started by the upload (first chunk
+   * sent, rest paused for review), or null when no welcome was due. */
+  whatsapp_send_batch?: WhatsAppSendBatch | null;
+}
+
+export interface ProgramSupervisor {
+  id: Id; program?: Id; user: Id; user_phone?: string; user_name?: string;
+  is_active?: boolean; created_at?: string;
+}
+export interface CoordinatorAssignment {
+  id: Id; user: Id; user_phone?: string; user_name?: string;
+  shelter: Id; shelter_name?: string; role?: string; is_active?: boolean;
+}
+/** One row of GET /me/shelter-mappings/ — the caller's family shelter
+ * join state across actively-joined programs. Left shelters are
+ * included with joined/is_active false. */
+export interface MyShelterMapping {
+  id: Id; family_id: string;
+  shelter_id: string; shelter_name: string; shelter_slug?: string;
+  shelter_city?: string; shelter_area?: string;
+  program_id: string; program_slug: string; program_name: string;
+  joined: boolean; eligible: boolean; preferred: boolean;
+  is_active: boolean; source?: string;
+  created_at?: string; updated_at?: string;
+}
+export interface ShelterVolunteer {
+  id: Id; shelter: Id; shelter_name?: string; family: Id;
+  family_name?: string; family_area?: string; primary_phone?: string;
+  eligible: boolean; preferred: boolean; is_active: boolean;
+  source?: string; notes?: string;
+}
+export interface ShelterMenuSelection {
+  id: Id; shelter: Id; menu_item: Id; menu_item_detail?: Menu;
+  is_active: boolean; serves_override?: number | null;
+  effective_serves?: number; sort_order?: number; notes?: string;
+}
+
+/** Per-program WhatsApp/FB/IG settings. Secrets are write-only: the API
+ * returns only *_configured and *_masked, never the value. */
+export interface ChannelConfig {
+  id?: Id; program?: Id; program_slug?: string;
+  whatsapp_enabled?: boolean; whatsapp_phone_number_id?: string;
+  whatsapp_business_account_id?: string; whatsapp_display_number?: string;
+  whatsapp_api_version?: string; whatsapp_template_language?: string;
+  whatsapp_otp_template?: string; whatsapp_offer_template?: string;
+  whatsapp_confirmed_template?: string;
+  whatsapp_reminder_1month_template?: string;
+  whatsapp_reminder_1week_template?: string;
+  whatsapp_recognition_template?: string;
+  whatsapp_family_invite_template?: string;
+  whatsapp_intro_template?: string;
+  /** Guardrails: attestation_allowed (default) lets supervisor-attested
+   * opt-ins receive shift messages; confirmation_required tightens to
+   * volunteer-confirmed only. Trial batch size default 10; warning
+   * when program opt-outs/STOPs exceed the threshold % of sent
+   * (default 25). */
+  whatsapp_opt_in_strictness?: OptInStrictness;
+  whatsapp_trial_batch_size?: number;
+  whatsapp_trial_opt_out_threshold_percent?: number;
+  /* Trial-batch gates (snapshotted onto new batches; edits never
+   * apply retroactively). Observation default 24h, 0 disables.
+   * Per-chunk warning counts: block/report 1, opt-out/STOP 2,
+   * invalid 3; a count of 0 disables that trigger. */
+  whatsapp_trial_observation_hours?: number;
+  whatsapp_trial_block_report_threshold_count?: number;
+  whatsapp_trial_opt_out_threshold_count?: number;
+  whatsapp_trial_invalid_threshold_count?: number;
+  [key: string]: unknown;
+  facebook_enabled?: boolean; facebook_page_id?: string; facebook_handle?: string;
+  instagram_enabled?: boolean; instagram_business_account_id?: string;
+  instagram_handle?: string; posting_mode?: 'dry_run' | 'live';
+  whatsapp_access_token_configured?: boolean; whatsapp_access_token_masked?: string;
+  whatsapp_app_secret_configured?: boolean; whatsapp_app_secret_masked?: string;
+  whatsapp_webhook_verify_token_configured?: boolean;
+  whatsapp_webhook_verify_token_masked?: string;
+  facebook_page_access_token_configured?: boolean;
+  facebook_page_access_token_masked?: string;
+  instagram_access_token_configured?: boolean;
+  instagram_access_token_masked?: string;
+  last_updated_by_phone?: string | null; updated_at?: string;
+}
+
+export interface ChannelTestResult {
+  channel: 'whatsapp' | 'facebook' | 'instagram';
+  program_slug?: string; posting_mode?: 'dry_run' | 'live';
+  mode: 'dry_run' | 'live' | 'console' | 'disabled';
+  status: string; detail: string;
+  to?: string; log_id?: string; provider_message_id?: string;
+  external_id?: string; error?: string;
+}
+
 export interface Consent { id?: Id; kind: string; granted: boolean; }
 export interface FamilyMember {
   id?: Id; name: string; relationship?: string; phone?: string;
   date_of_birth?: string; facebook_id?: string; instagram_id?: string;
   whatsapp_id?: string; is_minor?: boolean; is_minor_override?: boolean | null;
   is_primary?: boolean; phone_verified?: boolean; profile_complete?: boolean;
+  /** Supervisor-supplied DOB/FB/IG stay unverified (no tagging, no
+   * birthday wish) until the person confirms their own details. */
+  date_of_birth_verified?: boolean; facebook_id_verified?: boolean;
+  instagram_id_verified?: boolean; profile_details_source?: string;
   consents?: Consent[];
 }
+/** confirm-details response: the member plus which fields verified. */
+export interface ConfirmDetailsResult extends FamilyMember {
+  confirmed_fields?: string[];
+}
 export interface Family {
-  id?: Id; name?: string; home_address?: string; city?: string; area?: string;
+  id?: Id; name?: string; home_address?: string; contact_email?: string;
+  city?: string; area?: string;
   preferred_shelter?: Id | null; target_services_per_year?: number;
+  program_slug?: string;
   members?: FamilyMember[];
 }
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
-  assigned_family?: { id: Id; name: string } | null;
+  menu_items?: Id[];
+  assigned_family?: PublicFamily | null;
+  cook_family?: PublicFamily | null;
+  delivery_family?: PublicFamily | null;
+  party_id?: string | null;
+  /** Coordinator-only extras on shift detail. */
+  pending_applications?: number; open_replacements?: number;
 }
 export interface Offer {
-  id: Id; shift?: Shift; status?: string; role?: string;
+  id: Id; shift?: Shift; family?: PublicFamily; status?: string; role?: string;
   alternates?: Shift[]; alternate_shifts?: Shift[];
 }
+export interface ShiftApplication {
+  id: Id; shift: Id; shift_date?: string; shelter_name?: string;
+  family?: PublicFamily; role: ShiftRole; status: string; message?: string;
+  rejection_reason?: string; created_at?: string;
+}
+export interface Replacement {
+  id: Id; shift: Id; shift_date?: string; shelter?: Shelter;
+  meals_needed?: number; offer?: Id;
+  requested_by_family?: PublicFamily; claimed_by_family?: PublicFamily | null;
+  role?: string; status: string; note?: string; is_mine?: boolean;
+  claimed_at?: string | null; confirmed_at?: string | null;
+}
 export interface WaitlistEntry { id: Id; shelter?: Id; status?: string; position?: number | null; created_at?: string; }
+
+export interface InviteMenuItem extends Menu {
+  batches_needed?: number | null; quantity_for_meals?: number | null;
+}
+export interface InviteCard {
+  date?: string; start_time?: string; title?: string;
+  shelter?: { id: string; name: string; address?: string; city?: string } | null;
+  host_family?: PublicFamily; menu: InviteMenuItem[];
+  meals_needed?: number | null; capacity_guests?: number;
+  accepted_guest_count?: number; spots_left?: number;
+  address?: string | null; city?: string; area?: string; is_host?: boolean;
+}
+export interface JoinRequest {
+  id: Id; party: Id; family?: PublicFamily; status: string;
+  guest_count?: number; message?: string; created_at?: string;
+}
 export interface Party {
   id: Id; title?: string;
-  host_family?: { id: Id; name: string; area?: string };
+  host_family?: PublicFamily;
+  program?: Id; shift?: Id | null;
   date?: string; start_time?: string; capacity_guests?: number;
   accepted_guest_count?: number; status?: string; my_join_status?: string | null;
+  menu_items?: Menu[];
   // Address is only sent by the API to host / accepted guests / coordinator.
-  address?: string; city?: string; area?: string; notes?: string;
+  address?: string | null; city?: string; area?: string; notes?: string;
+  invite_card?: InviteCard; join_requests?: JoinRequest[];
+}
+export interface ActionLink {
+  id: Id; family_id?: string; actions?: string[];
+  expires_at?: string; revoked_at?: string | null; use_count?: number;
+  url?: string;
 }
 export interface Menu {
   id: Id; name?: string; description?: string; category?: string;
   allergens?: string; is_vegetarian?: boolean; serves?: number; recipe_notes?: string;
+  is_active?: boolean;
 }
 export interface DeliveryRun {
-  id: Id; shift?: Shift; status?: string; driver_name?: string;
+  id: Id; shift?: Shift; family?: PublicFamily; status?: string; driver_name?: string;
   pickup_time?: string; delivered_at?: string; meals_delivered?: number; notes?: string;
 }
+export interface Photo {
+  id: Id; shift?: Id | null; party?: Id | null; delivery_run?: Id | null;
+  image?: string | null; image_url?: string; caption?: string;
+  consent_confirmed?: boolean; created_at?: string;
+}
 export interface Recognition {
-  id?: Id; title?: string; body?: string; family_name?: string; shelter_name?: string;
+  id?: Id; title?: string; body?: string; family?: Id | null;
+  family_name?: string; shelter?: Id | null; shelter_name?: string;
+  program_slug?: string;
   award_tier?: string; signup_url?: string; status?: string;
+  rejection_reason?: string; approved_at?: string | null;
+  published_at?: string | null;
+}
+export interface RecognitionPublishResult {
+  post: Recognition;
+  results: { channel: string; status: string; external_id?: string; error?: string }[];
 }
 export interface Award {
   rank?: number; family_id?: Id; family_name?: string; tier?: string;

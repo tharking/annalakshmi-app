@@ -12,7 +12,7 @@ class RecordInline(admin.TabularInline):
 
 @admin.register(ImportBatch)
 class ImportBatchAdmin(admin.ModelAdmin):
-    list_display = ["filename", "status", "total_rows", "matched_rows",
+    list_display = ["filename", "program", "status", "total_rows", "matched_rows",
                     "duplicate_rows", "conflict_rows", "imported_rows", "created_at"]
     list_filter = ["status"]
     inlines = [RecordInline]

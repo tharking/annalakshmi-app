@@ -10,8 +10,11 @@ from .models import (
     JoinRequest,
     MenuItem,
     Photo,
+    ReplacementRequest,
     ServiceRecord,
+    ShelterMenuSelection,
     Shift,
+    ShiftApplication,
     ShiftOffer,
     WaitlistEntry,
 )
@@ -28,17 +31,36 @@ class ShiftSerializer(serializers.ModelSerializer):
     shelter = PublicShelterSerializer(read_only=True)
     shelter_id = serializers.UUIDField(write_only=True, required=False)
     assigned_family = serializers.SerializerMethodField()
+    cook_family = serializers.SerializerMethodField()
+    delivery_family = serializers.SerializerMethodField()
+    party_id = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
         fields = ["id", "shelter", "shelter_id", "date", "start_time", "meals_needed",
                   "status", "menu_items", "notes", "assigned_family",
+                  "cook_family", "delivery_family", "party_id",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "created_at", "updated_at"]
 
+    def _slot(self, obj, slot):
+        for offer in obj.offers.filter(status__in=["accepted", "completed"]):
+            if offer.role == "cook_delivery" or offer.role == slot:
+                return PublicFamilySerializer(offer.family).data
+        return None
+
     def get_assigned_family(self, obj) -> dict | None:
-        offer = obj.offers.filter(status__in=["accepted", "completed"]).first()
-        return PublicFamilySerializer(offer.family).data if offer else None
+        return self._slot(obj, "cook")
+
+    def get_cook_family(self, obj) -> dict | None:
+        return self._slot(obj, "cook")
+
+    def get_delivery_family(self, obj) -> dict | None:
+        return self._slot(obj, "delivery")
+
+    def get_party_id(self, obj) -> str | None:
+        party = obj.parties.order_by("created_at").first()
+        return str(party.id) if party else None
 
 
 class ShiftOfferSerializer(serializers.ModelSerializer):
@@ -58,9 +80,10 @@ class WaitlistEntrySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = WaitlistEntry
-        fields = ["id", "family", "shelter", "status", "preferred_from", "source",
-                  "notes", "position", "created_at", "updated_at"]
-        read_only_fields = ["id", "family", "status", "position",
+        fields = ["id", "family", "program", "shelter", "status",
+                  "preferred_from", "source", "notes", "position",
+                  "created_at", "updated_at"]
+        read_only_fields = ["id", "family", "program", "status", "position",
                             "created_at", "updated_at"]
         extra_kwargs = {"shelter": {"required": False, "allow_null": True}}
 
@@ -84,11 +107,13 @@ class CookingPartySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = CookingParty
-        fields = ["id", "host_family", "shift", "title", "date", "start_time",
+        fields = ["id", "host_family", "program", "shift", "title", "date",
+                  "start_time",
                   "address", "city", "area", "capacity_guests", "accepted_guest_count",
                   "status", "menu_items", "notes", "my_join_status",
                   "created_at", "updated_at"]
-        read_only_fields = ["id", "host_family", "status", "created_at", "updated_at"]
+        read_only_fields = ["id", "host_family", "program", "status",
+                            "created_at", "updated_at"]
         extra_kwargs = {"shift": {"required": False, "allow_null": True}}
 
     def get_my_join_status(self, obj) -> str | None:
@@ -104,8 +129,10 @@ class CookingPartySerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = getattr(request, "user", None)
         fam = get_user_family(user)
+        program = instance.program or (
+            instance.shift.shelter.program if instance.shift_id else None)
         allowed = bool(user and user.is_authenticated and (
-            is_coordinator(user)
+            is_coordinator(user, program=program)
             or (fam and fam.id == instance.host_family_id)
             or (fam and instance.join_requests.filter(
                 family=fam, status=JoinRequest.Status.ACCEPTED).exists())))
@@ -140,11 +167,13 @@ class DeliveryRunSerializer(serializers.ModelSerializer):
 class PhotoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Photo
-        fields = ["id", "uploaded_by", "shift", "party", "image", "image_url",
+        fields = ["id", "uploaded_by", "shift", "party", "delivery_run",
+                  "image", "image_url",
                   "caption", "consent_confirmed", "created_at", "updated_at"]
         read_only_fields = ["id", "uploaded_by", "created_at", "updated_at"]
         extra_kwargs = {"shift": {"required": False, "allow_null": True},
-                        "party": {"required": False, "allow_null": True}}
+                        "party": {"required": False, "allow_null": True},
+                        "delivery_run": {"required": False, "allow_null": True}}
 
 
 class ServiceRecordSerializer(serializers.ModelSerializer):
@@ -155,3 +184,59 @@ class ServiceRecordSerializer(serializers.ModelSerializer):
         fields = ["id", "family", "shelter", "shift", "party", "service_date",
                   "kind", "meals_served", "verified", "source", "created_at"]
         read_only_fields = fields
+
+
+class ShelterMenuSelectionSerializer(serializers.ModelSerializer):
+    menu_item_detail = MenuItemSerializer(source="menu_item", read_only=True)
+    effective_serves = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ShelterMenuSelection
+        fields = ["id", "shelter", "menu_item", "menu_item_detail", "is_active",
+                  "serves_override", "effective_serves", "sort_order", "notes",
+                  "created_at", "updated_at"]
+        read_only_fields = ["id", "shelter", "menu_item_detail",
+                            "effective_serves", "created_at", "updated_at"]
+
+    def get_effective_serves(self, obj) -> int:
+        return obj.serves_override or obj.menu_item.serves
+
+
+class ShiftApplicationSerializer(serializers.ModelSerializer):
+    family = PublicFamilySerializer(read_only=True)
+    shift_date = serializers.DateField(source="shift.date", read_only=True)
+    shelter_name = serializers.CharField(
+        source="shift.shelter.name", read_only=True)
+
+    class Meta:
+        model = ShiftApplication
+        fields = ["id", "shift", "shift_date", "shelter_name", "family",
+                  "role", "status", "message", "reviewed_by", "reviewed_at",
+                  "rejection_reason", "created_at", "updated_at"]
+        read_only_fields = fields
+
+
+class ReplacementRequestSerializer(serializers.ModelSerializer):
+    requested_by_family = PublicFamilySerializer(read_only=True)
+    claimed_by_family = PublicFamilySerializer(read_only=True)
+    shift_date = serializers.DateField(source="shift.date", read_only=True)
+    shelter = serializers.SerializerMethodField()
+    meals_needed = serializers.IntegerField(
+        source="shift.meals_needed", read_only=True)
+    is_mine = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReplacementRequest
+        fields = ["id", "shift", "shift_date", "shelter", "meals_needed",
+                  "offer", "requested_by_family", "claimed_by_family",
+                  "role", "status", "note", "is_mine", "claimed_at",
+                  "confirmed_at", "created_at", "updated_at"]
+        read_only_fields = fields
+
+    def get_shelter(self, obj) -> dict:
+        return PublicShelterSerializer(obj.shift.shelter).data
+
+    def get_is_mine(self, obj) -> bool:
+        request = self.context.get("request")
+        fam = get_user_family(getattr(request, "user", None))
+        return bool(fam and fam.id == obj.requested_by_family_id)

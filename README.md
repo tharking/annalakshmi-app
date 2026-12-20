@@ -14,9 +14,17 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
 
 ## What it does
 
-- **Five starting shelters** — Porchlight, Helen's Place, Auburn Shelter,
-  Friends of Youth, and Sophia's Way — with an add-a-shelter flow so the
-  list can grow to many shelters without code changes.
+- **Multi-program.** Annalakshmi is one program; other groups run
+  their own programs (own shelters, volunteers, WhatsApp account,
+  Facebook/Instagram pages) on the same deployment. One city can
+  have several programs; the program, not the city, is the
+  isolation boundary. A Program
+  Supervisor manages their program in-app, including channel tokens
+  (encrypted, write-only). Signup links carry the program:
+  `/signup/<program-slug>/<shelter-slug>`.
+- **Five starting shelters** (Sewa Annalakshmi program) — Porchlight,
+  Helen's Place, Auburn Shelter, Friends of Youth, and Sophia's Way —
+  with an add-a-shelter flow so the list can grow without code changes.
 - **Mobile + WhatsApp sign-in only.** A one-time code (OTP) is sent to the
   volunteer's WhatsApp number. There are no passwords and no SMS fallback,
   by design. See [docs/whatsapp-setup.md](docs/whatsapp-setup.md).

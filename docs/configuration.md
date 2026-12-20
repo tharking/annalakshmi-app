@@ -1,10 +1,12 @@
 # Configuration: every choice stays open
 
-**Principle:** deployment host, domain, WhatsApp account, Facebook
-Page, Instagram account, app-store accounts, and media storage are
-*configuration*, never code. Choosing one later — or changing it —
-means setting environment variables, not editing the codebase. This
-page is the single matrix of those choices.
+**Principle:** deployment host, domain, and app-store accounts are
+*environment configuration*, never code. WhatsApp account, Facebook
+Page, and Instagram account are **per-program configuration**: each
+Program Supervisor enters their program's own accounts in the app
+(encrypted in the database), with the environment values below kept
+as the deployment-wide fallback. Choosing or changing any of these
+never means editing the codebase. This page is the single matrix.
 
 Local development needs none of this: defaults run with console
 WhatsApp, SQLite/local Postgres, local photo storage, social posting
@@ -20,10 +22,12 @@ off, and the current app identity.
 | Signup / deep-link domain | `PUBLIC_SIGNUP_URL` (defaults to `PUBLIC_BASE_URL` + `/signup`) | Host env | Derived from `PUBLIC_BASE_URL` |
 | Database | `DATABASE_URL` (or `PG*` vars) | Host secret manager | SQLite locally; production boot refuses without Postgres |
 | Photo storage | `MEDIA_STORAGE_BACKEND` = `local`/`s3`, `AWS_STORAGE_BUCKET_NAME`, `AWS_S3_REGION_NAME`, `AWS_S3_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_CUSTOM_DOMAIN` | Host secret manager | Local disk; `s3` works with AWS/R2/B2/MinIO via endpoint URL |
-| WhatsApp account & number | `WHATSAPP_PROVIDER` = `console`/`cloud`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_API_VERSION`, `WHATSAPP_TEMPLATE_LANGUAGE` | Host secret manager | `console`: codes/messages logged, nothing sent; production boot refuses console |
+| WhatsApp account & number (per program) | Program Supervisor in-app: Profile → WhatsApp/Facebook/Instagram settings (enabled, phone-number ID, WABA ID, display number, templates; tokens encrypted in DB, write-only). Env fallback: `WHATSAPP_PROVIDER` = `console`/`cloud`/`program`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_API_VERSION`, `WHATSAPP_TEMPLATE_LANGUAGE` | In-app (per program) / host secret manager (fallback) | Program config wins when enabled; otherwise env; `console` logs only and production boot refuses it. `WHATSAPP_PROVIDER=program` = accounts live in DB only |
+| Program channel secret encryption | `PROGRAM_SECRETS_ENCRYPTION_KEY` (Fernet key, generate once per deployment) | Host secret manager | Dev fallback derived from `DJANGO_SECRET_KEY`; set explicitly in production and back it up — losing it means supervisors re-enter tokens |
+| Default program (legacy links) | `DEFAULT_PROGRAM_SLUG` | Host env | `sewa-annalakshmi`; shelter-only signup links resolve here |
 | WhatsApp template names | `WHATSAPP_OTP_TEMPLATE`, `WHATSAPP_OFFER_TEMPLATE`, `WHATSAPP_CONFIRMED_TEMPLATE`, `WHATSAPP_REMINDER_1MONTH_TEMPLATE`, `WHATSAPP_REMINDER_1WEEK_TEMPLATE`, `WHATSAPP_RECOGNITION_TEMPLATE`, `WHATSAPP_FAMILY_INVITE_TEMPLATE` | Host env | Current default names; rename to match whichever account's approved templates |
-| Facebook Page for posting | `SOCIAL_POSTING_ENABLED`, `FACEBOOK_POSTING_ENABLED`, `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`, `SOCIAL_POSTING_MODE`, `META_GRAPH_API_VERSION` | Host secret manager | Posting off; recognition posts stay drafts for manual posting |
-| Instagram account for posting | `SOCIAL_POSTING_ENABLED`, `INSTAGRAM_POSTING_ENABLED`, `INSTAGRAM_BUSINESS_ACCOUNT_ID`, `INSTAGRAM_ACCESS_TOKEN`, `SOCIAL_POSTING_MODE` | Host secret manager | Posting off; drafts only. Instagram also needs a photo per post |
+| Facebook Page for posting (per program) | Supervisor in-app: page ID/handle, enable switch, dry-run/live, token (encrypted). Env fallback: `SOCIAL_POSTING_ENABLED`, `FACEBOOK_POSTING_ENABLED`, `FACEBOOK_PAGE_ID`, `FACEBOOK_PAGE_ACCESS_TOKEN`, `SOCIAL_POSTING_MODE`, `META_GRAPH_API_VERSION` | In-app (per program) / host secret manager (fallback) | Posting off; recognition posts stay drafts for manual posting |
+| Instagram account for posting (per program) | Supervisor in-app: account ID/handle, enable switch, dry-run/live, token (encrypted). Env fallback: `SOCIAL_POSTING_ENABLED`, `INSTAGRAM_POSTING_ENABLED`, `INSTAGRAM_BUSINESS_ACCOUNT_ID`, `INSTAGRAM_ACCESS_TOKEN`, `SOCIAL_POSTING_MODE` | In-app (per program) / host secret manager (fallback) | Posting off; drafts only. Instagram also needs a photo per post |
 | Mobile API domain | `EXPO_PUBLIC_API_BASE_URL` | Local `.env`; **EAS environment variables** per profile (preview/production) | `http://localhost:8000/api/v1` (dev only) |
 | App name / slug / scheme / version | `EXPO_PUBLIC_APP_NAME`, `EXPO_SLUG`, `EXPO_SCHEME`, `EXPO_PUBLIC_APP_VERSION` | Local `.env` / EAS env | `Annalakshmi` / `annalakshmi` / `annalakshmi` / `0.1.0` |
 | iOS bundle ID (Apple account) | `IOS_BUNDLE_IDENTIFIER` | EAS env | `org.sewaseattle.annalakshmi` |
@@ -56,17 +60,20 @@ With `APP_ENVIRONMENT=production` the backend refuses to boot and
 lists every problem when: debug is on, the secret key is a
 placeholder/short, `PUBLIC_BASE_URL`/`PUBLIC_SIGNUP_URL` are not real
 https URLs, the domain is missing from `DJANGO_ALLOWED_HOSTS`, no
-Postgres is configured, WhatsApp is still `console` or missing
-token/number/templates, S3 storage is selected without bucket/keys,
-or live social posting is enabled without that channel's ID/token.
+Postgres is configured, WhatsApp is still `console` (or `cloud`
+without token/number/templates; `program` mode needs no env account
+because each program's supervisor configures its own in-app), S3
+storage is selected without bucket/keys, or live env social posting
+is enabled without that channel's ID/token.
 
 ## Social posting safety
 
-Recognition posts are drafts by default. Live posting requires **all**
-of: `SOCIAL_POSTING_ENABLED=true`, the channel switch
-(`FACEBOOK_POSTING_ENABLED` / `INSTAGRAM_POSTING_ENABLED`),
-`SOCIAL_POSTING_MODE=live`, and that page/account's ID + token.
-Enabled-but-dry-run only logs what would post. Tagging includes only
+Recognition posts are drafts by default. Per program, live posting
+requires the channel enabled in the supervisor's channel settings,
+posting mode set to live there, and that program's page/account ID +
+token. The env fallback keeps the same triple safety
+(`SOCIAL_POSTING_ENABLED`, channel switch, `SOCIAL_POSTING_MODE=live`).
+Enabled-but-dry-run only logs what would post, in both paths. Tagging includes only
 adult members who granted `social_tagging` consent; posts never
 contain phone numbers, DOBs, addresses, or social IDs of
 non-consenting members.
@@ -84,3 +91,23 @@ non-consenting members.
   restart. No code change.
 - **Different store account:** link EAS Submit to that account; keep
   bundle ID/package stable once a listing exists.
+
+
+## Programs: what is per-program vs per-deployment
+
+- **Per program (database, supervisor-editable in-app):** shelters
+  (one city can host several isolated programs; city is descriptive
+  only, never a uniqueness/isolation boundary),
+  volunteer families, WhatsApp account/number/templates, Facebook
+  Page, Instagram account, posting dry-run/live, branding shown on
+  signup links (`/signup/<program-slug>/<shelter-slug>`).
+- **Per deployment (environment):** host, domain, database, storage,
+  store identity, encryption key, and the fallback WhatsApp/social
+  accounts used when a program has not configured its own.
+- **Resolution order** for every send/post: program channel config
+  (when enabled) → env config → console/dry-run. OTP from a signup
+  link uses that program's WhatsApp account; returning-user login
+  has no program context and uses the env/default account.
+- Channel-config changes are audit-logged (who, when, which fields —
+  never secret values). Secrets are write-only in the API: responses
+  show only configured + masked last-4.

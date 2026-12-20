@@ -41,9 +41,13 @@ def _parse_date(value):
     return None
 
 
-def create_import(user, rows, filename=""):
+def create_import(user, rows, filename="", program=None):
+    if program is None:
+        from apps.programs.models import get_default_program
+
+        program = get_default_program()
     batch = ImportBatch.objects.create(uploaded_by=user, filename=filename,
-                                       total_rows=len(rows))
+                                       total_rows=len(rows), program=program)
     seen = set()
     counts = {"matched": 0, "duplicate": 0, "conflict": 0}
     for i, raw in enumerate(rows, start=1):
@@ -52,8 +56,16 @@ def create_import(user, rows, filename=""):
         shelter_name = str(row.get("shelter") or "").strip()
         family_name = str(row.get("family") or row.get("family_name") or "").strip()
         phone = normalize_phone(row.get("phone") or "")
-        shelter = Shelter.objects.filter(name__iexact=shelter_name).first()
-        family = Family.objects.filter(name__iexact=family_name).first()
+        # Matching is program-scoped: same shelter/family names in
+        # other programs never match this import.
+        shelter = Shelter.objects.filter(
+            program=program, name__iexact=shelter_name).first()
+        family = Family.objects.filter(
+            name__iexact=family_name,
+            program_memberships__program=program,
+            program_memberships__status="active").first() or \
+            Family.objects.filter(name__iexact=family_name).exclude(
+                program_memberships__status="active").first()
         status, message = ImportRecord.Status.MATCHED, ""
         if service_date is None:
             status, message = ImportRecord.Status.CONFLICT, "Unparseable or missing date"

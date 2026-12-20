@@ -5,7 +5,23 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .serializers import UserSerializer
-from .services import OTPError, request_otp, verify_otp
+from .services import (
+    OTPError,
+    request_otp,
+    request_phone_change,
+    resolve_user_program,
+    verify_otp_detailed,
+    verify_phone_change,
+)
+
+
+def _otp_error_response(exc):
+    data = {"detail": exc.message}
+    if exc.code:
+        data["code"] = exc.code
+    if exc.retry_after:
+        data["retry_after"] = exc.retry_after
+    return Response(data, status=exc.status)
 
 
 class OTPRequestView(APIView):
@@ -17,13 +33,16 @@ class OTPRequestView(APIView):
         phone = request.data.get("phone", "")
         if not phone:
             return Response({"detail": "phone is required."}, status=400)
+        program = None
+        if request.data.get("program_slug"):
+            from apps.programs.models import Program
+
+            program = Program.objects.filter(
+                slug=request.data["program_slug"], is_active=True).first()
         try:
-            challenge, code = request_otp(phone)
+            challenge, code = request_otp(phone, program=program)
         except OTPError as exc:
-            data = {"detail": exc.message}
-            if exc.retry_after:
-                data["retry_after"] = exc.retry_after
-            return Response(data, status=exc.status)
+            return _otp_error_response(exc)
         data = {"detail": "Code sent on WhatsApp.", "phone": challenge.phone,
                 "expires_in_minutes": settings.OTP_EXPIRY_MINUTES}
         if settings.DEBUG:
@@ -33,6 +52,16 @@ class OTPRequestView(APIView):
 
 
 class OTPVerifyView(APIView):
+    """Verify OTP; claim a phone-only volunteer record with this phone.
+
+    Optional program_slug/shelter_slug (signup link): a claimed or
+    existing family also joins that program (same family, history
+    preserved). Response flags: claimed_volunteer_record (record was
+    linked by this sign-in), claim_conflict (record exists but could
+    not be safely claimed; flagged for a supervisor, no merge),
+    family_id, joined_program_slug.
+    """
+
     serializer_class = UserSerializer  # for OpenAPI schema
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -41,12 +70,33 @@ class OTPVerifyView(APIView):
         phone, code = request.data.get("phone", ""), request.data.get("code", "")
         if not phone or not code:
             return Response({"detail": "phone and code are required."}, status=400)
+        program = None
+        if request.data.get("program_slug"):
+            from apps.programs.models import Program
+
+            program = Program.objects.filter(
+                slug=request.data["program_slug"], is_active=True).first()
+            if program is None:
+                return Response({"detail": "Unknown program.",
+                                 "code": "unknown_program"}, status=400)
         try:
-            user, token, created = verify_otp(phone, code)
+            result = verify_otp_detailed(
+                phone, code, program=program,
+                shelter_slug=request.data.get("shelter_slug") or None,
+                signup_name=str(request.data.get("name", "")),
+                whatsapp_opt_in_consent=bool(
+                    request.data.get("whatsapp_opt_in_consent")))
         except OTPError as exc:
-            return Response({"detail": exc.message}, status=exc.status)
-        return Response({"token": token.key, "user": UserSerializer(user).data,
-                         "is_new_user": created})
+            return _otp_error_response(exc)
+        return Response({
+            "token": result["token"].key,
+            "user": UserSerializer(result["user"]).data,
+            "is_new_user": result["created"],
+            "claimed_volunteer_record": result["claimed_volunteer_record"],
+            "claim_conflict": result["claim_conflict"],
+            "family_id": result["family_id"],
+            "joined_program_slug": result["joined_program_slug"],
+        })
 
 
 class MeView(APIView):
@@ -62,3 +112,81 @@ class MeView(APIView):
             request.user.name = str(name)[:120]
             request.user.save(update_fields=["name", "updated_at"])
         return Response(UserSerializer(request.user).data)
+
+
+class MyHistoryView(APIView):
+    """GET me/history/?program=<slug> — own shifts/offers/service
+    records/awards across every program the family belongs to."""
+
+    serializer_class = UserSerializer  # for OpenAPI schema
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.core.permissions import get_user_family
+        from apps.programs.services import my_history
+
+        return Response(my_history(
+            get_user_family(request.user),
+            program_slug=request.query_params.get("program") or None))
+
+
+class PhoneChangeRequestView(APIView):
+    """POST me/phone-change/request/ {new_phone, program_slug?}
+
+    Sends a WhatsApp OTP to the NEW number (console provider in dev).
+    Nothing switches until the code is verified. 409 with a clear
+    `code` if the number belongs to another account or volunteer
+    record (never a silent merge).
+    """
+
+    serializer_class = UserSerializer  # for OpenAPI schema
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        new_phone = request.data.get("new_phone", "")
+        if not new_phone:
+            return Response({"detail": "new_phone is required."}, status=400)
+        try:
+            program = resolve_user_program(
+                request.user, request.data.get("program_slug") or None)
+            challenge, code = request_phone_change(
+                request.user, new_phone, program=program)
+        except OTPError as exc:
+            return _otp_error_response(exc)
+        data = {"detail": "Code sent on WhatsApp to your new number.",
+                "new_phone": challenge.phone,
+                "expires_in_minutes": settings.OTP_EXPIRY_MINUTES}
+        if settings.DEBUG:
+            data["dev_code"] = code
+        return Response(data)
+
+
+class PhoneChangeVerifyView(APIView):
+    """POST me/phone-change/verify/ {code, program_slug?}
+
+    Switches the login + family contact phone, revokes outstanding
+    action links, and audit-logs the change. History, memberships and
+    assignments are unchanged; the old number no longer signs in to
+    this account.
+    """
+
+    serializer_class = UserSerializer  # for OpenAPI schema
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        code = request.data.get("code", "")
+        if not code:
+            return Response({"detail": "code is required."}, status=400)
+        try:
+            program = resolve_user_program(
+                request.user, request.data.get("program_slug") or None)
+            result = verify_phone_change(request.user, code, program=program)
+        except OTPError as exc:
+            return _otp_error_response(exc)
+        return Response({
+            "detail": "Your number has been updated.",
+            "old_phone": result["old_phone"],
+            "phone": result["new_phone"],
+            "revoked_action_links": result["revoked_action_links"],
+            "user": UserSerializer(request.user).data,
+        })

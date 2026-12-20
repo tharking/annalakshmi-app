@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch,
+  ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Switch,
   Text, TextInput, View, type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -106,6 +106,27 @@ export function ToggleRow({ label, description, value, onChange }: {
   );
 }
 
+/** Explicit checkbox row (attestations, confirmations, selections).
+ * The whole row is the tap target; state is announced as a checkbox. */
+export function CheckboxRow({ label, description, value, onChange, disabled }: {
+  label: string; description?: string; value: boolean;
+  onChange: (v: boolean) => void; disabled?: boolean;
+}) {
+  return (
+    <Pressable onPress={() => onChange(!value)} disabled={disabled}
+      accessibilityRole="checkbox" accessibilityState={{ checked: value, disabled }}
+      style={[styles.checkRow, disabled && styles.disabled]}>
+      <View style={[styles.checkBox, value && styles.checkBoxChecked]}>
+        {value ? <Text style={styles.checkMark}>✓</Text> : null}
+      </View>
+      <View style={styles.toggleText}>
+        <Text style={typography.body}>{label}</Text>
+        {description ? <Text style={typography.small}>{description}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}
+
 /** Shared loading / empty / error states so every screen behaves the same. */
 export function Loading() { return <View style={styles.state}><ActivityIndicator color={colors.purple} size="large" /></View>; }
 export function EmptyState({ title, message }: { title: string; message?: string }) {
@@ -121,6 +142,19 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
     </Card>
   );
 }
+/** Confirm dialog for destructive / public actions. Resolves true only
+ * when the user explicitly confirms. */
+export function confirmAction(
+  title: string, message: string, confirmLabel = 'Confirm',
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) },
+    ], { cancelable: true, onDismiss: () => resolve(false) });
+  });
+}
+
 export function Notice({ message, tone = 'info' }: { message: string; tone?: 'info' | 'success' | 'error' }) {
   return <Text style={[styles.notice, tone === 'success' && { color: colors.success },
     tone === 'error' && { color: colors.danger }]}>{message}</Text>;
@@ -158,6 +192,12 @@ const styles = StyleSheet.create({
   warning: { color: colors.warning, fontSize: 14 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
   toggleText: { flex: 1, gap: 2 },
+  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.sm },
+  checkBox: { width: 26, height: 26, borderRadius: 6, borderWidth: 2,
+    borderColor: colors.purple, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.surface, marginTop: 2 },
+  checkBoxChecked: { backgroundColor: colors.purple },
+  checkMark: { color: '#fff', fontSize: 16, fontWeight: '700', lineHeight: 18 },
   state: { padding: spacing.xl, alignItems: 'center' },
   notice: { fontSize: 15, color: colors.purple },
 });

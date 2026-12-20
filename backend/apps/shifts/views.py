@@ -9,6 +9,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import get_user_family, is_coordinator
+from apps.programs.models import Program, ProgramMembership, get_default_program
+from apps.programs.permissions import (
+    can_access_program,
+    can_coordinate_program,
+    is_global_admin,
+    user_program_ids,
+)
 from apps.shelters.models import Shelter
 
 from . import services
@@ -17,7 +24,6 @@ from .models import (
     DeliveryRun,
     JoinRequest,
     MenuItem,
-    ServiceRecord,
     Shift,
     ShiftOffer,
     WaitlistEntry,
@@ -50,7 +56,13 @@ class ShiftListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = Shift.objects.select_related("shelter").prefetch_related("offers__family")
+        qs = Shift.objects.select_related("shelter", "shelter__program") \
+            .prefetch_related("offers__family")
+        ids = user_program_ids(request.user)
+        if ids is not None:
+            qs = qs.filter(shelter__program_id__in=ids)
+        if request.query_params.get("program"):
+            qs = qs.filter(shelter__program__slug=request.query_params["program"])
         if request.query_params.get("shelter"):
             qs = qs.filter(shelter_id=request.query_params["shelter"])
         for param, lookup in [("from", "date__gte"), ("to", "date__lte")]:
@@ -81,8 +93,20 @@ class ShiftGenerateView(APIView):
             return Response({"detail": "Coordinator or admin access required."}, status=403)
         weeks = int(request.data.get("weeks") or 12)
         shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
-        shelters = ([get_object_or_404(Shelter, pk=shelter_id)] if shelter_id
-                    else list(Shelter.objects.filter(is_active=True)))
+        if shelter_id:
+            shelter = get_object_or_404(
+                Shelter.objects.select_related("program"), pk=shelter_id)
+            if not can_coordinate_program(request.user, shelter.program):
+                return Response({"detail": "Not your program."}, status=403)
+            shelters = [shelter]
+        else:
+            # Only shelters in programs the caller coordinates/supervises
+            # (global admin: all).
+            shelters = list(Shelter.objects.filter(is_active=True)
+                            .select_related("program"))
+            if not is_global_admin(request.user):
+                shelters = [sh for sh in shelters
+                            if can_coordinate_program(request.user, sh.program)]
         created, offers = [], []
         for shelter in shelters:
             created += services.generate_shifts(shelter, weeks=weeks)
@@ -147,7 +171,9 @@ class OfferActionView(APIView):
             shift_id = request.data.get("shift_id")
             if not shift_id:
                 return Response({"detail": "shift_id is required."}, status=400)
-            shift = get_object_or_404(Shift, pk=shift_id)
+            shift = get_object_or_404(
+                Shift, pk=shift_id,
+                shelter__program=offer.shift.shelter.program)
             if shift.status != Shift.Status.OPEN:
                 return Response({"detail": "That Sunday is no longer open."}, status=400)
             new_offer, _ = ShiftOffer.objects.get_or_create(
@@ -163,9 +189,16 @@ class OfferActionView(APIView):
             if offer.status != ShiftOffer.Status.ACCEPTED:
                 return Response({"detail": "Only an accepted shift needs a replacement."},
                                 status=400)
-            services.request_replacement(offer)
-            return Response({"detail": "Replacement requested. The shift has been "
-                                       "offered to the next family."})
+            req = services.request_replacement(
+                offer, note=request.data.get("note", ""))
+            from .serializers import ReplacementRequestSerializer
+
+            return Response({
+                "detail": "Replacement requested. Your family stays "
+                          "assigned until another family claims and the "
+                          "swap is confirmed.",
+                "replacement": ReplacementRequestSerializer(
+                    req, context={"request": request}).data})
         return Response(status=405)
 
 
@@ -184,6 +217,9 @@ class WaitlistView(APIView):
             qs = WaitlistEntry.objects.filter(family=fam)
         elif is_coordinator(request.user):
             qs = WaitlistEntry.objects.all()
+            ids = user_program_ids(request.user)
+            if ids is not None:
+                qs = qs.filter(program_id__in=ids)
         elif fam is not None:
             qs = WaitlistEntry.objects.filter(family=fam)
         else:
@@ -196,8 +232,26 @@ class WaitlistView(APIView):
             return err
         serializer = WaitlistEntrySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        shelter = serializer.validated_data.get("shelter")
+        program = shelter.program if shelter else None
+        if program is None and request.data.get("program_slug"):
+            program = get_object_or_404(Program, slug=request.data["program_slug"],
+                                        is_active=True)
+        if program is None:
+            membership = fam.program_memberships.filter(
+                status=ProgramMembership.Status.ACTIVE).first()
+            program = membership.program if membership else get_default_program()
+        # Volunteer capabilities require explicit program membership;
+        # joining a waitlist does not silently create it.
+        if not ProgramMembership.objects.filter(
+                program=program, family=fam,
+                status=ProgramMembership.Status.ACTIVE).exists():
+            return Response(
+                {"detail": "Join this program as a volunteer first "
+                           "(signup link), then join the waitlist."},
+                status=403)
         entry, created = WaitlistEntry.objects.get_or_create(
-            family=fam, shelter=serializer.validated_data.get("shelter"),
+            family=fam, shelter=shelter, program=program,
             status=WaitlistEntry.Status.WAITING,
             defaults={"preferred_from": serializer.validated_data.get("preferred_from"),
                       "source": request.data.get("source", "app"),
@@ -213,8 +267,18 @@ class PartyListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = CookingParty.objects.select_related("host_family").prefetch_related(
+        qs = CookingParty.objects.select_related(
+            "host_family", "program", "shift__shelter__program").prefetch_related(
             "menu_items", "join_requests")
+        ids = user_program_ids(request.user)
+        if ids is not None:
+            from django.db.models import Q
+
+            qs = qs.filter(Q(program_id__in=ids)
+                           | Q(program__isnull=True,
+                               shift__shelter__program_id__in=ids))
+        if request.query_params.get("program"):
+            qs = qs.filter(program__slug=request.query_params["program"])
         if request.query_params.get("from"):
             qs = qs.filter(date__gte=request.query_params["from"])
         return Response(CookingPartySerializer(qs, many=True,
@@ -226,7 +290,26 @@ class PartyListCreateView(APIView):
             return err
         serializer = CookingPartySerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
-        party = serializer.save(host_family=fam)
+        program = None
+        if request.data.get("program_slug"):
+            program = get_object_or_404(Program, slug=request.data["program_slug"],
+                                        is_active=True)
+            if not can_access_program(request.user, program):
+                return Response({"detail": "Not your program."}, status=403)
+        if program is None:
+            membership = fam.program_memberships.filter(
+                status=ProgramMembership.Status.ACTIVE).first()
+            program = membership.program if membership else get_default_program()
+        # Hosting is a volunteer capability: explicit membership required
+        # (a supervisor/coordinator who is not a volunteer cannot host
+        # until they join as one).
+        if not ProgramMembership.objects.filter(
+                program=program, family=fam,
+                status=ProgramMembership.Status.ACTIVE).exists():
+            return Response(
+                {"detail": "Join this program as a volunteer first to "
+                           "host a cooking party."}, status=403)
+        party = serializer.save(host_family=fam, program=program)
         menu_ids = request.data.get("menu_item_ids") or []
         if menu_ids:
             party.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
@@ -243,6 +326,19 @@ class PartyJoinRequestView(APIView):
         if err:
             return err
         party = get_object_or_404(CookingParty, pk=party_id)
+        party_program = party.program or (
+            party.shift.shelter.program if party.shift_id else None)
+        if party_program is not None and not can_access_program(
+                request.user, party_program):
+            from django.http import Http404
+
+            raise Http404("Party not found.")
+        if party_program is not None and not ProgramMembership.objects.filter(
+                program=party_program, family=fam,
+                status=ProgramMembership.Status.ACTIVE).exists():
+            return Response(
+                {"detail": "Join this program as a volunteer first."},
+                status=403)
         if party.host_family_id == fam.id:
             return Response({"detail": "You are the host of this party."}, status=400)
         if party.status not in [CookingParty.Status.OPEN]:
@@ -272,21 +368,12 @@ class JoinRequestActionView(APIView):
         if err:
             return err
         join = get_object_or_404(JoinRequest, pk=join_id, party__host_family=fam)
-        if join.status != JoinRequest.Status.PENDING:
-            return Response({"detail": "This request was already answered."}, status=400)
-        join.responded_at = timezone.now()
-        if self.action == "accept":
-            join.status = JoinRequest.Status.ACCEPTED
-            join.save(update_fields=["status", "responded_at", "updated_at"])
-            ServiceRecord.objects.get_or_create(
-                family=join.family, shelter=join.party.shift.shelter if join.party.shift else None,
-                service_date=join.party.date, kind=ServiceRecord.Kind.COOKING_PARTY_JOIN,
-                defaults={"party": join.party, "source": "cooking_party"})
-            detail = "Accepted. The party address is now visible to this family."
-        else:
-            join.status = JoinRequest.Status.DECLINED
-            join.save(update_fields=["status", "responded_at", "updated_at"])
-            detail = "Declined."
+        try:
+            services.respond_to_join_request(join, accept=self.action == "accept")
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        detail = ("Accepted. The party address is now visible to this family."
+                  if self.action == "accept" else "Declined.")
         return Response({**JoinRequestSerializer(join).data, "detail": detail})
 
 
@@ -315,9 +402,14 @@ class MyDeliveryRunsView(APIView):
         fam = get_user_family(request.user)
         if fam is None and not is_coordinator(request.user):
             return Response([])
-        qs = DeliveryRun.objects.select_related("shift", "shift__shelter", "family")
+        qs = DeliveryRun.objects.select_related(
+            "shift", "shift__shelter", "shift__shelter__program", "family")
         if not is_coordinator(request.user):
             qs = qs.filter(family=fam)
+        else:
+            ids = user_program_ids(request.user)
+            if ids is not None:
+                qs = qs.filter(shift__shelter__program_id__in=ids)
         return Response(DeliveryRunSerializer(qs, many=True,
                                               context={"request": request}).data)
 
@@ -328,8 +420,13 @@ class DeliveryRunStatusView(APIView):
 
     def patch(self, request, run_id):
         fam = get_user_family(request.user)
-        qs = DeliveryRun.objects.all() if is_coordinator(request.user) \
-            else DeliveryRun.objects.filter(family=fam)
+        qs = DeliveryRun.objects.select_related("shift__shelter__program")
+        if is_coordinator(request.user):
+            ids = user_program_ids(request.user)
+            if ids is not None:
+                qs = qs.filter(shift__shelter__program_id__in=ids)
+        else:
+            qs = qs.filter(family=fam)
         run = get_object_or_404(qs, pk=run_id)
         new_status = request.data.get("status")
         if new_status not in DeliveryRun.Status.values:
@@ -349,6 +446,9 @@ class DeliveryRunStatusView(APIView):
 
 
 class PhotoCreateView(APIView):
+    """POST photos/ (multipart image or image_url; party/shift/run link)
+    and GET photos/?party=&shift=&delivery_run= (program-scoped,
+    consent-confirmed photos, plus own uploads)."""
     serializer_class = PhotoSerializer  # for OpenAPI schema
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -356,8 +456,40 @@ class PhotoCreateView(APIView):
     def post(self, request):
         serializer = PhotoSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        shift = serializer.validated_data.get("shift")
+        party = serializer.validated_data.get("party")
+        run = serializer.validated_data.get("delivery_run")
+        if run is not None and shift is None:
+            shift = run.shift
+        program = (shift.shelter.program if shift else
+                   party.program if party else None)
+        if program is not None and not can_access_program(request.user, program):
+            return Response({"detail": "Not your program."}, status=403)
         if not serializer.validated_data.get("consent_confirmed"):
             return Response({"detail": "Confirm everyone pictured consented "
                                        "(consent_confirmed=true)."}, status=400)
         serializer.save(uploaded_by=request.user)
         return Response(serializer.data, status=201)
+
+
+    def get(self, request):
+        from django.db.models import Q
+
+        from .models import Photo
+
+        qs = Photo.objects.select_related(
+            "shift__shelter__program", "party__program",
+            "delivery_run__shift__shelter__program")
+        ids = user_program_ids(request.user)
+        if ids is not None:
+            qs = qs.filter(
+                Q(shift__shelter__program_id__in=ids)
+                | Q(party__program_id__in=ids)
+                | Q(delivery_run__shift__shelter__program_id__in=ids)
+                | Q(uploaded_by=request.user))
+        for param in ("party", "shift", "delivery_run"):
+            if request.query_params.get(param):
+                qs = qs.filter(**{f"{param}_id": request.query_params[param]})
+        qs = qs.filter(Q(consent_confirmed=True)
+                       | Q(uploaded_by=request.user))
+        return Response(PhotoSerializer(qs[:200], many=True).data)

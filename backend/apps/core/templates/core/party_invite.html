@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ program.brand_name|default:"Annalakshmi" }} — Cooking Party Invite</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#fdf6ec;color:#333}
+  .wrap{max-width:560px;margin:0 auto;padding:16px}
+  .card{background:#fff;border-radius:16px;padding:20px;box-shadow:0 2px 12px rgba(0,0,0,.08);margin-bottom:16px}
+  h1{font-size:22px;margin:4px 0} h2{font-size:17px;margin:0 0 10px}
+  .brand{color:#b3541e;font-weight:700;letter-spacing:.02em}
+  .muted{color:#777;font-size:14px} .row{margin:6px 0}
+  button,.btn{background:#b3541e;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:15px;cursor:pointer;text-decoration:none;display:inline-block}
+  button.secondary{background:#eee;color:#333}
+  input[type=file]{margin:8px 0} label{display:block;margin:8px 0}
+  .join{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #eee;padding:10px 0}
+  .notice{background:#e7f6e7;border-radius:10px;padding:10px;margin-bottom:12px}
+  @media print{button,.noprint{display:none} body{background:#fff}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">{{ program.brand_name|default:"Annalakshmi" }}</div>
+  <div class="muted">{{ program.tagline|default:"Together We Serve Better" }}</div>
+  {% if request.GET.uploaded %}<div class="notice">Picture uploaded. Thank you!</div>{% endif %}
+  {% if request.GET.join %}<div class="notice">Join request {{ request.GET.join }}.</div>{% endif %}
+  <div class="card">
+    <h1>Cooking Party Invite Card</h1>
+    <div class="row"><strong>Host family:</strong> {{ family.name }}</div>
+    {% if party %}<div class="row"><strong>Date:</strong> {{ party.date }}{% if party.start_time %} at {{ party.start_time }}{% endif %}</div>{% endif %}
+    {% if shift %}<div class="row"><strong>Shelter:</strong> {{ shift.shelter.name }}{% if shift.shelter.address %}, {{ shift.shelter.address }}{% endif %}{% if shift.shelter.city %}, {{ shift.shelter.city }}{% endif %}</div>
+    <div class="row"><strong>Meals needed:</strong> {{ meals_needed }}</div>{% endif %}
+    {% if party and party.address %}<div class="row"><strong>Your home (host address, shown only on your link):</strong> {{ party.address }}{% if party.city %}, {{ party.city }}{% endif %}</div>{% endif %}
+    {% if menu %}<h2>What to cook</h2>
+    <ul>{% for item in menu %}<li><strong>{{ item.name }}</strong>{% if item.batches_needed %} — about {{ item.batches_needed }} batch(es) for {{ meals_needed }} meals{% endif %}{% if item.recipe_notes %}<br><span class="muted">{{ item.recipe_notes }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+    <p class="noprint"><a class="btn" href="?download=1">Download invite card</a>
+    <button class="secondary" onclick="window.print()">Print</button></p>
+  </div>
+  {% if can_manage and join_requests %}
+  <div class="card noprint">
+    <h2>Join requests</h2>
+    {% for join in join_requests %}
+    <div class="join">
+      <span>{{ join.first_name }} ({{ join.guest_count }} guest{{ join.guest_count|pluralize }}) — {{ join.status }}</span>
+      {% if join.status == "pending" %}
+      <span>
+        <form method="post" action="join-requests/{{ join.id }}/accept/" style="display:inline">{% csrf_token %}<button type="submit">Accept</button></form>
+        <form method="post" action="join-requests/{{ join.id }}/decline/" style="display:inline">{% csrf_token %}<button class="secondary" type="submit">Decline</button></form>
+      </span>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if can_upload %}
+  <div class="card noprint">
+    <h2>Upload pictures</h2>
+    <form method="post" action="photos/" enctype="multipart/form-data">
+      {% csrf_token %}
+      <label>Picture <input type="file" name="image" accept="image/*" required></label>
+      <label>Caption <input type="text" name="caption" maxlength="255"></label>
+      <label><input type="checkbox" name="consent_confirmed" value="true" required>
+        Everyone pictured consented to sharing this photo.</label>
+      <button type="submit">Upload</button>
+    </form>
+  </div>
+  {% endif %}
+  <p class="muted">This secure link is just for your family and expires {{ token.expires_at|date:"M j, Y" }}. No account or app needed.</p>
+</div>
+</body>
+</html>

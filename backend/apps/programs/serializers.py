@@ -1,0 +1,273 @@
+from drf_spectacular.utils import extend_schema_field
+from rest_framework import serializers
+
+from apps.families.serializers import PublicFamilySerializer
+from apps.shelters.serializers import PublicShelterSerializer
+
+from .models import (
+    SECRET_FIELDS,
+    ChannelConfigAuditLog,
+    DuplicatePhoneReview,
+    Program,
+    ProgramChannelConfig,
+    ProgramMembership,
+    ProgramSupervisor,
+)
+from .secrets import mask_secret
+
+
+class ProgramSerializer(serializers.ModelSerializer):
+    signup_url = serializers.SerializerMethodField()
+    shelter_count = serializers.SerializerMethodField()
+    member_family_count = serializers.SerializerMethodField()
+    my_role = serializers.SerializerMethodField()
+    roles = serializers.SerializerMethodField()
+    coordinator_shelter_ids = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Program
+        fields = ["id", "name", "slug", "description", "city", "region",
+                  "brand_name", "tagline", "logo_url", "is_active",
+                  "is_default", "signup_url", "shelter_count",
+                  "member_family_count", "my_role", "roles",
+                  "coordinator_shelter_ids", "created_at", "updated_at"]
+        read_only_fields = ["id", "is_default", "signup_url", "shelter_count",
+                            "member_family_count", "my_role", "roles",
+                            "coordinator_shelter_ids",
+                            "created_at", "updated_at"]
+
+    def get_signup_url(self, obj) -> str:
+        return obj.signup_url()
+
+    def get_shelter_count(self, obj) -> int:
+        return obj.shelters.filter(is_active=True).count()
+
+    def get_member_family_count(self, obj) -> int:
+        return obj.memberships.filter(
+            status=ProgramMembership.Status.ACTIVE).count()
+
+    def _role_info(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return {"roles": [], "coordinator_shelter_ids": []}
+        from .permissions import roles_for_program
+
+        return roles_for_program(user, obj)
+
+    def get_my_role(self, obj) -> str | None:
+        roles = self._role_info(obj)["roles"]
+        return roles[0] if roles else None
+
+    def get_roles(self, obj) -> list:
+        """Every role held in this program, highest first."""
+        return self._role_info(obj)["roles"]
+
+    def get_coordinator_shelter_ids(self, obj) -> list:
+        return self._role_info(obj)["coordinator_shelter_ids"]
+
+
+class PublicProgramSerializer(serializers.ModelSerializer):
+    """Signup-link view: branding + shelters, no private data."""
+
+    shelters = serializers.SerializerMethodField()
+    signup_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Program
+        fields = ["id", "name", "slug", "description", "city", "region",
+                  "brand_name", "tagline", "logo_url", "signup_url", "shelters"]
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_shelters(self, obj):
+        return PublicShelterSerializer(
+            obj.shelters.filter(is_active=True), many=True).data
+
+    def get_signup_url(self, obj) -> str:
+        return obj.signup_url()
+
+
+class ProgramMembershipSerializer(serializers.ModelSerializer):
+    """Privacy-safe volunteer row for supervisor AND coordinator lists.
+
+    Family is the public view (id/name/city/area/member_count): never
+    phone, email, DOB, social IDs, or home address. Coordinators who
+    need a phone for their own shelter get it from that shelter's
+    volunteer-mapping endpoint, not this program-wide list.
+    """
+
+    family = PublicFamilySerializer(read_only=True)
+    family_id = serializers.UUIDField(source="family.id", read_only=True)
+    family_name = serializers.CharField(source="family.name", read_only=True)
+    program_slug = serializers.CharField(source="program.slug", read_only=True)
+    membership_status = serializers.CharField(source="status", read_only=True)
+    shelter_mappings = serializers.SerializerMethodField()
+    whatsapp_opt_in_status = serializers.SerializerMethodField()
+    whatsapp_scheduling_mode = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProgramMembership
+        fields = ["id", "program", "program_slug", "family", "family_id",
+                  "family_name", "role", "status", "membership_status",
+                  "shelter_mappings", "whatsapp_opt_in_status",
+                  "whatsapp_scheduling_mode",
+                  "joined_via", "created_at", "updated_at"]
+        read_only_fields = fields
+
+    def get_whatsapp_opt_in_status(self, obj) -> str:
+        """Opt-in status only (basis/attester stay supervisor-only in
+        the member detail payload)."""
+        from apps.communications.optin import opt_in_payload
+
+        return opt_in_payload(obj.program, obj.family)["status"]
+
+    def get_whatsapp_scheduling_mode(self, obj) -> str:
+        """auto | manual_only (auto-scheduling opt-out)."""
+        from apps.communications.optin import opt_in_payload
+
+        return opt_in_payload(obj.program, obj.family)["scheduling_mode"]
+
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_shelter_mappings(self, obj) -> list:
+        """This family's shelter mappings within this program only
+        (inactive/left rows included, flagged by is_active; coordinator
+        notes are not exposed here)."""
+        return [{
+            "id": str(m.id),
+            "shelter_id": str(m.shelter_id),
+            "shelter_name": m.shelter.name,
+            "shelter_slug": m.shelter.slug,
+            "eligible": m.eligible,
+            "preferred": m.preferred,
+            "is_active": m.is_active,
+            "source": m.source,
+        } for m in obj.family.shelter_mappings.all()
+            if m.shelter.program_id == obj.program_id]
+
+
+class ProgramSupervisorSerializer(serializers.ModelSerializer):
+    user_phone = serializers.CharField(source="user.phone", read_only=True)
+    user_name = serializers.CharField(source="user.name", read_only=True)
+
+    class Meta:
+        model = ProgramSupervisor
+        fields = ["id", "program", "user", "user_phone", "user_name",
+                  "is_active", "created_at", "updated_at"]
+        read_only_fields = fields
+
+
+class ChannelConfigSerializer(serializers.ModelSerializer):
+    """Supervisor channel settings. Secrets are write-only: responses
+    carry only <field>_configured and <field>_masked, never values."""
+
+    program_slug = serializers.CharField(source="program.slug", read_only=True)
+    last_updated_by_phone = serializers.CharField(
+        source="last_updated_by.phone", read_only=True, default=None)
+
+    class Meta:
+        model = ProgramChannelConfig
+        fields = [
+            "id", "program", "program_slug",
+            "whatsapp_enabled", "whatsapp_phone_number_id",
+            "whatsapp_business_account_id", "whatsapp_display_number",
+            "whatsapp_api_version", "whatsapp_template_language",
+            "whatsapp_otp_template", "whatsapp_offer_template",
+            "whatsapp_confirmed_template", "whatsapp_reminder_1month_template",
+            "whatsapp_reminder_1week_template", "whatsapp_recognition_template",
+            "whatsapp_family_invite_template", "whatsapp_intro_template",
+            "whatsapp_opt_in_strictness", "whatsapp_trial_batch_size",
+            "whatsapp_trial_opt_out_threshold_percent",
+            "whatsapp_trial_observation_hours",
+            "whatsapp_trial_block_report_threshold_count",
+            "whatsapp_trial_opt_out_threshold_count",
+            "whatsapp_trial_invalid_threshold_count",
+            "facebook_enabled", "facebook_page_id", "facebook_handle",
+            "instagram_enabled", "instagram_business_account_id",
+            "instagram_handle", "posting_mode",
+            "last_updated_by", "last_updated_by_phone",
+            "created_at", "updated_at",
+        ]
+        read_only_fields = ["id", "program", "program_slug", "last_updated_by",
+                            "last_updated_by_phone", "created_at", "updated_at"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in SECRET_FIELDS:
+            data[f"{field}_configured"] = instance.secret_configured(field)
+            data[f"{field}_masked"] = mask_secret(instance.get_secret(field))
+        return data
+
+
+class ChannelConfigAuditSerializer(serializers.ModelSerializer):
+    changed_by_phone = serializers.CharField(
+        source="changed_by.phone", read_only=True, default=None)
+
+    class Meta:
+        model = ChannelConfigAuditLog
+        fields = ["id", "program", "changed_by", "changed_by_phone",
+                  "changed_fields", "created_at"]
+        read_only_fields = fields
+
+
+class DuplicatePhoneReviewSerializer(serializers.ModelSerializer):
+    """Supervisor merge-review row: the uploaded row vs the family
+    that already owns the phone (name only, no DOB/social/address)."""
+
+    program_slug = serializers.CharField(source="program.slug", read_only=True)
+    existing_family_name = serializers.SerializerMethodField()
+    incoming_shelter_name = serializers.SerializerMethodField()
+    uploaded_by_phone = serializers.CharField(
+        source="uploaded_by.phone", read_only=True, default=None)
+    resolved_by_phone = serializers.CharField(
+        source="resolved_by.phone", read_only=True, default=None)
+
+    class Meta:
+        model = DuplicatePhoneReview
+        fields = ["id", "program", "program_slug", "phone", "reason",
+                  "status", "incoming_name", "incoming_family_name",
+                  "incoming_email", "incoming_shelter",
+                  "incoming_shelter_name", "opt_in_basis",
+                  "existing_family", "existing_family_name",
+                  "existing_member", "uploaded_by_phone",
+                  "resolution_action", "resolved_family",
+                  "resolved_by_phone", "resolved_at", "resolution_note",
+                  "created_at", "updated_at"]
+        read_only_fields = fields
+
+    def get_existing_family_name(self, obj) -> str:
+        return obj.existing_family.name if obj.existing_family_id else ""
+
+    def get_incoming_shelter_name(self, obj) -> str:
+        return obj.incoming_shelter.name if obj.incoming_shelter_id else ""
+
+
+class WhatsAppSendBatchSerializer(serializers.Serializer):
+    """Staged trial-batch status + metrics for supervisors."""
+
+    id = serializers.UUIDField(read_only=True)
+    program_slug = serializers.CharField(read_only=True)
+    kind = serializers.CharField(read_only=True)
+    status = serializers.CharField(read_only=True)
+    batch_size = serializers.IntegerField(read_only=True)
+    opt_out_threshold_percent = serializers.IntegerField(read_only=True)
+    observation_window_hours = serializers.IntegerField(read_only=True)
+    block_report_threshold_count = serializers.IntegerField(read_only=True)
+    opt_out_threshold_count = serializers.IntegerField(read_only=True)
+    invalid_threshold_count = serializers.IntegerField(read_only=True)
+    metrics = serializers.DictField(read_only=True)
+    chunks = serializers.ListField(read_only=True)
+    warning_active = serializers.BooleanField(read_only=True)
+    warning_message = serializers.CharField(read_only=True)
+    warning_reasons = serializers.ListField(read_only=True)
+    observation_locked = serializers.BooleanField(read_only=True)
+    continue_locked = serializers.BooleanField(read_only=True)
+    observation_unlock_at = serializers.DateTimeField(
+        read_only=True, allow_null=True)
+    last_chunk_sent_at = serializers.DateTimeField(
+        read_only=True, allow_null=True)
+    observation = serializers.DictField(read_only=True)
+    last_continued_by_phone = serializers.CharField(
+        read_only=True, allow_null=True)
+    warning_acknowledged_by_phone = serializers.CharField(
+        read_only=True, allow_null=True)

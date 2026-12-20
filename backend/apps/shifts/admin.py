@@ -6,9 +6,13 @@ from .models import (
     JoinRequest,
     MenuItem,
     Photo,
+    ReplacementRequest,
     ServiceRecord,
+    ShelterMenuSelection,
     Shift,
+    ShiftApplication,
     ShiftOffer,
+    VolunteerActionToken,
     WaitlistEntry,
 )
 
@@ -67,3 +71,30 @@ class ServiceRecordAdmin(admin.ModelAdmin):
 class PhotoAdmin(admin.ModelAdmin):
     list_display = ["caption", "uploaded_by", "consent_confirmed", "created_at"]
     list_filter = ["consent_confirmed"]
+
+
+@admin.register(ShelterMenuSelection)
+class ShelterMenuSelectionAdmin(admin.ModelAdmin):
+    list_display = ["shelter", "menu_item", "is_active", "sort_order"]
+    list_filter = ["is_active", "shelter"]
+
+
+@admin.register(ShiftApplication)
+class ShiftApplicationAdmin(admin.ModelAdmin):
+    list_display = ["family", "shift", "role", "status", "created_at"]
+    list_filter = ["status", "role"]
+
+
+@admin.register(ReplacementRequest)
+class ReplacementRequestAdmin(admin.ModelAdmin):
+    list_display = ["shift", "requested_by_family", "claimed_by_family",
+                    "role", "status"]
+    list_filter = ["status", "role"]
+
+
+@admin.register(VolunteerActionToken)
+class VolunteerActionTokenAdmin(admin.ModelAdmin):
+    list_display = ["family", "party", "shift", "expires_at", "revoked_at",
+                    "use_count"]
+    list_filter = ["expires_at"]
+    readonly_fields = ["token_hash"]

@@ -6,40 +6,76 @@ import { api } from '../api/client';
 import type { Offer, Shelter, Shift } from '../api/types';
 import {
   Button, Card, Chip, EmptyState, ErrorState, Loading, LogoHeader, Notice,
-  Screen, ShelterPicker, TextField, ToggleRow,
+  Screen, ShelterPicker,
 } from '../components/ui';
-import { useAuth } from '../context/AuthContext';
+import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime } from '../utils/format';
 import { useShelters } from './OnboardingScreens';
+import { ProgramSwitcher } from './ProgramScreens';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
 
 export function HomeScreen() {
   const navigation = useNav();
-  const offers = useAsync(() => api.myOffers());
-  const shifts = useAsync(() => api.shifts());
+  const {
+    currentProgram, isSupervisor, isCoordinator, isVolunteer, hasFamily, user,
+  } = useAuth();
+  const offers = useAsync(
+    () => (isVolunteer ? api.myOffers() : Promise.resolve([])), [isVolunteer]);
+  const shifts = useAsync(
+    () => api.shifts(currentProgram?.slug), [currentProgram?.slug]);
   const pending = (offers.data ?? []).filter((o) => o.status === 'offered');
   return (
     <Screen>
       <LogoHeader compact />
-      <Text style={typography.title}>Namaste</Text>
+      <ProgramSwitcher />
+      <Text style={typography.title}>Namaste{user?.name ? `, ${user.name}` : ''}</Text>
       <Text style={typography.body}>
-        Your family serves as one unit, about 2 to 3 times a year. Offers arrive
-        here and on WhatsApp: accept, decline, or choose one of 3 alternates.
+        {currentProgram
+          ? `${currentProgram.brand_name ?? currentProgram.name} · ${roleSummary(currentProgram)}. `
+          : ''}
+        {isVolunteer
+          ? 'Your family serves as one unit, about 2 to 3 times a year. Offers arrive here and on WhatsApp: accept, decline, or choose an alternate.'
+          : isSupervisor
+            ? 'You supervise this program: shelters, volunteers, roster and channels are under Manage. No family profile is needed for your role.'
+            : isCoordinator
+              ? 'You coordinate shelter(s) in this program: assignments, applications, menus and recognition are under Manage. No family profile is needed for your role.'
+              : 'Pick a program or join one as a volunteer family to get started.'}
       </Text>
-      {offers.loading ? <Loading />
-        : offers.error ? <ErrorState message={offers.error} onRetry={offers.reload} />
-        : pending.length ? (
-          <Card>
-            <Text style={typography.heading}>You have {pending.length} shift offer{pending.length > 1 ? 's' : ''}</Text>
-            <Button title="Review offers" onPress={() => navigation.navigate('ShiftOffer')} />
-          </Card>
-        ) : <EmptyState title="No pending offers"
-              message="We will message you on WhatsApp when your family is offered a date." />}
+      {isVolunteer ? (
+        offers.loading ? <Loading />
+          : offers.error ? <ErrorState message={offers.error} onRetry={offers.reload} />
+          : pending.length ? (
+            <Card>
+              <Text style={typography.heading}>You have {pending.length} shift offer{pending.length > 1 ? 's' : ''}</Text>
+              <Button title="Review offers" onPress={() => navigation.navigate('ShiftOffer')} />
+            </Card>
+          ) : <EmptyState title="No pending offers"
+                message="We will message you on WhatsApp when your family is offered a date." />
+      ) : null}
+      {(isSupervisor || isCoordinator) ? (
+        <Card>
+          <Text style={typography.heading}>
+            {isSupervisor ? 'Supervisor' : 'Coordinator'} tools
+          </Text>
+          <Button title="Manage" variant="secondary"
+            onPress={() => navigation.navigate('ManageProgram')} />
+          {isSupervisor ? (
+            <>
+              <Button title="Program roster" variant="secondary"
+                onPress={() => navigation.navigate('Roster')} />
+              <Button title="Volunteers" variant="secondary"
+                onPress={() => navigation.navigate('Volunteers')} />
+              <Button title="Recognition approval queue" variant="secondary"
+                onPress={() => navigation.navigate('RecognitionQueue')} />
+            </>
+          ) : null}
+        </Card>
+      ) : null}
       <Card>
         <Text style={typography.heading}>Upcoming shifts</Text>
         {shifts.loading ? <Loading />
@@ -48,36 +84,84 @@ export function HomeScreen() {
             ? <Text style={typography.small}>No shifts published yet.</Text>
             : (shifts.data ?? []).slice(0, 3).map((s) => (
                 <Text key={String(s.id)} style={typography.body}>
-                  {formatDate(s.date)}{s.shelter_name ? ` · ${s.shelter_name}` : ''}
+                  {formatDate(s.date)}
+                  {s.shelter?.name ? ` · ${s.shelter.name}` : ''}
+                  {` · cook ${s.cook_family?.name ?? 'open'}, delivery ${s.delivery_family?.name ?? 'open'}`}
                 </Text>))}
       </Card>
-      <Button title="Waitlist" variant="secondary" onPress={() => navigation.navigate('Waitlist')} />
-      <Button title="Cooking parties" variant="secondary" onPress={() => navigation.navigate('CookingParties')} />
+      {isVolunteer ? (
+        <>
+          <Button title="Open shifts (apply)" variant="secondary" onPress={() => navigation.navigate('OpenShifts')} />
+          <Button title="My applications" variant="secondary" onPress={() => navigation.navigate('MyApplications')} />
+          <Button title="Replacements" variant="secondary" onPress={() => navigation.navigate('Replacements')} />
+          <Button title="My shelters" variant="secondary" onPress={() => navigation.navigate('MyShelters')} />
+          <Button title="Waitlist" variant="secondary" onPress={() => navigation.navigate('Waitlist')} />
+          <Button title="Cooking parties" variant="secondary" onPress={() => navigation.navigate('CookingParties')} />
+          <Button title="Delivery run" variant="secondary" onPress={() => navigation.navigate('DeliveryRun')} />
+        </>
+      ) : null}
       <Button title="Menu / party card" variant="secondary" onPress={() => navigation.navigate('MenuPartyCard')} />
-      <Button title="Delivery run" variant="secondary" onPress={() => navigation.navigate('DeliveryRun')} />
       <Button title="Recognition and awards" variant="secondary" onPress={() => navigation.navigate('Recognition')} />
+      {!hasFamily && !isVolunteer ? (
+        <Text style={typography.small}>
+          No family/volunteer profile on this account. That is fine for
+          supervisor/coordinator work; register a family only if you also
+          want to volunteer (Profile tab).
+        </Text>
+      ) : null}
     </Screen>
   );
 }
 
 export function ShiftsScreen() {
-  const { data, error, loading, reload } = useAsync(() => api.shifts());
+  const navigation = useNav();
+  const {
+    currentProgram, isSupervisor, isCoordinator, isVolunteer, coordinatorShelterIds,
+  } = useAuth();
+  const { data, error, loading, reload } = useAsync(
+    () => api.shifts(currentProgram?.slug), [currentProgram?.slug]);
+  const canManage = (shelterId?: string | number) => isSupervisor
+    || (isCoordinator && shelterId !== undefined
+      && coordinatorShelterIds.includes(String(shelterId)));
+  const sorted = [...(data ?? [])].sort(
+    (a, b) => String(a.date).localeCompare(String(b.date)));
   return (
     <Screen>
-      <Text style={typography.title}>Roster and shifts</Text>
-      <Text style={typography.small}>Fair scheduling: every family is offered 2 to 3 services a year.</Text>
+      <Text style={typography.title}>Shifts</Text>
+      <Text style={typography.small}>
+        {currentProgram?.brand_name ?? currentProgram?.name} · {roleSummary(currentProgram)}.
+        Fair scheduling: every family is offered 2 to 3 services a year.
+      </Text>
+      {isVolunteer ? (
+        <Button title="Open shifts — apply" variant="secondary"
+          onPress={() => navigation.navigate('OpenShifts')} />
+      ) : null}
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
-        : (data ?? []).length === 0
+        : sorted.length === 0
           ? <EmptyState title="No shifts yet" message="Published shifts will appear here." />
-          : (data ?? []).map((s) => (
+          : sorted.map((s) => (
               <Card key={String(s.id)}>
                 <Text style={typography.heading}>{s.shelter?.name ?? 'Shelter shift'}</Text>
                 <Text style={typography.body}>
                   {formatDate(s.date)}
                   {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
+                  {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
                 </Text>
-                {s.assigned_family ? <Text style={typography.small}>Family: {s.assigned_family.name}</Text> : null}
+                <Text style={typography.small}>
+                  Cook: {s.cook_family?.name ?? 'open'} · Delivery:{' '}
+                  {s.delivery_family?.name ?? 'open'}
+                </Text>
                 {s.status ? <Chip label={s.status} /> : null}
+                {canManage(s.shelter?.id) ? (
+                  <Button title="Assign / manage shift" variant="secondary"
+                    onPress={() => navigation.navigate('ShiftManage',
+                      { shiftId: s.id })} />
+                ) : null}
+                {s.party_id ? (
+                  <Button title="Cooking party invite card" variant="ghost"
+                    onPress={() => navigation.navigate('PartyDetail',
+                      { partyId: s.party_id! })} />
+                ) : null}
               </Card>))}
       <Button title="Refresh" variant="ghost" onPress={reload} />
     </Screen>
@@ -125,11 +209,26 @@ export function ShiftOfferScreen() {
                     {offer.shift?.shelter?.name ?? 'Shelter shift'}
                   </Text>
                   <Text style={typography.body}>{formatDate(offer.shift?.date)}</Text>
+                  <Text style={typography.small}>
+                    {offer.role ? `${offer.role} · ` : ''}
+                    Cook: {offer.shift?.cook_family?.name ?? 'open'} · Delivery:{' '}
+                    {offer.shift?.delivery_family?.name ?? 'open'}
+                  </Text>
                   {offer.status ? <Chip label={offer.status} /> : null}
-                  <Button title="Accept this date" loading={busy}
-                    onPress={() => act(offer, () => api.acceptOffer(offer.id), 'Accepted. Thank you for serving.')} />
-                  <Button title="Decline" variant="danger" disabled={busy}
-                    onPress={() => act(offer, () => api.declineOffer(offer.id), 'Declined. We will offer the date to another family.')} />
+                  {offer.status === 'offered' ? (
+                    <>
+                      <Button title="Accept this date" loading={busy}
+                        onPress={() => act(offer, () => api.acceptOffer(offer.id), 'Accepted. Thank you for serving.')} />
+                      <Button title="Decline" variant="danger" disabled={busy}
+                        onPress={() => act(offer, () => api.declineOffer(offer.id), 'Declined. We will offer the date to another family.')} />
+                    </>
+                  ) : null}
+                  {offer.status === 'accepted' ? (
+                    <Button title="Request a replacement" variant="secondary"
+                      loading={busy}
+                      onPress={() => act(offer, () => api.requestReplacement(offer.id),
+                        'Replacement requested. Your family stays assigned until another family claims and the swap is confirmed.')} />
+                  ) : null}
                   {alternates.length ? (
                     <View style={{ gap: 8 }}>
                       <Text style={typography.heading}>Or choose an alternate</Text>
@@ -190,7 +289,10 @@ export function WaitlistScreen() {
 }
 
 export function CookingPartiesScreen() {
-  const { data, error, loading, reload } = useAsync(() => api.parties());
+  const navigation = useNav();
+  const { currentProgram, isVolunteer } = useAuth();
+  const { data, error, loading, reload } = useAsync(
+    () => api.parties(currentProgram?.slug), [currentProgram?.slug]);
   const [busyId, setBusyId] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
   const [actionError, setActionError] = useState<string | undefined>();
@@ -228,8 +330,14 @@ export function CookingPartiesScreen() {
                 {p.address
                   ? <Text style={typography.body}>Address (host accepted): {p.address}</Text>
                   : <Text style={typography.small}>Address shared after the host accepts your request.</Text>}
-                <Button title="Request to join" loading={busyId === String(p.id)}
-                  onPress={() => requestJoin(p.id)} />
+                {p.my_join_status
+                  ? <Chip label={`Your request: ${p.my_join_status}`} selected /> : null}
+                <Button title="Invite card, menu and photos" variant="secondary"
+                  onPress={() => navigation.navigate('PartyDetail', { partyId: p.id })} />
+                {isVolunteer && !p.my_join_status ? (
+                  <Button title="Request to join" loading={busyId === String(p.id)}
+                    onPress={() => requestJoin(p.id)} />
+                ) : null}
               </Card>))}
     </Screen>
   );
@@ -299,7 +407,9 @@ export function DeliveryRunScreen() {
 export function RecognitionScreen() {
   const { shelters, offline } = useShelters();
   const [shelter, setShelter] = useState<Shelter | undefined>();
-  const recognition = useAsync(() => api.recognition());
+  const { currentProgram } = useAuth();
+  const recognition = useAsync(
+    () => api.recognition(currentProgram?.slug), [currentProgram?.slug]);
   const awards = useAsync(
     () => api.awards(shelter && Number(shelter.id) > 0 ? shelter.id : undefined),
     [shelter?.id]);
@@ -339,128 +449,92 @@ export function RecognitionScreen() {
 
 export function ProfilePrivacyScreen() {
   const navigation = useNav();
-  const { user, signOut } = useAuth();
-  const family = useAsync(() => api.myFamily());
-  // Consent kinds match the backend Consent model exactly; all default OFF.
-  const [consent, setConsent] = useState({
-    contact_sharing: false, social_tagging: false, photo: false, birthday: false,
-  });
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-  const primaryMember = family.data?.members?.find((m) => m.is_primary)
-    ?? family.data?.members?.[0];
-  const save = async () => {
-    if (!primaryMember?.id) {
-      setError('Register your family first, then privacy choices can be saved.');
-      return;
-    }
-    setBusy(true); setNotice(undefined); setError(undefined);
-    try {
-      await api.updateMemberConsents(primaryMember.id, consent);
-      setNotice('Privacy choices saved.');
-    } catch (e) {
-      setError(e instanceof Error ? e.message
-        : 'Could not save. Your choices were not changed on the server.');
-    } finally { setBusy(false); }
-  };
-  const isCoordinator = Boolean(user?.is_coordinator || user?.is_admin || user?.is_staff
-    || user?.role === 'coordinator' || user?.role === 'admin');
+  const {
+    user, signOut, currentProgram, isSupervisor, isCoordinator,
+    isVolunteer, hasFamily, rolePrograms,
+  } = useAuth();
+  const family = useAsync(
+    () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
+    [hasFamily]);
   return (
     <Screen>
       <Text style={typography.title}>Profile and privacy</Text>
       <Card>
-        <Text style={typography.body}>{user?.name ?? 'Signed in'}{user?.phone ? ` · ${user.phone}` : ''}</Text>
-        {family.loading ? <Loading />
-          : family.error ? <Text style={typography.small}>Family profile: {family.error}</Text>
-          : <Text style={typography.small}>
-              {family.data?.name ?? 'Family'}
-              {family.data?.members?.length ? ` · ${family.data.members.length} member(s)` : ''}
-            </Text>}
+        <Text style={typography.body}>
+          {user?.name ?? 'Signed in'}{user?.phone ? ` · ${user.phone}` : ''}
+        </Text>
+        {currentProgram ? (
+          <Text style={typography.small}>
+            {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
+          </Text>
+        ) : null}
+        {rolePrograms.length > 1 ? (
+          <Text style={typography.small}>
+            Roles in other programs: {rolePrograms
+              .filter((p) => p.slug !== currentProgram?.slug)
+              .map((p) => `${p.brand_name ?? p.name} (${roleSummary(p)})`)
+              .join(' · ')}
+          </Text>
+        ) : null}
+        {hasFamily
+          ? (family.loading ? <Loading />
+            : family.error
+              ? <Text style={typography.small}>Family profile: {family.error}</Text>
+              : <Text style={typography.small}>
+                  {family.data?.name ?? 'Family'}
+                  {family.data?.members?.length
+                    ? ` · ${family.data.members.length} member(s)` : ''}
+                </Text>)
+          : (
+            <Text style={typography.small}>
+              No family/volunteer profile on this account.
+              {(isSupervisor || isCoordinator)
+                ? ' That is fine — supervisor/coordinator work needs no family registration.'
+                : ''}
+            </Text>
+          )}
       </Card>
+      <ProgramSwitcher />
+      {hasFamily || isVolunteer ? (
+        <>
+          <Button title="Family profile, members, FB/IG and privacy" variant="secondary"
+            onPress={() => navigation.navigate('FamilyProfile')} />
+          <Button title="My service history (all programs)" variant="secondary"
+            onPress={() => navigation.navigate('MyHistory')} />
+          <Button title="Join another program / shelter" variant="secondary"
+            onPress={() => navigation.navigate('JoinProgram')} />
+        </>
+      ) : (
+        <Button title="Register a family to volunteer (optional)" variant="secondary"
+          onPress={() => navigation.navigate('JoinProgram')} />
+      )}
+      <Button title="Change phone number (WhatsApp verified)" variant="secondary"
+        onPress={() => navigation.navigate('PhoneChange')} />
       <Card>
         <Text style={typography.heading}>Who sees what</Text>
         <Text style={typography.small}>
-          Your address and phone are visible only to your coordinator and that
-          Sunday&apos;s delivery volunteer. Date of birth and social IDs stay
-          private unless you turn sharing on. Minors are never shown publicly.
+          Your address and phone are visible only to your coordinator and
+          that Sunday&apos;s delivery volunteer. Date of birth and social
+          IDs stay private unless you turn sharing on in the family
+          profile. Minors are never shown publicly. A host address is
+          shared only after the host accepts a join request.
         </Text>
-        <ToggleRow label="Share my phone with my shift team"
-          description="Off by default. Coordinator and same-shift cook/delivery only."
-          value={consent.contact_sharing}
-          onChange={(v) => setConsent((c) => ({ ...c, contact_sharing: v }))} />
-        <ToggleRow label="Tag me in recognition posts"
-          description="Off by default. Uses your Facebook / Instagram IDs only for tagging."
-          value={consent.social_tagging}
-          onChange={(v) => setConsent((c) => ({ ...c, social_tagging: v }))} />
-        <ToggleRow label="Use my photo in thank-you posts"
-          description="Off by default."
-          value={consent.photo}
-          onChange={(v) => setConsent((c) => ({ ...c, photo: v }))} />
-        <ToggleRow label="Birthday wishes"
-          description="Off by default. Month and day only, never the year."
-          value={consent.birthday}
-          onChange={(v) => setConsent((c) => ({ ...c, birthday: v }))} />
-        {notice ? <Notice message={notice} tone="success" /> : null}
-        {error ? <Notice message={error} tone="error" /> : null}
-        <Button title="Save privacy choices" onPress={save} loading={busy} />
       </Card>
-      <Button title="Add / finish family members" variant="secondary"
-        onPress={() => navigation.navigate('AddMembers')} />
-      {isCoordinator ? (
-        <Button title="Add a new shelter (coordinator)" variant="secondary"
-          onPress={() => navigation.navigate('AddShelter')} />
+      {(isSupervisor || isCoordinator) ? (
+        <Button title="Manage (shelters, shifts, volunteers)" variant="secondary"
+          onPress={() => navigation.navigate('ManageProgram')} />
+      ) : null}
+      {isSupervisor ? (
+        <>
+          <Button title="Program settings" variant="secondary"
+            onPress={() => navigation.navigate('ProgramSettings')} />
+          <Button title="WhatsApp / Facebook / Instagram settings" variant="secondary"
+            onPress={() => navigation.navigate('ChannelSettings')} />
+          <Button title="Add a shelter (supervisor)" variant="secondary"
+            onPress={() => navigation.navigate('ShelterEdit', {})} />
+        </>
       ) : null}
       <Button title="Sign out" variant="danger" onPress={() => void signOut()} />
-    </Screen>
-  );
-}
-
-/** Coordinator/admin: add a shelter beyond the starting five (POST shelters/). */
-export function AddShelterScreen() {
-  const [name, setName] = useState('');
-  const [city, setCity] = useState('');
-  const [area, setArea] = useState('');
-  const [address, setAddress] = useState('');
-  const [meals, setMeals] = useState('');
-  const [notes, setNotes] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-  const save = async () => {
-    if (!name.trim()) { setError('Please enter the shelter name.'); return; }
-    setBusy(true); setNotice(undefined); setError(undefined);
-    try {
-      const shelter = await api.createShelter({
-        name: name.trim(), city: city.trim(), area: area.trim(),
-        address: address.trim(), notes: notes.trim(),
-        meals_needed: meals.trim() ? Number(meals) : undefined,
-      });
-      setNotice(`${shelter.name} added. A coordinator can now generate its Sunday shifts.`);
-      setName(''); setCity(''); setArea(''); setAddress(''); setMeals(''); setNotes('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not add the shelter.');
-    } finally { setBusy(false); }
-  };
-  return (
-    <Screen>
-      <Text style={typography.title}>Add a new shelter</Text>
-      <Text style={typography.body}>
-        Coordinators and admins can add shelters beyond the starting five:
-        Porchlight, Helen&apos;s Place, Auburn Shelter, Friends of Youth, and
-        Sophia&apos;s Way.
-      </Text>
-      <TextField label="Shelter name" value={name} onChangeText={setName} />
-      <TextField label="City" value={city} onChangeText={setCity} />
-      <TextField label="Area" value={area} onChangeText={setArea} />
-      <TextField label="Address" value={address} onChangeText={setAddress} />
-      <TextField label="Meals needed each Sunday" value={meals} onChangeText={setMeals}
-        keyboardType="number-pad" />
-      <TextField label="Notes (contact, delivery window)" value={notes}
-        onChangeText={setNotes} multiline />
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Save shelter" onPress={save} loading={busy} />
     </Screen>
   );
 }

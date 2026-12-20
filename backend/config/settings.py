@@ -63,6 +63,7 @@ INSTALLED_APPS = [
     "apps.communications",
     "apps.recognition",
     "apps.imports",
+    "apps.programs",
 ]
 
 MIDDLEWARE = [
@@ -175,13 +176,20 @@ SPECTACULAR_SETTINGS = {
                    "Sign-in is mobile + WhatsApp OTP only; no passwords.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "ENUM_NAME_OVERRIDES": {
+        "ShiftRoleEnum": "apps.shifts.models.ShiftOffer.Role",
+        "CoordinatorRoleEnum": "apps.shelters.models.CoordinatorAssignment.Role",
+        "MembershipRoleEnum": "apps.programs.models.ProgramMembership.Role",
+    },
 }
 
 # --- OTP / WhatsApp ---
 OTP_EXPIRY_MINUTES = int(os.environ.get("OTP_EXPIRY_MINUTES", "10"))
 OTP_MAX_ATTEMPTS = int(os.environ.get("OTP_MAX_ATTEMPTS", "5"))
 OTP_RESEND_COOLDOWN_SECONDS = int(os.environ.get("OTP_RESEND_COOLDOWN_SECONDS", "60"))
-WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "console")  # console | cloud
+# console | cloud (env account) | program (per-program DB config,
+# supervisor-editable in-app; env values below are the fallback)
+WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "console")
 WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
 WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
 WHATSAPP_BUSINESS_ACCOUNT_ID = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
@@ -203,6 +211,20 @@ WHATSAPP_RECOGNITION_TEMPLATE = os.environ.get(
     "WHATSAPP_RECOGNITION_TEMPLATE", "recognition_thank_you")
 WHATSAPP_FAMILY_INVITE_TEMPLATE = os.environ.get(
     "WHATSAPP_FAMILY_INVITE_TEMPLATE", "family_invite")
+# First business message to a non-user volunteer: introduces the
+# program, why they are receiving messages, and STOP to opt out.
+WHATSAPP_INTRO_TEMPLATE = os.environ.get(
+    "WHATSAPP_INTRO_TEMPLATE", "program_intro")
+
+# Per-program channel secrets (WhatsApp/FB/IG tokens entered by a
+# Program Supervisor in the app) are Fernet-encrypted at rest with
+# this key. Generate once per deployment: Fernet.generate_key().
+# Unset = dev fallback derived from DJANGO_SECRET_KEY (see
+# apps/programs/secrets.py); set it explicitly in production.
+PROGRAM_SECRETS_ENCRYPTION_KEY = os.environ.get(
+    "PROGRAM_SECRETS_ENCRYPTION_KEY", "")
+# Fallback program for legacy shelter-only signup links / old rows.
+DEFAULT_PROGRAM_SLUG = os.environ.get("DEFAULT_PROGRAM_SLUG", "sewa-annalakshmi")
 
 # --- Social posting (Facebook Page / Instagram) ---
 # Off by default at every level: master switch, per-channel switch, and
@@ -274,10 +296,18 @@ def production_config_errors(cfg=None):
         errors.append("DJANGO_ALLOWED_HOSTS must include the PUBLIC_BASE_URL host")
     if not cfg.get("DATABASE_CONFIGURED", True):
         errors.append("DATABASE_URL (or PGDATABASE) must point at production Postgres")
-    if cfg.get("WHATSAPP_PROVIDER") != "cloud":
-        errors.append("WHATSAPP_PROVIDER must be 'cloud' in production (console sends nothing)")
-    for name in ("WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID",
-                 "WHATSAPP_OTP_TEMPLATE", "WHATSAPP_OFFER_TEMPLATE",
+    if cfg.get("WHATSAPP_PROVIDER") not in ("cloud", "program"):
+        errors.append("WHATSAPP_PROVIDER must be 'cloud' (env account) or "
+                      "'program' (per-program DB config) in production; "
+                      "console sends nothing")
+    # Env credentials are required only for the env account; with
+    # WHATSAPP_PROVIDER=program each program's supervisor enters its
+    # own account in the app (encrypted in DB), env is just fallback.
+    if cfg.get("WHATSAPP_PROVIDER") != "program":
+        for name in ("WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"):
+            if not cfg.get(name):
+                errors.append(f"{name} is required in production")
+    for name in ("WHATSAPP_OTP_TEMPLATE", "WHATSAPP_OFFER_TEMPLATE",
                  "WHATSAPP_REMINDER_1MONTH_TEMPLATE",
                  "WHATSAPP_REMINDER_1WEEK_TEMPLATE"):
         if not cfg.get(name):

@@ -14,6 +14,9 @@ class Family(TimeStampedUUIDModel):
                                    on_delete=models.SET_NULL, related_name="created_families")
     home_address = models.CharField(max_length=255, blank=True,
                                     help_text="Private: coordinator + same-shift helpers only.")
+    # Optional contact email (supervisor CSV upload / family profile).
+    # Private like phone: own family + program supervisor/coordinator.
+    contact_email = models.EmailField(blank=True)
     city = models.CharField(max_length=80, blank=True)
     area = models.CharField(max_length=80, blank=True, db_index=True,
                             help_text="Area proxy for distance in fair scheduling.")
@@ -50,9 +53,19 @@ class FamilyMember(TimeStampedUUIDModel):
     phone = models.CharField(max_length=20, blank=True, db_index=True)
     phone_verified = models.BooleanField(default=False)
     # DOB and social IDs are finish-later and consent-gated (see Consent).
+    # Supervisor-supplied values (CSV upload / supervisor create) are
+    # UNVERIFIED until the person claims the record and confirms their
+    # own details; recognition tagging and birthday logic skip
+    # unverified values. Claiming via OTP verifies the phone only.
     date_of_birth = models.DateField(null=True, blank=True)
+    date_of_birth_verified = models.BooleanField(default=False)
     facebook_id = models.CharField(max_length=120, blank=True)
+    facebook_id_verified = models.BooleanField(default=False)
     instagram_id = models.CharField(max_length=120, blank=True)
+    instagram_id_verified = models.BooleanField(default=False)
+    # Where the profile details came from: self | family |
+    # supervisor_csv | supervisor_create | claim | "" (unknown/legacy).
+    profile_details_source = models.CharField(max_length=40, blank=True)
     whatsapp_id = models.CharField(max_length=120, blank=True)
     is_primary = models.BooleanField(default=False)
     is_minor_override = models.BooleanField(null=True, blank=True,
@@ -68,6 +81,10 @@ class FamilyMember(TimeStampedUUIDModel):
 
     @property
     def is_minor(self) -> bool:
+        # An explicit minor flag is never cleared by an unverified,
+        # supervisor-supplied DOB that claims adulthood.
+        if self.is_minor_override:
+            return True
         if self.date_of_birth:
             today = timezone.localdate()
             age = today.year - self.date_of_birth.year - (

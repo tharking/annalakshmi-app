@@ -13,6 +13,57 @@ from .models import Consent, FamilyMember
 from .serializers import ConsentSerializer, FamilyMemberSerializer, FamilySerializer
 
 
+def _phone_clash_response(phone, family, exclude_member=None):
+    """409 if a member phone would collide with another identity.
+
+    A phone is a login/claim key: letting a family record take a
+    number that belongs to another login or another family's
+    volunteer record creates claim conflicts later. Changing your
+    OWN login number goes through the verified phone-change flow
+    (POST me/phone-change/request/), never a direct member edit.
+    """
+    from apps.accounts.models import User
+
+    if not phone:
+        return None
+    if User.objects.filter(phone=phone).exists():
+        return Response(
+            {"detail": "That number already belongs to a login account.",
+             "code": "phone_taken_by_user"}, status=409)
+    clash = FamilyMember.objects.filter(phone=phone).exclude(
+        family=family)
+    if exclude_member is not None:
+        clash = clash.exclude(pk=exclude_member.pk)
+    if clash.exists():
+        return Response(
+            {"detail": "That number belongs to another volunteer family.",
+             "code": "phone_taken_by_volunteer"}, status=409)
+    return None
+
+
+_DETAIL_FIELDS = {
+    "date_of_birth": "date_of_birth_verified",
+    "facebook_id": "facebook_id_verified",
+    "instagram_id": "instagram_id_verified",
+}
+
+
+def _mark_detail_verification(member, request_user, changed_fields):
+    """DOB/social IDs are verified only when the person themselves
+    supplies/confirms them. A family member editing someone else
+    (spouse/child) leaves the values unverified, as does any
+    supervisor-supplied value; claiming via OTP verifies phone only.
+    """
+    if not changed_fields:
+        return
+    is_self = member.user_id is not None and member.user_id == request_user.id
+    for field in changed_fields:
+        setattr(member, _DETAIL_FIELDS[field], bool(is_self))
+    member.profile_details_source = "self" if is_self else "family"
+    member.save(update_fields=[*_DETAIL_FIELDS.values(),
+                               "profile_details_source", "updated_at"])
+
+
 def _own_family_or_404(request):
     fam = get_user_family(request.user)
     if fam is None:
@@ -27,12 +78,64 @@ class FamilyCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        if get_user_family(request.user) is not None:
+        existing = get_user_family(request.user)
+        if existing is not None:
+            # Claimed/existing family following another program's
+            # signup link: join that program with the SAME family
+            # (history preserved) instead of erroring or duplicating.
+            if request.data.get("program_slug"):
+                from apps.programs.models import Program, ProgramMembership
+
+                program = Program.objects.filter(
+                    slug=request.data["program_slug"], is_active=True).first()
+                if program is None:
+                    return Response({"detail": "Unknown program.",
+                                     "code": "unknown_program"}, status=400)
+                ProgramMembership.objects.update_or_create(
+                    program=program, family=existing,
+                    defaults={"status": ProgramMembership.Status.ACTIVE,
+                              "joined_via": "signup_link",
+                              "added_by": request.user})
+                data = FamilySerializer(
+                    existing, context={"request": request}).data
+                data["joined_program_slug"] = program.slug
+                return Response(data, status=200)
             return Response({"detail": "You already belong to a family. "
                                        "Use GET/PATCH families/me/."}, status=400)
-        serializer = FamilySerializer(data=request.data, context={"request": request})
+        data = {k: v for k, v in request.data.items() if k != "program_slug"}
+        serializer = FamilySerializer(data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         family = serializer.save(created_by=request.user)
+        # Signup links carry the program: joining a shelter joins its
+        # program. Explicit program_slug wins; preferred shelter's
+        # program is next; otherwise the default program.
+        from apps.programs.models import (
+            Program,
+            ProgramMembership,
+            get_default_program,
+        )
+
+        program = None
+        if request.data.get("program_slug"):
+            program = Program.objects.filter(
+                slug=request.data["program_slug"], is_active=True).first()
+        if program is None and family.preferred_shelter_id:
+            program = family.preferred_shelter.program
+        program = program or get_default_program()
+        ProgramMembership.objects.update_or_create(
+            program=program, family=family,
+            defaults={"status": ProgramMembership.Status.ACTIVE,
+                      "joined_via": "signup_link", "added_by": request.user})
+        # Self-registration after WhatsApp OTP = confirmed opt-in.
+        from apps.communications.models import WhatsAppOptIn
+        from apps.communications.optin import ensure_opt_in
+
+        ensure_opt_in(
+            program, family, status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Registered via the app after WhatsApp OTP verification",
+            source="signup", recorded_by=request.user,
+            volunteer_action=bool(
+                request.data.get("whatsapp_opt_in_consent")))
         # The creator becomes the primary member, phone already OTP-verified.
         FamilyMember.objects.create(
             family=family, user=request.user,
@@ -77,9 +180,15 @@ class FamilyMemberListCreateView(APIView):
         data = dict(request.data)
         if data.get("phone"):
             data["phone"] = normalize_phone(data["phone"])
+            clash = _phone_clash_response(data["phone"], fam)
+            if clash is not None:
+                return clash
         serializer = FamilyMemberSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         member = serializer.save(family=fam)
+        _mark_detail_verification(
+            member, request.user,
+            [f for f in _DETAIL_FIELDS if data.get(f)])
         self._save_consents(member, request.data.get("consents"))
         return Response(FamilyMemberSerializer(member).data, status=201)
 
@@ -114,10 +223,30 @@ class FamilyMemberDetailView(APIView):
         if data.get("phone"):
             data["phone"] = normalize_phone(data["phone"])
             if data["phone"] != member.phone:
+                if member.user_id is not None:
+                    # A linked member's phone is their login identity:
+                    # only the OTP-verified phone-change flow moves it.
+                    return Response(
+                        {"detail": "This member signs in with that "
+                                   "number. Use the verified phone-change "
+                                   "flow (POST me/phone-change/request/) "
+                                   "to change it.",
+                         "code": "use_phone_change"}, status=400)
+                clash = _phone_clash_response(
+                    data["phone"], member.family, exclude_member=member)
+                if clash is not None:
+                    return clash
                 member.phone_verified = False
+        before = {f: getattr(member, f) for f in _DETAIL_FIELDS}
         serializer = FamilyMemberSerializer(member, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        member.refresh_from_db()
+        _mark_detail_verification(
+            member, request.user,
+            [f for f in _DETAIL_FIELDS
+             if f in data and str(getattr(member, f) or "")
+             != str(before[f] or "")])
         FamilyMemberListCreateView._save_consents(member, request.data.get("consents"))
         member.refresh_from_db()
         return Response(FamilyMemberSerializer(member).data)
@@ -147,11 +276,26 @@ class FamilyMemberInviteView(APIView):
             return Response({"detail": "Minors do not get their own login."}, status=400)
         if not member.phone:
             return Response({"detail": "Add this member's mobile number first."}, status=400)
+        from apps.programs.models import ProgramMembership
+
+        membership = fam.program_memberships.filter(
+            status=ProgramMembership.Status.ACTIVE).select_related(
+            "program").first()
+        program = membership.program if membership else None
+        from apps.communications.optin import is_suppressed
+
+        if is_suppressed(member.phone, program):
+            return Response(
+                {"detail": "This number opted out of WhatsApp messages "
+                           "(STOP). They must reply START before invites "
+                           "can be sent.", "code": "opted_out"}, status=409)
+        signup_url = program.signup_url() if program else settings.PUBLIC_SIGNUP_URL
         send_whatsapp(
             member.phone, settings.WHATSAPP_FAMILY_INVITE_TEMPLATE,
             body=f"Namaste {member.name}! {fam.name} added you on the Annalakshmi app. "
-                 f"Sign in with this mobile number to verify: {settings.PUBLIC_SIGNUP_URL}",
-            reference_type="family_member", reference_id=member.id)
+                 f"Sign in with this mobile number to verify: {signup_url}",
+            reference_type="family_member", reference_id=member.id,
+            program=program, template_kind="family_invite")
         return Response({"detail": "WhatsApp invite sent. They verify their own phone "
                                    "with a one-time code when they sign in."})
 
@@ -167,3 +311,61 @@ class MemberConsentView(APIView):
         member = get_object_or_404(FamilyMember, pk=member_id, family=fam)
         FamilyMemberListCreateView._save_consents(member, request.data)
         return Response(ConsentSerializer(member.consents.all(), many=True).data)
+
+
+class MemberConfirmDetailsView(APIView):
+    """POST families/me/members/{id}/confirm-details/
+
+    The person confirms their OWN profile details after claiming:
+    {confirm: ["date_of_birth", "facebook_id", "instagram_id"]} marks
+    existing (e.g. supervisor-supplied) values verified, and/or new
+    values may be supplied in the same call. Only the member linked
+    to the signed-in user can confirm their own details — nobody can
+    verify someone else's DOB/social IDs. Until confirmed, tagging
+    and birthday logic skip the values.
+    """
+
+    serializer_class = FamilyMemberSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, member_id):
+        fam = _own_family_or_404(request)
+        if fam is None:
+            return Response({"detail": "No family yet."}, status=404)
+        member = get_object_or_404(FamilyMember, pk=member_id, family=fam)
+        if member.user_id != request.user.id:
+            return Response(
+                {"detail": "Only the person themselves can confirm "
+                           "their own details, after claiming their "
+                           "record by signing in with their phone.",
+                 "code": "not_own_record"}, status=403)
+        data = {f: request.data[f] for f in _DETAIL_FIELDS
+                if f in request.data}
+        if data:
+            serializer = FamilyMemberSerializer(member, data=data,
+                                                partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            member.refresh_from_db()
+        confirm = request.data.get("confirm") or []
+        if isinstance(confirm, str):
+            confirm = [confirm]
+        confirmed = []
+        for field in confirm:
+            if field in _DETAIL_FIELDS and getattr(member, field):
+                setattr(member, _DETAIL_FIELDS[field], True)
+                confirmed.append(field)
+        for field in data:
+            if getattr(member, field):
+                setattr(member, _DETAIL_FIELDS[field], True)
+                if field not in confirmed:
+                    confirmed.append(field)
+        if confirmed:
+            member.profile_details_source = "self"
+            member.save(update_fields=[*_DETAIL_FIELDS.values(),
+                                       "profile_details_source",
+                                       "updated_at"])
+        member.refresh_from_db()
+        payload = FamilyMemberSerializer(member).data
+        payload["confirmed_fields"] = confirmed
+        return Response(payload)

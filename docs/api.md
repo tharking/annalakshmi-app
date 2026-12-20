@@ -36,10 +36,12 @@ Rules:
   logs. Console mode must be impossible to enable in production.
 - Tokens are stored in secure device storage on mobile. Logging out
   deletes the token server-side (revocation endpoint) and on device.
-- Roles: `volunteer`, `coordinator`, `admin`. Coordinator-only endpoints
-  return `403` for volunteers; other families' private data returns
-  `403`/`404` (prefer `404` where existence itself is sensitive, e.g.
-  party host addresses).
+- Roles: `volunteer`, shelter `coordinator`, **Program Supervisor**
+  (manages one program's shelters/volunteers/channels), global
+  `admin`. Cross-program access returns `404` (another program's
+  shelters, members, and channel config are invisible, not just
+  forbidden); coordinator-only actions inside your program return
+  `403` for volunteers.
 
 ## Conventions
 
@@ -76,7 +78,7 @@ Rules:
 > awards, imports create/preview/approve. The live OpenAPI schema at
 > `/api/schema/` (Swagger UI at `/api/docs/`) is the source of truth.
 > Rows such as logout, detail/PATCH endpoints, `join-requests/mine`,
-> `awards/recompute`, import reject and the WhatsApp webhook are **planned**,
+> `awards/recompute` and import reject are **planned**,
 > not yet implemented.
 
 ### Auth & profile
@@ -97,6 +99,7 @@ Rules:
 | PATCH | `/families/me` | user | Update family name, preferred shelter, primary contact |
 | POST | `/families/me/members/{id}/invite` | user | Invite adult member to verify own phone |
 | POST | `/families/me/members/{id}/consents` | user | Set consent kinds: `birthday`, `social_tagging`, `photo`, `contact_sharing` (all default off) |
+| POST | `/families/me/members/{id}/confirm-details/` | user (the member themselves) | Confirm own DOB/FB/IG (`{confirm:[...]}` and/or new values); only the claimed person can verify their own details — supervisor-supplied values stay unverified (untagged, no birthday wish) until then |
 | POST | `/families/me/members` | user | Add member (name, relationship, phone, DOB, FB/IG/WhatsApp IDs — finish-later allowed) |
 | PATCH | `/families/me/members/{id}` | user | Update member; adults verify their own phone |
 | DELETE | `/families/me/members/{id}` | user | Remove member |
@@ -202,8 +205,8 @@ answered in the app)*. The API and WhatsApp must never diverge in state.
 
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
-| GET | `/webhooks/whatsapp` | Meta | Webhook verification handshake |
-| POST | `/webhooks/whatsapp` | Meta | Inbound replies (Yes/No/alternate), delivery receipts; verify `X-Hub-Signature-256` with the app secret |
+| GET | `/api/v1/webhooks/whatsapp/` | Meta | Webhook verification handshake (`hub.verify_token`/`hub.challenge`; per-program token from channel config, else env) |
+| POST | `/api/v1/webhooks/whatsapp/` | Meta | Inbound messages, `X-Hub-Signature-256` verified with the program's app secret (else env; refused outside DEBUG when no secret is configured). Keywords honoured immediately: YES stay, MANUAL auto-scheduling opt-out, LEAVE program opt-out, STOP program opt-out + suppression, START rejoin; delivery/read/failed statuses update trial-batch metrics. Offer Yes/No handling is a later milestone |
 
 Exact webhook path is set in the Meta app config — keep code and
 [whatsapp-setup.md](whatsapp-setup.md) in sync.
@@ -240,3 +243,164 @@ curl -X POST http://localhost:8000/api/v1/offers/42/accept \
   checking mobile usage.
 - Update this doc and regenerate/check the OpenAPI schema in the same PR
   as any endpoint change.
+
+
+## Programs (multi-program)
+
+Annalakshmi is one **Program**; other groups run their own programs
+with their own shelters, volunteers, WhatsApp account, and
+Facebook/Instagram pages on the same deployment. The program, not
+the city, is the isolation boundary: one city can have several
+programs (different supervisors/volunteers), fully isolated;
+city/region are descriptive only, and signup links disambiguate by
+program slug. A shelter belongs to
+exactly one program; a family may join several programs; shifts,
+offers, parties, awards, recognition, and service records inherit
+their program through the shelter.
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `GET /api/v1/programs/` | signed in | Programs you belong to/supervise (admin: all; anonymous: default only) |
+| `POST /api/v1/programs/` | admin | Create a program (+ empty channel config) |
+| `GET /api/v1/programs/mine/` | signed in | My programs with `my_role`, `roles[]`, `coordinator_shelter_ids[]` (see [roles.md](roles.md)) |
+| `GET /api/v1/programs/<slug>/` | member/supervisor/admin | `404` cross-program |
+| `PATCH /api/v1/programs/<slug>/` | supervisor/admin | Branding/city/description; slug immutable |
+| `GET /api/v1/programs/<slug>/signup/` | public | Branding + active shelters, no private data; powers signup links |
+| `GET /api/v1/programs/signup-by-shelter/<shelter-slug>/` | public | Legacy shelter-only links → default program |
+| `POST /api/v1/programs/<slug>/join/` | signed in (family) | Join program, optional `shelter_slug`; idempotent |
+| `GET /api/v1/programs/<slug>/members/` | supervisor/admin, or coordinator of any shelter in the program (read-only) | Privacy-safe volunteer list: `family_id`/`family_name` (+ public `family`), `membership_status`, `shelter_mappings[]` (shelter id/name/slug, eligible/preferred/is_active/source, this program only). **No phone/email/DOB/social/address** — a coordinator needing a phone uses their own shelter's `/shelters/<id>/volunteers/`. Plain volunteer of the program: `403`; other program: `404` |
+| `POST /api/v1/programs/<slug>/members/` | supervisor/admin | Add existing family by `phone` or `family_id` (or create phone-only volunteer with `name`). WhatsApp opt-in: `whatsapp_opt_in_basis` or `attest_whatsapp_opt_in:true` records the supervisor attestation; no basis → `unknown`, no shift messages. Optional `date_of_birth`/`facebook_id`/`instagram_id` stored **unverified** |
+| `GET/PATCH /api/v1/programs/<slug>/members/<family_id>/` | supervisor/admin | Privacy-safe volunteer view incl. `whatsapp_opt_in` {status, basis, source, recorded_by_phone, recorded_at, opted_out_at, intro_sent_at, strictness}; edit name/city/area/contact_email/preferred shelter/primary name+phone only |
+| `POST /api/v1/programs/<slug>/members/<family_id>/whatsapp-opt-in/` | supervisor/admin | `{status: attested\|confirmed\|opted_out, basis}` — basis mandatory, audit-logged; overriding an opt-out is `409 opted_out_cannot_override` (volunteer must START / confirm link / claim+consent) |
+| `DELETE /api/v1/programs/<slug>/members/<family_id>/` | supervisor/admin | Soft-remove membership; `?hard=true` hard-deletes only with no history, else `409` |
+| `GET /api/v1/programs/<slug>/members/<family_id>/history/` | supervisor/admin | Past+future shifts, offers, service records, counts |
+| `POST /api/v1/programs/<slug>/volunteers/import/preview/` | supervisor/admin | CSV `file` or JSON `{rows}`/`{csv}`; classify create/duplicate_review/error, writes nothing. Returns `suggested_whatsapp_opt_in_basis` to pre-fill for existing-volunteer uploads; rows carry `whatsapp_opt_in_status` preview |
+| `POST /api/v1/programs/<slug>/volunteers/import/confirm/` | supervisor/admin | Create phone-only family/membership (+shelter mapping); duplicate phones are **queued for merge review**, never silently skipped/merged; created/queued/errors report. Attestation: per-row `whatsapp_opt_in_basis` column, or confirm-level `whatsapp_opt_in_basis` / `attest_whatsapp_opt_in:true` covering all rows (supervisor recorded as attester); no basis → opt-in `unknown`. Optional `date_of_birth`/`facebook_id`/`instagram_id` columns stored unverified |
+| `GET /api/v1/programs/<slug>/duplicate-reviews/?status=open\|all` | supervisor/admin | Merge-review queue for duplicate-phone uploads |
+| `POST /api/v1/programs/<slug>/duplicate-reviews/<id>/resolve/` | supervisor/admin | `{action: merge_into_existing\|create_separate\|discard, note?}`; merge preserves memberships/history, deletes nothing; audit-logged |
+| `GET /api/v1/programs/<slug>/whatsapp-send-batches/` | supervisor/admin | Staged welcome trial batches: status, cumulative metrics (sent/delivered/read/replies/stay/manual-only/program opt-outs/STOPs/blocks-reports/invalid), `chunks[]` (per-chunk metrics, `warning_active`, `warning_reasons[]` with code/chunk_number/count/threshold), batch `warning_reasons`, gate snapshot (`observation_window_hours`, `block_report_threshold_count`, `opt_out_threshold_count`, `invalid_threshold_count`, `opt_out_threshold_percent`), `last_chunk_sent_at`, `observation_unlock_at`, `observation_locked`/`continue_locked`, and `observation{window_hours,enabled,unlock_at,locked,override_by_phone,override_at,override_reason}`. Trial chunks select most recently active volunteers first (latest verified last-served in this program, then no-history, stable queue-order tie-break). Upload confirm returns the batch as `whatsapp_send_batch` |
+| `POST /api/v1/programs/<slug>/whatsapp-send-batches/<id>/continue/` | supervisor/admin | Send next chunk after review; never auto-sends. Two gates, both audit-logged, either alone insufficient when both apply: (1) per-chunk warning (default any block/report, 2+ program opt-outs/STOPs, 3+ invalid, or opt-out/STOP rate > percent threshold, judged per chunk — cumulative never clears a bad chunk) requires `{confirm:true}`, else `409 warning_confirmation_required`; (2) observation window (default 24h after the last chunk, 0 disables) locks Continue until `observation_unlock_at`, else `409 observation_window_locked`; early override requires `{override_observation_window:true, override_reason:"…"}` (both, non-empty reason), else `409 observation_override_requires_acknowledgement_and_reason`. Error body carries `batch` with current locked/warning state |
+| `POST /api/v1/programs/<slug>/whatsapp-send-batches/<id>/pause/` | supervisor/admin | Pause staged sending |
+| `POST /api/v1/programs/<slug>/whatsapp-send-batches/<id>/cleanup/` | supervisor/admin | `{family_ids, action: remove\|mark, note?}` clean the list before resuming; remove inactivates membership + cancels queued welcomes |
+| `GET /api/v1/programs/<slug>/claim-events/` | supervisor/admin | Volunteer records claimed via OTP, with name-mismatch / sensitive-history flags |
+| `POST /api/v1/programs/<slug>/claim-events/<id>/action/` | supervisor/admin | `{action: flag\|revoke_link\|clear, note?}`; revoke unlinks the login pending review, history stays with the family |
+| `GET /api/v1/programs/<slug>/roster/` | supervisor/admin | All shifts: shelter, date, cook family, delivery family, status; `?from=&to=&shelter=&status=` |
+| `GET /api/v1/programs/<slug>/supervisors/` | supervisor/admin | List supervisors |
+| `POST /api/v1/programs/<slug>/supervisors/` | admin only | Appoint supervisor by phone (multiple per program; no volunteer profile created) |
+| `DELETE /api/v1/programs/<slug>/supervisors/<user_id>/` | admin only | Deactivate one supervisor; last active one cannot be removed (`409`) |
+| `GET/PATCH /api/v1/programs/<slug>/channel-config/` | supervisor/admin | WhatsApp/FB/IG config incl. `whatsapp_opt_in_strictness` (`attestation_allowed` default \| `confirmation_required`), `whatsapp_trial_batch_size` (default 10), `whatsapp_trial_observation_hours` (default 24; 0 disables the post-chunk observation lock), per-chunk warning counts `whatsapp_trial_block_report_threshold_count` (default 1), `whatsapp_trial_opt_out_threshold_count` (default 2), `whatsapp_trial_invalid_threshold_count` (default 3; count 0 disables that trigger), legacy per-chunk `whatsapp_trial_opt_out_threshold_percent` (default 25, kept as an additional trigger), and `whatsapp_intro_template`. Gate edits apply to new batches (snapshotted at creation). Secrets write-only, responses show `<field>_configured` + `<field>_masked` (last 4) only |
+| `POST /api/v1/programs/<slug>/channel-config/test-whatsapp/` | supervisor/admin | Test to supervisor's own phone only; dry-run simulates, no network |
+| `POST /api/v1/programs/<slug>/channel-config/test-facebook/` / `test-instagram/` | supervisor/admin | Dry-run simulates; live requires `{confirm:true}` (public post), else `409 requires_confirmation` |
+
+Signup links carry the program:
+`{PUBLIC_BASE_URL}/signup/<program-slug>/<shelter-slug>` and mobile
+deep link `annalakshmi://signup/<program>/<shelter>`. Family
+registration accepts `program_slug` and creates the membership;
+picking a shelter joins its program. OTP requests accept
+`program_slug` so codes send from that program's WhatsApp account
+(returning-user login without it uses the env/default account).
+List endpoints (`shelters`, `shifts`, `parties`, `recognition`,
+`awards`) accept `?program=<slug>` and are always scoped to the
+caller's programs.
+
+
+## Role endpoints (supervisor / coordinator / volunteer)
+
+See [roles.md](roles.md) for the full model (program-first, user ≠
+volunteer, capability matrix, documented behaviors).
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `GET /auth/me/` | signed in | `family_id` may be null; `program_roles[]`, `volunteer_program_slugs`, `supervised_program_slugs`; `programs[]` entries also carry populated `my_role`, `roles[]`, `coordinator_shelter_ids[]` (same as `programs/mine/`) |
+| `POST /shelters/` , `PATCH /shelters/<id>/` | supervisor/admin | Adding/editing shelters is a supervisor duty |
+| `GET/POST /shelters/<id>/coordinators/` | coordinator/supervisor list; supervisor/admin add | Multiple per shelter, by phone; creates login only, no volunteer profile |
+| `DELETE /shelters/<id>/coordinators/<user_id>/` | supervisor/admin | Deactivate one coordinator |
+| `GET/POST /shelters/<id>/volunteers/` | coordinator of shelter / supervisor | Shelter-volunteer mapping (eligible/preferred/notes); program members only |
+| `PATCH/DELETE /shelters/<id>/volunteers/<family_id>/` | coordinator/supervisor | Edit mapping; delete soft-deactivates |
+| `POST /shelters/<id>/join/` , `/leave/` | volunteer member | Self-service shelter join/leave |
+| `GET/POST /shelters/<id>/menus/` | member read; coordinator/supervisor add | Shelter menu selection from global library (`serves_override`, order, notes) |
+| `PATCH/DELETE /shelters/<id>/menus/<selection_id>/` | coordinator/supervisor | Edit/deactivate selection |
+| `POST /shifts/create/` | coordinator/supervisor | Single shift; inherits shelter menu; duplicate shelter/date `409` |
+| `GET /shifts/<id>/` | program member | Cook/delivery families, party id; coordinator sees pending counts |
+| `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
+| `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
+| `POST /shifts/<id>/unassign/` `{role}` | coordinator/supervisor | Frees slot(s) |
+| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Pending application; **no auto-assign**, coordinator approves |
+| `GET /shifts/<id>/applications/` , `GET /applications/mine/` | coordinator / volunteer | Application lists |
+| `POST /applications/<id>/approve/` / `reject/` | coordinator/supervisor | Approve assigns + auto-rejects filled-slot others |
+| `POST /offers/<id>/request-replacement/` | assigned family | Opens replacement; original stays assigned until confirmed |
+| `GET /replacements/?program=&status=open` | program member | Open swap candidates in my programs |
+| `POST /replacements/<id>/claim/` | volunteer member | First claim wins |
+| `POST /replacements/<id>/confirm/` / `decline-claim/` / `cancel/` | original family or coordinator/supervisor | Confirm moves assignment |
+| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities, host, spots; address only host/accepted/coordinator |
+| `GET /parties/<id>/join-requests/list/` | host/coordinator | Join requests (POST join + accept/decline as before, host-only) |
+| `POST /photos/` (multipart) , `GET /photos/?party=&shift=&delivery_run=` | member/coordinator | Consent required; program-scoped list |
+| `GET /recognition/queue/?shelter=&status=` | coordinator (own shelter) / supervisor | Approval queue |
+| `PATCH /recognition/<id>/` | coordinator/supervisor | Edit draft (rejected → back to draft) |
+| `POST /recognition/<id>/approve/` / `reject/` `{reason?}` | coordinator/supervisor | Sets approved_by/at or rejection reason |
+| `POST /recognition/<id>/publish/` | coordinator/supervisor | Approved posts only (`409` otherwise); triple-safety provider results |
+
+| `GET /party/<token>/` | public (bearer link) | Invite card page, program-branded; `?download=1` saves it; JSON with `Accept: application/json` |
+| `POST /party/<token>/photos/` | public (bearer link) | Multipart photo upload, consent checkbox required |
+| `POST /party/<token>/join-requests/<id>/accept/` / `decline/` | public (bearer link) | Host approves/declines; wrong-party/expired/revoked/tampered → generic `404` |
+| `GET/POST /parties/<id>/action-links/` | host/coordinator/supervisor | List link metadata / mint fresh link (URL once) |
+| `POST /action-links/<id>/revoke/` | host/coordinator/supervisor | Revoke a link immediately |
+
+Phone-only volunteers: CSV upload and `POST /programs/<slug>/members/`
+with `{phone, name}` create family+member with **no login account**;
+offer/confirmation/reminder WhatsApp messages to them carry the action
+link, preceded once by a program introduction (why + STOP). Messages
+are opt-in-checked: opted-out and unknown never receive shift
+messages (blocked attempts logged `status=blocked`); minors are
+routed to the adult primary contact. Later OTP signup with the same
+phone claims the record (see guardrails in [roles.md](roles.md)).
+
+## Self-service after claiming (phone-only → user)
+
+Claiming never breaks assignments, party hosting, or history, and the
+non-user path stays fully functional with zero account creation.
+`POST /auth/otp/verify/` accepts optional `program_slug` /
+`shelter_slug` (signup link), `name` (compared with the claimed
+record's name for the supervisor claim review), and
+`whatsapp_opt_in_consent` (explicit consent that re-opts-in after an
+earlier STOP; without it an opt-out stands through claiming): a claimed or existing family also joins
+that program (same family, other programs' history preserved). The
+response adds `claimed_volunteer_record`, `claim_conflict`,
+`family_id`, and `joined_program_slug`. Posting `POST /families/`
+with `program_slug` when a family already exists likewise joins that
+program and returns the existing family (`200`), never a duplicate.
+Joining other shelters/programs afterwards:
+`POST /programs/<slug>/join/` then `POST /shelters/<id>/join/`.
+Family profile: `PATCH /families/me/`; member FB/IG IDs:
+`PATCH /families/me/members/<id>/`; consents:
+`POST /families/me/members/<id>/consents/`. A linked member's phone
+cannot be edited directly (`400 use_phone_change`); member phones
+that collide with another login/volunteer family are `409`.
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `GET /me/shelter-mappings/?program=<slug>` | signed in | Caller's family shelter join/mapping state across every actively-joined program: one row per mapping (`shelter_id/name/slug/city/area`, `program_id/slug/name`, `joined`/`is_active`, `eligible`, `preferred`, `source`; left shelters included with `joined:false`). No family (supervisor/coordinator-only) → `[]`. Optional `?program=` filter |
+| `GET /me/history/?program=<slug>` | signed in | Own past/future shifts, offers, service records, award standing + counts, grouped per program (all programs the family belongs to; empty for supervisor/coordinator-only users) |
+| `POST /me/phone-change/request/` `{new_phone, program_slug?}` | signed in | WhatsApp OTP to the **new** number (console in dev; `dev_code` only when DEBUG). Program resolution: explicit slug, else first volunteer membership, else supervised program, else env/default account. Rate-limited (per number + per account), expiry/attempts as login OTP |
+| `POST /me/phone-change/verify/` `{code, program_slug?}` | signed in | Switches login + linked/primary member phone atomically; keeps family/memberships/assignments/history; revokes outstanding action links; audit log + WhatsApp notice to both numbers; old number no longer signs in to the account. Returns `old_phone`, `phone`, `revoked_action_links`, `user` |
+| `GET /programs/<slug>/claim-conflicts/?status=open\|all` | supervisor/admin | OTP signups that could not safely claim a record in this program (see below) |
+| `POST /programs/<slug>/claim-conflicts/<id>/resolve/` `{status: resolved\|dismissed, note?}` | supervisor/admin | Marks the flag handled after manual resolution; never links/merges itself |
+
+Phone change rejects with `409` and a clear `code`
+(`phone_taken_by_user` / `phone_taken_by_volunteer`) if the new
+number belongs to another account or to a claimed/unclaimed
+volunteer record — checked at request and again at verify, so a
+number taken in between fails without burning the code. No silent
+merge, ever. Wrong/expired/attempt-limited codes return
+`incorrect_code` / `code_expired` / `too_many_attempts` (`429`).
+
+Claim conflicts: if the signup phone matches record(s) already
+claimed by a different login, several records share the phone
+(ambiguous — none auto-claimed), or the user already belongs to
+another family, nothing is merged. The user proceeds as their own
+account without that history (`claim_conflict: true` in the verify
+response, no other family's details exposed), and a
+`VolunteerClaimConflict` is flagged to the supervisors of the
+involved families' programs (and global admin) via the
+claim-conflicts endpoints above. Repeat sign-ins refresh the one
+open conflict instead of spamming new ones.

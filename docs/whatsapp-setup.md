@@ -62,9 +62,10 @@ never message real numbers.
    `whatsapp_business_management` permissions. Do not use a personal
    user token — it expires and ties production to one person.
 5. **Configure the webhook** in the app's WhatsApp settings:
-   - Callback URL *(planned webhook, not yet implemented in the foundation backend)*: `https://api.<domain>/api/v1/webhooks/whatsapp`
-     (exact path per backend URL config — keep in sync with
-     [api.md](api.md)).
+   - Callback URL: `https://api.<domain>/api/v1/webhooks/whatsapp/`
+     (implemented: GET handshake + signed POST; STOP/START/YES/
+     MANUAL/LEAVE keywords and delivery statuses are processed,
+     offer Yes/No replies are the next milestone).
    - Verify token: invent a random string, set it as
      `WHATSAPP_WEBHOOK_VERIFY_TOKEN` in the backend env, paste the same
      value into Meta. The backend answers Meta's `GET` handshake.
@@ -104,6 +105,8 @@ matter for pricing and approval: **authentication** (OTP), **utility**
 | `party_join_decision` | Utility | Host accepted/declined a join request | Party date, host first name (address only after acceptance, in-app or 1:1 message) |
 | `delivery_thank_you` | Utility | Thanks + recognition link after delivery | Shelter, recognition link |
 | `recognition_post` | Marketing (if promotional) | Share recognition + signup link | Shelter, signup link |
+| `program_intro` | Utility | Welcome on being added to the approved volunteers list: signup messages ahead, YES stay / MANUAL manual-only / LEAVE program opt-out / STOP (quick-reply buttons) | Program name |
+| `volunteer_claimed` | Utility | Supervisor notice that a volunteer record was claimed (review flag when name mismatch + sensitive history) | Family, program |
 
 Template rules of thumb:
 
@@ -127,9 +130,25 @@ Template rules of thumb:
   are allowed for 24 hours; outside it, templates only. Design offer
   flows so the volunteer's Yes/No reply opens the window for follow-ups
   (party card, address after acceptance, delivery instructions).
-- **Opt-in/opt-out:** volunteers opt in by signing up and verifying.
-  Honour STOP/opt-out immediately, record it, and stop all non-essential
-  messages. (OTP for a login they initiate is still expected.)
+- **Opt-in/opt-out:** volunteers opt in by signing up and verifying,
+  or by supervisor attestation for existing volunteers (basis +
+  attester recorded on upload; per-program strictness can require
+  volunteer confirmation instead). Every added volunteer gets a
+  welcome (approved list, signup messages, YES/MANUAL/LEAVE/STOP),
+  staged in trial chunks (default 10, most recently active first,
+  then pause: Continue is locked for a 24h observation window —
+  0 disables, early override needs acknowledgement + reason,
+  audit-logged — and each chunk is judged on its own metrics:
+  any block/report, 2+ program opt-outs/STOPs, 3+ invalid numbers,
+  or >25% program opt-out/STOP rate warns to clean the list or the
+  account might get blocked; cumulative totals never clear a bad
+  chunk, and the next chunk needs explicit supervisor
+  confirmation past a warning). MANUAL = auto-scheduling opt-out only
+  (manual shift picking + confirmations/reminders kept); LEAVE =
+  program opt-out (membership inactive, no program messages);
+  STOP = program opt-out + phone suppression. Honour all
+  immediately and record them. (OTP for a login they initiate is
+  still expected.) See [roles.md](roles.md) for the full model.
 - **Messaging tiers/limits:** new numbers start with limited daily
   unique recipients; limits rise with quality rating and verification.
   Sunday-offer bursts should be staggered, not blasted, to protect the
@@ -146,10 +165,15 @@ Template rules of thumb:
 - Verify signature, respond `200` fast, process asynchronously or
   idempotently — Meta retries, and duplicate Yes replies must not
   double-assign a shift.
-- Map inbound replies to offer state transitions identical to the API
-  (`accept` / `decline` / `choose-alternate`); record `channel=whatsapp`.
-- Handle delivery/read statuses and failures (invalid number, blocked)
-  by flagging the family record for coordinator follow-up.
+- STOP/START/YES/MANUAL/LEAVE keywords are handled now
+  (`handle_inbound_keyword`); mapping offer Yes/No replies to offer
+  state transitions (`accept` / `decline` / `choose-alternate`) is
+  the next milestone — note a bare YES currently means "stay" per
+  the welcome message, so offer replies need button payloads with
+  the offer ID to stay unambiguous.
+- Delivery/read/failed statuses update staged-batch metrics
+  (invalid numbers counted separately); blocks/reports are recorded
+  when a provider signal exists.
 - Log message IDs and statuses, never OTP codes; mask phone numbers in
   logs.
 
@@ -164,3 +188,23 @@ Template rules of thumb:
 - **Number banned/quality collapse:** prevention is opt-in discipline
   above; recovery is via Meta Business support with the organisation
   account — another reason accounts must be organisation-owned.
+
+
+## Per-program WhatsApp accounts
+
+Each program has its own WhatsApp Business account/number, entered by
+its Program Supervisor in the app (Profile → WhatsApp/Facebook/
+Instagram settings): phone-number ID, WABA ID, display number,
+template names, and the access token (Fernet-encrypted at rest,
+write-only in the API). Sends resolve program config first, then the
+deployment env account, then console. Signup-link OTP uses that
+program's account; returning-user login uses the env/default account
+(no program context yet). Each program's templates must be approved
+in its own WABA, including the `program_intro` welcome template
+with YES/MANUAL/LEAVE quick-reply buttons. Inbound webhook routing
+per program is by phone-number ID, verified with that program's
+app secret / verify token from channel config (env fallback).
+Per-program trial chunk size, observation window hours, per-chunk
+warning thresholds (block/report, opt-out/STOP and invalid counts,
+plus the legacy opt-out percent), and opt-in strictness are
+supervisor-editable channel settings.

@@ -17,7 +17,7 @@ class ImportBatchSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ImportBatch
-        fields = ["id", "uploaded_by", "filename", "status", "total_rows",
+        fields = ["id", "uploaded_by", "program", "filename", "status", "total_rows",
                   "matched_rows", "duplicate_rows", "conflict_rows", "imported_rows",
                   "notes", "records", "created_at", "updated_at"]
         read_only_fields = fields

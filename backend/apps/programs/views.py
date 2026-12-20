@@ -1,0 +1,428 @@
+"""Program API.
+
+- GET  programs/                     programs the caller belongs to
+                                     (admin: all; anonymous: default only)
+- POST programs/                     global admin creates a program
+- GET  programs/mine/                my programs + my role in each
+- GET  programs/{slug}/              detail (member/supervisor/admin)
+- PATCH programs/{slug}/             supervisor of it / admin edits
+- GET  programs/{slug}/signup/       public signup info (branding+shelters)
+- GET  programs/{slug}/members/      supervisor/admin/coordinator of
+                                     the program lists families
+                                     (read-only, privacy-safe)
+- POST programs/{slug}/members/      supervisor adds family by phone
+- DELETE programs/{slug}/members/{family_id}/  supervisor removes
+- POST programs/{slug}/join/         join with my family (signup flow)
+- GET/POST programs/{slug}/supervisors/  admin manages supervisors
+- GET/PATCH programs/{slug}/channel-config/  supervisor channel settings
+                                     (secrets write-only, masked reads)
+Cross-program access returns 404 so other programs stay invisible.
+"""
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.accounts.models import User
+from apps.core.permissions import get_user_family
+from apps.core.utils import normalize_phone
+from apps.families.models import Family, FamilyMember
+
+from .models import (
+    SECRET_FIELDS,
+    ChannelConfigAuditLog,
+    Program,
+    ProgramChannelConfig,
+    ProgramMembership,
+    ProgramSupervisor,
+    get_default_program,
+)
+from .permissions import (
+    can_access_program,
+    can_coordinate_program,
+    can_manage_program,
+    is_global_admin,
+    user_program_ids,
+)
+from .serializers import (
+    ChannelConfigSerializer,
+    ProgramMembershipSerializer,
+    ProgramSerializer,
+    ProgramSupervisorSerializer,
+    PublicProgramSerializer,
+)
+
+
+def _program_or_404(request, slug, manage=False):
+    program = get_object_or_404(Program, slug=slug)
+    allowed = can_manage_program(request.user, program) if manage \
+        else can_access_program(request.user, program)
+    if not allowed:
+        # 404, not 403: other programs are invisible, not just locked.
+        from django.http import Http404
+
+        raise Http404("Program not found.")
+    return program
+
+
+class ProgramListCreateView(APIView):
+    serializer_class = ProgramSerializer
+
+    def get_permissions(self):
+        return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]
+
+    @extend_schema(operation_id="programs_list")
+    def get(self, request):
+        ids = user_program_ids(request.user)
+        qs = Program.objects.filter(is_active=True)
+        if ids is not None:
+            qs = qs.filter(pk__in=ids)
+        return Response(ProgramSerializer(
+            qs, many=True, context={"request": request}).data)
+
+    @extend_schema(operation_id="programs_create")
+    def post(self, request):
+        if not is_global_admin(request.user):
+            return Response(
+                {"detail": "Only a global admin can create a program. "
+                           "Program Supervisors manage their own program."},
+                status=403)
+        serializer = ProgramSerializer(data=request.data,
+                                       context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        program = serializer.save()
+        ProgramChannelConfig.objects.get_or_create(program=program)
+        return Response(ProgramSerializer(
+            program, context={"request": request}).data, status=201)
+
+
+class MyProgramsView(APIView):
+    serializer_class = ProgramSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        ids = user_program_ids(request.user)
+        qs = Program.objects.filter(is_active=True)
+        if ids is not None:
+            qs = qs.filter(pk__in=ids)
+        return Response(ProgramSerializer(
+            qs, many=True, context={"request": request}).data)
+
+
+class ProgramDetailView(APIView):
+    serializer_class = ProgramSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, slug):
+        program = _program_or_404(request, slug)
+        return Response(ProgramSerializer(
+            program, context={"request": request}).data)
+
+    def patch(self, request, slug):
+        program = _program_or_404(request, slug, manage=True)
+        data = {k: v for k, v in request.data.items()
+                if k not in ("slug", "is_default")}
+        serializer = ProgramSerializer(program, data=data, partial=True,
+                                       context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+
+class PublicProgramSignupView(APIView):
+    """GET programs/{slug}/signup/ — what a signup link shows.
+
+    Legacy shelter-only links resolve through
+    GET programs/signup-by-shelter/{shelter_slug}/ to the default
+    program, so old Facebook/WhatsApp posts keep working.
+    """
+
+    serializer_class = PublicProgramSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, slug=None, shelter_slug=None):
+        if shelter_slug:
+            from apps.shelters.models import Shelter
+
+            program = get_default_program()
+            shelter = get_object_or_404(
+                Shelter, program=program, slug=shelter_slug, is_active=True)
+            data = PublicProgramSerializer(program).data
+            data["selected_shelter_slug"] = shelter.slug
+            return Response(data)
+        program = get_object_or_404(Program, slug=slug, is_active=True)
+        return Response(PublicProgramSerializer(program).data)
+
+
+class ProgramJoinView(APIView):
+    """POST programs/{slug}/join/ {shelter_id?|shelter_slug?}
+
+    Joining via a signup link: my family becomes a member of this
+    program; picking a shelter also sets it as preferred shelter.
+    """
+
+    serializer_class = ProgramMembershipSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        program = get_object_or_404(Program, slug=slug, is_active=True)
+        family = get_user_family(request.user)
+        if family is None:
+            return Response(
+                {"detail": "Register your family first, then join the program."},
+                status=400)
+        shelter = None
+        shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
+        shelter_slug = request.data.get("shelter_slug")
+        if shelter_id or shelter_slug:
+            from apps.shelters.models import Shelter
+
+            qs = Shelter.objects.filter(program=program, is_active=True)
+            shelter = get_object_or_404(
+                qs, pk=shelter_id) if shelter_id else get_object_or_404(
+                qs, slug=shelter_slug)
+        membership, created = ProgramMembership.objects.update_or_create(
+            program=program, family=family,
+            defaults={"status": ProgramMembership.Status.ACTIVE,
+                      "joined_via": request.data.get("joined_via", "signup_link"),
+                      "added_by": request.user})
+        # Joining yourself through a signup link after WhatsApp OTP
+        # verification is a confirmed opt-in (never overrides an
+        # earlier opt-out without explicit consent).
+        from apps.communications.models import WhatsAppOptIn
+        from apps.communications.optin import ensure_opt_in
+
+        ensure_opt_in(
+            program, family, status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Joined the program via signup link after WhatsApp "
+                  "OTP verification",
+            source="signup", recorded_by=request.user,
+            volunteer_action=bool(
+                request.data.get("whatsapp_opt_in_consent")))
+        if shelter is not None:
+            family.preferred_shelter = shelter
+            family.save(update_fields=["preferred_shelter", "updated_at"])
+        data = ProgramMembershipSerializer(membership).data
+        data["program"] = ProgramSerializer(
+            program, context={"request": request}).data
+        return Response(data, status=201 if created else 200)
+
+
+class ProgramMembersView(APIView):
+    """GET: supervisor/admin, or a coordinator of any shelter in this
+    program (read-only, privacy-safe rows — see serializer; a plain
+    volunteer of the program gets 403, a coordinator/volunteer of
+    another program gets 404). POST stays supervisor/admin only."""
+
+    serializer_class = ProgramMembershipSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, slug):
+        program = get_object_or_404(Program, slug=slug)
+        if not can_coordinate_program(request.user, program):
+            if can_access_program(request.user, program):
+                return Response(
+                    {"detail": "Only the program supervisor or a shelter "
+                               "coordinator of this program can list its "
+                               "volunteers."}, status=403)
+            from django.http import Http404
+
+            raise Http404("Program not found.")
+        qs = program.memberships.filter(
+            status=ProgramMembership.Status.ACTIVE).select_related(
+            "family", "program").prefetch_related(
+            "family__members", "family__shelter_mappings__shelter")
+        return Response(ProgramMembershipSerializer(qs, many=True).data)
+
+    def post(self, request, slug):
+        """Add an existing family by primary phone (or family_id), or
+        create a phone-only volunteer with name + phone.
+
+        WhatsApp opt-in: `whatsapp_opt_in_basis` (or
+        `attest_whatsapp_opt_in: true` for the standard basis) records
+        the supervisor's attestation that this existing volunteer
+        agreed to WhatsApp coordination; without a basis the opt-in
+        stays unknown and no shift messages are sent. Optional
+        date_of_birth/facebook_id/instagram_id are supervisor-supplied
+        and stored UNVERIFIED until the person claims and confirms.
+        """
+        program = _program_or_404(request, slug, manage=True)
+        family = None
+        if request.data.get("family_id"):
+            family = get_object_or_404(Family, pk=request.data["family_id"])
+        elif request.data.get("phone"):
+            phone = normalize_phone(request.data["phone"])
+            member = FamilyMember.objects.filter(phone=phone) \
+                .select_related("family").first()
+            if member is None:
+                name = (request.data.get("name") or "").strip()
+                if not name:
+                    return Response(
+                        {"detail": "No family found for that phone. Provide "
+                                   "name to create a phone-only volunteer "
+                                   "(no account needed), or ask them to sign "
+                                   "up: " f"{program.signup_url()}"},
+                        status=404)
+                family = Family.objects.create(
+                    name=request.data.get("family_name") or name,
+                    contact_email=request.data.get("email", ""))
+                from datetime import date as _date
+
+                dob = None
+                if request.data.get("date_of_birth"):
+                    try:
+                        dob = _date.fromisoformat(
+                            str(request.data["date_of_birth"]))
+                    except ValueError:
+                        return Response(
+                            {"detail": "date_of_birth must be YYYY-MM-DD."},
+                            status=400)
+                FamilyMember.objects.create(
+                    family=family, user=None, name=name,
+                    relationship=FamilyMember.Relationship.SELF,
+                    phone=phone, is_primary=True, date_of_birth=dob,
+                    facebook_id=str(request.data.get("facebook_id", "")),
+                    instagram_id=str(request.data.get("instagram_id", "")),
+                    profile_details_source="supervisor_create")
+            else:
+                family = member.family
+        else:
+            return Response({"detail": "phone or family_id is required."},
+                            status=400)
+        membership, created = ProgramMembership.objects.update_or_create(
+            program=program, family=family,
+            defaults={"status": ProgramMembership.Status.ACTIVE,
+                      "joined_via": "supervisor", "added_by": request.user})
+        from apps.communications.optin import (
+            DEFAULT_ATTESTATION_BASIS,
+            opt_in_payload,
+        )
+        from apps.programs.services import _record_upload_opt_in
+
+        basis = str(request.data.get("whatsapp_opt_in_basis")
+                    or request.data.get("opt_in_basis") or "").strip()
+        if not basis and request.data.get("attest_whatsapp_opt_in"):
+            basis = DEFAULT_ATTESTATION_BASIS
+        _record_upload_opt_in(program, family, basis, request.user,
+                              source="supervisor_create")
+        data = ProgramMembershipSerializer(membership).data
+        data["whatsapp_opt_in"] = opt_in_payload(program, family)
+        return Response(data, status=201 if created else 200)
+
+
+class ProgramMemberRemoveView(APIView):
+    serializer_class = ProgramMembershipSerializer
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, slug, family_id):
+        program = _program_or_404(request, slug, manage=True)
+        membership = get_object_or_404(
+            ProgramMembership, program=program, family_id=family_id)
+        membership.status = ProgramMembership.Status.REMOVED
+        membership.save(update_fields=["status", "updated_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProgramSupervisorsView(APIView):
+    serializer_class = ProgramSupervisorSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, slug):
+        program = _program_or_404(request, slug, manage=True)
+        return Response(ProgramSupervisorSerializer(
+            program.supervisors.select_related("user"), many=True).data)
+
+    def post(self, request, slug):
+        # Only global admin appoints supervisors (a supervisor cannot
+        # mint more supervisors for their program).
+        if not is_global_admin(request.user):
+            return Response(
+                {"detail": "Only a global admin can add a Program Supervisor."},
+                status=403)
+        program = get_object_or_404(Program, slug=slug)
+        phone = normalize_phone(request.data.get("phone", ""))
+        if len(phone) < 8:
+            return Response({"detail": "A valid phone is required."}, status=400)
+        user, _ = User.objects.get_or_create(
+            phone=phone, defaults={"name": request.data.get("name", "")})
+        supervisor, created = ProgramSupervisor.objects.update_or_create(
+            program=program, user=user,
+            defaults={"is_active": True, "added_by": request.user})
+        return Response(ProgramSupervisorSerializer(supervisor).data,
+                        status=201 if created else 200)
+
+
+class ProgramChannelConfigView(APIView):
+    """Supervisor-editable WhatsApp/FB/IG settings for one program.
+
+    Secrets are write-only: PATCH accepts them, GET returns only
+    configured + masked last-4. Sending an empty string clears a
+    secret; omitting a field leaves it unchanged.
+    """
+
+    serializer_class = ChannelConfigSerializer
+    permission_classes = [IsAuthenticated]
+
+    def _config(self, request, slug):
+        program = _program_or_404(request, slug, manage=True)
+        config, _ = ProgramChannelConfig.objects.get_or_create(program=program)
+        return program, config
+
+    def get(self, request, slug):
+        _, config = self._config(request, slug)
+        return Response(ChannelConfigSerializer(config).data)
+
+    def patch(self, request, slug):
+        program, config = self._config(request, slug)
+        data = dict(request.data)
+        secret_updates = {}
+        for field in SECRET_FIELDS:
+            if field in data:
+                secret_updates[field] = data.pop(field)
+        serializer = ChannelConfigSerializer(config, data=data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        changed = sorted(serializer.validated_data.keys())
+        serializer.save(last_updated_by=request.user)
+        for field, value in secret_updates.items():
+            config.set_secret(field, value or "")
+            changed.append(field)
+        if secret_updates:
+            config.save(update_fields=[
+                *[f"{f}_enc" for f in secret_updates], "updated_at"])
+        if changed:
+            ChannelConfigAuditLog.objects.create(
+                program=program, changed_by=request.user,
+                changed_fields=sorted(set(changed)))
+        config.refresh_from_db()
+        return Response(ChannelConfigSerializer(config).data)
+
+
+class ProgramSupervisorDetailView(APIView):
+    """DELETE programs/{slug}/supervisors/{user_id}/ — global admin only
+    (appointing/removing supervisors stays admin-only; a supervisor
+    cannot mint or remove peers). Multiple supervisors per program:
+    removing one leaves the others fully functional. The last active
+    supervisor cannot be removed (appoint a successor first)."""
+
+    serializer_class = ProgramSupervisorSerializer
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, slug, user_id):
+        if not is_global_admin(request.user):
+            return Response(
+                {"detail": "Only a global admin can remove a Program "
+                           "Supervisor."}, status=403)
+        program = get_object_or_404(Program, slug=slug)
+        supervisor = get_object_or_404(
+            ProgramSupervisor, program=program, user_id=user_id)
+        if supervisor.is_active and program.supervisors.filter(
+                is_active=True).count() <= 1:
+            return Response(
+                {"detail": "This is the program's last active supervisor. "
+                           "Appoint another supervisor first."}, status=409)
+        supervisor.is_active = False
+        supervisor.save(update_fields=["is_active", "updated_at"])
+        return Response(status=204)

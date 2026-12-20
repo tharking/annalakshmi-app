@@ -41,14 +41,32 @@ npx eas-cli build --profile production --platform all
 
 - `src/api/` typed client for the agreed contract (DRF `Token` auth, token in
   expo-secure-store, friendly errors, paginated-or-array list handling).
-- `src/context/AuthContext.tsx` session restore + WhatsApp OTP sign-in state.
-  No passwords, no SMS.
-- `src/navigation/` three flows: signed out (public signup deep link
-  `annalakshmi://signup/:shelterSlug`, sign-in, OTP), new-user onboarding
-  (family registration, optional members, shelter pick), signed in
-  (tabs: Home, Shifts, Cooking parties, Profile & privacy, plus stack
-  screens for offers, waitlist, menu/party card, delivery, recognition,
-  add members, add shelter).
+- `src/context/AuthContext.tsx` session restore + WhatsApp OTP sign-in.
+  Program-first: after login it fetches `auth/me` (its `programs`
+  carry per-program roles) and `programs/mine/`; several programs means the selection screen is the
+  first step, one auto-selects, and the switcher persists. Capabilities
+  follow the role(s) in the selected program (supervisor / shelter
+  coordinator / volunteer; same person, different roles per program).
+  User != volunteer: a supervisor/coordinator with no family goes
+  straight to their tools, never a family-registration wall; a user
+  with no roles gets the join-program path.
+- `src/navigation/` flows: signed out (public signup deep link
+  `annalakshmi://signup/:programSlug/:shelterSlug`, sign-in, OTP),
+  program selection, join-program (family registration, members,
+  shelter pick), and the role-driven main app (tabs Home, Shifts,
+  Parties for volunteers, Manage for supervisor/coordinator, Profile).
+- `src/screens/RoleScreens.tsx` program selection, join program,
+  supervisor hub, roster, volunteers + CSV upload (preview/confirm),
+  volunteer detail/history, supervisors, shelter add/edit, coordinators.
+- `src/screens/CoordinatorScreens.tsx` own-shelter management: shifts
+  (add/delete with confirmed-assignment guard), assignments,
+  applications, volunteer mapping, shelter menus, recognition queue.
+- `src/screens/VolunteerScreens.tsx` open shifts + apply, applications,
+  replacements, join/leave shelters, party invite card + join requests,
+  photo upload, claimed-volunteer self-service (cross-program history,
+  family profile with FB/IG + consents, WhatsApp-verified phone change).
+  Phone-only volunteers need no account: they host via the secure
+  WhatsApp action link; the app can mint/share that link for them.
 - `src/components/ui.tsx` shared Screen/Button/TextField/Card/ShelterPicker
   and loading/empty/error states. Screens never fake success: offline or
   server errors are shown, with a labelled fallback shelter list for pickers.
@@ -69,8 +87,8 @@ npx eas-cli build --profile production --platform all
 - Awards per shelter by last-12-months services: top 5 Platinum,
   next 10 Gold, rest Silver.
 
-## Known shell
+## Dependencies added for role work
 
-Add-shelter is a coordinator-only form shell: the contract has
-`GET shelters/` but no create endpoint yet, so saving is disabled with an
-explanation rather than a fake success.
+`expo-image-picker` (party photo upload), `expo-document-picker` +
+`expo-file-system` (CSV volunteer upload), installed with
+`expo install` for SDK 52-compatible versions.

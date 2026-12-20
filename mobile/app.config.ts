@@ -35,7 +35,12 @@ const config: ExpoConfig = {
   web: {
     favicon: './assets/favicon.png',
   },
-  plugins: ['expo-secure-store'],
+  plugins: [
+    'expo-secure-store',
+    ['expo-image-picker', {
+      photosPermission: 'Allow Annalakshmi to access your photos so you can upload cooking party pictures.',
+    }],
+  ],
   extra: {
     tagline: 'Together We Serve Better',
     apiBaseUrl: env('EXPO_PUBLIC_API_BASE_URL', 'http://localhost:8000/api/v1'),

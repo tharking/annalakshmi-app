@@ -45,6 +45,14 @@ def make_user(phone, name="Test", staff=False):
     return User.objects.create_user(phone=phone, name=name, is_staff=staff)
 
 
+def join_program(family, program=None):
+    """Explicit volunteer membership (volunteer != login/family)."""
+    from apps.programs.models import ProgramMembership, get_default_program
+
+    return ProgramMembership.objects.create(
+        program=program or get_default_program(), family=family)
+
+
 def make_family(name, area="Bellevue", phone=None, user=None, address="1 Private Ln"):
     fam = Family.objects.create(name=name, area=area, city=area, home_address=address)
     member = FamilyMember.objects.create(
@@ -148,6 +156,8 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
             self.assertNotIn(secret, blob)
 
     def test_party_address_after_host_accepts_and_join_counts(self):
+        join_program(self.family)
+        join_program(self.other.family_member.family)
         party = CookingParty.objects.create(
             host_family=self.family, title="Cook", date=timezone.localdate() + timedelta(7),
             address="1 Private Ln", city="Bellevue")
@@ -213,6 +223,8 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         busy, _ = make_family("Busy Family", area="Seattle")
         fresh, _ = make_family("Fresh Family", area="Seattle")
         far, _ = make_family("Far Family", area="Auburn")
+        for fam in (busy, fresh, far):
+            join_program(fam, self.shelter.program)
         for i in range(3):
             ServiceRecord.objects.create(
                 family=busy, shelter=self.shelter,
@@ -227,6 +239,8 @@ class SchedulingTests(AnnalakshmiAPITestCase):
     def test_decline_cooldown_penalizes(self):
         fam, _ = make_family("Decliner", area="Seattle")
         other, _ = make_family("Other", area="Seattle")
+        join_program(fam, self.shelter.program)
+        join_program(other, self.shelter.program)
         shift = Shift.objects.create(shelter=self.shelter,
                                      date=self.today + timedelta(days=7))
         offer = ShiftOffer.objects.create(shift=shift, family=fam)
@@ -375,7 +389,8 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
 
     def test_waitlist_and_menus_and_recognition(self):
         user = make_user("+14255550520")
-        make_family("Wait Family", phone="+14255550520", user=user)
+        wait_family, _ = make_family("Wait Family", phone="+14255550520", user=user)
+        join_program(wait_family)
         token, _ = Token.objects.get_or_create(user=user)
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
         resp = self.client.post("/api/v1/waitlist/", {"source": "social_link"},
@@ -470,12 +485,21 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
     def test_social_disabled_by_default_keeps_draft(self):
         from apps.recognition.services import publish_recognition_post
 
+        # Unapproved drafts never reach a provider (approval gate).
         post = self._draft_post()
+        results = publish_recognition_post(post)
+        self.assertEqual([r.status for r in results],
+                         ["skipped_not_approved", "skipped_not_approved"])
+        post.refresh_from_db()
+        self.assertEqual(post.status, "draft")
+        # Approved but channels disabled: still not published.
+        post.status = "approved"
+        post.save(update_fields=["status"])
         results = publish_recognition_post(post)
         self.assertEqual([r.status for r in results],
                          ["skipped_disabled", "skipped_disabled"])
         post.refresh_from_db()
-        self.assertEqual(post.status, "draft")
+        self.assertEqual(post.status, "approved")
 
     @override_settings(SOCIAL_POSTING_ENABLED=True, FACEBOOK_POSTING_ENABLED=True,
                        INSTAGRAM_POSTING_ENABLED=True, SOCIAL_POSTING_MODE="dry_run")
@@ -485,12 +509,14 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
         from apps.recognition.services import publish_recognition_post
 
         post = self._draft_post()
+        post.status = "approved"
+        post.save(update_fields=["status"])
         with patch("apps.communications.social.urllib.request.urlopen") as mock_open:
             results = publish_recognition_post(post)
         mock_open.assert_not_called()
         self.assertEqual([r.status for r in results], ["dry_run", "dry_run"])
         post.refresh_from_db()
-        self.assertEqual(post.status, "draft")
+        self.assertEqual(post.status, "approved")
 
     @override_settings(SOCIAL_POSTING_ENABLED=True, FACEBOOK_POSTING_ENABLED=True,
                        SOCIAL_POSTING_MODE="live", FACEBOOK_PAGE_ID="page123",
@@ -503,6 +529,8 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
         from apps.recognition.services import publish_recognition_post
 
         post = self._draft_post()
+        post.status = "approved"
+        post.save(update_fields=["status"])
         fake = io.BytesIO(json.dumps({"id": "page123_456"}).encode())
         fake.__enter__ = lambda s: s
         fake.__exit__ = lambda s, *a: False
@@ -524,8 +552,10 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
     def test_instagram_without_image_is_skipped_not_failed(self):
         from apps.recognition.services import publish_recognition_post
 
-        results = publish_recognition_post(self._draft_post(),
-                                           channels=("instagram",))
+        post = self._draft_post()
+        post.status = "approved"
+        post.save(update_fields=["status"])
+        results = publish_recognition_post(post, channels=("instagram",))
         self.assertEqual(results[0].status, "skipped_no_image")
 
     def test_tags_only_with_consent_and_adults_only(self):
@@ -534,6 +564,7 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
 
         fam, member = make_family("Tag Family", phone="+14255550500")
         member.facebook_id = "fb.parent"
+        member.facebook_id_verified = True  # confirmed by the person
         member.save()
         child = FamilyMember.objects.create(
             family=fam, name="Kid", relationship="child",

@@ -1,8 +1,9 @@
-"""Seed the five starting shelters + clearly labelled DEMO data.
+"""Seed the Sewa Annalakshmi program + five shelters + DEMO data.
 
 All demo people use 555-01xx numbers (reserved fictional range) and
 "Demo ..." names. No real personal data. Idempotent: safe to re-run.
 Demo coordinator login: phone +1 555-010-0001 via OTP (dev_code in DEBUG).
+Demo Program Supervisor login: phone +1 555-010-0002 via OTP.
 """
 from datetime import timedelta
 
@@ -11,6 +12,12 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.families.models import Family, FamilyMember
+from apps.programs.models import (
+    ProgramChannelConfig,
+    ProgramMembership,
+    ProgramSupervisor,
+    get_default_program,
+)
 from apps.shelters.models import STARTING_SHELTERS, CoordinatorAssignment, Shelter
 from apps.shifts.models import CookingParty, MenuItem, ServiceRecord
 from apps.shifts.services import generate_shifts
@@ -38,19 +45,30 @@ MENUS = [
 
 
 class Command(BaseCommand):
-    help = "Seed five shelters, demo families (masked contacts), menus, shifts."
+    help = ("Seed Sewa Annalakshmi program, five shelters, demo families "
+            "(masked contacts), menus, shifts.")
 
     def handle(self, *args, **options):
+        program = get_default_program()
+        ProgramChannelConfig.objects.get_or_create(program=program)
+        self.stdout.write(f"Program: {program.name} ({program.slug})")
         shelters = {}
         for name in STARTING_SHELTERS:
             city, area, meals = SHELTER_INFO[name]
             shelter, _ = Shelter.objects.update_or_create(
-                name=name, defaults={"city": city, "area": area, "meals_needed": meals,
-                                     "is_active": True,
-                                     "notes": "Starting shelter (seed). Confirm address "
-                                              "and contact with the shelter."})
+                program=program, name=name,
+                defaults={"city": city, "area": area, "meals_needed": meals,
+                          "is_active": True,
+                          "notes": "Starting shelter (seed). Confirm address "
+                                   "and contact with the shelter."})
             shelters[name] = shelter
         self.stdout.write(f"Shelters: {', '.join(shelters)}")
+
+        supervisor, _ = User.objects.get_or_create(
+            phone="+15550100002",
+            defaults={"name": "Demo Program Supervisor"})
+        ProgramSupervisor.objects.update_or_create(
+            program=program, user=supervisor, defaults={"is_active": True})
 
         coordinator, _ = User.objects.get_or_create(
             phone="+15550100001",
@@ -86,6 +104,10 @@ class Command(BaseCommand):
             FamilyMember.objects.update_or_create(
                 family=fam, name=f"Demo Child {i:02d}",
                 defaults={"relationship": "child", "is_minor_override": True})
+            ProgramMembership.objects.update_or_create(
+                program=program, family=fam,
+                defaults={"status": ProgramMembership.Status.ACTIVE,
+                          "joined_via": "seed"})
             families.append(fam)
 
         # Past services: family 01 served most, tapering down, across shelters.
@@ -103,7 +125,7 @@ class Command(BaseCommand):
         party_date = today + timedelta(days=(6 - today.weekday()) % 7 or 7)
         party, _ = CookingParty.objects.get_or_create(
             host_family=families[0], date=party_date,
-            defaults={"title": "Demo Sunday Cooking Party",
+            defaults={"program": program, "title": "Demo Sunday Cooking Party",
                       "address": "101 Demo Street (fictional, host-only until accepted)",
                       "city": "Bellevue", "area": "Bellevue", "capacity_guests": 8})
         party.menu_items.set(MenuItem.objects.all()[:4])
@@ -114,4 +136,5 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"Seeded {len(shelters)} shelters, {len(families)} demo families, "
             f"{created} demo service records, {shifts_created} new Sunday shifts. "
-            f"Demo coordinator phone +15550100001 (OTP; dev_code shown in DEBUG)."))
+            f"Demo coordinator +15550100001, demo Program Supervisor "
+            f"+15550100002 (OTP; dev_code shown in DEBUG)."))

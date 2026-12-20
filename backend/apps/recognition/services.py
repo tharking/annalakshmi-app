@@ -18,13 +18,17 @@ from .models import RecognitionPost
 PLATINUM_COUNT, GOLD_COUNT = 5, 10
 
 
-def award_rankings(shelter=None, today=None):
+def award_rankings(shelter=None, today=None, program=None):
     today = today or timezone.localdate()
     since = today - timedelta(days=365)
     qs = ServiceRecord.objects.filter(verified=True, service_date__gte=since,
                                       service_date__lte=today)
     if shelter is not None:
         qs = qs.filter(shelter=shelter)
+        program = program or shelter.program
+    if program is not None:
+        # Awards are per program: only service at its shelters counts.
+        qs = qs.filter(shelter__program=program)
     rows = (qs.values("family_id", "family__name")
             .annotate(services=Count("id"), meals=Sum("meals_served"),
                       last_served=Max("service_date"))
@@ -42,15 +46,21 @@ def award_rankings(shelter=None, today=None):
     return result
 
 
-def generate_recognition_posts(shelter=None, publish=False):
+def generate_recognition_posts(shelter=None, publish=False, program=None):
     """Draft one post per award tier present (coordinator reviews, then publishes).
 
     Every post carries the public signup link so social readers can join.
     Only family names appear: no phone/DOB/social IDs are ever put in a post
     (tagging happens on the social platform only with member consent).
     """
-    rankings = award_rankings(shelter=shelter)
-    shelter_name = shelter.name if shelter else "all our shelters"
+    program = program or (shelter.program if shelter else None)
+    rankings = award_rankings(shelter=shelter, program=program)
+    shelter_name = shelter.name if shelter else (
+        f"all {program.name} shelters" if program else "all our shelters")
+    # Signup link carries the program (and shelter) so joiners land
+    # in the right program.
+    signup_url = (program.signup_url(shelter.slug if shelter else None)
+                  if program else settings.PUBLIC_SIGNUP_URL)
     posts = []
     for tier, label in [("platinum", "Platinum"), ("gold", "Gold"), ("silver", "Silver")]:
         group = [r for r in rankings if r["tier"] == tier]
@@ -60,10 +70,10 @@ def generate_recognition_posts(shelter=None, publish=False):
         body = (f"With gratitude to our {label} families at {shelter_name} over the "
                 f"last 12 months: {names}. Thank you for cooking and delivering with "
                 f"love. Want your family to serve 2-3 Sundays a year? Sign up here: "
-                f"{settings.PUBLIC_SIGNUP_URL}")
+                f"{signup_url}")
         post = RecognitionPost.objects.create(
             title=f"{label} families — {shelter_name}", body=body, shelter=shelter,
-            award_tier=tier, signup_url=settings.PUBLIC_SIGNUP_URL,
+            program=program, award_tier=tier, signup_url=signup_url,
             period_start=timezone.localdate() - timedelta(days=365),
             period_end=timezone.localdate(),
             status=RecognitionPost.Status.PUBLISHED if publish
@@ -77,8 +87,10 @@ def consented_tags(post, channel):
     """Social IDs that may be tagged for this post on this channel.
 
     Only adult members of the post's family who explicitly granted
-    social_tagging consent. No consent, no tag; minors never tagged.
-    Award-tier posts have no single family, so they carry no tags.
+    social_tagging consent AND whose social ID is verified (confirmed
+    by the person themselves — a supervisor-supplied ID is never
+    tagged). No consent or unverified ID, no tag; minors never
+    tagged. Award-tier posts have no single family, so no tags.
     """
     if not post.family_id:
         return []
@@ -88,6 +100,8 @@ def consented_tags(post, channel):
     for member in members:
         social_id = getattr(member, field, "")
         if not social_id or member.is_minor:
+            continue
+        if not getattr(member, f"{field}_verified", False):
             continue
         if any(c.kind == "social_tagging" and c.granted for c in member.consents.all()):
             tags.append(social_id)
@@ -105,6 +119,15 @@ def publish_recognition_post(post, channels=("facebook", "instagram")):
     """
     from apps.communications.social import SocialPostResult, get_social_provider
 
+    if post.status not in (RecognitionPost.Status.APPROVED,
+                           RecognitionPost.Status.PUBLISHED):
+        # Approval gate: drafts/rejected posts never reach a provider,
+        # whatever the channel switches say.
+        return [SocialPostResult(channel, "skipped_not_approved",
+                                 error="Post must be approved by the shelter "
+                                       "coordinator (or supervisor) first.")
+                for channel in channels]
+
     image_url = None
     if post.photo_id and getattr(post.photo, "image_url", ""):
         image_url = post.photo.image_url
@@ -115,9 +138,10 @@ def publish_recognition_post(post, channels=("facebook", "instagram")):
                 f"{settings.PUBLIC_BASE_URL}{url}")
         except (ValueError, AttributeError):
             image_url = None
+    program = post.program or (post.shelter.program if post.shelter_id else None)
     results = []
     for channel in channels:
-        provider = get_social_provider(channel)
+        provider = get_social_provider(channel, program=program)
         if provider is None:
             results.append(SocialPostResult(channel, "skipped_disabled"))
             continue
@@ -130,3 +154,28 @@ def publish_recognition_post(post, channels=("facebook", "instagram")):
         post.published_at = timezone.now()
         post.save(update_fields=["status", "published_at", "updated_at"])
     return results
+
+
+def birthday_wishes_due(today=None, program=None):
+    """Members due a birthday wish today: verified DOB only.
+
+    Supervisor-supplied (unverified) DOBs are skipped until the person
+    claims and confirms their own details; minors and members without
+    birthday consent are skipped too. Month/day only — the year is
+    never exposed. Returns [{member_id, family_id, name, month, day}].
+    """
+    from apps.families.models import FamilyMember
+
+    today = today or timezone.localdate()
+    qs = FamilyMember.objects.filter(
+        date_of_birth__isnull=False, date_of_birth_verified=True,
+        date_of_birth__month=today.month, date_of_birth__day=today.day,
+        consents__kind="birthday", consents__granted=True,
+    ).select_related("family").distinct()
+    if program is not None:
+        qs = qs.filter(
+            family__program_memberships__program=program,
+            family__program_memberships__status="active").distinct()
+    return [{"member_id": str(m.id), "family_id": str(m.family_id),
+             "name": m.name, "month": today.month, "day": today.day}
+            for m in qs if not m.is_minor]

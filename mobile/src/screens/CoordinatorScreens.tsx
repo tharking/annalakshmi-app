@@ -1,0 +1,698 @@
+import React, { useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { api, ApiError } from '../api/client';
+import type { Id, Recognition, ShiftApplication, ShiftRole } from '../api/types';
+import {
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
+  Notice, Screen, TextField, ToggleRow,
+} from '../components/ui';
+import { useAuth } from '../context/AuthContext';
+import { useAsync } from '../hooks/useAsync';
+import type { MainStackParamList } from '../navigation/types';
+import { typography } from '../theme';
+import { formatDate, formatTime } from '../utils/format';
+
+type Nav = NativeStackNavigationProp<MainStackParamList>;
+const useNav = () => useNavigation<Nav>();
+const errText = (e: unknown, fallback: string) =>
+  (e instanceof Error ? e.message : fallback);
+
+export interface PoolFamily {
+  id: Id; name: string;
+  /** Short mapping hint relative to the shelter in view, e.g.
+   * "preferred here", "mapped to Porchlight", "left this shelter". */
+  detail?: string;
+  /** Actively mapped to the shelter in view. */
+  mappedHere: boolean;
+}
+
+/**
+ * Families a coordinator/supervisor can assign or map from: the full
+ * program volunteer list (readable by coordinators of any shelter in
+ * the program, privacy-safe, with each family's shelter mappings).
+ * Families mapped to the shelter in view rank first, preferred ahead
+ * of eligible; everyone else in the program is still assignable.
+ */
+export function useVolunteerPool(shelterId: Id) {
+  const { currentProgram } = useAuth();
+  const slug = currentProgram?.slug;
+  const result = useAsync(async (): Promise<PoolFamily[]> => {
+    if (!slug) return [];
+    const members = await api.programMembers(slug);
+    const ranked = members.flatMap((m) => {
+      const id = m.family_id ?? m.family?.id;
+      if (!id) return [];
+      const mappings = m.shelter_mappings ?? [];
+      const here = mappings.find(
+        (s) => String(s.shelter_id) === String(shelterId));
+      const elsewhere = mappings.filter(
+        (s) => s.is_active && String(s.shelter_id) !== String(shelterId));
+      let rank = 3;
+      let detail: string | undefined;
+      if (here?.is_active && here.preferred) {
+        rank = 0; detail = 'preferred here';
+      } else if (here?.is_active && here.eligible) {
+        rank = 1; detail = 'mapped here';
+      } else if (here?.is_active) {
+        rank = 4; detail = 'mapped here, not eligible';
+      } else if (here) {
+        rank = 5; detail = 'left this shelter';
+      } else if (elsewhere.length) {
+        detail = `mapped to ${elsewhere.map((s) => s.shelter_name).join(', ')}`;
+      }
+      return [{
+        rank,
+        family: {
+          id, name: m.family_name ?? m.family?.name ?? 'Family',
+          detail, mappedHere: Boolean(here?.is_active),
+        } as PoolFamily,
+      }];
+    });
+    ranked.sort((a, b) => a.rank - b.rank
+      || a.family.name.localeCompare(b.family.name));
+    return ranked.map((r) => r.family);
+  }, [slug, shelterId]);
+  return {
+    ...result,
+    note: 'Program volunteer families; families mapped to this shelter are listed first.',
+  };
+}
+
+/** Delete a shift, honouring the confirmed-assignment guard: a 409
+ * means confirmed families exist; force only after explicit confirm. */
+export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
+  const ok = await confirmAction('Delete this shift?',
+    'The shift, its applications and offers will be removed.', 'Delete shift');
+  if (!ok) return false;
+  try {
+    await api.deleteShift(shiftId);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409
+      && /confirmed/i.test(e.message)) {
+      const force = await confirmAction('Confirmed assignments exist',
+        `${e.message}\n\nForce-delete cancels assignments, party, delivery run and applications, and notifies the families.`,
+        'Force delete');
+      if (!force) return false;
+      await api.deleteShift(shiftId, true);
+      return true;
+    }
+    throw e;
+  }
+}
+
+type Section = 'shifts' | 'applications' | 'volunteers' | 'menus';
+
+/** Coordinator (own shelter) / supervisor shelter management. */
+export function ShelterManageScreen(
+  { route }: { route: { params: { shelterId: Id; shelterName?: string } } },
+) {
+  const navigation = useNav();
+  const { shelterId, shelterName } = route.params;
+  const [section, setSection] = useState<Section>('shifts');
+  const sections: [Section, string][] = [
+    ['shifts', 'Shifts'], ['applications', 'Applications'],
+    ['volunteers', 'Volunteers'], ['menus', 'Menus'],
+  ];
+  return (
+    <Screen>
+      <Text style={typography.title}>{shelterName ?? 'Shelter'}</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {sections.map(([key, label]) => (
+          <Chip key={key} label={label} selected={section === key}
+            onPress={() => setSection(key)} />
+        ))}
+        <Chip label="Recognition queue" onPress={() => navigation.navigate(
+          'RecognitionQueue', { shelterId, shelterName })} />
+        <Chip label="Coordinators" onPress={() => navigation.navigate(
+          'Coordinators', { shelterId, shelterName })} />
+      </View>
+      {section === 'shifts' ? <ShiftsSection shelterId={shelterId} /> : null}
+      {section === 'applications'
+        ? <ApplicationsSection shelterId={shelterId} /> : null}
+      {section === 'volunteers'
+        ? <VolunteersSection shelterId={shelterId} /> : null}
+      {section === 'menus' ? <MenusSection shelterId={shelterId} /> : null}
+    </Screen>
+  );
+}
+
+function ShiftsSection({ shelterId }: { shelterId: Id }) {
+  const navigation = useNav();
+  const { currentProgram } = useAuth();
+  const slug = currentProgram?.slug;
+  const shifts = useAsync(
+    () => api.shifts(slug, { shelter: shelterId }), [slug, shelterId]);
+  const [date, setDate] = useState('');
+  const [meals, setMeals] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+
+  const add = async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+      setError('Enter the shift date as YYYY-MM-DD.'); return;
+    }
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const shift = await api.createShift({
+        shelter_id: shelterId, date: date.trim(),
+        ...(meals.trim() ? { meals_needed: Number(meals) } : {}),
+      });
+      setNotice(`Shift added for ${formatDate(shift.date)}. It inherits the shelter menu.`);
+      setDate(''); setMeals('');
+      await shifts.reload();
+    } catch (e) { setError(errText(e, 'Could not add that shift.')); }
+    finally { setBusy(false); }
+  };
+  const remove = async (shiftId: Id) => {
+    setError(undefined); setNotice(undefined);
+    try {
+      if (await deleteShiftWithGuard(shiftId)) {
+        setNotice('Shift deleted.');
+        await shifts.reload();
+      }
+    } catch (e) { setError(errText(e, 'Could not delete that shift.')); }
+  };
+
+  const sorted = [...(shifts.data ?? [])].sort(
+    (a, b) => String(a.date).localeCompare(String(b.date)));
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={typography.heading}>Shifts</Text>
+      {shifts.loading ? <Loading />
+        : shifts.error ? <ErrorState message={shifts.error} onRetry={shifts.reload} />
+        : sorted.length === 0
+          ? <EmptyState title="No shifts yet" message="Add the first shift below." />
+          : sorted.map((s) => (
+            <Card key={String(s.id)}>
+              <Pressable onPress={() => navigation.navigate('ShiftManage',
+                { shiftId: s.id })}>
+                <Text style={typography.body}>
+                  {formatDate(s.date)}
+                  {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
+                  {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
+                </Text>
+                <Text style={typography.small}>
+                  Cook: {s.cook_family?.name ?? 'open'} · Delivery:{' '}
+                  {s.delivery_family?.name ?? 'open'}
+                </Text>
+                {s.status ? <Chip label={s.status} /> : null}
+                <Text style={typography.small}>Tap to assign, review applications, or fix.</Text>
+              </Pressable>
+              <Button title="Delete shift" variant="danger"
+                onPress={() => void remove(s.id)} />
+            </Card>))}
+      <Card>
+        <Text style={typography.heading}>Add a shift</Text>
+        <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
+          autoCapitalize="none" placeholder="2026-12-27" />
+        <TextField label="Meals needed (optional, defaults to shelter)" value={meals}
+          onChangeText={setMeals} keyboardType="number-pad" />
+        {notice ? <Notice message={notice} tone="success" /> : null}
+        {error ? <Notice message={error} tone="error" /> : null}
+        <Button title="Add shift" onPress={add} loading={busy} />
+      </Card>
+    </View>
+  );
+}
+
+function ApplicationCard({ application, onDone }: {
+  application: ShiftApplication; onDone: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const act = async (approve: boolean) => {
+    setBusy(true); setError(undefined);
+    try {
+      if (approve) await api.approveApplication(application.id);
+      else await api.rejectApplication(application.id);
+      await onDone();
+    } catch (e) { setError(errText(e, 'That did not go through.')); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <Text style={typography.body}>{application.family?.name ?? 'Family'}</Text>
+      <Text style={typography.small}>
+        {formatDate(application.shift_date)}
+        {application.shelter_name ? ` · ${application.shelter_name}` : ''}
+        {' · '}{application.role} · {application.status}
+      </Text>
+      {application.message
+        ? <Text style={typography.small}>“{application.message}”</Text> : null}
+      {application.rejection_reason
+        ? <Text style={typography.small}>{application.rejection_reason}</Text> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      {application.status === 'pending' ? (
+        <>
+          <Button title="Approve and assign" loading={busy}
+            onPress={() => void act(true)} />
+          <Button title="Reject" variant="danger" disabled={busy}
+            onPress={() => void act(false)} />
+        </>
+      ) : null}
+    </Card>
+  );
+}
+
+function ApplicationsSection({ shelterId }: { shelterId: Id }) {
+  const { currentProgram } = useAuth();
+  const slug = currentProgram?.slug;
+  const applications = useAsync(async () => {
+    const shifts = await api.shifts(slug, { shelter: shelterId });
+    const upcoming = shifts
+      .filter((s) => s.status !== 'completed' && s.status !== 'cancelled')
+      .slice(0, 30);
+    const lists = await Promise.all(
+      upcoming.map((s) => api.shiftApplications(s.id, 'pending')
+        .catch(() => [] as ShiftApplication[])));
+    return lists.flat();
+  }, [slug, shelterId]);
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={typography.heading}>Pending applications</Text>
+      <Text style={typography.small}>
+        Applying never auto-assigns. Approving assigns the slot and
+        closes other pending applications for a now-filled slot.
+      </Text>
+      {applications.loading ? <Loading />
+        : applications.error
+          ? <ErrorState message={applications.error} onRetry={applications.reload} />
+          : (applications.data ?? []).length === 0
+            ? <EmptyState title="No pending applications"
+                message="Volunteer applications for this shelter's open shifts will appear here." />
+            : (applications.data ?? []).map((a) => (
+              <ApplicationCard key={String(a.id)} application={a}
+                onDone={applications.reload} />))}
+    </View>
+  );
+}
+
+function VolunteersSection({ shelterId }: { shelterId: Id }) {
+  const mappings = useAsync(
+    () => api.shelterVolunteers(shelterId), [shelterId]);
+  const pool = useVolunteerPool(shelterId);
+  const [busyId, setBusyId] = useState<string | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+
+  const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
+    setBusyId(key); setError(undefined); setNotice(undefined);
+    try {
+      await fn();
+      if (done) setNotice(done);
+      await mappings.reload();
+      await pool.reload();
+    } catch (e) { setError(errText(e, 'That did not go through.')); }
+    finally { setBusyId(undefined); }
+  };
+  const mappedIds = new Set((mappings.data ?? []).map((m) => String(m.family)));
+  const unmapped = (pool.data ?? []).filter((f) => !mappedIds.has(String(f.id)));
+
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={typography.heading}>Shelter volunteers (scheduling mapping)</Text>
+      <Text style={typography.small}>
+        Mapped eligible families rank ahead in scheduling; preferred
+        families rank first. Ineligible families are excluded.
+      </Text>
+      {mappings.loading ? <Loading />
+        : mappings.error ? <ErrorState message={mappings.error} onRetry={mappings.reload} />
+        : (mappings.data ?? []).length === 0
+          ? <EmptyState title="No families mapped yet"
+              message="Map program volunteer families below, or families can join this shelter themselves." />
+          : (mappings.data ?? []).map((m) => (
+            <Card key={String(m.id)}>
+              <Text style={typography.body}>{m.family_name ?? 'Family'}</Text>
+              <Text style={typography.small}>
+                {[m.family_area, m.primary_phone].filter(Boolean).join(' · ')}
+                {m.source ? ` · via ${m.source}` : ''}
+              </Text>
+              <ToggleRow label="Eligible for scheduling" value={m.eligible}
+                onChange={(v) => void act(String(m.id),
+                  () => api.updateShelterVolunteer(shelterId, m.family,
+                    { eligible: v }))} />
+              <ToggleRow label="Preferred" value={m.preferred}
+                onChange={(v) => void act(String(m.id),
+                  () => api.updateShelterVolunteer(shelterId, m.family,
+                    { preferred: v }))} />
+              <Button title="Remove mapping" variant="danger"
+                disabled={busyId === String(m.id)}
+                onPress={() => void act(String(m.id),
+                  () => api.removeShelterVolunteer(shelterId, m.family),
+                  'Mapping removed.')} />
+            </Card>))}
+      <Card>
+        <Text style={typography.heading}>Map a family to this shelter</Text>
+        <Text style={typography.small}>
+          Program volunteer families not yet mapped here.
+        </Text>
+        {pool.loading ? <Loading />
+          : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
+          : unmapped.length === 0
+            ? <Text style={typography.small}>
+                Every program volunteer family is already mapped here.
+              </Text>
+            : unmapped.map((f) => (
+              <Button key={String(f.id)} variant="secondary"
+                title={`Map ${f.name}${f.detail ? ` (${f.detail})` : ''}`}
+                disabled={busyId === String(f.id)}
+                onPress={() => void act(String(f.id),
+                  () => api.addShelterVolunteer(shelterId,
+                    { family_id: f.id, eligible: true }),
+                  `${f.name} mapped to this shelter.`)} />
+            ))}
+      </Card>
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+    </View>
+  );
+}
+
+function MenusSection({ shelterId }: { shelterId: Id }) {
+  const selections = useAsync(
+    () => api.shelterMenus(shelterId), [shelterId]);
+  const library = useAsync(() => api.menus());
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+
+  const act = async (key: string, fn: () => Promise<unknown>, done: string) => {
+    setBusyId(key); setError(undefined); setNotice(undefined);
+    try { await fn(); setNotice(done); await selections.reload(); }
+    catch (e) { setError(errText(e, 'That did not go through.')); }
+    finally { setBusyId(undefined); }
+  };
+  const selectedIds = new Set(
+    (selections.data ?? []).map((s) => String(s.menu_item)));
+
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={typography.heading}>Shelter menu</Text>
+      <Text style={typography.small}>
+        Selected from the shared menu library. New shifts inherit this
+        menu; serves can be overridden per shelter.
+      </Text>
+      {selections.loading ? <Loading />
+        : selections.error
+          ? <ErrorState message={selections.error} onRetry={selections.reload} />
+          : (selections.data ?? []).length === 0
+            ? <EmptyState title="No menu selected yet"
+                message="Add items from the library below." />
+            : (selections.data ?? []).map((s) => (
+              <Card key={String(s.id)}>
+                <Text style={typography.body}>
+                  {s.menu_item_detail?.name ?? 'Menu item'}
+                </Text>
+                <Text style={typography.small}>
+                  {s.menu_item_detail?.category ?? ''}
+                  {s.effective_serves ? ` · serves about ${s.effective_serves}` : ''}
+                  {s.serves_override ? ` (override; library ${s.menu_item_detail?.serves ?? '—'})` : ''}
+                </Text>
+                {s.menu_item_detail?.description
+                  ? <Text style={typography.small}>{s.menu_item_detail.description}</Text> : null}
+                <TextField label="Serves override (blank = library serves)"
+                  value={overrides[String(s.id)]
+                    ?? (s.serves_override ? String(s.serves_override) : '')}
+                  onChangeText={(v) => setOverrides(
+                    (o) => ({ ...o, [String(s.id)]: v }))}
+                  keyboardType="number-pad" />
+                <Button title="Save override" variant="secondary"
+                  disabled={busyId === String(s.id)}
+                  onPress={() => void act(String(s.id), () => {
+                    const raw = (overrides[String(s.id)] ?? '').trim();
+                    return api.updateShelterMenu(shelterId, s.id, {
+                      serves_override: raw ? Number(raw) : null,
+                    });
+                  }, 'Serves override saved.')} />
+                <Button title="Remove from shelter menu" variant="danger"
+                  disabled={busyId === String(s.id)}
+                  onPress={() => void act(String(s.id),
+                    () => api.removeShelterMenu(shelterId, s.id),
+                    'Removed from this shelter menu.')} />
+              </Card>))}
+      <Text style={typography.heading}>Menu library</Text>
+      {library.loading ? <Loading />
+        : library.error ? <ErrorState message={library.error} onRetry={library.reload} />
+        : (library.data ?? []).length === 0
+          ? <EmptyState title="Menu library is empty" />
+          : (library.data ?? []).map((m) => (
+            <Card key={String(m.id)}>
+              <Text style={typography.body}>{m.name ?? 'Menu'}</Text>
+              <Text style={typography.small}>
+                {m.category ?? ''}{m.serves ? ` · serves about ${m.serves}` : ''}
+                {m.allergens ? ` · allergens: ${m.allergens}` : ''}
+              </Text>
+              {selectedIds.has(String(m.id))
+                ? <Chip label="On this shelter menu" selected />
+                : (
+                  <Button title="Add to shelter menu" variant="secondary"
+                    disabled={busyId === String(m.id)}
+                    onPress={() => void act(String(m.id),
+                      () => api.addShelterMenu(shelterId, { menu_item_id: m.id }),
+                      `${m.name ?? 'Menu item'} added.`)} />
+                )}
+            </Card>))}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+    </View>
+  );
+}
+
+/** Assign/reassign/unassign cook & delivery; review applications. */
+export function ShiftManageScreen(
+  { route }: { route: { params: { shiftId: Id } } },
+) {
+  const navigation = useNav();
+  const { shiftId } = route.params;
+  const shift = useAsync(() => api.shift(shiftId), [shiftId]);
+  const shelterId = shift.data?.shelter?.id;
+  const pool = useVolunteerPool(shelterId ?? '');
+  const applications = useAsync(
+    () => api.shiftApplications(shiftId), [shiftId]);
+  const [role, setRole] = useState<ShiftRole>('cook_delivery');
+  const [familyId, setFamilyId] = useState<Id | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await fn();
+      setNotice(done);
+      await shift.reload();
+      await applications.reload();
+    } catch (e) { setError(errText(e, 'That did not go through.')); }
+    finally { setBusy(false); }
+  };
+
+  if (shift.loading) return <Screen><Loading /></Screen>;
+  if (shift.error || !shift.data) {
+    return <Screen><ErrorState message={shift.error ?? 'Shift not found.'}
+      onRetry={shift.reload} /></Screen>;
+  }
+  const s = shift.data;
+  const roleOptions: [ShiftRole, string][] = [
+    ['cook', 'Cook'], ['delivery', 'Delivery'], ['cook_delivery', 'Cook + delivery'],
+  ];
+  return (
+    <Screen>
+      <Text style={typography.title}>{s.shelter?.name ?? 'Shift'}</Text>
+      <Text style={typography.body}>
+        {formatDate(s.date)}
+        {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
+        {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
+        {s.status ? ` · ${s.status}` : ''}
+      </Text>
+      <Card>
+        <Text style={typography.heading}>Current assignment</Text>
+        <Text style={typography.body}>Cook: {s.cook_family?.name ?? 'open'}</Text>
+        <Text style={typography.body}>Delivery: {s.delivery_family?.name ?? 'open'}</Text>
+        {s.pending_applications !== undefined
+          ? <Text style={typography.small}>{s.pending_applications} pending application(s)</Text> : null}
+        {s.open_replacements !== undefined
+          ? <Text style={typography.small}>{s.open_replacements} open replacement(s)</Text> : null}
+        {s.party_id ? (
+          <Button title="View cooking party / invite card" variant="secondary"
+            onPress={() => navigation.navigate('PartyDetail',
+              { partyId: s.party_id! })} />
+        ) : null}
+        <Button title="Unassign cook" variant="ghost" disabled={busy || !s.cook_family}
+          onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
+            'Cook slot freed.')} />
+        <Button title="Unassign delivery" variant="ghost"
+          disabled={busy || !s.delivery_family}
+          onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
+            'Delivery slot freed.')} />
+      </Card>
+      <Card>
+        <Text style={typography.heading}>Assign / reassign</Text>
+        <Text style={typography.small}>
+          Cook and delivery are separate slots; one family may hold both.
+          Assigning syncs the offer, delivery run and cooking party.
+        </Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {roleOptions.map(([value, label]) => (
+            <Chip key={value} label={label} selected={role === value}
+              onPress={() => setRole(value)} />
+          ))}
+        </View>
+        <Text style={typography.small}>{pool.note}</Text>
+        {pool.loading ? <Loading />
+          : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
+          : (pool.data ?? []).length === 0
+            ? <EmptyState title="No families to assign"
+                message="No volunteer families in this program yet. Approve an application below, or ask the Program Supervisor to add volunteers." />
+            : (pool.data ?? []).map((f) => (
+              <Chip key={String(f.id)}
+                label={`${f.name}${f.detail ? ` · ${f.detail}` : ''}`}
+                selected={String(familyId) === String(f.id)}
+                onPress={() => setFamilyId(f.id)} />
+            ))}
+        <Button title="Assign selected family" loading={busy} disabled={!familyId}
+          onPress={() => familyId && void act(
+            () => api.assignShift(shiftId, familyId, role),
+            'Assignment saved. The family is notified on WhatsApp.')} />
+      </Card>
+      <Text style={typography.heading}>Applications</Text>
+      {applications.loading ? <Loading />
+        : applications.error
+          ? <ErrorState message={applications.error} onRetry={applications.reload} />
+          : (applications.data ?? []).length === 0
+            ? <EmptyState title="No applications for this shift" />
+            : (applications.data ?? []).map((a) => (
+              <ApplicationCard key={String(a.id)} application={a}
+                onDone={async () => {
+                  await applications.reload();
+                  await shift.reload();
+                }} />))}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      <Button title="Delete shift" variant="danger" disabled={busy}
+        onPress={() => void (async () => {
+          setError(undefined);
+          try {
+            if (await deleteShiftWithGuard(shiftId)) navigation.goBack();
+          } catch (e) { setError(errText(e, 'Could not delete that shift.')); }
+        })()} />
+    </Screen>
+  );
+}
+
+function RecognitionCard({ post, onDone }: {
+  post: Recognition; onDone: () => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(post.title ?? '');
+  const [body, setBody] = useState(post.body ?? '');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const id = post.id!;
+
+  const act = async (fn: () => Promise<string>) => {
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try { setNotice(await fn()); await onDone(); }
+    catch (e) { setError(errText(e, 'That did not go through.')); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Card>
+      <Text style={typography.body}>{post.title ?? post.family_name ?? 'Recognition post'}</Text>
+      <Text style={typography.small}>
+        {[post.shelter_name, post.family_name, post.award_tier]
+          .filter(Boolean).join(' · ')}
+      </Text>
+      {post.status ? <Chip label={post.status} selected={post.status === 'approved'} /> : null}
+      {post.body ? <Text style={typography.body}>{post.body}</Text> : null}
+      {post.rejection_reason
+        ? <Text style={typography.small}>Rejected: {post.rejection_reason}</Text> : null}
+      {editing ? (
+        <>
+          <TextField label="Title" value={title} onChangeText={setTitle} />
+          <TextField label="Post text" value={body} onChangeText={setBody} multiline />
+          <Button title="Save edit" loading={busy} onPress={() => void act(async () => {
+            await api.updateRecognition(id, { title, body });
+            setEditing(false);
+            return 'Post updated (a rejected post returns to draft).';
+          })} />
+        </>
+      ) : (
+        <Button title="Edit post" variant="ghost" disabled={busy}
+          onPress={() => setEditing(true)} />
+      )}
+      {post.status === 'draft' || post.status === 'rejected' ? (
+        <Button title="Approve" loading={busy} onPress={() => void act(async () => {
+          await api.approveRecognition(id);
+          return 'Approved. It can now be published.';
+        })} />
+      ) : null}
+      {post.status === 'approved' ? (
+        <Button title="Publish approved post" loading={busy}
+          onPress={() => void act(async () => {
+            const result = await api.publishRecognition(id);
+            const summary = result.results
+              .map((r) => `${r.channel}: ${r.status}${r.error ? ` (${r.error})` : ''}`)
+              .join(' · ');
+            return `Publish result — ${summary || result.post.status || 'done'}. `
+              + 'Dry-run channels log only and post nothing.';
+          })} />
+      ) : null}
+      {post.status !== 'published' && post.status !== 'rejected' ? (
+        <>
+          <TextField label="Rejection reason (optional)" value={reason}
+            onChangeText={setReason} />
+          <Button title="Reject" variant="danger" disabled={busy}
+            onPress={() => void act(async () => {
+              await api.rejectRecognition(id, reason.trim() || undefined);
+              return 'Rejected. Edit it to return it to draft.';
+            })} />
+        </>
+      ) : null}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+    </Card>
+  );
+}
+
+/** Recognition approval queue: coordinator own shelter, supervisor program. */
+export function RecognitionQueueScreen(
+  { route }: { route: { params?: { shelterId?: Id; shelterName?: string } } },
+) {
+  const shelterId = route.params?.shelterId;
+  const [status, setStatus] = useState<string | undefined>();
+  const queue = useAsync(
+    () => api.recognitionQueue({ shelter: shelterId, status }),
+    [shelterId, status]);
+  return (
+    <Screen>
+      <Text style={typography.title}>Recognition approval</Text>
+      <Text style={typography.body}>
+        {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
+        Posts publish only after approval, and then only when the
+        channel is enabled, live, and credentialed. Dry-run logs only.
+      </Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {[undefined, 'draft', 'approved', 'rejected'].map((s) => (
+          <Chip key={s ?? 'all'} label={s ?? 'All'} selected={status === s}
+            onPress={() => setStatus(s)} />
+        ))}
+      </View>
+      {queue.loading ? <Loading />
+        : queue.error ? <ErrorState message={queue.error} onRetry={queue.reload} />
+        : (queue.data ?? []).length === 0
+          ? <EmptyState title="Queue is empty"
+              message="Draft recognition posts awaiting approval will appear here." />
+          : (queue.data ?? []).map((post) => (
+            <RecognitionCard key={String(post.id)} post={post}
+              onDone={queue.reload} />))}
+    </Screen>
+  );
+}

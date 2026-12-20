@@ -1,3 +1,4 @@
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -6,29 +7,69 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import is_coordinator
+from apps.programs.models import Program, get_default_program
+from apps.programs.permissions import (
+    can_access_program,
+    can_manage_program,
+    user_program_ids,
+)
 
 from .models import Shelter
 from .serializers import PublicShelterSerializer, ShelterSerializer
 
 
+def _requested_program(request):
+    slug = request.query_params.get("program") or request.data.get("program_slug") \
+        if hasattr(request, "data") else request.query_params.get("program")
+    if slug:
+        return get_object_or_404(Program, slug=slug, is_active=True)
+    return None
+
+
 class ShelterListCreateView(APIView):
     serializer_class = ShelterSerializer  # for OpenAPI schema
-    """GET shelters/ (public list for signup) ; POST = add-new-shelter (coordinator)."""
+    """GET shelters/?program={slug} (scoped to caller's programs;
+    anonymous sees the default program, or the requested program's
+    public list for signup links). POST adds a shelter to a program
+    the caller supervises/coordinates (admin: any)."""
 
     def get_permissions(self):
         return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]
 
     @extend_schema(operation_id="shelters_list")
     def get(self, request):
-        shelters = Shelter.objects.filter(is_active=True)
+        shelters = Shelter.objects.filter(is_active=True).select_related("program")
+        program = _requested_program(request)
+        if program is not None:
+            shelters = shelters.filter(program=program)
+        else:
+            ids = user_program_ids(request.user)
+            if ids is not None:
+                shelters = shelters.filter(program_id__in=ids)
         serializer = (ShelterSerializer if is_coordinator(request.user)
                       else PublicShelterSerializer)
         return Response(serializer(shelters, many=True).data)
 
     def post(self, request):
-        if not is_coordinator(request.user):
-            return Response({"detail": "Only a coordinator can add a shelter."}, status=403)
-        serializer = ShelterSerializer(data=request.data)
+        data = dict(request.data)
+        program = None
+        if data.get("program_slug"):
+            program = get_object_or_404(Program, slug=data.pop("program_slug"),
+                                        is_active=True)
+            data["program"] = str(program.id)
+        elif data.get("program"):
+            program = get_object_or_404(Program, pk=data["program"])
+        else:
+            program = get_default_program()
+            data["program"] = str(program.id)
+        # Kamal role model: adding shelters is a Supervisor duty;
+        # shelter coordinators run their own shelter, not the program.
+        if not can_manage_program(request.user, program):
+            return Response(
+                {"detail": "Only the Program Supervisor (or a global "
+                           "admin) can add a shelter to this program."},
+                status=403)
+        serializer = ShelterSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -36,11 +77,39 @@ class ShelterListCreateView(APIView):
 
 class ShelterDetailView(APIView):
     serializer_class = ShelterSerializer  # for OpenAPI schema
-    permission_classes = [AllowAny]
+
+    def get_permissions(self):
+        return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]
 
     @extend_schema(operation_id="shelters_retrieve")
     def get(self, request, shelter_id):
-        shelter = get_object_or_404(Shelter, pk=shelter_id)
-        serializer = (ShelterSerializer if is_coordinator(request.user)
+        shelter = get_object_or_404(
+            Shelter.objects.select_related("program"), pk=shelter_id)
+        public_signup = (not request.user.is_authenticated
+                         and request.query_params.get("program")
+                         == shelter.program.slug)
+        if not can_access_program(request.user, shelter.program) \
+                and not public_signup:
+            raise Http404("Shelter not found.")
+        serializer = (ShelterSerializer
+                      if is_coordinator(request.user, shelter=shelter)
                       else PublicShelterSerializer)
         return Response(serializer(shelter).data)
+
+
+    def patch(self, request, shelter_id):
+        """Supervisor/admin edits a shelter in their program."""
+        shelter = get_object_or_404(
+            Shelter.objects.select_related("program"), pk=shelter_id)
+        if not can_access_program(request.user, shelter.program):
+            raise Http404("Shelter not found.")
+        if not can_manage_program(request.user, shelter.program):
+            return Response(
+                {"detail": "Only the Program Supervisor can edit shelters."},
+                status=403)
+        data = {k: v for k, v in request.data.items()
+                if k not in ("program", "program_slug", "slug")}
+        serializer = ShelterSerializer(shelter, data=data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)

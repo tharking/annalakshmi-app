@@ -171,6 +171,22 @@ top 5 families Platinum, next 10 Gold, the rest Silver. Award
 computation must be reproducible from service records, including
 approved imported past meals.
 
+## Multi-program tenancy
+
+One deployment hosts many **Programs**. A program owns its shelters,
+volunteer families, supervisors, and WhatsApp/Facebook/Instagram
+channel config (supervisor-editable in-app, tokens Fernet-encrypted).
+The program — not the city — is the isolation boundary: one city can
+have several programs with different supervisors/volunteers, fully
+isolated; cross-program API access returns 404. Queries, serializers,
+and permissions scope by the caller's programs (membership,
+supervision, or shelter coordination); global admin sees all, and
+anonymous/legacy access falls back to the default Sewa Annalakshmi
+program. Sends resolve channel config program-first, then deployment
+env, then console/dry-run (see
+[configuration.md](configuration.md)). Signup links encode the
+program slug so joiners land in the right program.
+
 ## Environments
 
 | Environment | Purpose | Data | OTP / WhatsApp |

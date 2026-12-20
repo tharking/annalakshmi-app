@@ -3,6 +3,7 @@ from django.db import models
 from django.utils.text import slugify
 
 from apps.core.models import TimeStampedUUIDModel
+from apps.programs.models import default_program_id
 
 # The five starting shelters (seeded by `manage.py seed_demo`).
 STARTING_SHELTERS = ["Porchlight", "Helen's Place", "Auburn Shelter",
@@ -10,8 +11,16 @@ STARTING_SHELTERS = ["Porchlight", "Helen's Place", "Auburn Shelter",
 
 
 class Shelter(TimeStampedUUIDModel):
-    name = models.CharField(max_length=160, unique=True)
-    slug = models.SlugField(max_length=180, unique=True, blank=True)
+    # A shelter belongs to exactly one program. Name/slug are unique
+    # only within the program and address is never globally unique:
+    # two programs (even in the same city) may each have a
+    # "Porchlight", or serve the same physical shelter on different
+    # schedules as separate shelter records.
+    program = models.ForeignKey("programs.Program", on_delete=models.CASCADE,
+                                related_name="shelters",
+                                default=default_program_id)
+    name = models.CharField(max_length=160)
+    slug = models.SlugField(max_length=180, blank=True)
     address = models.CharField(max_length=255, blank=True)
     city = models.CharField(max_length=80, blank=True)
     area = models.CharField(max_length=80, blank=True, db_index=True,
@@ -24,9 +33,20 @@ class Shelter(TimeStampedUUIDModel):
     is_active = models.BooleanField(default=True, db_index=True)
 
     class Meta:
-        ordering = ["name"]
+        ordering = ["program__name", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["program", "name"],
+                                    name="uniq_shelter_name_per_program"),
+            models.UniqueConstraint(fields=["program", "slug"],
+                                    name="uniq_shelter_slug_per_program"),
+        ]
 
     def save(self, *args, **kwargs):
+        if not self.program_id:
+            # Legacy/pre-program creation lands in the default program.
+            from apps.programs.models import get_default_program
+
+            self.program = get_default_program()
         if not self.slug:
             self.slug = slugify(self.name)
         super().save(*args, **kwargs)
@@ -53,3 +73,45 @@ class CoordinatorAssignment(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.user} coordinates {self.shelter}"
+
+
+class ShelterVolunteer(TimeStampedUUIDModel):
+    """Shelter <-> volunteer-family mapping for scheduling.
+
+    A coordinator maps families to their shelter (eligible/preferred);
+    a volunteer may also self-join/leave a shelter in a program they
+    belong to. Fair scheduling prefers mapped eligible families (and
+    preferred ones most), and never offers a shelter's shifts to a
+    family mapped as ineligible for it. Leaving deactivates the row
+    (history/notes survive); rejoining reactivates it.
+    """
+
+    class Source(models.TextChoices):
+        SELF = "self", "Volunteer joined"
+        COORDINATOR = "coordinator", "Coordinator mapped"
+        SUPERVISOR = "supervisor", "Supervisor mapped"
+        IMPORT = "import", "Supervisor CSV upload"
+
+    shelter = models.ForeignKey(Shelter, on_delete=models.CASCADE,
+                                related_name="volunteer_mappings")
+    family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
+                               related_name="shelter_mappings")
+    eligible = models.BooleanField(
+        default=True, help_text="False = never offer this shelter's shifts.")
+    preferred = models.BooleanField(
+        default=False, help_text="Preferred for this shelter; ranks first.")
+    is_active = models.BooleanField(default=True, db_index=True)
+    source = models.CharField(max_length=20, choices=Source.choices,
+                              default=Source.SELF)
+    notes = models.TextField(blank=True)
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                 on_delete=models.SET_NULL,
+                                 related_name="shelter_volunteers_added")
+
+    class Meta:
+        ordering = ["shelter__name", "-preferred", "family__name"]
+        constraints = [models.UniqueConstraint(
+            fields=["shelter", "family"], name="uniq_volunteer_per_shelter")]
+
+    def __str__(self):
+        return f"{self.family.name} @ {self.shelter.name}"

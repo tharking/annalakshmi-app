@@ -28,10 +28,18 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
     class Meta:
         model = FamilyMember
         fields = ["id", "family", "name", "relationship", "phone", "phone_verified",
-                  "date_of_birth", "facebook_id", "instagram_id", "whatsapp_id",
+                  "date_of_birth", "date_of_birth_verified",
+                  "facebook_id", "facebook_id_verified",
+                  "instagram_id", "instagram_id_verified", "whatsapp_id",
+                  "profile_details_source",
                   "is_primary", "is_minor", "profile_complete", "consents",
                   "created_at", "updated_at"]
-        read_only_fields = ["id", "family", "phone_verified", "created_at", "updated_at"]
+        # Verified flags are set only by the person's own confirmation
+        # (confirm-details / self edit), never by a payload flag.
+        read_only_fields = ["id", "family", "phone_verified",
+                            "date_of_birth_verified", "facebook_id_verified",
+                            "instagram_id_verified", "profile_details_source",
+                            "created_at", "updated_at"]
 
 
 class PublicFamilySerializer(serializers.ModelSerializer):
@@ -55,7 +63,8 @@ class FamilySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Family
-        fields = ["id", "name", "home_address", "city", "area", "preferred_shelter",
+        fields = ["id", "name", "home_address", "contact_email", "city", "area",
+                  "preferred_shelter",
                   "target_services_per_year", "is_demo", "is_active", "members",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "is_demo", "created_at", "updated_at"]
@@ -68,5 +77,6 @@ class FamilySerializer(serializers.ModelSerializer):
         own = get_user_family(user)
         if not (user and (is_coordinator(user) or (own and own.id == instance.id))):
             data.pop("home_address", None)
+            data.pop("contact_email", None)
             data["members"] = []
         return data

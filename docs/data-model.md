@@ -11,6 +11,12 @@ truth once built. Privacy classification for each entity is in
 
 ```mermaid
 erDiagram
+    PROGRAM ||--|{ SHELTER : "has (shelter = one program)"
+    PROGRAM ||--o{ PROGRAM_MEMBERSHIP : "families join (many programs ok)"
+    FAMILY ||--o{ PROGRAM_MEMBERSHIP : joins
+    PROGRAM ||--o{ PROGRAM_SUPERVISOR : "managed by"
+    USER ||--o{ PROGRAM_SUPERVISOR : supervises
+    PROGRAM ||--|| PROGRAM_CHANNEL_CONFIG : "own WhatsApp/FB/IG"
     USER ||--o| FAMILY_MEMBER : "is (adults)"
     FAMILY ||--|{ FAMILY_MEMBER : has
     FAMILY ||--o{ SHIFT_OFFER : receives
@@ -34,6 +40,26 @@ erDiagram
 ```
 
 ## Entities
+
+### Program
+
+One supervisor-run service (Annalakshmi = Sewa Annalakshmi, slug
+`sewa-annalakshmi`, the seeded default). Fields: name, unique slug,
+description, city/region, branding (brand name, tagline, logo URL),
+`is_active`, `is_default`. **ProgramMembership** links families to
+programs (a family may join several; status active/removed, joined
+via signup link/app/supervisor/seed). **ProgramSupervisor** links a
+user to a program they manage (shelters, volunteers, channels);
+only a global admin appoints supervisors. **ProgramChannelConfig**
+(1:1) holds the program's WhatsApp/FB/IG settings with tokens
+Fernet-encrypted (`*_enc` columns), write-only via API, plus
+**ChannelConfigAuditLog** (who changed which fields, when — never
+values). A shelter belongs to exactly one program
+(`Shelter.program`, name/slug unique per program); shifts, offers,
+parties, waitlist, recognition, imports, notification logs, awards,
+and service records inherit program via shelter (parties/waitlist/
+recognition/imports also store it directly for shelter-less rows).
+The menu library stays global/shared.
 
 ### User
 

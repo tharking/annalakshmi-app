@@ -69,12 +69,21 @@ class ShiftOffer(TimeStampedUUIDModel):
         COMPLETED = "completed", "Completed"
         CANCELLED = "cancelled", "Cancelled"
 
+    class Role(models.TextChoices):
+        COOK = "cook", "Cook / host"
+        DELIVERY = "delivery", "Delivery"
+        COOK_DELIVERY = "cook_delivery", "Cook + delivery"
+
     shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="offers")
     family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
                                related_name="shift_offers")
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OFFERED, db_index=True)
-    role = models.CharField(max_length=30, default="cook_delivery")
+    # Cook and delivery may be split across two families. Overlap
+    # (cook_delivery vs cook/delivery) is enforced in services under a
+    # row lock; the DB guarantees one accepted family per exact role.
+    role = models.CharField(max_length=30, choices=Role.choices,
+                            default=Role.COOK_DELIVERY)
     offered_at = models.DateTimeField(auto_now_add=True)
     responded_at = models.DateTimeField(null=True, blank=True)
     decline_reason = models.CharField(max_length=255, blank=True)
@@ -85,12 +94,12 @@ class ShiftOffer(TimeStampedUUIDModel):
     class Meta:
         ordering = ["-offered_at"]
         constraints = [
-            models.UniqueConstraint(fields=["shift", "family"],
+            models.UniqueConstraint(fields=["shift", "family", "role"],
                                     condition=models.Q(status__in=["offered", "accepted"]),
-                                    name="uniq_live_offer_per_shift_family"),
-            models.UniqueConstraint(fields=["shift"],
+                                    name="uniq_live_offer_per_shift_family_role"),
+            models.UniqueConstraint(fields=["shift", "role"],
                                     condition=models.Q(status="accepted"),
-                                    name="uniq_one_accepted_family_per_shift"),
+                                    name="uniq_one_accepted_family_per_shift_role"),
         ]
         indexes = [models.Index(fields=["family", "status"])]
 
@@ -108,6 +117,11 @@ class WaitlistEntry(TimeStampedUUIDModel):
 
     family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
                                related_name="waitlist_entries")
+    # Program the family is waiting in (blank shelter = any shelter
+    # in this program). Inherited from shelter when one is picked.
+    program = models.ForeignKey("programs.Program", null=True, blank=True,
+                                on_delete=models.CASCADE,
+                                related_name="waitlist_entries")
     shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
                                 on_delete=models.SET_NULL, related_name="waitlist_entries",
                                 help_text="Blank = any shelter.")
@@ -139,6 +153,11 @@ class CookingParty(TimeStampedUUIDModel):
 
     host_family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
                                     related_name="hosted_parties")
+    # Inherited from the shift's shelter; stored directly so
+    # shelter-less parties still scope to one program.
+    program = models.ForeignKey("programs.Program", null=True, blank=True,
+                                on_delete=models.SET_NULL,
+                                related_name="cooking_parties")
     shift = models.ForeignKey(Shift, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name="parties")
     title = models.CharField(max_length=200)
@@ -156,6 +175,18 @@ class CookingParty(TimeStampedUUIDModel):
 
     class Meta:
         ordering = ["date"]
+
+    def save(self, *args, **kwargs):
+        if not self.program_id and self.shift_id:
+            self.program_id = self.shift.shelter.program_id
+        if not self.program_id:
+            from apps.programs.models import ProgramMembership, get_default_program
+
+            membership = self.host_family.program_memberships.filter(
+                status=ProgramMembership.Status.ACTIVE).first()
+            self.program = membership.program if membership \
+                else get_default_program()
+        super().save(*args, **kwargs)
 
     @property
     def accepted_guest_count(self) -> int:
@@ -261,6 +292,9 @@ class Photo(TimeStampedUUIDModel):
                               related_name="photos")
     party = models.ForeignKey(CookingParty, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name="photos")
+    delivery_run = models.ForeignKey(DeliveryRun, null=True, blank=True,
+                                     on_delete=models.SET_NULL,
+                                     related_name="photos")
     image = models.ImageField(upload_to="photos/%Y/%m/", null=True, blank=True)
     image_url = models.URLField(blank=True, help_text="Alternative to an uploaded file.")
     caption = models.CharField(max_length=255, blank=True)
@@ -272,3 +306,176 @@ class Photo(TimeStampedUUIDModel):
 
     def __str__(self):
         return self.caption or f"Photo {self.id}"
+
+
+class ShelterMenuSelection(TimeStampedUUIDModel):
+    """A shelter's chosen menu from the global MenuItem library.
+
+    The library stays global; each shelter coordinator selects/overrides
+    items for their shelter (serves override, notes, ordering) without
+    editing the shared item. Shift/party menus default to the shelter's
+    active selection.
+    """
+
+    shelter = models.ForeignKey("shelters.Shelter", on_delete=models.CASCADE,
+                                related_name="menu_selections")
+    menu_item = models.ForeignKey(MenuItem, on_delete=models.CASCADE,
+                                  related_name="shelter_selections")
+    is_active = models.BooleanField(default=True, db_index=True)
+    serves_override = models.PositiveIntegerField(null=True, blank=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    notes = models.TextField(blank=True)
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                 on_delete=models.SET_NULL,
+                                 related_name="shelter_menu_selections")
+
+    class Meta:
+        ordering = ["shelter__name", "sort_order", "menu_item__name"]
+        constraints = [models.UniqueConstraint(
+            fields=["shelter", "menu_item"], name="uniq_menu_item_per_shelter")]
+
+    def __str__(self):
+        return f"{self.shelter.name}: {self.menu_item.name}"
+
+
+class ShiftApplication(TimeStampedUUIDModel):
+    """A volunteer family applies for an open shift slot.
+
+    Documented behavior: applying never auto-assigns. The shelter
+    coordinator (or program supervisor) approves/rejects; approval
+    assigns the slot and auto-rejects other pending applications for
+    the same role. This keeps fairness/coordinator judgement in the
+    loop instead of first-tap-wins.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending coordinator approval"
+        APPROVED = "approved", "Approved and assigned"
+        REJECTED = "rejected", "Rejected"
+        WITHDRAWN = "withdrawn", "Withdrawn by family"
+
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE,
+                              related_name="applications")
+    family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
+                               related_name="shift_applications")
+    role = models.CharField(max_length=30, choices=ShiftOffer.Role.choices,
+                            default=ShiftOffer.Role.COOK_DELIVERY)
+    status = models.CharField(max_length=20, choices=Status.choices,
+                              default=Status.PENDING, db_index=True)
+    message = models.TextField(blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
+                                    blank=True, on_delete=models.SET_NULL,
+                                    related_name="shift_application_reviews")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(
+            fields=["shift", "family", "role"],
+            condition=models.Q(status="pending"),
+            name="uniq_pending_application_per_shift_family_role")]
+
+    def __str__(self):
+        return f"{self.family.name} applies {self.shift} ({self.status})"
+
+
+class ReplacementRequest(TimeStampedUUIDModel):
+    """An assigned family needs a replacement; another family claims.
+
+    State machine: open -> claimed -> confirmed (assignment moves) or
+    back to open (claim declined); open/claimed -> cancelled by the
+    original family or coordinator. The original family stays assigned
+    until confirmation, so a shift is never silently unstaffed.
+    """
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open for claims"
+        CLAIMED = "claimed", "Claimed, awaiting confirmation"
+        CONFIRMED = "confirmed", "Confirmed, assignment moved"
+        CANCELLED = "cancelled", "Cancelled"
+
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE,
+                              related_name="replacement_requests")
+    offer = models.ForeignKey(ShiftOffer, null=True, blank=True,
+                              on_delete=models.SET_NULL,
+                              related_name="replacement_requests")
+    requested_by_family = models.ForeignKey(
+        "families.Family", on_delete=models.CASCADE,
+        related_name="replacement_requests_made")
+    claimed_by_family = models.ForeignKey(
+        "families.Family", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="replacement_claims")
+    role = models.CharField(max_length=30, choices=ShiftOffer.Role.choices,
+                            default=ShiftOffer.Role.COOK_DELIVERY)
+    status = models.CharField(max_length=20, choices=Status.choices,
+                              default=Status.OPEN, db_index=True)
+    note = models.TextField(blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
+                                     blank=True, on_delete=models.SET_NULL,
+                                     related_name="replacement_confirmations")
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(
+            fields=["shift", "requested_by_family", "role"],
+            condition=models.Q(status__in=["open", "claimed"]),
+            name="uniq_live_replacement_per_shift_family_role")]
+
+    def __str__(self):
+        return f"Replacement {self.shift} ({self.status})"
+
+
+class VolunteerActionToken(TimeStampedUUIDModel):
+    """Secure action link for a volunteer who may have no login account.
+
+    Bearer credential sent over WhatsApp: raw token is shown once in
+    the link, only its SHA-256 hash is stored. Scoped to one volunteer
+    family + one party/shift + an explicit action set; expires a few
+    days after the service date; revocable. The link reveals only that
+    party's invite card (host view), photo upload, and join-request
+    management (requester first names only).
+    """
+
+    class Action(models.TextChoices):
+        VIEW_INVITE = "view_invite", "View/download invite card"
+        UPLOAD_PHOTOS = "upload_photos", "Upload photos"
+        MANAGE_JOIN_REQUESTS = "manage_join_requests", "Approve/decline join requests"
+
+    family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
+                               related_name="action_tokens")
+    program = models.ForeignKey("programs.Program", null=True, blank=True,
+                                on_delete=models.CASCADE,
+                                related_name="action_tokens")
+    party = models.ForeignKey(CookingParty, null=True, blank=True,
+                              on_delete=models.CASCADE,
+                              related_name="action_tokens")
+    shift = models.ForeignKey(Shift, null=True, blank=True,
+                              on_delete=models.CASCADE,
+                              related_name="action_tokens")
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    actions = models.JSONField(default=list)
+    expires_at = models.DateTimeField(db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    use_count = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
+                                   blank=True, on_delete=models.SET_NULL,
+                                   related_name="action_tokens_created")
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def is_valid(self):
+        from django.utils import timezone
+
+        return self.revoked_at is None and timezone.now() < self.expires_at
+
+    def allows(self, action):
+        return self.is_valid and action in (self.actions or [])
+
+    def __str__(self):
+        return f"Action link {self.family.name} exp {self.expires_at:%Y-%m-%d}"

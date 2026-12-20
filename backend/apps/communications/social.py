@@ -60,9 +60,14 @@ class ConsoleSocialProvider:
 class FacebookGraphProvider:
     channel = "facebook"
 
+    def __init__(self, page_id=None, token=None):
+        # Per-program page/token when resolved from program config;
+        # env values are the fallback (see resolution.py).
+        self.page_id = page_id if page_id is not None else settings.FACEBOOK_PAGE_ID
+        self.token = token if token is not None else settings.FACEBOOK_PAGE_ACCESS_TOKEN
+
     def post(self, text, image_url=None, link=None, tags=None):
-        page_id = settings.FACEBOOK_PAGE_ID
-        token = settings.FACEBOOK_PAGE_ACCESS_TOKEN
+        page_id, token = self.page_id, self.token
         if not (page_id and token):
             return SocialPostResult(self.channel, "failed",
                                     error="FACEBOOK_PAGE_ID / token not configured")
@@ -84,9 +89,13 @@ class FacebookGraphProvider:
 class InstagramGraphProvider:
     channel = "instagram"
 
+    def __init__(self, account_id=None, token=None):
+        self.account_id = (account_id if account_id is not None
+                           else settings.INSTAGRAM_BUSINESS_ACCOUNT_ID)
+        self.token = token if token is not None else settings.INSTAGRAM_ACCESS_TOKEN
+
     def post(self, text, image_url=None, link=None, tags=None):
-        account_id = settings.INSTAGRAM_BUSINESS_ACCOUNT_ID
-        token = settings.INSTAGRAM_ACCESS_TOKEN
+        account_id, token = self.account_id, self.token
         if not (account_id and token):
             return SocialPostResult(self.channel, "failed",
                                     error="INSTAGRAM_BUSINESS_ACCOUNT_ID / token not configured")
@@ -112,19 +121,25 @@ _CHANNELS = {
 }
 
 
-def channel_enabled(channel):
-    flag, _ = _CHANNELS[channel]
-    return bool(settings.SOCIAL_POSTING_ENABLED and getattr(settings, flag, False))
+def channel_enabled(channel, program=None):
+    from .resolution import resolve_social
+
+    return resolve_social(channel, program).source != "disabled"
 
 
-def get_social_provider(channel):
-    """Provider for a channel, or None when posting is disabled for it.
+def get_social_provider(channel, program=None):
+    """Provider for a channel/program, or None when disabled.
 
-    Enabled + dry_run mode returns the console provider, so flipping
-    switches on can never accidentally post live.
+    Resolution: program channel config first (supervisor-entered),
+    then env config. Enabled + dry-run returns the console provider,
+    so flipping switches on can never accidentally post live.
     """
-    if not channel_enabled(channel):
+    from .resolution import resolve_social
+
+    config = resolve_social(channel, program)
+    if config.source == "disabled":
         return None
-    if settings.SOCIAL_POSTING_MODE != "live":
+    if not config.live:
         return ConsoleSocialProvider(channel)
-    return _CHANNELS[channel][1]()
+    provider_cls = _CHANNELS[channel][1]
+    return provider_cls(config.account_id, config.token)
