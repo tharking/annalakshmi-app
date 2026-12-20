@@ -1,7 +1,19 @@
-"""Annalakshmi backend settings. Env-driven; SQLite locally, Postgres in prod."""
+"""Annalakshmi backend settings.
+
+Every externally-chosen value — deployment host, domain, WhatsApp
+account, Facebook/Instagram pages, media storage — is read from the
+environment so those choices can be made (and changed) later without
+code changes. See docs/configuration.md for the full matrix.
+
+Safe local defaults keep development zero-config. When
+APP_ENVIRONMENT=production, startup validation fails loudly if a
+required value is missing or still a placeholder.
+"""
 import os
 from pathlib import Path
 from urllib.parse import urlparse
+
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -10,10 +22,27 @@ def env_bool(name, default=False):
     return os.environ.get(name, str(default)).lower() in {"1", "true", "yes", "on"}
 
 
+def env_list(name, default=""):
+    return [v.strip() for v in os.environ.get(name, default).split(",") if v.strip()]
+
+
+# local | staging | production. Production turns on fail-loud validation
+# below; staging should mirror production values with its own accounts.
+APP_ENVIRONMENT = os.environ.get("APP_ENVIRONMENT", "local").lower()
+
+
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-insecure-key-change-me")
 DEBUG = env_bool("DJANGO_DEBUG", True)
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get(
-    "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,testserver").split(",") if h.strip()]
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,testserver")
+
+# Public URLs are configuration, never code: point these at whatever
+# domain is chosen, on whatever host serves it.
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+PUBLIC_SIGNUP_URL = os.environ.get(
+    "PUBLIC_SIGNUP_URL", f"{PUBLIC_BASE_URL}/signup")
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
+if not CSRF_TRUSTED_ORIGINS and PUBLIC_BASE_URL.startswith("https://"):
+    CSRF_TRUSTED_ORIGINS = [PUBLIC_BASE_URL]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -95,13 +124,38 @@ USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-MEDIA_URL = "/media/"
+
+# Media (volunteer photos): local disk for development, any
+# S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, MinIO...)
+# in staging/production, selected purely by env.
+MEDIA_STORAGE_BACKEND = os.environ.get("MEDIA_STORAGE_BACKEND", "local").lower()
 MEDIA_ROOT = BASE_DIR / "media"
+AWS_STORAGE_BUCKET_NAME = os.environ.get("AWS_STORAGE_BUCKET_NAME", "")
+AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "")
+AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", "")
+AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID", "")
+AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
+AWS_S3_CUSTOM_DOMAIN = os.environ.get("AWS_S3_CUSTOM_DOMAIN", "")
+if MEDIA_STORAGE_BACKEND == "s3":
+    STORAGES = {
+        "default": {"BACKEND": "storages.backends.s3.S3Storage"},
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+    }
+    MEDIA_URL = (f"https://{AWS_S3_CUSTOM_DOMAIN}/" if AWS_S3_CUSTOM_DOMAIN
+                 else f"https://{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com/")
+else:
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+    }
+    MEDIA_URL = os.environ.get("MEDIA_URL", "/media/")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "/admin/login/"
 
-CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get(
-    "CORS_ALLOWED_ORIGINS", "http://localhost:8081,http://localhost:19006").split(",") if o.strip()]
+CORS_ALLOWED_ORIGINS = env_list(
+    "CORS_ALLOWED_ORIGINS", "http://localhost:8081,http://localhost:19006")
 if DEBUG:
     CORS_ALLOW_ALL_ORIGINS = True
 
@@ -130,9 +184,39 @@ OTP_RESEND_COOLDOWN_SECONDS = int(os.environ.get("OTP_RESEND_COOLDOWN_SECONDS", 
 WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "console")  # console | cloud
 WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
 WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_BUSINESS_ACCOUNT_ID = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+WHATSAPP_WEBHOOK_VERIFY_TOKEN = os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "")
+WHATSAPP_APP_SECRET = os.environ.get("WHATSAPP_APP_SECRET", "")
+WHATSAPP_API_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v21.0")
+WHATSAPP_TEMPLATE_LANGUAGE = os.environ.get("WHATSAPP_TEMPLATE_LANGUAGE", "en_US")
+# Approved template names in whichever WhatsApp account is chosen.
+# Defaults preserve the names the code has always sent.
 WHATSAPP_OTP_TEMPLATE = os.environ.get("WHATSAPP_OTP_TEMPLATE", "annalakshmi_otp")
-PUBLIC_SIGNUP_URL = os.environ.get(
-    "PUBLIC_SIGNUP_URL", "https://example.org/annalakshmi/signup")
+WHATSAPP_OFFER_TEMPLATE = os.environ.get("WHATSAPP_OFFER_TEMPLATE", "shift_offer")
+WHATSAPP_CONFIRMED_TEMPLATE = os.environ.get(
+    "WHATSAPP_CONFIRMED_TEMPLATE", "shift_confirmed")
+WHATSAPP_REMINDER_1MONTH_TEMPLATE = os.environ.get(
+    "WHATSAPP_REMINDER_1MONTH_TEMPLATE", "reminder_1month")
+WHATSAPP_REMINDER_1WEEK_TEMPLATE = os.environ.get(
+    "WHATSAPP_REMINDER_1WEEK_TEMPLATE", "reminder_1week")
+WHATSAPP_RECOGNITION_TEMPLATE = os.environ.get(
+    "WHATSAPP_RECOGNITION_TEMPLATE", "recognition_thank_you")
+WHATSAPP_FAMILY_INVITE_TEMPLATE = os.environ.get(
+    "WHATSAPP_FAMILY_INVITE_TEMPLATE", "family_invite")
+
+# --- Social posting (Facebook Page / Instagram) ---
+# Off by default at every level: master switch, per-channel switch, and
+# dry-run mode. Live posting requires all three flipped deliberately
+# plus the page/account IDs and tokens for whichever pages are chosen.
+SOCIAL_POSTING_ENABLED = env_bool("SOCIAL_POSTING_ENABLED", False)
+SOCIAL_POSTING_MODE = os.environ.get("SOCIAL_POSTING_MODE", "dry_run").lower()
+META_GRAPH_API_VERSION = os.environ.get("META_GRAPH_API_VERSION", "v21.0")
+FACEBOOK_POSTING_ENABLED = env_bool("FACEBOOK_POSTING_ENABLED", False)
+FACEBOOK_PAGE_ID = os.environ.get("FACEBOOK_PAGE_ID", "")
+FACEBOOK_PAGE_ACCESS_TOKEN = os.environ.get("FACEBOOK_PAGE_ACCESS_TOKEN", "")
+INSTAGRAM_POSTING_ENABLED = env_bool("INSTAGRAM_POSTING_ENABLED", False)
+INSTAGRAM_BUSINESS_ACCOUNT_ID = os.environ.get("INSTAGRAM_BUSINESS_ACCOUNT_ID", "")
+INSTAGRAM_ACCESS_TOKEN = os.environ.get("INSTAGRAM_ACCESS_TOKEN", "")
 
 if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
@@ -141,3 +225,83 @@ if not DEBUG:
     SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "31536000"))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+
+# --- Production configuration validation ---
+_PLACEHOLDER_MARKERS = ("example.org", "example.com", "change-me", "dev-only",
+                        "ci-only", "localhost", "127.0.0.1")
+
+
+def _is_placeholder(value):
+    return not value or any(m in str(value) for m in _PLACEHOLDER_MARKERS)
+
+
+def production_config_errors(cfg=None):
+    """Return config problems that must block a production boot.
+
+    `cfg` defaults to this module's settings; tests pass explicit dicts.
+    Only enforced when APP_ENVIRONMENT=production, so local dev and CI
+    (console WhatsApp, localhost) keep working with safe defaults.
+    """
+    if cfg is None:
+        cfg = {name: globals().get(name) for name in (
+            "SECRET_KEY", "DEBUG", "ALLOWED_HOSTS", "PUBLIC_BASE_URL",
+            "PUBLIC_SIGNUP_URL", "WHATSAPP_PROVIDER", "WHATSAPP_ACCESS_TOKEN",
+            "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_OTP_TEMPLATE",
+            "WHATSAPP_OFFER_TEMPLATE", "WHATSAPP_REMINDER_1MONTH_TEMPLATE",
+            "WHATSAPP_REMINDER_1WEEK_TEMPLATE", "MEDIA_STORAGE_BACKEND",
+            "AWS_STORAGE_BUCKET_NAME", "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY", "SOCIAL_POSTING_ENABLED",
+            "SOCIAL_POSTING_MODE", "FACEBOOK_POSTING_ENABLED",
+            "FACEBOOK_PAGE_ID", "FACEBOOK_PAGE_ACCESS_TOKEN",
+            "INSTAGRAM_POSTING_ENABLED", "INSTAGRAM_BUSINESS_ACCOUNT_ID",
+            "INSTAGRAM_ACCESS_TOKEN")}
+        cfg["DATABASE_CONFIGURED"] = bool(
+            os.environ.get("DATABASE_URL") or os.environ.get("PGDATABASE"))
+    errors = []
+    if cfg.get("DEBUG"):
+        errors.append("DJANGO_DEBUG must be false in production")
+    if _is_placeholder(cfg.get("SECRET_KEY")) or len(str(cfg.get("SECRET_KEY"))) < 32:
+        errors.append("DJANGO_SECRET_KEY must be a long random secret, not a placeholder")
+    base = cfg.get("PUBLIC_BASE_URL") or ""
+    if not base.startswith("https://") or _is_placeholder(base):
+        errors.append("PUBLIC_BASE_URL must be the real https domain")
+    if _is_placeholder(cfg.get("PUBLIC_SIGNUP_URL")):
+        errors.append("PUBLIC_SIGNUP_URL must be the real signup URL")
+    hosts = cfg.get("ALLOWED_HOSTS") or []
+    base_host = urlparse(base).hostname or ""
+    if base_host and base_host not in hosts:
+        errors.append("DJANGO_ALLOWED_HOSTS must include the PUBLIC_BASE_URL host")
+    if not cfg.get("DATABASE_CONFIGURED", True):
+        errors.append("DATABASE_URL (or PGDATABASE) must point at production Postgres")
+    if cfg.get("WHATSAPP_PROVIDER") != "cloud":
+        errors.append("WHATSAPP_PROVIDER must be 'cloud' in production (console sends nothing)")
+    for name in ("WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID",
+                 "WHATSAPP_OTP_TEMPLATE", "WHATSAPP_OFFER_TEMPLATE",
+                 "WHATSAPP_REMINDER_1MONTH_TEMPLATE",
+                 "WHATSAPP_REMINDER_1WEEK_TEMPLATE"):
+        if not cfg.get(name):
+            errors.append(f"{name} is required in production")
+    if cfg.get("MEDIA_STORAGE_BACKEND") == "s3":
+        for name in ("AWS_STORAGE_BUCKET_NAME", "AWS_ACCESS_KEY_ID",
+                     "AWS_SECRET_ACCESS_KEY"):
+            if not cfg.get(name):
+                errors.append(f"{name} is required when MEDIA_STORAGE_BACKEND=s3")
+    if cfg.get("SOCIAL_POSTING_ENABLED") and cfg.get("SOCIAL_POSTING_MODE") == "live":
+        if cfg.get("FACEBOOK_POSTING_ENABLED") and not (
+                cfg.get("FACEBOOK_PAGE_ID") and cfg.get("FACEBOOK_PAGE_ACCESS_TOKEN")):
+            errors.append("FACEBOOK_PAGE_ID and FACEBOOK_PAGE_ACCESS_TOKEN are "
+                          "required for live Facebook posting")
+        if cfg.get("INSTAGRAM_POSTING_ENABLED") and not (
+                cfg.get("INSTAGRAM_BUSINESS_ACCOUNT_ID")
+                and cfg.get("INSTAGRAM_ACCESS_TOKEN")):
+            errors.append("INSTAGRAM_BUSINESS_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN "
+                          "are required for live Instagram posting")
+    return errors
+
+
+if APP_ENVIRONMENT == "production":
+    _errors = production_config_errors()
+    if _errors:
+        raise ImproperlyConfigured(
+            "Production configuration incomplete:\n- " + "\n- ".join(_errors))
