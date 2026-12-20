@@ -96,3 +96,5 @@ npx eas-cli build --profile production --platform all
 Program-first role model and capabilities: see `../docs/roles.md`.
 
 One-tap Meta connect for supervisors: see `../docs/meta-connect.md`.
+
+expo-font is pinned to the SDK 52 range; do not let it float to latest.
