@@ -207,7 +207,10 @@ reads these names, so keep them in sync when you add one.
 | `CORS_ALLOWED_ORIGINS` | backend | local Expo/web origins | Comma-separated; tighten in prod |
 | `EXPO_PUBLIC_API_BASE_URL` | mobile | `http://localhost:8000/api/v1` | Public value baked into the app; never put secrets in `EXPO_PUBLIC_*` |
 
-Full comments for each variable live in `.env.example`. WhatsApp values
+Full comments for each variable live in `.env.example`, and
+[docs/configuration.md](docs/configuration.md) is the matrix of every
+later choice (host, domain, WhatsApp account, FB/IG pages, store
+identity, storage) and which variables control it. WhatsApp values
 are explained step by step in
 [docs/whatsapp-setup.md](docs/whatsapp-setup.md).
 
@@ -219,6 +222,7 @@ are explained step by step in
 | [docs/architecture.md](docs/architecture.md) | System diagram, components, auth and scheduling flows, key decisions |
 | [docs/data-model.md](docs/data-model.md) | Entities, relationships, and state lifecycles (shifts, offers, parties, imports) |
 | [docs/api.md](docs/api.md) | REST API contract under `/api/v1/`, auth, errors, examples |
+| [docs/configuration.md](docs/configuration.md) | Every later choice (host, domain, WhatsApp, FB/IG, stores, storage) as env config |
 | [docs/deployment.md](docs/deployment.md) | Hosting options compared, environments, EAS builds, app stores, backups, monitoring |
 | [docs/whatsapp-setup.md](docs/whatsapp-setup.md) | WhatsApp Business Platform setup, templates, webhooks, OTP |
 | [docs/privacy.md](docs/privacy.md) | Who sees what, minors, consent, retention, contributor rules |
