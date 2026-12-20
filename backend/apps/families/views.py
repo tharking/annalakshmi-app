@@ -148,7 +148,7 @@ class FamilyMemberInviteView(APIView):
         if not member.phone:
             return Response({"detail": "Add this member's mobile number first."}, status=400)
         send_whatsapp(
-            member.phone, "family_invite",
+            member.phone, settings.WHATSAPP_FAMILY_INVITE_TEMPLATE,
             body=f"Namaste {member.name}! {fam.name} added you on the Annalakshmi app. "
                  f"Sign in with this mobile number to verify: {settings.PUBLIC_SIGNUP_URL}",
             reference_type="family_member", reference_id=member.id)
