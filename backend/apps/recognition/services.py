@@ -71,3 +71,62 @@ def generate_recognition_posts(shelter=None, publish=False):
             published_at=timezone.now() if publish else None)
         posts.append(post)
     return posts
+
+
+def consented_tags(post, channel):
+    """Social IDs that may be tagged for this post on this channel.
+
+    Only adult members of the post's family who explicitly granted
+    social_tagging consent. No consent, no tag; minors never tagged.
+    Award-tier posts have no single family, so they carry no tags.
+    """
+    if not post.family_id:
+        return []
+    field = "facebook_id" if channel == "facebook" else "instagram_id"
+    tags = []
+    members = post.family.members.prefetch_related("consents")
+    for member in members:
+        social_id = getattr(member, field, "")
+        if not social_id or member.is_minor:
+            continue
+        if any(c.kind == "social_tagging" and c.granted for c in member.consents.all()):
+            tags.append(social_id)
+    return tags
+
+
+def publish_recognition_post(post, channels=("facebook", "instagram")):
+    """Attempt social posting for a draft; safe by default.
+
+    With posting disabled (the default) every channel reports
+    skipped_disabled and the post stays a draft for manual posting.
+    In dry-run mode posts are only logged. The post is marked
+    published only when at least one channel actually posts live.
+    Returns a list of SocialPostResult.
+    """
+    from apps.communications.social import SocialPostResult, get_social_provider
+
+    image_url = None
+    if post.photo_id and getattr(post.photo, "image_url", ""):
+        image_url = post.photo.image_url
+    elif post.photo_id and getattr(post.photo, "image", None):
+        try:
+            url = post.photo.image.url
+            image_url = url if url.startswith("http") else (
+                f"{settings.PUBLIC_BASE_URL}{url}")
+        except (ValueError, AttributeError):
+            image_url = None
+    results = []
+    for channel in channels:
+        provider = get_social_provider(channel)
+        if provider is None:
+            results.append(SocialPostResult(channel, "skipped_disabled"))
+            continue
+        results.append(provider.post(
+            post.body, image_url=image_url,
+            link=post.signup_url or settings.PUBLIC_SIGNUP_URL,
+            tags=consented_tags(post, channel)))
+    if any(r.status == "posted" for r in results):
+        post.status = RecognitionPost.Status.PUBLISHED
+        post.published_at = timezone.now()
+        post.save(update_fields=["status", "published_at", "updated_at"])
+    return results
