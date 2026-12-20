@@ -21,7 +21,8 @@ flowchart LR
     API -->|Offer state updated| DB[("PostgreSQL")]
 ```
 
-Provider selection is by environment: `WHATSAPP_PROVIDER=console` locally,
+Which WhatsApp account/number is used is pure configuration — see
+[configuration.md](configuration.md). Provider selection is by environment: `WHATSAPP_PROVIDER=console` locally,
 `WHATSAPP_PROVIDER=cloud` in staging/production, with credentials from
 env vars (see `.env.example`). CI always uses console/fakes and must
 never message real numbers.
