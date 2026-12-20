@@ -111,3 +111,5 @@ before an accepted shift (`send_reminders`), with a replacement path.
   documented in `../docs/roles.md`.
 - Photo upload stores files locally (`MEDIA_ROOT`); use S3/GCS in prod.
 - No Celery: reminders are a management command for cron.
+
+One-tap Meta connect for supervisors: see `../docs/meta-connect.md`.
