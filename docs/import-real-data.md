@@ -119,3 +119,28 @@ read counts in deploy logs, then unset and redeploy:
 
 Entrypoint runs `import_real_data_env` after migrations when the
 variable is set. Staging/local only; refuses production.
+
+## Railway staging (no shell): staff zip-upload endpoint
+
+Preferred over the env-var path: upload the zip directly with a
+staff/superuser token. Organizers without staff access get 403.
+Response and logs are counts only — no names or phone numbers.
+
+```bash
+cd /private/import/folder   # organizers.csv services.csv volunteers.csv
+zip import.zip organizers.csv services.csv volunteers.csv
+
+# Dry run first (writes nothing)
+curl -s -X POST https://backend-staging-62aabd55.up.railway.app/api/v1/admin/import-real-data/ \
+  -H "Authorization: Token <STAFF_TOKEN>" \
+  -F file=@import.zip -F mode=dry-run -F replace_demo=true
+
+# Real run
+curl -s -X POST https://backend-staging-62aabd55.up.railway.app/api/v1/admin/import-real-data/ \
+  -H "Authorization: Token <STAFF_TOKEN>" \
+  -F file=@import.zip -F mode=run -F replace_demo=true
+```
+
+Fields: `file` (zip, any subset of the three CSVs), `mode`
+(`dry-run` default, or `run`), `replace_demo`, optional `program`
+slug. Production refuses without `confirm_production=true`.

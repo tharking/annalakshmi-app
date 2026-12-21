@@ -443,3 +443,126 @@ class ImportRealDataEnvTests(AnnalakshmiAPITestCase):
                              {"IMPORT_REAL_DATA_B64": "not-base64!!"}):
             with self.assertRaises(CommandError):
                 call_command("import_real_data_env", stdout=io.StringIO())
+
+
+class ImportRealDataApiTests(AnnalakshmiAPITestCase):
+    """Staff-only zip-upload endpoint. Fictional 555 data only."""
+
+    URL = "/api/v1/admin/import-real-data/"
+
+    def setUp(self):
+        self.program = get_default_program()
+        Shelter.objects.create(program=self.program, name="Porchlight",
+                               meals_needed=60)
+        self.today = timezone.localdate()
+
+    def zip_upload(self, files=None):
+        import zipfile
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        if files is None:
+            d1 = (self.today - timedelta(days=7)).isoformat()
+            files = {
+                "organizers.csv": f"phone,name\n{ORG_PHONE},Api Organizer\n",
+                "volunteers.csv": f"phone,name\n{VOL_PHONE},Api Volunteer\n",
+                "services.csv": (f"date,shelter,phone,meals\n"
+                                 f"{d1},Porchlight,{VOL_PHONE},55\n"),
+            }
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, text in files.items():
+                zf.writestr(name, text)
+        return SimpleUploadedFile("import.zip", buf.getvalue(),
+                                  content_type="application/zip")
+
+    def auth(self, user):
+        token, _ = Token.objects.get_or_create(user=user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def test_non_staff_forbidden_and_anonymous_unauthorized(self):
+        self.client.credentials()
+        resp = self.client.post(self.URL, {"file": self.zip_upload()},
+                                format="multipart")
+        self.assertEqual(resp.status_code, 401)
+        self.auth(make_user("+14255550130", "Plain Volunteer"))
+        resp = self.client.post(self.URL, {"file": self.zip_upload()},
+                                format="multipart")
+        self.assertEqual(resp.status_code, 403)
+        # An organizer (supervisor) is not staff: still forbidden.
+        organizer = make_user("+14255550131", "Organizer Only")
+        ProgramSupervisor.objects.create(program=self.program,
+                                         user=organizer)
+        self.auth(organizer)
+        resp = self.client.post(self.URL, {"file": self.zip_upload()},
+                                format="multipart")
+        self.assertEqual(resp.status_code, 403)
+        self.assertFalse(Family.objects.exists())
+
+    def test_staff_dry_run_rolls_back_then_run_imports(self):
+        self.auth(make_user("+14255550132", "Staff", staff=True))
+        resp = self.client.post(
+            self.URL, {"file": self.zip_upload(), "mode": "dry-run"},
+            format="multipart")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["mode"], "dry-run")
+        self.assertEqual(resp.data["counts"]["volunteers_created"], 1)
+        self.assertEqual(resp.data["counts"]["organizers_created"], 1)
+        self.assertEqual(resp.data["counts"]["services_created"], 1)
+        self.assertFalse(Family.objects.exists())
+        self.assertFalse(User.objects.filter(phone=ORG_PHONE).exists())
+
+        resp = self.client.post(
+            self.URL,
+            {"file": self.zip_upload(), "mode": "run",
+             "replace_demo": "true"},
+            format="multipart")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["replace_demo"])
+        self.assertEqual(resp.data["counts"]["errors"], 0)
+        # Counts only: no phone numbers anywhere in the response.
+        self.assertNotIn(VOL_PHONE, str(resp.data))
+        self.assertNotIn(ORG_PHONE, str(resp.data))
+        self.assertTrue(FamilyMember.objects.filter(phone=VOL_PHONE).exists())
+        self.assertTrue(User.objects.filter(phone=ORG_PHONE).exists())
+        self.assertEqual(ServiceRecord.objects.count(), 1)
+
+    def test_superuser_without_staff_flag_allowed(self):
+        admin = make_user("+14255550133", "Superuser")
+        admin.is_superuser = True
+        admin.save(update_fields=["is_superuser"])
+        self.auth(admin)
+        resp = self.client.post(self.URL, {"file": self.zip_upload()},
+                                format="multipart")
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+    @override_settings(APP_ENVIRONMENT="production")
+    def test_production_refused_without_confirmation(self):
+        self.auth(make_user("+14255550134", "Staff", staff=True))
+        resp = self.client.post(
+            self.URL, {"file": self.zip_upload(), "mode": "run"},
+            format="multipart")
+        self.assertEqual(resp.status_code, 403)
+        self.assertFalse(Family.objects.exists())
+        resp = self.client.post(
+            self.URL,
+            {"file": self.zip_upload(), "mode": "dry-run",
+             "confirm_production": "true"},
+            format="multipart")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(Family.objects.exists())
+
+    def test_bad_zip_and_bad_mode_rejected(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.auth(make_user("+14255550135", "Staff", staff=True))
+        resp = self.client.post(
+            self.URL,
+            {"file": SimpleUploadedFile("x.zip", b"not a zip")},
+            format="multipart")
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post(
+            self.URL, {"file": self.zip_upload(), "mode": "yolo"},
+            format="multipart")
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post(self.URL, {"mode": "run"},
+                                format="multipart")
+        self.assertEqual(resp.status_code, 400)

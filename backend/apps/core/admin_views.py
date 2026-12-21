@@ -1,0 +1,181 @@
+"""Staff-only operator API endpoints.
+
+POST /api/v1/admin/import-real-data/ — multipart zip upload running
+the same import as the ``import_real_data`` management command, for
+platforms without shell access (Railway staging) where pasting a
+base64 env var is impractical. The zip is uploaded directly from
+the operator's machine with a staff token; CSV contents are never
+committed, logged, or echoed back — the response is counts only.
+"""
+import io
+import logging
+import re
+import tempfile
+import zipfile
+from pathlib import Path
+
+from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from drf_spectacular.utils import OpenApiTypes, extend_schema, inline_serializer
+from rest_framework import serializers
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
+
+_FILES = ("volunteers", "organizers", "services")
+_MAX_ZIP_BYTES = 10 * 1024 * 1024
+_MAX_MEMBER_BYTES = 5 * 1024 * 1024
+_COUNT_LINE = re.compile(r"^\s{2}([a-z_]+)=(\d+)\s*$", re.MULTILINE)
+_TRUE = {"true", "1", "yes", "on"}
+_FALSE = {"false", "0", "no", "off", ""}
+
+
+class IsStaffOrSuperuser(BasePermission):
+    """Django staff/superuser only — organizers do not qualify."""
+
+    message = "Staff access required."
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(user and user.is_authenticated
+                    and (user.is_staff or user.is_superuser))
+
+
+def _parse_bool(value, field):
+    """Strict form boolean; returns None for an unrecognised value."""
+    if isinstance(value, bool):
+        return value
+    normalized = str(value or "").strip().lower()
+    if normalized in _TRUE:
+        return True
+    if normalized in _FALSE:
+        return False
+    return None
+
+
+def _extract_csvs(upload):
+    """Validate the uploaded zip; return {name: bytes} or an error str.
+
+    Only volunteers.csv / organizers.csv / services.csv (any subset,
+    matched by basename) are read. Size caps guard against zip
+    bombs; member paths are never written to disk as-is.
+    """
+    if upload.size > _MAX_ZIP_BYTES:
+        return None, "Zip file is too large."
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(upload.read()))
+    except zipfile.BadZipFile:
+        return None, "Uploaded file is not a zip."
+    found = {}
+    for info in archive.infolist():
+        basename = Path(info.filename).name.lower()
+        stem = basename[:-4] if basename.endswith(".csv") else None
+        if stem not in _FILES or info.is_dir():
+            continue
+        if stem in found:
+            return None, f"Zip contains {basename} more than once."
+        if info.file_size > _MAX_MEMBER_BYTES:
+            return None, f"{basename} is too large."
+        found[stem] = archive.read(info)
+    if not found:
+        return None, ("Zip contains none of volunteers.csv / "
+                      "organizers.csv / services.csv.")
+    return found, None
+
+
+class ImportRealDataView(APIView):
+    """Run import_real_data from an uploaded zip. Counts only out.
+
+    Multipart fields: ``file`` (zip), ``mode`` = dry-run|run
+    (default dry-run), ``replace_demo`` bool, ``program`` slug
+    (optional), ``confirm_production`` bool (required when
+    APP_ENVIRONMENT=production, mirroring the command).
+    """
+
+    permission_classes = [IsAuthenticated, IsStaffOrSuperuser]
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        request=inline_serializer("ImportRealDataUpload", fields={
+            "file": serializers.FileField(),
+            "mode": serializers.ChoiceField(
+                choices=["dry-run", "run"], required=False),
+            "replace_demo": serializers.BooleanField(required=False),
+            "program": serializers.CharField(required=False),
+            "confirm_production": serializers.BooleanField(required=False),
+        }),
+        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        mode = str(request.data.get("mode") or "dry-run").strip().lower()
+        if mode not in ("dry-run", "run"):
+            return Response(
+                {"detail": "mode must be 'dry-run' or 'run'."}, status=400)
+        replace_demo = _parse_bool(request.data.get("replace_demo"),
+                                   "replace_demo")
+        confirm_production = _parse_bool(
+            request.data.get("confirm_production"), "confirm_production")
+        if replace_demo is None or confirm_production is None:
+            return Response(
+                {"detail": "replace_demo / confirm_production must be "
+                           "true or false."}, status=400)
+        environment = getattr(settings, "APP_ENVIRONMENT", "") or "local"
+        if environment == "production" and not confirm_production:
+            return Response(
+                {"detail": "Refusing to import in production without "
+                           "confirm_production=true. Dry-run first."},
+                status=403)
+        upload = request.FILES.get("file")
+        if upload is None:
+            return Response({"detail": "Multipart 'file' zip is required."},
+                            status=400)
+        csvs, error = _extract_csvs(upload)
+        if error:
+            return Response({"detail": error}, status=400)
+
+        kwargs = {"replace_demo": replace_demo,
+                  "dry_run": mode == "dry-run",
+                  "confirm_production": confirm_production}
+        program = str(request.data.get("program") or "").strip()
+        if program:
+            kwargs["program"] = program
+        out = io.StringIO()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                for name, blob in csvs.items():
+                    path = Path(tmp) / f"{name}.csv"
+                    path.write_bytes(blob)
+                    kwargs[name] = str(path)
+                call_command("import_real_data", stdout=out, **kwargs)
+        except CommandError:
+            counts = {key: int(value)
+                      for key, value in _COUNT_LINE.findall(out.getvalue())}
+            # Counts only: row-error text (names, shelters) and file
+            # paths never leave the server.
+            logger.warning(
+                "import_real_data_api failed user=%s mode=%s files=%s "
+                "errors=%s", request.user.pk, mode, sorted(csvs),
+                counts.get("errors"))
+            return Response(
+                {"detail": "Import failed; nothing was written. "
+                           "Check the CSVs and retry.",
+                 "mode": mode, "files": sorted(csvs), "counts": counts},
+                status=400)
+        counts = {key: int(value)
+                  for key, value in _COUNT_LINE.findall(out.getvalue())}
+        logger.info(
+            "import_real_data_api user=%s mode=%s files=%s "
+            "replace_demo=%s counts=%s", request.user.pk, mode,
+            sorted(csvs), replace_demo, counts)
+        return Response({
+            "mode": mode,
+            "environment": environment,
+            "files": sorted(csvs),
+            "replace_demo": replace_demo,
+            "counts": counts,
+        })

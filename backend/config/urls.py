@@ -15,6 +15,7 @@ from apps.accounts.views import (
 )
 from apps.communications.views import WhatsAppWebhookView
 from apps.core import views as web
+from apps.core.admin_views import ImportRealDataView
 from apps.families.views import (
     FamilyCreateView,
     FamilyMemberDetailView,
@@ -118,6 +119,9 @@ admin.site.site_title = "Annalakshmi admin"
 admin.site.index_title = "Coordinator admin"
 
 api = [
+    # Staff-only operator import (zip of real-data CSVs, counts only).
+    path("admin/import-real-data/", ImportRealDataView.as_view(),
+         name="admin-import-real-data"),
     path("programs/", ProgramListCreateView.as_view(), name="program-list"),
     path("programs/mine/", MyProgramsView.as_view(), name="programs-mine"),
     path("programs/signup-by-shelter/<slug:shelter_slug>/",
