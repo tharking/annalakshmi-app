@@ -398,3 +398,48 @@ class ImportRealDataTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200, resp.data)
         me = self.client.get("/api/v1/auth/me/").data
         self.assertFalse(me["profile_setup_needed"], me)
+
+
+class ImportRealDataEnvTests(AnnalakshmiAPITestCase):
+    """Env-triggered import (Railway staging, no shell). Fictional data."""
+
+    def _b64_zip(self, files):
+        import base64
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, text in files.items():
+                zf.writestr(name, text)
+        return base64.b64encode(buf.getvalue()).decode()
+
+    def test_env_dry_run_writes_nothing_then_run_imports(self):
+        import os
+        from unittest import mock
+        b64 = self._b64_zip({
+            "organizers.csv": f"name,phone\nEnv Organizer,{ORG_PHONE}\n",
+            "volunteers.csv": f"name,phone\nEnv Volunteer,{VOL_PHONE}\n",
+        })
+        env = {"IMPORT_REAL_DATA_B64": b64,
+               "IMPORT_REAL_DATA_MODE": "dry-run"}
+        with mock.patch.dict(os.environ, env):
+            call_command("import_real_data_env", stdout=io.StringIO())
+        self.assertFalse(User.objects.filter(phone=ORG_PHONE).exists())
+        env["IMPORT_REAL_DATA_MODE"] = "run"
+        with mock.patch.dict(os.environ, env):
+            call_command("import_real_data_env", stdout=io.StringIO())
+        self.assertTrue(User.objects.filter(phone=ORG_PHONE).exists())
+        self.assertTrue(FamilyMember.objects.filter(phone=VOL_PHONE).exists())
+
+    def test_env_refuses_production_and_bad_zip(self):
+        import os
+        from unittest import mock
+        with override_settings(APP_ENVIRONMENT="production"):
+            with mock.patch.dict(os.environ,
+                                 {"IMPORT_REAL_DATA_B64": "eA=="}):
+                with self.assertRaises(CommandError):
+                    call_command("import_real_data_env",
+                                 stdout=io.StringIO())
+        with mock.patch.dict(os.environ,
+                             {"IMPORT_REAL_DATA_B64": "not-base64!!"}):
+            with self.assertRaises(CommandError):
+                call_command("import_real_data_env", stdout=io.StringIO())

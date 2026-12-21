@@ -107,3 +107,15 @@ One `key=value` count per line (`volunteers_created`,
 `errors`, …) plus one `ERROR …` line per bad row (row number and
 reason; phone numbers are masked). Exit is non-zero when any row
 errored, and in that case nothing was written.
+
+## Railway staging (no shell): env-triggered import
+
+Set privately in the Railway dashboard (never committed), redeploy,
+read counts in deploy logs, then unset and redeploy:
+
+- `IMPORT_REAL_DATA_B64` — base64 zip of the three CSVs
+- `IMPORT_REAL_DATA_MODE` — `dry-run` first, then `run`
+- `IMPORT_REPLACE_DEMO` — `true` to remove demo data
+
+Entrypoint runs `import_real_data_env` after migrations when the
+variable is set. Staging/local only; refuses production.

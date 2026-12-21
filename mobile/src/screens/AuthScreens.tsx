@@ -101,15 +101,10 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
  * While WhatsApp is not connected, staging shows/prefills the login
  * code for any number (Kamal, Dec 20, 2026), so anyone with the
  * staging link can sign in as any number: never share it publicly.
- * Demo shortcut buttons remain until the real-data import replaces
- * demo accounts, then they can be removed. */
-export function StagingDemoCard({ onPick }: { onPick?: (phone: string) => void }) {
+ * Real accounts only: no demo shortcuts (removed Dec 20, 2026,
+ * with the real-data import). */
+export function StagingDemoCard() {
   if (!IS_STAGING) return null;
-  const accounts: [string, string][] = [
-    ['Organizer (all shelters + setup)', '+15550100002'],
-    ['Organizer', '+15550100001'],
-    ['Volunteer family', '+15550100005'],
-  ];
   return (
     <Card>
       <Text style={typography.heading}>Staging only — not the live app</Text>
@@ -118,13 +113,8 @@ export function StagingDemoCard({ onPick }: { onPick?: (phone: string) => void }
         yet. Enter your own number: after you tap Send, your code
         appears on the next screen, already filled in. Anyone with
         this link can sign in as any number on staging, so do not
-        share it publicly. Demo shortcuts:
+        share it publicly.
       </Text>
-      {accounts.map(([label, phone]) => (
-        <Button key={phone} variant="secondary"
-          title={`${label}: ${phone}`}
-          onPress={() => onPick?.(phone)} />
-      ))}
     </Card>
   );
 }
@@ -160,7 +150,7 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
           : 'We will send a one-time code to your WhatsApp. There is ' +
             'no password, and we never send SMS codes.'}
       </Text>
-      <StagingDemoCard onPick={setPhone} />
+      <StagingDemoCard />
       <TextField label="Mobile number (WhatsApp)" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
         hint="Use the number your family coordinates on." />
