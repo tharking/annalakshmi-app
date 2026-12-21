@@ -4,6 +4,7 @@ import {
   Text, TextInput, View, type TextInputProps,
 } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography } from '../theme';
 import type { Shelter } from '../api/types';
@@ -35,15 +36,14 @@ export function LogoHeader({ compact = true }: { compact?: boolean }) {
       <View style={styles.sewaRow}>
         <Image source={require('../../assets/sewa-seattle-logo.jpg')} style={styles.sewaLogo}
           resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
-        <Text style={styles.sewaText}>Sewa Seattle</Text>
       </View>
     </View>
   );
 }
 
-export function Button({ title, onPress, variant = 'primary', disabled, loading }: {
+export function Button({ title, onPress, variant = 'primary', disabled, loading, icon }: {
   title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
-  disabled?: boolean; loading?: boolean;
+  disabled?: boolean; loading?: boolean; icon?: keyof typeof Ionicons.glyphMap;
 }) {
   const busy = disabled || loading;
   return (
@@ -52,8 +52,12 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading 
       accessibilityState={{ disabled: Boolean(busy), busy: Boolean(loading) }}
       style={({ pressed }) => [styles.button, styles[variant], pressed && styles.pressed, busy && styles.disabled]}>
       {loading ? <ActivityIndicator color={variant === 'primary' ? '#fff' : colors.purple} />
-        : <Text style={[styles.buttonText, variant !== 'primary' && styles.buttonTextAlt,
-            variant === 'danger' && { color: colors.danger }]}>{title}</Text>}
+        : <View style={styles.buttonInner}>
+            {icon ? <Ionicons name={icon} size={20}
+              color={variant === 'primary' ? '#fff' : variant === 'danger' ? colors.danger : colors.purple} /> : null}
+            <Text style={[styles.buttonText, variant !== 'primary' && styles.buttonTextAlt,
+              variant === 'danger' && { color: colors.danger }]}>{title}</Text>
+          </View>}
     </Pressable>
   );
 }
@@ -96,10 +100,11 @@ export function Chip({ label, selected, onPress }: { label: string; selected?: b
  * a waiting-count badge and a chevron, instead of equal-weight buttons.
  * The badge only shows when there is work waiting (count > 0).
  */
-export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disabled }: {
+export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disabled, icon, avatarName }: {
   title: string; subtitle?: string;
   badgeCount?: number; badgeLabel?: string;
   onPress?: () => void; disabled?: boolean;
+  icon?: keyof typeof Ionicons.glyphMap; avatarName?: string;
 }) {
   const showBadge = badgeCount !== undefined && badgeCount > 0;
   const label = [title, subtitle,
@@ -110,6 +115,10 @@ export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disa
       accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(disabled) }}
       style={({ pressed }) => [styles.listRow, pressed && styles.pressed, disabled && styles.disabled]}>
+      {avatarName ? <Avatar name={avatarName} /> : icon ? (
+        <View style={styles.listRowIcon}>
+          <Ionicons name={icon} size={24} color={colors.purple} />
+        </View>) : null}
       <View style={styles.listRowText}>
         <Text style={styles.listRowTitle}>{title}</Text>
         {subtitle ? <Text style={typography.small}>{subtitle}</Text> : null}
@@ -121,6 +130,29 @@ export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disa
       ) : null}
       {onPress ? <Text style={styles.chevron} accessibilityElementsHidden importantForAccessibility="no">›</Text> : null}
     </Pressable>
+  );
+}
+
+export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
+  const clean = name.replace(/^~/, '').trim();
+  const initials = clean.split(/\s+/).filter(Boolean).slice(0, 2)
+    .map((w) => w[0]?.toUpperCase()).join('') || '?';
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no"
+      style={[styles.avatar, { width: size, height: size, borderRadius: size / 2 }]}>
+      <Text style={styles.avatarText}>{initials}</Text>
+    </View>
+  );
+}
+
+export function IconLabel({ icon, label }: {
+  icon: keyof typeof Ionicons.glyphMap; label: string;
+}) {
+  return (
+    <View style={styles.iconLabel} accessibilityRole="text" accessibilityLabel={label}>
+      <Ionicons name={icon} size={18} color={colors.purple} />
+      <Text style={typography.small}>{label}</Text>
+    </View>
   );
 }
 
@@ -356,9 +388,9 @@ const styles = StyleSheet.create({
   content: { padding: spacing.md, gap: spacing.md },
   logoWrap: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.md },
   logoWrapCompact: { paddingVertical: spacing.sm },
-  logo: { width: 120, height: 120 }, logoSmall: { width: 72, height: 72 },
+  logo: { width: 150, height: 150 }, logoSmall: { width: 88, height: 88 },
   sewaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  sewaLogo: { width: 24, height: 24, borderRadius: 12 },
+  sewaLogo: { width: 44, height: 44, borderRadius: 0 },
   sewaText: { fontSize: 13, color: colors.muted },
   button: { borderRadius: radius.md, minHeight: 48, paddingVertical: 14, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
   primary: { backgroundColor: colors.purple },
@@ -366,6 +398,7 @@ const styles = StyleSheet.create({
   danger: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.danger },
   ghost: { backgroundColor: 'transparent' },
   pressed: { opacity: 0.8 }, disabled: { opacity: 0.5 },
+  buttonInner: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   buttonTextAlt: { color: colors.purple },
   field: { gap: spacing.sm },
@@ -384,6 +417,11 @@ const styles = StyleSheet.create({
     borderColor: colors.border, borderRadius: radius.md,
     paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   listRowText: { flex: 1, gap: 2 },
+  listRowIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F3EAFB',
+    alignItems: 'center', justifyContent: 'center' },
+  avatar: { backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  iconLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   listRowTitle: { fontSize: 16, fontWeight: '600', color: colors.text },
   badge: { minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 8,
     backgroundColor: colors.maroon, alignItems: 'center', justifyContent: 'center' },

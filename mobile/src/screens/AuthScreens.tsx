@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Text } from 'react-native';
 import { api, IS_STAGING } from '../api/client';
-import { Button, Card, LogoHeader, Notice, Screen, TextField } from '../components/ui';
+import { Button, Card, IconLabel, LogoHeader, Notice, Screen, TextField } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { FALLBACK_SHELTERS } from '../data/shelters';
 import type { Program } from '../api/types';
@@ -60,35 +60,21 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   };
   return (
     <Screen>
-      <LogoHeader />
+      <LogoHeader compact={false} />
       <Text style={typography.title}>Cook a meal. Serve with love.</Text>
       <Text style={typography.body}>
-        {program
-          ? `You are joining ${program.brand_name ?? program.name}` +
-            `${program.city ? ` in ${program.city}` : ''}. ` +
-            (program.tagline ? `${program.tagline}. ` : '')
-          : 'Annalakshmi families prepare and deliver home-cooked meals to local shelters. '}
-        Families serve about 2 to 3 Sundays a year. We message your
-        family on WhatsApp with a Sunday you can serve, and you can say
-        yes, say no, or pick another Sunday. If we already have your
-        family on our list, signing in with your WhatsApp number brings
-        back your past service.
+        Home-cooked meals for local shelters, 2–3 Sundays a year.
       </Text>
       <Card>
         <Text style={typography.heading}>
           {shelter ? `Serving ${shelter.name}` : 'Shelters we serve'}
         </Text>
-        <Text style={typography.body}>
-          {shelter ? 'You followed a signup link for this shelter.'
-            : shelters.map((sh) => sh.name).join('  ·  ')}
-        </Text>
-        <Text style={typography.small}>
-          No Sunday open right now? Join the waitlist and we will message
-          you when one opens, or cook together with another family. That
-          counts as serving too.
-        </Text>
+        {shelter
+          ? <IconLabel icon="home" label={shelter.name} />
+          : shelters.map((sh) => (
+              <IconLabel key={sh.name} icon="home" label={sh.name} />))}
       </Card>
-      <Button title="Sign up with WhatsApp"
+      <Button icon="logo-whatsapp" title="Sign up with WhatsApp"
         onPress={() => navigation.navigate('SignIn', params)} />
       <Button title="I already have an account" variant="ghost"
         onPress={() => navigation.navigate('SignIn', params)} />

@@ -8,7 +8,7 @@ import type {
   HomeSupervisorShelter, HomeVolunteer,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow, Loading,
   Notice, Screen,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
@@ -388,14 +388,11 @@ function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
             ? formatDate(row.next_service_date) : 'none published'}
           {' · '}{row.filled_upcoming_count} of {row.upcoming_shifts} upcoming Sundays have a family
         </Text>
-        <Text style={typography.small}>
-          Organizer: {row.coordinators.length
-            ? row.coordinators.join(', ') : 'none yet'}
-          {' · '}{row.queue.queued_volunteers} families in rotation
-          {' · '}Served {row.served.families_served_last_12m} families
-          {' · '}{row.served.meals_last_12m} meals (12 mo)
-          {' · '}{row.meals_all_time} all time
-        </Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
+          <IconLabel icon="people" label={`${row.coordinators.length} organizers`} />
+          <IconLabel icon="refresh" label={`${row.queue.queued_volunteers} in rotation`} />
+          <IconLabel icon="restaurant" label={`${row.served.meals_last_12m} meals / 12 mo`} />
+        </View>
         {row.attention.map((a) => (
           <Text key={a} style={styles.attention}>{a}</Text>
         ))}

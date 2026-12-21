@@ -82,10 +82,11 @@ function MainTabs() {
       // Muted purple passes AA on white; the default inactive gray did not.
       tabBarInactiveTintColor: colors.muted,
       tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
+      tabBarStyle: { height: 64, paddingBottom: 8, paddingTop: 6 },
       tabBarIcon: ({ color, size }) => {
         const icons = {
           Home: 'home', Shifts: 'calendar', Parties: 'people',
-          Manage: 'settings', Profile: 'person',
+          Manage: 'grid', Profile: 'person-circle',
         } as const;
         return <Ionicons name={icons[route.name]} size={size} color={color} />;
       },
@@ -101,7 +102,7 @@ function MainTabs() {
       }} />
       {isVolunteer ? (
         <Tabs.Screen name="Parties" component={CookingPartiesScreen}
-          options={{ tabBarLabel: 'Cook together', title: 'Cook together' }} />
+          options={{ tabBarLabel: 'Cook', title: 'Cook together' }} />
       ) : null}
       {showManage ? (
         <Tabs.Screen name="Manage" component={ManageHubScreen} options={{

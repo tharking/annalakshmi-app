@@ -14,7 +14,7 @@ import {
   welcomeBatchText,
 } from '../components/guardrails';
 import {
-  Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, ListRow,
+  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, ListRow,
   Loading, LogoHeader, Notice, Screen, TextField, ToggleRow,
 } from '../components/ui';
 import { roleSummary, useAuth } from '../context/AuthContext';
@@ -198,14 +198,14 @@ export function ManageHubScreen() {
         {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
       </Text>
       {isSupervisor ? (<>
-        <ListRow title="All Sundays" subtitle="Who is cooking and delivering"
+        <ListRow icon="calendar" title="All Sundays"
           onPress={() => navigation.navigate('Roster')} />
-        <ListRow title="Volunteers" subtitle="Search, add, tap a family for history"
+        <ListRow icon="people" title="Volunteers"
           onPress={() => navigation.navigate('Volunteers')} />
-        <ListRow title="Thank-you posts to approve"
+        <ListRow icon="heart" title="Thank-you posts"
           badgeCount={waiting.data?.posts}
           onPress={() => navigation.navigate('RecognitionQueue')} />
-        <ListRow title="Setup" subtitle="Uploads, welcome messages, organizers, accounts, settings"
+        <ListRow icon="settings" title="Setup"
           badgeCount={(waiting.data?.dupes ?? 0) + (waiting.data?.claims ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
       </>) : null}
@@ -227,7 +227,7 @@ export function ManageHubScreen() {
                 ? 'Add the first shelter for this program.'
                 : 'No shelter is assigned to you in this program yet. Ask an organizer.'} />
           : myShelters.map(s => (
-            <ListRow key={String(s.id)} title={s.name}
+            <ListRow icon="home" key={String(s.id)} title={s.name}
               subtitle={[s.city, s.area].filter(Boolean).join(' · ')
                 + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')
                 + (s.is_active === false ? ' · inactive' : '')}
@@ -244,14 +244,14 @@ export function SetupHubScreen() {
   return (
     <Screen>
       <Text style={typography.title}>Setup</Text>
-      <ListRow title="Upload volunteers (CSV)" onPress={() => navigation.navigate('VolunteerImport')} />
-      <ListRow title="Welcome messages (WhatsApp)" onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
-      <ListRow title="Same phone number twice" onPress={() => navigation.navigate('DuplicateReviews')} />
-      <ListRow title="Matched volunteer records" onPress={() => navigation.navigate('ClaimEvents')} />
-      <ListRow title="Organizers" onPress={() => navigation.navigate('Supervisors')} />
-      <ListRow title="Add a shelter" onPress={() => navigation.navigate('ShelterEdit', {})} />
-      <ListRow title="Annalakshmi settings" onPress={() => navigation.navigate('ProgramSettings')} />
-      <ListRow title="WhatsApp / Facebook / Instagram accounts" onPress={() => navigation.navigate('ChannelSettings')} />
+      <ListRow icon="cloud-upload" title="Upload volunteers" onPress={() => navigation.navigate('VolunteerImport')} />
+      <ListRow icon="logo-whatsapp" title="Welcome messages" onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
+      <ListRow icon="copy" title="Duplicate phones" onPress={() => navigation.navigate('DuplicateReviews')} />
+      <ListRow icon="link" title="Matched records" onPress={() => navigation.navigate('ClaimEvents')} />
+      <ListRow icon="people-circle" title="Organizers" onPress={() => navigation.navigate('Supervisors')} />
+      <ListRow icon="add-circle" title="Add shelter" onPress={() => navigation.navigate('ShelterEdit', {})} />
+      <ListRow icon="options" title="Settings" onPress={() => navigation.navigate('ProgramSettings')} />
+      <ListRow icon="share-social" title="Social accounts" onPress={() => navigation.navigate('ChannelSettings')} />
     </Screen>
   );
 }
@@ -372,10 +372,6 @@ export function RosterScreen() {
   return (
     <Screen>
       <Text style={typography.title}>All Sundays</Text>
-      <Text style={typography.small}>
-        All Sundays in {currentProgram?.brand_name ?? currentProgram?.name},
-        with cook and delivery families. Tap a Sunday to assign or fix it.
-      </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Chip label="All shelters" selected={!shelterId}
           onPress={() => setShelterId(undefined)} />
@@ -406,8 +402,10 @@ export function RosterScreen() {
               message="Try a wider date range, or add Sundays from a shelter's Manage screen." />
           : (roster.data ?? []).slice(0, 50).map((row) => (
             <ListRow key={String(row.shift_id)}
+              icon={row.status === 'completed' ? 'checkmark-circle'
+                : row.cook_family && row.delivery_family ? 'restaurant' : 'alert-circle'}
               title={`${row.shelter.name} · ${formatDate(row.date)}`}
-              subtitle={`Cook: ${displayName(row.cook_family?.name, 'open')} · Delivery: ${displayName(row.delivery_family?.name, 'open')}${row.status ? ` · ${row.status}` : ''}${row.meals_needed ? ` · ${row.meals_needed} meals` : ''}`}
+              subtitle={`Cook: ${displayName(row.cook_family?.name, 'open')} · Drive: ${displayName(row.delivery_family?.name, 'open')}${row.meals_needed ? ` · ${row.meals_needed} meals` : ''}`}
               onPress={() => navigation.navigate('ShiftManage',
                 { shiftId: row.shift_id })} />))}
       {(roster.data ?? []).length > 50 ? (
@@ -488,9 +486,12 @@ export function VolunteersScreen() {
               onPress={() => (m.family_id ?? m.family?.id) && navigation.navigate(
                 'VolunteerDetail', { familyId: (m.family_id ?? m.family!.id) })}>
               <Card>
-                <Text style={typography.body}>
-                  {displayName(m.family_name ?? m.family?.name)}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <Avatar name={displayName(m.family_name ?? m.family?.name)} />
+                  <Text style={typography.body}>
+                    {displayName(m.family_name ?? m.family?.name)}
+                  </Text>
+                </View>
                 <Text style={typography.small}>
                   {[m.family?.city, m.family?.area].filter(Boolean).join(' · ')}
                   {m.family?.member_count ? ` · ${m.family.member_count} members` : ''}
@@ -515,7 +516,6 @@ export function VolunteersScreen() {
                     {welcomeBatchText(m.whatsapp_opt_in)}
                   </Text>
                 ) : null}
-                <Text style={typography.small}>Tap for history, agreed to WhatsApp messages, edit, or remove.</Text>
               </Card>
             </Pressable>))}
       {!showAll && (members.data ?? []).length > 50 ? (
@@ -1071,6 +1071,7 @@ export function SupervisorsScreen() {
     () => (slug ? api.programSupervisors(slug) : Promise.resolve([])), [slug]);
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
+  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -1102,25 +1103,21 @@ export function SupervisorsScreen() {
   return (
     <Screen>
       <Text style={typography.title}>Organizers</Text>
-      <Text style={typography.body}>
-        Everyone here is simply an Organizer. Some organizers also
-        have setup access for all shelters (adding shelters,
-        uploading volunteers, connecting WhatsApp/Facebook/
-        Instagram); they are listed first. Other organizers look
-        after the Sundays at their own shelters, listed by shelter
-        below. Appointing an organizer with setup access is
-        admin-only for now.
-      </Text>
+      <TextField label="Search organizers" value={query} onChangeText={setQuery}
+        placeholder="Type a name" autoCapitalize="none" />
       {supervisors.loading ? <Loading />
         : supervisors.error ? <ErrorState message={supervisors.error} onRetry={supervisors.reload} />
         : (supervisors.data ?? []).length === 0
           ? <EmptyState title="No organizers listed" />
-          : (supervisors.data ?? []).map(s => (
+          : (supervisors.data ?? []).filter(s => !query.trim() || (s.user_name ?? '').toLowerCase().includes(query.trim().toLowerCase())).map(s => (
             <Card key={String(s.id)}>
-              <Text style={typography.body}>{s.user_name || 'Organizer'}</Text>
-              <Text style={typography.small}>
-                {s.user_phone ?? ''}{s.is_active === false ? ' · inactive' : ''}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Avatar name={s.user_name || 'Organizer'} />
+                <View>
+                  <Text style={typography.body}>{s.user_name || 'Organizer'}</Text>
+                  <Text style={typography.small}>Setup access{s.is_active === false ? ' · inactive' : ''}</Text>
+                </View>
+              </View>
               {isAdmin && s.is_active !== false ? (
                 <Button title="Remove organizer" variant="danger" disabled={busy}
                   onPress={() => void remove(s.user, s.user_name || s.user_phone || 'This organizer')} />
@@ -1140,16 +1137,9 @@ export function SupervisorsScreen() {
       )}
       <Card>
         <Text style={typography.heading}>Organizers by shelter</Text>
-        <Text style={typography.small}>
-          These organizers manage their shelter's Sundays,
-          families who asked to serve, regulars, menus and thank-you
-          posts. {isSupervisor
-            ? 'Tap a shelter to appoint or remove its organizers.'
-            : 'Ask an organizer with setup access to change them.'}
-        </Text>
         {(shelters.data ?? []).map(s => (
-          <Button key={String(s.id)} title={`${s.name} organizers`}
-            variant="secondary"
+          <ListRow icon="home" key={String(s.id)} title={s.name}
+            subtitle="Organizers"
             onPress={() => navigation.navigate('Coordinators',
               { shelterId: s.id, shelterName: s.name })} />
         ))}
@@ -1199,11 +1189,7 @@ export function CoordinatorsScreen(
   return (
     <Screen>
       <Text style={typography.title}>Organizers</Text>
-      <Text style={typography.body}>
-        {shelterName ? `${shelterName} · ` : ''}
-        A shelter can have several organizers, and an organizer may
-        coordinate several shelters without being a volunteer.
-      </Text>
+      {shelterName ? <Text style={typography.body}>{shelterName}</Text> : null}
       {coordinators.loading ? <Loading />
         : coordinators.error ? <ErrorState message={coordinators.error} onRetry={coordinators.reload} />
         : (coordinators.data ?? []).length === 0
@@ -1211,10 +1197,13 @@ export function CoordinatorsScreen(
               message={isSupervisor ? 'Appoint one below by phone.' : 'Ask an organizer with setup access to appoint one.'} />
           : (coordinators.data ?? []).map((c) => (
             <Card key={String(c.id)}>
-              <Text style={typography.body}>{c.user_name || 'Organizer'}</Text>
-              <Text style={typography.small}>
-                {c.user_phone ?? ''}{c.is_active === false ? ' · inactive' : ''}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Avatar name={c.user_name || 'Organizer'} />
+                <View>
+                  <Text style={typography.body}>{c.user_name || 'Organizer'}</Text>
+                  {c.is_active === false ? <Text style={typography.small}>Inactive</Text> : null}
+                </View>
+              </View>
               {isSupervisor && c.is_active !== false ? (
                 <Button title="Remove organizer" variant="danger" disabled={busy}
                   onPress={() => void remove(c.user, c.user_name || c.user_phone || 'This organizer')} />
