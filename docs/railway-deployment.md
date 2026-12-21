@@ -125,13 +125,20 @@ curl https://<staging-domain>/api/v1/programs/sewa-annalakshmi/signup/
 # 404/empty until seeded — proves API + DB routing works
 ```
 
-Seed demo data and create an admin (Railway CLI, or dashboard shell):
+Seed demo data and create an admin — no CLI or shell needed. The
+container entrypoint migrates on every start, and when
+`BOOTSTRAP_STAGING=true` it also runs `bootstrap_staging`
+(seed_demo + admin from env; refuses to run in production):
 
-```bash
-railway link            # pick project + staging environment
-railway run --service backend python manage.py seed_demo
-railway run --service backend python manage.py createsuperuser
-```
+1. Backend service → Variables, add:
+   `BOOTSTRAP_STAGING=true`, `BOOTSTRAP_ADMIN_PHONE=+1...`,
+   `BOOTSTRAP_ADMIN_PASSWORD=<generated, stored in password manager>`.
+2. Redeploy. Logs show the seed summary and "Admin created".
+3. **Unset all three variables and redeploy again** so the admin
+   password does not stay in the environment.
+
+Railway CLI alternative, if installed and authenticated:
+`railway run --service backend python manage.py seed_demo`.
 
 Then check: `/admin/` login over HTTPS, signup endpoint lists the five
 shelters, OTP request for a demo number (`+15550100002`) with the code

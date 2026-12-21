@@ -583,6 +583,19 @@ class HealthzTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"status": "ok", "database": "ok"})
 
+    def test_healthz_503_when_migrations_pending(self):
+        # Regression: unmigrated Railway deploy passed SELECT 1 while
+        # every DB-backed API 500'd. Pending migrations must fail.
+        from unittest.mock import MagicMock, patch
+
+        executor = MagicMock()
+        executor.migration_plan.return_value = [("programs", "0001")]
+        with patch("django.db.migrations.executor.MigrationExecutor",
+                   return_value=executor):
+            resp = self.client.get("/healthz/")
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(resp.json()["database"], "migrations_pending")
+
     @override_settings(SECURE_SSL_REDIRECT=True,
                        SECURE_REDIRECT_EXEMPT=[r"^healthz/$"])
     def test_healthz_not_redirected_to_https(self):

@@ -7,7 +7,9 @@ COPY . .
 RUN python manage.py collectstatic --noinput || true
 # Railway injects PORT; default 8000 for local/compose.
 EXPOSE 8000
-# Migrations run as the Railway pre-deploy (release) command, not here,
-# so cron services reusing this image never race migrations. Local
-# docker-compose overrides this command and migrates itself.
-CMD ["sh", "-c", "gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} --timeout 120"]
+# Entrypoint migrates (idempotent) before serving, so a missing or
+# misconfigured platform pre-deploy step can never leave the app
+# serving 500s against an unmigrated DB. Cron services override the
+# start command and never run the entrypoint. Local docker-compose
+# overrides this command and migrates itself.
+CMD ["sh", "entrypoint.sh"]

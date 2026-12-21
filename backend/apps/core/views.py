@@ -79,14 +79,24 @@ def family_list(request):
 def healthz(request):
     """Unauthenticated liveness/readiness probe for Railway healthchecks.
 
-    Returns 200 only when the database answers; no user data, no auth.
-    Exempt from the HTTPS redirect (SECURE_REDIRECT_EXEMPT) because
-    platform healthchecks arrive over plain HTTP inside the network.
+    Returns 200 only when the database answers AND migrations are
+    fully applied; no user data, no auth. A bare SELECT 1 once let
+    Railway mark an unmigrated deploy healthy while every DB-backed
+    API returned 500. Exempt from the HTTPS redirect
+    (SECURE_REDIRECT_EXEMPT) because platform healthchecks arrive
+    over plain HTTP inside the network.
     """
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
             cursor.fetchone()
+        from django.db.migrations.executor import MigrationExecutor
+
+        executor = MigrationExecutor(connection)
+        if executor.migration_plan(executor.loader.graph.leaf_nodes()):
+            return JsonResponse(
+                {"status": "error", "database": "migrations_pending"},
+                status=503)
     except Exception:
         return JsonResponse({"status": "error", "database": "unavailable"},
                             status=503)

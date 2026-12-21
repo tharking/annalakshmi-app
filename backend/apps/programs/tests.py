@@ -197,6 +197,22 @@ class SignupLinkTests(AnnalakshmiAPITestCase):
                          ["Austin Shelter"])
         self.assertIn(f"/signup/{self.other.slug}", resp.data["signup_url"])
 
+    def test_public_signup_unknown_program_is_clean_404(self):
+        # Unseeded staging: no such program -> 404, never 500.
+        resp = self.client.get("/api/v1/programs/no-such-program/signup/")
+        self.assertEqual(resp.status_code, 404)
+
+    def test_public_signup_inactive_program_is_clean_404(self):
+        self.other.is_active = False
+        self.other.save(update_fields=["is_active"])
+        resp = self.client.get(f"/api/v1/programs/{self.other.slug}/signup/")
+        self.assertEqual(resp.status_code, 404)
+
+    def test_legacy_signup_unknown_shelter_is_clean_404(self):
+        resp = self.client.get(
+            "/api/v1/programs/signup-by-shelter/no-such-shelter/")
+        self.assertEqual(resp.status_code, 404)
+
     def test_legacy_shelter_only_link_resolves_to_default_program(self):
         resp = self.client.get("/api/v1/programs/signup-by-shelter/porchlight/")
         self.assertEqual(resp.status_code, 200)
