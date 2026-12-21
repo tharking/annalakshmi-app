@@ -96,23 +96,29 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   );
 }
 
-/** Staging-only demo sign-in help. Rendered only in staging builds
+/** Staging-only sign-in help. Rendered only in staging builds
  * (EXPO_PUBLIC_APP_ENVIRONMENT=staging); production never shows it.
- * Demo numbers are fictional 555-010 numbers with seeded demo data. */
+ * While WhatsApp is not connected, staging shows/prefills the login
+ * code for any number (Kamal, Dec 20, 2026), so anyone with the
+ * staging link can sign in as any number: never share it publicly.
+ * Demo shortcut buttons remain until the real-data import replaces
+ * demo accounts, then they can be removed. */
 export function StagingDemoCard({ onPick }: { onPick?: (phone: string) => void }) {
   if (!IS_STAGING) return null;
   const accounts: [string, string][] = [
-    ['Lead organizer', '+15550100002'],
-    ['Shelter lead', '+15550100001'],
+    ['Organizer (all shelters + setup)', '+15550100002'],
+    ['Organizer', '+15550100001'],
     ['Volunteer family', '+15550100005'],
   ];
   return (
     <Card>
-      <Text style={typography.heading}>Staging demo — not the live app</Text>
+      <Text style={typography.heading}>Staging only — not the live app</Text>
       <Text style={typography.body}>
-        This is a test copy with demo data only. No WhatsApp message is
-        sent: after you tap Send, the demo code appears on the next
-        screen. Tap an account to fill its number:
+        Staging only — code shown because WhatsApp is not connected
+        yet. Enter your own number: after you tap Send, your code
+        appears on the next screen, already filled in. Anyone with
+        this link can sign in as any number on staging, so do not
+        share it publicly. Demo shortcuts:
       </Text>
       {accounts.map(([label, phone]) => (
         <Button key={phone} variant="secondary"
@@ -134,8 +140,8 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
       const result = await api.requestOtp(phone.trim(), route.params?.programSlug);
       navigation.navigate('OtpVerify', {
         ...route.params, phone: phone.trim(),
-        // Demo code: dev builds (DEBUG backend) or staging builds
-        // (staging backend, demo numbers only). Never production.
+        // Shown code: dev builds (DEBUG backend) or staging builds
+        // (staging backend, any number). Never production.
         devCode: __DEV__ ? result.dev_code
           : IS_STAGING ? result.staging_demo_code : undefined,
       });
@@ -148,9 +154,9 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
       <Text style={typography.title}>Sign in</Text>
       <Text style={typography.body}>
         {IS_STAGING
-          ? 'Staging demo: pick a demo account below, then tap Send. ' +
-            'The demo code appears on the next screen — no WhatsApp ' +
-            'message is sent.'
+          ? 'Staging only: enter your number and tap Send. Your code ' +
+            'appears on the next screen, already filled in, because ' +
+            'WhatsApp is not connected yet.'
           : 'We will send a one-time code to your WhatsApp. There is ' +
             'no password, and we never send SMS codes.'}
       </Text>
@@ -159,7 +165,7 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
         keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
         hint="Use the number your family coordinates on." />
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title={IS_STAGING ? "Send demo code" : "Send WhatsApp code"} onPress={sendCode} loading={busy} />
+      <Button title={IS_STAGING ? "Send code" : "Send WhatsApp code"} onPress={sendCode} loading={busy} />
     </Screen>
   );
 }
@@ -167,8 +173,8 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
 export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerify'>) {
   const { phone } = route.params;
   const { signInWithOtp } = useAuth();
-  // Demo code (backend DEBUG only, dev builds only): shown in a notice
-  // below and prefilled so the demo flow needs no WhatsApp delivery.
+  // Shown code (DEBUG dev builds, or staging any number): notice
+  // below and prefilled so sign-in needs no WhatsApp delivery yet.
   const showDemoCode = __DEV__ || IS_STAGING;
   const [devCode, setDevCode] = useState<string | undefined>(
     showDemoCode ? route.params.devCode : undefined);
@@ -192,11 +198,11 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
         : IS_STAGING ? result.staging_demo_code : undefined;
       if (demo) {
         setDevCode(demo); setCode(demo);
-        setNotice('A new demo code is shown below.');
+        setNotice('A new staging code is shown below.');
       } else {
-        if (showDemoCode) setDevCode(undefined); // clear stale demo code
+        if (showDemoCode) setDevCode(undefined); // clear stale shown code
         setNotice(IS_STAGING
-          ? 'No demo code for this number. Use a demo account above.'
+          ? 'No staging code came back. Try Resend again.'
           : 'A new code was sent on WhatsApp.');
       }
     }
@@ -208,11 +214,12 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>
         {IS_STAGING
-          ? `Staging demo code for ${phone} (no WhatsApp message was sent).`
+          ? `Staging only — code for ${phone} shown because WhatsApp ` +
+            'is not connected yet. It is already filled in below.'
           : `We sent a one-time code to ${phone} on WhatsApp.`}
       </Text>
       {showDemoCode && devCode ? (
-        <Notice message={`${IS_STAGING ? 'Staging demo' : 'Demo'} code (not sent on WhatsApp): ${devCode}`} />
+        <Notice message={`${IS_STAGING ? 'Staging' : 'Demo'} code (not sent on WhatsApp): ${devCode}`} />
       ) : null}
       <TextField label="One-time code" value={code} onChangeText={setCode}
         keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456" />

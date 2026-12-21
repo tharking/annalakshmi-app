@@ -10,10 +10,13 @@ export interface PendingSignup {
   shelterSlug?: string;
 }
 
+/** Two levels only: supervisor/coordinator/admin all present as
+ * Organizer; volunteer stays Volunteer. Prefer the API's
+ * display_role_label when present (see roleSummary). */
 export const ROLE_LABELS: Record<Role, string> = {
-  admin: 'Admin',
-  supervisor: 'Lead organizer',
-  coordinator: 'Shelter lead',
+  admin: 'Organizer',
+  supervisor: 'Organizer',
+  coordinator: 'Organizer',
   volunteer: 'Volunteer',
 };
 
@@ -42,7 +45,11 @@ export function rolesOf(program: Program | null | undefined): Role[] {
 }
 export function roleSummary(program: Program | null | undefined): string {
   const roles = rolesOf(program);
-  return roles.length ? roles.map((r) => ROLE_LABELS[r]).join(' · ') : 'No role yet';
+  if (!roles.length) return 'No role yet';
+  // One Organizer label even when several backend roles are held;
+  // an organizer who also volunteers shows both levels.
+  const labels = [...new Set(roles.map((r) => ROLE_LABELS[r]))];
+  return labels.join(' · ');
 }
 
 interface AuthState {
@@ -92,6 +99,10 @@ interface AuthState {
   isSupervisor: boolean;   // supervisor or admin, in current program
   isCoordinator: boolean;  // coordinates a shelter in current program
   isVolunteer: boolean;    // active volunteer membership in current program
+  /** Two-level presentation for the current program. */
+  isOrganizer: boolean;    // supervisor/coordinator/admin
+  canManageSetup: boolean; // setup access (not a different title)
+  organizerShelterIds: string[]; // all shelters, or own shelters
   coordinatorShelterIds: string[];
   hasAnyRole: boolean;     // any role in any program
   hasFamily: boolean;
@@ -113,6 +124,11 @@ function programsFromMe(user: User): Program[] {
       ...existing,
       roles: entry.roles, my_role: entry.roles[0] ?? null,
       coordinator_shelter_ids: entry.coordinator_shelter_ids,
+      display_role: entry.display_role,
+      display_role_label: entry.display_role_label,
+      is_organizer: entry.is_organizer,
+      can_manage_setup: entry.can_manage_setup,
+      organizer_shelter_ids: entry.organizer_shelter_ids,
     });
   }
   return [...bySlug.values()];
@@ -333,6 +349,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isSupervisor: currentRoles.includes('supervisor') || currentRoles.includes('admin'),
       isCoordinator: currentRoles.includes('coordinator'),
       isVolunteer: currentRoles.includes('volunteer'),
+      isOrganizer: currentProgram?.is_organizer
+        ?? currentRoles.some((r) => r !== 'volunteer'),
+      canManageSetup: currentProgram?.can_manage_setup
+        ?? (currentRoles.includes('supervisor')
+          || currentRoles.includes('admin')),
+      organizerShelterIds: currentProgram?.organizer_shelter_ids
+        ?? currentProgram?.coordinator_shelter_ids ?? [],
       coordinatorShelterIds: currentProgram?.coordinator_shelter_ids ?? [],
       hasAnyRole: rolePrograms.length > 0,
       hasFamily: Boolean(user?.has_family ?? user?.family_id),

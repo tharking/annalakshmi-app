@@ -8,7 +8,7 @@ import { colors, radius, spacing, typography } from '../theme';
 import { Chip } from './ui';
 
 /** Shared WhatsApp-guardrail labels/display (docs/roles.md). Copy is
- * plain about the two opt-out levels so lead organizers never confuse
+ * plain about the two opt-out levels so organizers never confuse
  * MANUAL (manual-only) with LEAVE/STOP (program opt-out). */
 
 export const OPT_IN_LABEL: Record<WhatsAppOptInStatus, string> = {
@@ -19,9 +19,9 @@ export const OPT_IN_LABEL: Record<WhatsAppOptInStatus, string> = {
 };
 export const OPT_IN_HELP: Record<WhatsAppOptInStatus, string> = {
   unknown: 'No agreed to WhatsApp messages basis recorded, so no Sunday messages are sent.',
-  attested: 'A lead organizer attested this existing volunteer agreed to WhatsApp coordination.',
+  attested: 'An organizer attested this existing volunteer agreed to WhatsApp coordination.',
   confirmed: 'The volunteer confirmed WhatsApp messages themselves.',
-  opted_out: 'Program opt-out (LEAVE/STOP). No program messages. A lead organizer cannot override a STOP; only the volunteer can re-agreed to WhatsApp messages.',
+  opted_out: 'Program opt-out (LEAVE/STOP). No program messages. An organizer cannot override a STOP; only the volunteer can re-agreed to WhatsApp messages.',
 };
 export const SCHEDULING_LABEL: Record<SchedulingMode, string> = {
   auto: 'Auto-scheduling',

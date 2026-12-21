@@ -5,7 +5,11 @@ export type Id = number | string;
 
 /** Roles a user can hold *in one program* (same person, different
  * roles per program). Highest first, as the API returns them. */
+/** Backend permission roles. Presentation is two levels only:
+ * supervisor/coordinator/admin present as Organizer (see
+ * DisplayRole); label UI from display_role_label, never from Role. */
 export type Role = 'admin' | 'supervisor' | 'coordinator' | 'volunteer';
+export type DisplayRole = 'organizer' | 'volunteer';
 export type ShiftRole = 'cook' | 'delivery' | 'cook_delivery';
 
 export interface Program {
@@ -19,6 +23,16 @@ export interface Program {
   roles?: Role[];
   /** Shelters this user coordinates in this program (string ids). */
   coordinator_shelter_ids?: string[];
+  /** Two-level presentation: Organizer vs Volunteer. */
+  display_role?: DisplayRole | null;
+  display_role_label?: string | null;
+  is_organizer?: boolean;
+  /** Setup access (shelters/upload/channels): the one functional
+   * difference between organizers; not a different title. */
+  can_manage_setup?: boolean;
+  /** Organizer shelter scope: all shelters with setup access,
+   * own shelters otherwise. */
+  organizer_shelter_ids?: string[];
   shelters?: Shelter[]; selected_shelter_slug?: string;
 }
 
@@ -28,13 +42,18 @@ export interface ProgramRoleEntry {
   roles: Role[]; coordinator_shelter_ids: string[];
   is_supervisor: boolean; is_coordinator: boolean;
   is_volunteer: boolean; is_admin: boolean;
+  display_role: DisplayRole | null; display_role_label: string | null;
+  is_organizer: boolean; can_manage_setup: boolean;
+  organizer_shelter_ids: string[];
 }
 
 export interface User {
   id: Id; phone?: string; name?: string; is_coordinator?: boolean;
+  is_organizer?: boolean;
   is_admin?: boolean; is_staff?: boolean; role?: string;
   /** Null for a supervisor/coordinator with no volunteer profile. */
   family_id?: string | null; has_family?: boolean;
+  profile_setup_needed?: boolean; profile_setup_reasons?: string[];
   programs?: Program[]; supervised_program_slugs?: string[];
   program_roles?: ProgramRoleEntry[];
   volunteer_program_slugs?: string[];
@@ -599,7 +618,11 @@ export interface Award {
   rank?: number; family_id?: Id; family_name?: string; tier?: string;
   services_last_12m?: number; meals_served?: number; last_served?: string;
 }
-export interface OtpVerifyResponse { token: string; user: User; is_new_user: boolean; }
+export interface OtpVerifyResponse {
+  token: string; user: User; is_new_user: boolean;
+  claimed_volunteer_record?: boolean; claim_conflict?: boolean;
+  family_id?: string | null; joined_program_slug?: string | null;
+}
 
 // --- Role-first home summary (GET programs/{slug}/home-summary/)
 export interface HomeShiftRef {
@@ -656,6 +679,9 @@ export interface HomeSupervisorShelter extends HomeShelterQueue {
 export interface HomeSummary {
   program: { slug: string; name: string; brand_name?: string };
   roles: string[]; date: string;
+  display_role?: DisplayRole | null; display_role_label?: string | null;
+  is_organizer?: boolean; can_manage_setup?: boolean;
+  organizer_shelter_ids?: string[];
   volunteer: HomeVolunteer | null;
   coordinator: { shelters: HomeCoordinatorShelter[];
     totals: Record<string, number> } | null;

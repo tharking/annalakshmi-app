@@ -125,7 +125,7 @@ def publish_recognition_post(post, channels=("facebook", "instagram")):
         # whatever the channel switches say.
         return [SocialPostResult(channel, "skipped_not_approved",
                                  error="Post must be approved by the shelter "
-                                       "coordinator (or supervisor) first.")
+                                       "organizer first.")
                 for channel in channels]
 
     image_url = None

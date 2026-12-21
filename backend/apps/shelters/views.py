@@ -66,8 +66,8 @@ class ShelterListCreateView(APIView):
         # shelter coordinators run their own shelter, not the program.
         if not can_manage_program(request.user, program):
             return Response(
-                {"detail": "Only the Program Supervisor (or a global "
-                           "admin) can add a shelter to this program."},
+                {"detail": "Only an organizer with setup access can add a "
+                           "shelter to this program."},
                 status=403)
         serializer = ShelterSerializer(data=data)
         serializer.is_valid(raise_exception=True)
@@ -105,7 +105,7 @@ class ShelterDetailView(APIView):
             raise Http404("Shelter not found.")
         if not can_manage_program(request.user, shelter.program):
             return Response(
-                {"detail": "Only the Program Supervisor can edit shelters."},
+                {"detail": "Only an organizer with setup access can edit shelters."},
                 status=403)
         data = {k: v for k, v in request.data.items()
                 if k not in ("program", "program_slug", "slug")}

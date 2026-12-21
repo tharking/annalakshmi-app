@@ -115,27 +115,34 @@ class OTPTests(AnnalakshmiAPITestCase):
         self.assertNotIn("dev_code", resp.data)
 
     @override_settings(DEBUG=False, APP_ENVIRONMENT="staging")
-    def test_staging_demo_code_for_demo_number_only(self):
-        resp = self.client.post("/api/v1/auth/otp/request/",
-                                {"phone": "+15550100002"}, format="json")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("staging_demo_code", resp.data)
-        self.assertNotIn("dev_code", resp.data)
-        # The returned code actually signs the demo account in.
-        resp2 = self.client.post(
-            "/api/v1/auth/otp/verify/",
-            {"phone": "+15550100002", "code": resp.data["staging_demo_code"]},
-            format="json")
-        self.assertEqual(resp2.status_code, 200)
-        # A real-looking number on staging never gets a code back.
-        resp3 = self.client.post("/api/v1/auth/otp/request/",
-                                {"phone": "+14255550106"}, format="json")
-        self.assertNotIn("staging_demo_code", resp3.data)
+    def test_staging_code_shown_for_any_number(self):
+        # Kamal Dec 20, 2026: while WhatsApp is not connected, staging
+        # shows/prefills the code for every user, not just demo numbers.
+        for phone in ("+15550100002", "+14255550199"):
+            resp = self.client.post("/api/v1/auth/otp/request/",
+                                    {"phone": phone}, format="json")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("staging_demo_code", resp.data)
+            self.assertNotIn("dev_code", resp.data)
+            # The returned code actually signs that number in.
+            resp2 = self.client.post(
+                "/api/v1/auth/otp/verify/",
+                {"phone": phone, "code": resp.data["staging_demo_code"]},
+                format="json")
+            self.assertEqual(resp2.status_code, 200)
 
     @override_settings(DEBUG=False, APP_ENVIRONMENT="production")
-    def test_no_staging_demo_code_in_production(self):
+    def test_no_staging_code_in_production_for_any_number(self):
+        for phone in ("+15550100002", "+14255550199"):
+            resp = self.client.post("/api/v1/auth/otp/request/",
+                                    {"phone": phone}, format="json")
+            self.assertNotIn("staging_demo_code", resp.data)
+            self.assertNotIn("dev_code", resp.data)
+
+    @override_settings(DEBUG=False, APP_ENVIRONMENT="local")
+    def test_no_staging_code_in_local_without_debug(self):
         resp = self.client.post("/api/v1/auth/otp/request/",
-                                {"phone": "+15550100002"}, format="json")
+                                {"phone": "+14255550199"}, format="json")
         self.assertNotIn("staging_demo_code", resp.data)
         self.assertNotIn("dev_code", resp.data)
 

@@ -72,7 +72,7 @@ export function ProgramSelectScreen() {
 
 /**
  * Join-program path: a signed-in user with no roles/memberships, or a
- * claimed volunteer joining another program. Lead organizer/shelter organizer
+ * claimed volunteer joining another program. Organizer
  * users are never forced through family registration — this screen is
  * only for becoming a volunteer.
  */
@@ -120,7 +120,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       <Text style={typography.body}>
         {user?.phone ? `Signed in as ${user.phone}. ` : ''}
         Volunteering is per program: your family joins a program, then
-        picks shelters inside it. If a lead organizer added you by phone
+        picks shelters inside it. If an organizer added you by phone
         before, signing in with that number claims your existing
         volunteer record and history.
       </Text>
@@ -147,9 +147,9 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
         ) : null}
       </Card>
       <Card>
-        <Text style={typography.heading}>Expecting lead organizer or shelter organizer access?</Text>
+        <Text style={typography.heading}>Expecting organizer access?</Text>
         <Text style={typography.small}>
-          Those roles are appointed by a program lead organizer or admin and
+          Those roles are appointed by a program organizer or admin and
           need no family registration. If you were appointed, refresh —
           your program will appear with your role.
         </Text>
@@ -161,7 +161,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   );
 }
 
-/** Manage tab: lead organizer sections for the whole program, shelter organizer
+/** Manage tab: organizer sections for the whole program, organizer
  * sections scoped to their own shelters. */
 export function ManageHubScreen() {
   const navigation = useNav();
@@ -199,7 +199,7 @@ export function ManageHubScreen() {
       {isSupervisor ? (
         <Card>
           <Text style={typography.heading}>Organizer</Text>
-          <Text style={typography.small}>You are a lead organizer for all shelters. Setup items are marked below.</Text>
+          <Text style={typography.small}>You are an organizer for all shelters, with setup access. Setup items are marked below.</Text>
           <Button title="All Sundays — who is cooking & delivering" variant="secondary"
             onPress={() => navigation.navigate('Roster')} />
           <Button title="Volunteers (add, upload, edit)" variant="secondary"
@@ -240,7 +240,7 @@ export function ManageHubScreen() {
           ? <EmptyState title="No shelters to manage"
               message={isSupervisor
                 ? 'Add the first shelter for this program.'
-                : 'No shelter is assigned to you in this program yet. Ask the Lead organizer.'} />
+                : 'No shelter is assigned to you in this program yet. Ask an organizer.'} />
           : myShelters.map(s => (
             <Card key={String(s.id)}>
               <Text style={typography.heading}>{s.name}</Text>
@@ -257,7 +257,7 @@ export function ManageHubScreen() {
                   <Button title="Edit shelter" variant="ghost"
                     onPress={() => navigation.navigate('ShelterEdit',
                       { shelterId: s.id })} />
-                  <Button title="Shelter organizers" variant="ghost"
+                  <Button title="Organizers" variant="ghost"
                     onPress={() => navigation.navigate('Coordinators',
                       { shelterId: s.id, shelterName: s.name })} />
                 </>
@@ -267,7 +267,7 @@ export function ManageHubScreen() {
   );
 }
 
-/** Lead organizer: add/edit a shelter in the selected program. */
+/** Organizer: add/edit a shelter in the selected program. */
 export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: Id } } }) {
   const navigation = useNav();
   const { currentProgram } = useAuth();
@@ -334,7 +334,7 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
       <Text style={typography.title}>{shelterId ? 'Edit shelter' : 'Add a shelter'}</Text>
       <Text style={typography.body}>
         Shelters belong to {currentProgram?.brand_name ?? currentProgram?.name ?? 'the selected program'}.
-        Only the Lead organizer adds or edits shelters.
+        Only organizers with setup access add or edit shelters.
       </Text>
       <TextField label="Shelter name" value={form.name}
         onChangeText={(v) => set({ name: v })} />
@@ -362,7 +362,7 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
   );
 }
 
-/** Lead organizer: every Sunday in the program, cook + delivery who. */
+/** Organizer: every Sunday in the program, cook + delivery who. */
 export function RosterScreen() {
   const navigation = useNav();
   const { currentProgram } = useAuth();
@@ -439,7 +439,7 @@ export function RosterScreen() {
   );
 }
 
-/** Lead organizer: volunteer list, add phone-only volunteer, CSV entry. */
+/** Organizer: volunteer list, add phone-only volunteer, CSV entry. */
 export function VolunteersScreen() {
   const navigation = useNav();
   const { currentProgram } = useAuth();
@@ -558,13 +558,13 @@ export function VolunteersScreen() {
             if (v && !attestBasis.trim()) {
               setAttestBasis(
                 'Existing volunteer agreed to WhatsApp coordination '
-                + '(lead organizer confirmation they agreed)');
+                + '(organizer confirmation they agreed)');
             }
           }} />
         {attest ? (
           <TextField label="Confirmation they agreed basis" value={attestBasis}
             onChangeText={setAttestBasis} multiline
-            placeholder="Existing volunteer agreed to WhatsApp coordination (lead organizer confirmation they agreed)" />
+            placeholder="Existing volunteer agreed to WhatsApp coordination (organizer confirmation they agreed)" />
         ) : null}
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
@@ -574,7 +574,7 @@ export function VolunteersScreen() {
   );
 }
 
-/** Lead organizer: one volunteer — edit, remove, past/future history. */
+/** Organizer: one volunteer — edit, remove, past/future history. */
 export function VolunteerDetailScreen(
   { route }: { route: { params: { familyId: Id } } },
 ) {
@@ -744,7 +744,7 @@ export function VolunteerDetailScreen(
             ) : null}
             {optIn.status === 'opted_out' ? (
               <Text style={typography.body}>
-                A lead organizer cannot override a STOP opt-out. The
+                An organizer cannot override a STOP opt-out. The
                 volunteer must re-agreed to WhatsApp messages themselves: reply START, use
                 a confirm link, or claim their record with explicit
                 consent. Recording attested/confirmed below will be
@@ -862,7 +862,7 @@ const IMPORT_STATUS_LABEL: Record<string, string> = {
   queued_for_review: 'Queued for duplicate-phone merge review',
 };
 
-/** Lead organizer: CSV upload — paste or pick a file, attest WhatsApp
+/** Organizer: CSV upload — paste or pick a file, attest WhatsApp
  * agreed to WhatsApp messages for existing volunteers, preview, confirm. Duplicate phones
  * waiting list for merge review; welcomes send as a staged welcome message group. */
 export function VolunteerImportScreen() {
@@ -921,7 +921,7 @@ export function VolunteerImportScreen() {
     try {
       const next = await api.importVolunteersPreview(slug, csv, attestationPayload());
       setPreview(next);
-      // Pre-fill the suggested basis so the lead organizer sees (and can
+      // Pre-fill the suggested basis so the organizer sees (and can
       // edit) the exact confirmation they agreed wording before confirming.
       if (!basis.trim() && next.suggested_whatsapp_opt_in_basis) {
         setBasis(next.suggested_whatsapp_opt_in_basis);
@@ -1073,7 +1073,7 @@ export function VolunteerImportScreen() {
   );
 }
 
-/** Lead organizers list. Appoint/remove is global-admin only. */
+/** Organizers list. Appoint/remove is global-admin only. */
 export function SupervisorsScreen() {
   const navigation = useNav();
   const { currentProgram, isAdmin, isSupervisor } = useAuth();
@@ -1096,21 +1096,21 @@ export function SupervisorsScreen() {
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       await api.addProgramSupervisor(slug, phone.trim(), name.trim() || undefined);
-      setNotice('Lead organizer appointed. No volunteer profile was created for them.');
+      setNotice('Organizer appointed. No volunteer profile was created for them.');
       setPhone(''); setName('');
       await supervisors.reload();
-    } catch (e) { setError(errText(e, 'Could not appoint that lead organizer.')); }
+    } catch (e) { setError(errText(e, 'Could not appoint that organizer.')); }
     finally { setBusy(false); }
   };
   const remove = async (userId: Id, label: string) => {
     if (!slug) return;
-    const ok = await confirmAction('Remove lead organizer?',
-      `${label} will lose lead organizer access to this program. Other lead organizers keep working.`,
+    const ok = await confirmAction('Remove organizer?',
+      `${label} will lose organizer access to this program. Other organizers keep working.`,
       'Remove');
     if (!ok) return;
     setBusy(true); setError(undefined);
     try { await api.removeProgramSupervisor(slug, userId); await supervisors.reload(); }
-    catch (e) { setError(errText(e, 'Could not remove that lead organizer.')); }
+    catch (e) { setError(errText(e, 'Could not remove that organizer.')); }
     finally { setBusy(false); }
   };
 
@@ -1118,48 +1118,49 @@ export function SupervisorsScreen() {
     <Screen>
       <Text style={typography.title}>Organizers</Text>
       <Text style={typography.body}>
-        One organizer role, two scopes. Lead organizers look after all
-        shelters plus setup (adding shelters, uploading volunteers,
-        connecting WhatsApp/Facebook/Instagram). Shelter organizers look
-        after their own shelter's Sundays. Appointing lead organizers is
-        admin-only for now; lead organizers appoint shelter organizers
-        from each shelter below.
+        Everyone here is simply an Organizer. Some organizers also
+        have setup access for all shelters (adding shelters,
+        uploading volunteers, connecting WhatsApp/Facebook/
+        Instagram); they are listed first. Other organizers look
+        after the Sundays at their own shelters, listed by shelter
+        below. Appointing an organizer with setup access is
+        admin-only for now.
       </Text>
       {supervisors.loading ? <Loading />
         : supervisors.error ? <ErrorState message={supervisors.error} onRetry={supervisors.reload} />
         : (supervisors.data ?? []).length === 0
-          ? <EmptyState title="No lead organizers listed" />
+          ? <EmptyState title="No organizers listed" />
           : (supervisors.data ?? []).map(s => (
             <Card key={String(s.id)}>
-              <Text style={typography.body}>{s.user_name || 'Lead organizer'}</Text>
+              <Text style={typography.body}>{s.user_name || 'Organizer'}</Text>
               <Text style={typography.small}>
                 {s.user_phone ?? ''}{s.is_active === false ? ' · inactive' : ''}
               </Text>
               {isAdmin && s.is_active !== false ? (
-                <Button title="Remove lead organizer" variant="danger" disabled={busy}
-                  onPress={() => void remove(s.user, s.user_name || s.user_phone || 'This lead organizer')} />
+                <Button title="Remove organizer" variant="danger" disabled={busy}
+                  onPress={() => void remove(s.user, s.user_name || s.user_phone || 'This organizer')} />
               ) : null}
             </Card>))}
       {isAdmin ? (
         <Card>
-          <Text style={typography.heading}>Appoint a lead organizer (admin)</Text>
+          <Text style={typography.heading}>Appoint an organizer with setup access (admin)</Text>
           <TextField label="Name" value={name} onChangeText={setName} />
           <TextField label="Mobile / WhatsApp number" value={phone}
             onChangeText={setPhone} keyboardType="phone-pad"
             hint="Creates a login only if needed — never a family/volunteer profile." />
-          <Button title="Appoint lead organizer" onPress={add} loading={busy} />
+          <Button title="Appoint organizer" onPress={add} loading={busy} />
         </Card>
       ) : (
-        <Notice message="You can view lead organizers here. Ask a global admin to appoint or remove one." />
+        <Notice message="You can view organizers here. Ask a global admin to appoint or remove one." />
       )}
       <Card>
-        <Text style={typography.heading}>Shelter organizers by shelter</Text>
+        <Text style={typography.heading}>Organizers by shelter</Text>
         <Text style={typography.small}>
-          Shelter organizers manage only their shelter's Sundays,
+          These organizers manage their shelter's Sundays,
           families who asked to serve, regulars, menus and thank-you
           posts. {isSupervisor
             ? 'Tap a shelter to appoint or remove its organizers.'
-            : 'Ask a lead organizer to change shelter organizers.'}
+            : 'Ask an organizer with setup access to change them.'}
         </Text>
         {(shelters.data ?? []).map(s => (
           <Button key={String(s.id)} title={`${s.name} organizers`}
@@ -1174,7 +1175,7 @@ export function SupervisorsScreen() {
   );
 }
 
-/** Shelter organizers of one shelter (multiple allowed). Lead organizer adds/removes. */
+/** Organizers of one shelter (multiple allowed). Organizer adds/removes. */
 export function CoordinatorsScreen(
   { route }: { route: { params: { shelterId: Id; shelterName?: string } } },
 ) {
@@ -1193,55 +1194,55 @@ export function CoordinatorsScreen(
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       await api.addShelterCoordinator(shelterId, phone.trim(), name.trim() || undefined);
-      setNotice('Shelter organizer appointed for this shelter. No volunteer profile was created.');
+      setNotice('Organizer appointed for this shelter. No volunteer profile was created.');
       setPhone(''); setName('');
       await coordinators.reload();
-    } catch (e) { setError(errText(e, 'Could not appoint that shelter organizer.')); }
+    } catch (e) { setError(errText(e, 'Could not appoint that organizer.')); }
     finally { setBusy(false); }
   };
   const remove = async (userId: Id, label: string) => {
-    const ok = await confirmAction('Remove shelter organizer?',
-      `${label} will no longer coordinate this shelter. Other shelter organizers keep working.`,
+    const ok = await confirmAction('Remove organizer?',
+      `${label} will no longer coordinate this shelter. Other organizers keep working.`,
       'Remove');
     if (!ok) return;
     setBusy(true); setError(undefined);
     try { await api.removeShelterCoordinator(shelterId, userId); await coordinators.reload(); }
-    catch (e) { setError(errText(e, 'Could not remove that shelter organizer.')); }
+    catch (e) { setError(errText(e, 'Could not remove that organizer.')); }
     finally { setBusy(false); }
   };
 
   return (
     <Screen>
-      <Text style={typography.title}>Shelter organizers</Text>
+      <Text style={typography.title}>Organizers</Text>
       <Text style={typography.body}>
         {shelterName ? `${shelterName} · ` : ''}
-        A shelter can have several shelter organizers, and a shelter organizer may
+        A shelter can have several organizers, and an organizer may
         coordinate several shelters without being a volunteer.
       </Text>
       {coordinators.loading ? <Loading />
         : coordinators.error ? <ErrorState message={coordinators.error} onRetry={coordinators.reload} />
         : (coordinators.data ?? []).length === 0
-          ? <EmptyState title="No shelter organizers yet"
-              message={isSupervisor ? 'Appoint one below by phone.' : 'Ask the Lead organizer to appoint one.'} />
+          ? <EmptyState title="No organizers yet"
+              message={isSupervisor ? 'Appoint one below by phone.' : 'Ask an organizer with setup access to appoint one.'} />
           : (coordinators.data ?? []).map((c) => (
             <Card key={String(c.id)}>
-              <Text style={typography.body}>{c.user_name || 'Shelter organizer'}</Text>
+              <Text style={typography.body}>{c.user_name || 'Organizer'}</Text>
               <Text style={typography.small}>
                 {c.user_phone ?? ''}{c.is_active === false ? ' · inactive' : ''}
               </Text>
               {isSupervisor && c.is_active !== false ? (
-                <Button title="Remove shelter organizer" variant="danger" disabled={busy}
-                  onPress={() => void remove(c.user, c.user_name || c.user_phone || 'This shelter organizer')} />
+                <Button title="Remove organizer" variant="danger" disabled={busy}
+                  onPress={() => void remove(c.user, c.user_name || c.user_phone || 'This organizer')} />
               ) : null}
             </Card>))}
       {isSupervisor ? (
         <Card>
-          <Text style={typography.heading}>Appoint a shelter organizer</Text>
+          <Text style={typography.heading}>Appoint an organizer</Text>
           <TextField label="Name" value={name} onChangeText={setName} />
           <TextField label="Mobile / WhatsApp number" value={phone}
             onChangeText={setPhone} keyboardType="phone-pad"
             hint="Creates a login only if needed — never a family/volunteer profile." />
-          <Button title="Appoint shelter organizer" onPress={add} loading={busy} />
+          <Button title="Appoint organizer" onPress={add} loading={busy} />
         </Card>
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}

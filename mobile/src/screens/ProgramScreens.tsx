@@ -66,7 +66,7 @@ export function isSupervisorOfCurrent(
     || user?.supervised_program_slugs?.includes(programSlug));
 }
 
-/** Lead organizer: edit program name/branding/city shown on signup links. */
+/** Organizer: edit program name/branding/city shown on signup links. */
 export function ProgramSettingsScreen() {
   const { currentProgram, refreshPrograms } = useAuth();
   const [form, setForm] = useState({ name: '', brand_name: '', tagline: '',
@@ -145,7 +145,7 @@ const SECRET_FIELDS = [
 const META_CONNECT_REDIRECT = 'annalakshmi://meta-connect';
 
 const META_NOT_CONFIGURED_NOTE =
-  "One-tap connect is not set up yet. Nothing is broken: a lead organizer can finish Meta setup later, or use Advanced account settings below. Volunteers are not affected.";
+  "One-tap connect is not set up yet. Nothing is broken: an organizer can finish Meta setup later, or use Advanced account settings below. Volunteers are not affected.";
 
 /** Parse session_id/status/error out of the auth redirect URL
  * (annalakshmi://meta-connect?session_id=..&status=assets_pending). */
@@ -226,7 +226,7 @@ function pageLabel(page: MetaPage): string {
 }
 
 /**
- * Lead organizer: this program's own WhatsApp account and Facebook /
+ * Organizer: this program's own WhatsApp account and Facebook /
  * Instagram handles. Secrets are write-only — the server returns only
  * configured status + masked last 4, and blank means "leave unchanged".
  */
@@ -445,7 +445,7 @@ export function ChannelSettingsScreen() {
 
   /** Assets are in: auto-select a single choice, else show the
    * picker. A lone Page with a linked Instagram still goes through
-   * the picker so the Instagram toggle is the lead organizer's call. */
+   * the picker so the Instagram toggle is the organizer's call. */
   const handleMetaSession = async (session: MetaConnectSession) => {
     if (session.status === 'completed') {
       setMetaNoticeTone('success');
@@ -819,7 +819,7 @@ export function ChannelSettingsScreen() {
           value={form.whatsapp_opt_in_strictness === 'confirmation_required'}
           onChange={(v) => set('whatsapp_opt_in_strictness',
             v ? 'confirmation_required' : 'attestation_allowed')}
-          description="Off (default): a lead organizer confirming an existing volunteer agreed to WhatsApp coordination is enough for Sunday messages. On: only volunteers who confirmed themselves receive business-initiated Sunday messages; attested and unknown are blocked. Opted-out is always blocked." />
+          description="Off (default): an organizer confirming an existing volunteer agreed to WhatsApp coordination is enough for Sunday messages. On: only volunteers who confirmed themselves receive business-initiated Sunday messages; attested and unknown are blocked. Opted-out is always blocked." />
         <TextField label="Welcome message group size"
           value={text('whatsapp_trial_batch_size')}
           onChangeText={(v) => set('whatsapp_trial_batch_size', v)}

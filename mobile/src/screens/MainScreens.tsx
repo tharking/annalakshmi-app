@@ -42,8 +42,9 @@ const organizerLabel = (program?: {
   const all = program?.roles?.length ? program.roles
     : (program?.my_role ? [program.my_role] : []);
   const labels: string[] = [];
-  if (all.includes('admin') || all.includes('supervisor')) labels.push('Lead organizer');
-  if (all.includes('coordinator')) labels.push('Shelter organizer');
+  if (all.some((r) => ['admin', 'supervisor', 'coordinator'].includes(r))) {
+    labels.push('Organizer');
+  }
   if (all.includes('volunteer')) labels.push('Volunteer');
   return labels.join(' · ') || 'Volunteer';
 };
@@ -312,7 +313,7 @@ export function MenuPartyCardScreen() {
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : (data ?? []).length === 0
           ? <EmptyState title="No menu yet"
-              message="Your shelter organizer adds the menu here before your Sunday." />
+              message="Your organizer adds the menu here before your Sunday." />
           : (data ?? []).map((m) => (
               <Card key={String(m.id)}>
                 <Text style={typography.heading}>{m.name ?? 'Menu'}</Text>
@@ -346,7 +347,7 @@ export function DeliveryRunScreen() {
     <Screen>
       <Text style={typography.title}>Delivery</Text>
       <Text style={typography.small}>
-        Your phone number is shared only with your shelter organizer and,
+        Your phone number is shared only with your organizer and,
         on the day, the family delivering or cooking that Sunday.
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
@@ -501,7 +502,7 @@ export function ProfilePrivacyScreen() {
             onPress={() => navigation.navigate('ProgramSettings')} />
           <Button title="WhatsApp / Facebook / Instagram settings" variant="secondary"
             onPress={() => navigation.navigate('ChannelSettings')} />
-          <Button title="Add a shelter (lead organizer)" variant="secondary"
+          <Button title="Add a shelter (setup)" variant="secondary"
             onPress={() => navigation.navigate('ShelterEdit', {})} />
         </>
       ) : null}

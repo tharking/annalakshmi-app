@@ -55,6 +55,18 @@ Secrets (tokens, keys, `DJANGO_SECRET_KEY`) only ever live in secret
 managers / EAS secrets — never in git, never in `EXPO_PUBLIC_*`
 (those are bundled into the app and public).
 
+## Staging sign-in code (temporary, until WhatsApp connects)
+
+With `APP_ENVIRONMENT=staging` only, the OTP request response
+includes `staging_demo_code` for any phone number, and staging
+builds (`EXPO_PUBLIC_APP_ENVIRONMENT=staging`) show and prefill
+it, labelled "Staging only — code shown because WhatsApp is not
+connected yet". Anyone with the staging link can sign in as any
+number, so staging links go to testers only, never publicly.
+Production and local (non-DEBUG) never return a code (tested);
+local DEBUG `dev_code` is unchanged. Remove this path once the
+WhatsApp sender is connected.
+
 ## Production safety validation
 
 With `APP_ENVIRONMENT=production` the backend refuses to boot and

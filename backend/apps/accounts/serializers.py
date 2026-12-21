@@ -7,8 +7,11 @@ from .models import User
 
 class UserSerializer(serializers.ModelSerializer):
     is_coordinator = serializers.SerializerMethodField()
+    is_organizer = serializers.SerializerMethodField()
     family_id = serializers.SerializerMethodField()
     has_family = serializers.SerializerMethodField()
+    profile_setup_needed = serializers.SerializerMethodField()
+    profile_setup_reasons = serializers.SerializerMethodField()
     programs = serializers.SerializerMethodField()
     supervised_program_slugs = serializers.SerializerMethodField()
     program_roles = serializers.SerializerMethodField()
@@ -17,7 +20,9 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["id", "phone", "name", "is_staff", "is_coordinator",
-                  "family_id", "has_family", "programs",
+                  "is_organizer",
+                  "family_id", "has_family", "profile_setup_needed",
+                  "profile_setup_reasons", "programs",
                   "supervised_program_slugs", "program_roles",
                   "volunteer_program_slugs",
                   "phone_verified_at", "created_at"]
@@ -26,12 +31,59 @@ class UserSerializer(serializers.ModelSerializer):
     def get_is_coordinator(self, obj) -> bool:
         return is_coordinator(obj)
 
+    def get_is_organizer(self, obj) -> bool:
+        """Two-level presentation, any program: supervisor or
+        coordinator (or admin) presents as an Organizer. Per-program
+        display_role is in programs[] / program_roles[]."""
+        from apps.programs.permissions import is_organizer
+
+        return is_organizer(obj)
+
     def get_family_id(self, obj) -> str | None:
         fam = get_user_family(obj)
         return str(fam.id) if fam else None
 
     def get_has_family(self, obj) -> bool:
         return get_user_family(obj) is not None
+
+    def _profile_setup_reasons(self, obj) -> list:
+        """First-login setup prompt for imported/claimed records.
+
+        Imported volunteers/organizers are not users yet: on first
+        OTP login they claim their record and should be prompted
+        (skippably) to confirm name/family, shelters and consents,
+        while history/awards are already visible. A claimed family
+        needs setup when its name is still a phone number, no
+        consent choices were ever recorded, or no shelter is picked.
+        Organizer-only users (no family) never need this.
+        """
+        import re
+
+        fam = get_user_family(obj)
+        if fam is None:
+            return []
+        reasons = []
+        member = getattr(obj, "family_member", None)
+        def phone_like(value):
+            return bool(value) and bool(
+                re.fullmatch(r"[+()\d\s.-]{7,}", value.strip()))
+        if phone_like(fam.name) or (member and phone_like(member.name)) \
+                or not (obj.name or "").strip():
+            reasons.append("name")
+        if member is not None and not member.consents.exists():
+            reasons.append("consents")
+        from apps.shelters.models import ShelterVolunteer
+
+        if fam.preferred_shelter_id is None and not ShelterVolunteer.objects.filter(
+                family=fam, is_active=True).exists():
+            reasons.append("shelter")
+        return reasons
+
+    def get_profile_setup_needed(self, obj) -> bool:
+        return bool(self._profile_setup_reasons(obj))
+
+    def get_profile_setup_reasons(self, obj) -> list:
+        return self._profile_setup_reasons(obj)
 
     def get_programs(self, obj) -> list:
         from types import SimpleNamespace

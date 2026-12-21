@@ -189,7 +189,7 @@ def record_supervisor_opt_in(program, family, status, basis, actor):
                 record.status == WhatsAppOptIn.Status.OPTED_OUT and \
                 record.source != "inbound_leave":
             raise OptInError(
-                "This volunteer opted out on WhatsApp. A supervisor "
+                "This volunteer opted out on WhatsApp. An organizer "
                 "cannot override that; they must re-opt-in themselves "
                 "(reply START, use a confirm link, or claim their "
                 "record with explicit consent).",
@@ -197,7 +197,7 @@ def record_supervisor_opt_in(program, family, status, basis, actor):
         phones = [m.phone for m in family.members.all() if m.phone]
         if any(is_suppressed(phone, program) for phone in phones):
             raise OptInError(
-                "This phone replied STOP on WhatsApp. A supervisor "
+                "This phone replied STOP on WhatsApp. An organizer "
                 "cannot override that; the volunteer must reply START "
                 "or claim their record with explicit consent.",
                 status=409, code="opted_out_cannot_override")

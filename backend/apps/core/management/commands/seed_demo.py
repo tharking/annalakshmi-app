@@ -2,8 +2,9 @@
 
 All demo people use 555-01xx numbers (reserved fictional range) and
 "Demo ..." names. No real personal data. Idempotent: safe to re-run.
-Demo coordinator login: phone +1 555-010-0001 via OTP (dev_code in DEBUG).
-Demo Program Supervisor login: phone +1 555-010-0002 via OTP.
+Demo Organizer login: phone +1 555-010-0001 via OTP (dev_code in DEBUG).
+Demo Organizer with setup access (all shelters): +1 555-010-0002.
+Both present simply as Organizer; only shelter scope/setup differs.
 """
 from datetime import timedelta
 
@@ -71,15 +72,18 @@ class Command(BaseCommand):
 
         supervisor, _ = User.objects.get_or_create(
             phone="+15550100002",
-            defaults={"name": "Demo Program Supervisor"})
+            defaults={"name": "Demo Organizer"})
+        if supervisor.name == "Demo Program Supervisor":
+            supervisor.name = "Demo Organizer"
+            supervisor.save(update_fields=["name"])
         ProgramSupervisor.objects.update_or_create(
             program=program, user=supervisor, defaults={"is_active": True})
 
         coordinator, _ = User.objects.get_or_create(
             phone="+15550100001",
-            defaults={"name": "Demo Shelter Lead"})
-        if coordinator.name == "Demo Coordinator":
-            coordinator.name = "Demo Shelter Lead"
+            defaults={"name": "Demo Organizer"})
+        if coordinator.name in ("Demo Coordinator", "Demo Shelter Lead"):
+            coordinator.name = "Demo Organizer"
             coordinator.save(update_fields=["name"])
         if coordinator.is_staff:
             # Pure shelter-organizer demo (audit): not a global admin.
@@ -152,5 +156,5 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"Seeded {len(shelters)} shelters, {len(families)} demo families, "
             f"{created} demo service records, {shifts_created} new Sunday shifts. "
-            f"Demo coordinator +15550100001, demo Program Supervisor "
-            f"+15550100002 (OTP; dev_code shown in DEBUG)."))
+            f"Demo Organizer +15550100001, demo Organizer with setup "
+            f"access +15550100002 (OTP; dev_code shown in DEBUG)."))

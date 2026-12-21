@@ -410,11 +410,11 @@ def _check_new_phone_available(user, new_phone):
         if clash.user_id is not None:
             raise OTPError(
                 "That number is already claimed by another volunteer. "
-                "Ask a program supervisor to resolve it.",
+                "Ask an organizer to resolve it.",
                 status=409, code="phone_taken_by_volunteer")
         raise OTPError(
             "That number belongs to an unclaimed volunteer record. "
-            "Ask a program supervisor to resolve it before switching.",
+            "Ask an organizer to resolve it before switching.",
             status=409, code="phone_taken_by_volunteer")
 
 
@@ -500,7 +500,7 @@ def verify_phone_change(user, code, program=None):
                         "Your shifts and history are unchanged."),
             (old_phone, "Your Annalakshmi number was changed to a new "
                         "number. If this was not you, contact your "
-                        "program supervisor.")):
+                        "organizer.")):
         try:
             send_whatsapp(phone, "phone_change", body=body, user=user,
                           reference_type="phone_change",

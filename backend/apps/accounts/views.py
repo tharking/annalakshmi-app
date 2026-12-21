@@ -1,5 +1,3 @@
-import re
-
 from django.conf import settings
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -16,23 +14,19 @@ from .services import (
     verify_phone_change,
 )
 
-# Seeded demo numbers are +1 555-010-xxxx (fictional 555 range).
-_STAGING_DEMO_PHONE = re.compile(r"^\+1555010\d{4}$")
 
+def staging_code_shown():
+    """True only in the staging environment, for any phone number.
 
-def staging_demo_code(phone):
-    """True only on staging for seeded demo numbers.
-
-    Staging WhatsApp is console mode and DEBUG is off, so the code
-    would otherwise exist only in service logs and actual testers
-    could not sign in. Returning it in the OTP response is safe
-    here: staging environment only, fictional 555-010 numbers only,
-    demo data only. Production (and any real number) never gets it.
+    Kamal, Dec 20, 2026: while WhatsApp is not connected yet, staging
+    shows/prefills the login code for every user so real organizers
+    and volunteers can sign in. This deliberately makes staging
+    sign-in unauthenticated for anyone who has the link, so staging
+    must never be shared publicly. The code itself is unchanged:
+    hashed at rest, same expiry and attempt limits. Production and
+    local (non-DEBUG) never return a code in the response.
     """
-    return (
-        getattr(settings, "APP_ENVIRONMENT", "") == "staging"
-        and bool(_STAGING_DEMO_PHONE.match(phone or ""))
-    )
+    return getattr(settings, "APP_ENVIRONMENT", "") == "staging"
 
 
 def _otp_error_response(exc):
@@ -68,11 +62,11 @@ class OTPRequestView(APIView):
         if settings.DEBUG:
             # Local testing only. Never present when DEBUG is off.
             data["dev_code"] = code
-        if staging_demo_code(challenge.phone):
+        if staging_code_shown():
             data["staging_demo_code"] = code
             data["detail"] = (
-                "Staging demo: no WhatsApp message was sent. "
-                "Use the demo code shown in the app.")
+                "Staging only: no WhatsApp message was sent. "
+                "Use the code shown in the app.")
         return Response(data, status=status.HTTP_200_OK)
 
 

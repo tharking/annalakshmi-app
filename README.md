@@ -190,6 +190,11 @@ Rules for seed data:
   data through the Django admin or API instead, and see
   [CONTRIBUTING.md](CONTRIBUTING.md) for how to add the command.
 
+Real data is loaded by an operator with `import_real_data` from CSV
+paths (never committed), idempotently, with a dry-run mode,
+`--replace-demo` to remove seeded demo data, and a production
+confirmation guard: see [docs/import-real-data.md](docs/import-real-data.md).
+
 ## Environment variables
 
 Copy `.env.example` to `.env` and fill in values. `.env` is git-ignored

@@ -87,7 +87,7 @@ class ProgramListCreateView(APIView):
         if not is_global_admin(request.user):
             return Response(
                 {"detail": "Only a global admin can create a program. "
-                           "Program Supervisors manage their own program."},
+                           "Organizers with setup access manage their own program."},
                 status=403)
         serializer = ProgramSerializer(data=request.data,
                                        context={"request": request})
@@ -225,8 +225,7 @@ class ProgramMembersView(APIView):
         if not can_coordinate_program(request.user, program):
             if can_access_program(request.user, program):
                 return Response(
-                    {"detail": "Only the program supervisor or a shelter "
-                               "coordinator of this program can list its "
+                    {"detail": "Only an organizer of this program can list its "
                                "volunteers."}, status=403)
             from django.http import Http404
 
@@ -340,7 +339,7 @@ class ProgramSupervisorsView(APIView):
         # mint more supervisors for their program).
         if not is_global_admin(request.user):
             return Response(
-                {"detail": "Only a global admin can add a Program Supervisor."},
+                {"detail": "Only a global admin can appoint an organizer with setup access."},
                 status=403)
         program = get_object_or_404(Program, slug=slug)
         phone = normalize_phone(request.data.get("phone", ""))
@@ -413,16 +412,16 @@ class ProgramSupervisorDetailView(APIView):
     def delete(self, request, slug, user_id):
         if not is_global_admin(request.user):
             return Response(
-                {"detail": "Only a global admin can remove a Program "
-                           "Supervisor."}, status=403)
+                {"detail": "Only a global admin can remove an organizer with "
+                           "setup access."}, status=403)
         program = get_object_or_404(Program, slug=slug)
         supervisor = get_object_or_404(
             ProgramSupervisor, program=program, user_id=user_id)
         if supervisor.is_active and program.supervisors.filter(
                 is_active=True).count() <= 1:
             return Response(
-                {"detail": "This is the program's last active supervisor. "
-                           "Appoint another supervisor first."}, status=409)
+                {"detail": "This is the program's last organizer with setup "
+                           "access. Appoint another one first."}, status=409)
         supervisor.is_active = False
         supervisor.save(update_fields=["is_active", "updated_at"])
         return Response(status=204)

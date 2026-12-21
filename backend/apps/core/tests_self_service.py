@@ -507,11 +507,13 @@ class PhoneChangeGuardTests(SelfServiceFixture):
         self.assertEqual(self.user.phone, "+14255553401")
 
     def test_member_phone_clash_guards(self):
+        # Kamal Dec 20, 2026: adding an existing number merges into
+        # one family instead of 409 (supervisor login linked here).
         resp = self.client.post("/api/v1/families/me/members/", {
             "name": "Spouse", "relationship": "spouse",
             "phone": "+14255553001"}, format="json")  # supervisor's login
-        self.assertEqual(resp.status_code, 409)
-        self.assertEqual(resp.data["code"], "phone_taken_by_user")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["merged"])
         resp = self.client.post("/api/v1/families/me/members/", {
             "name": "Spouse", "relationship": "spouse",
             "phone": "+14255553430"}, format="json")

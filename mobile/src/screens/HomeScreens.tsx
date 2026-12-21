@@ -62,12 +62,13 @@ const tierLabel = (tier?: string | null) => (
   tier && tier !== 'none'
     ? `${tier[0].toUpperCase()}${tier.slice(1)}` : 'No level yet');
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-/** One organizer role in the UI: lead (all shelters) or shelter scope. */
+/** Two levels only: Organizer (supervisor/coordinator/admin) or Volunteer. */
 const organizerLabel = (roles?: string[] | null, myRole?: string | null) => {
   const all = roles?.length ? roles : (myRole ? [myRole] : []);
   const labels: string[] = [];
-  if (all.includes('admin') || all.includes('supervisor')) labels.push('Lead organizer');
-  if (all.includes('coordinator')) labels.push('Shelter organizer');
+  if (all.some((r) => ['admin', 'supervisor', 'coordinator'].includes(r))) {
+    labels.push('Organizer');
+  }
   if (all.includes('volunteer')) labels.push('Volunteer');
   return labels.join(' · ') || 'Volunteer';
 };
@@ -98,7 +99,7 @@ function ShiftLine({ shift }: { shift: HomeShiftRef }) {
       </Text>
       {shift.menu?.length
         ? <Text style={typography.small}>Menu: {shift.menu.join(', ')}</Text>
-        : <Text style={typography.small}>Menu to be chosen with your shelter organizer.</Text>}
+        : <Text style={typography.small}>Menu to be chosen with your organizer.</Text>}
       {shift.open_roles?.length
         ? <Chip label={openLabel(shift.open_roles)} /> : null}
     </>
@@ -392,7 +393,7 @@ function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
           {' · '}{row.filled_upcoming_count} of {row.upcoming_shifts} upcoming Sundays have a family
         </Text>
         <Text style={typography.small}>
-          Shelter organizer: {row.coordinators.length
+          Organizer: {row.coordinators.length
             ? row.coordinators.join(', ') : 'none yet'}
           {' · '}{row.queue.queued_volunteers} families in rotation
           {' · '}Served {row.served.families_served_last_12m} families
@@ -497,6 +498,12 @@ export function HomeScreen() {
   if (isVolunteer && mappings.data && joinedShelters === 0) {
     setupSteps.push('pick a shelter');
   }
+  // Imported/claimed record, first login: prompt (skippable) to
+  // confirm name/family and permission choices. History and
+  // thank-you level below are already theirs.
+  if (user?.profile_setup_needed && hasFamily) {
+    setupSteps.push('confirm your name, family and permissions');
+  }
   const data = summary.data;
   const sup = data?.supervisor;
   const coord = data?.coordinator;
@@ -599,10 +606,15 @@ export function HomeScreen() {
               <Card>
                 <Text style={typography.heading}>Finish setting up</Text>
                 <Text style={typography.body}>
-                  To start serving: {setupSteps.join(', then ')}.
+                  Welcome back — your past service is already here. To finish: {setupSteps.join(', then ')}. Skip any of it for now if you like.
                 </Text>
                 {!hasFamily || (family.data && !(family.data.members?.length)) ? (
                   <Button title="Add your family"
+                    onPress={() => navigation.navigate('FamilyProfile')} />
+                ) : null}
+                {user?.profile_setup_needed && hasFamily ? (
+                  <Button title="Confirm profile and permissions"
+                    variant="secondary"
                     onPress={() => navigation.navigate('FamilyProfile')} />
                 ) : null}
                 {isVolunteer && joinedShelters === 0 ? (
@@ -618,16 +630,13 @@ export function HomeScreen() {
               <>
                 <SectionTitle>Organizer</SectionTitle>
                 <Text style={typography.small}>
-                  {sup && coord
-                    ? 'Lead organizer for all shelters, and shelter organizer for yours.'
-                    : sup
-                      ? 'Lead organizer — all shelters.'
-                      : 'Shelter organizer — your shelter.'}
+                  {sup ? 'Organizer — all shelters.'
+                    : 'Organizer — your shelters.'}
                 </Text>
                 {coord ? (
                   coord.shelters.length === 0
                     ? <EmptyState title="No shelter yet"
-                        message="A lead organizer will add your shelter here." />
+                        message="An organizer will add your shelter here." />
                     : coord.shelters.map((row) => (
                         <ShelterOrganizerCard key={row.shelter.id} row={row} />))
                 ) : null}
@@ -638,7 +647,7 @@ export function HomeScreen() {
               <EmptyState title="Welcome"
                 message={hasFamily
                   ? 'Join a shelter to start being offered Sundays.'
-                  : 'Add your family to volunteer, or ask a lead organizer about organizing a shelter.'} />
+                  : 'Add your family to volunteer, or ask an organizer about organizing a shelter.'} />
             ) : null}
             <Button title="Thank-you posts and levels" variant="secondary"
               onPress={() => navigation.navigate('Recognition')} />

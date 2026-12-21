@@ -1,0 +1,106 @@
+"""Family merge rule (Kamal, Dec 20, 2026): adding a family-member
+number that already exists (volunteer / user / another family)
+merges into ONE family; history and awards combine; re-adding is
+idempotent. Fictional 555 numbers only."""
+from datetime import timedelta
+
+from django.utils import timezone
+
+from apps.communications.models import NotificationLog
+from apps.families.models import Consent, Family, FamilyMember
+from apps.programs.models import Program, ProgramMembership
+from apps.recognition.services import award_rankings
+from apps.shelters.models import Shelter
+from apps.shifts.models import ServiceRecord
+
+from .tests import AnnalakshmiAPITestCase, join_program, make_family, make_user
+from .tests_roles import auth
+
+
+class FamilyMergeTests(AnnalakshmiAPITestCase):
+    def setUp(self):
+        self.today = timezone.localdate()
+        self.program = Program.objects.create(
+            name="Program A", slug="program-a", brand_name="Annalakshmi A")
+        self.shelter = Shelter.objects.create(
+            program=self.program, name="A One", meals_needed=50)
+        self.me = make_user("+14255554001", "Me")
+        self.my_family, _ = make_family(
+            "My Family", phone="+14255554001", user=self.me)
+        join_program(self.my_family, self.program)
+        ServiceRecord.objects.create(
+            family=self.my_family, shelter=self.shelter,
+            service_date=self.today - timedelta(days=21), meals_served=50)
+        auth(self.client, self.me)
+
+    def add_member(self, phone, name="Spouse", relationship="spouse"):
+        return self.client.post("/api/v1/families/me/members/", {
+            "name": name, "relationship": relationship, "phone": phone},
+            format="json")
+
+    def test_add_existing_volunteer_merges_history(self):
+        other, member = make_family("Other Family", phone="+14255554002")
+        join_program(other, self.program)
+        Consent.objects.create(member=member, kind="photo", granted=True)
+        ServiceRecord.objects.create(
+            family=other, shelter=self.shelter,
+            service_date=self.today - timedelta(days=14), meals_served=60)
+        resp = self.add_member("+14255554002")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["merged"])
+        self.assertFalse(Family.objects.filter(pk=other.pk).exists())
+        member.refresh_from_db()
+        self.assertEqual(member.family, self.my_family)
+        self.assertEqual(member.relationship, "spouse")
+        # History combined for the one family; awards count it.
+        self.assertEqual(ServiceRecord.objects.filter(
+            family=self.my_family).count(), 2)
+        ranking = {r["family_id"]: r
+                   for r in award_rankings(program=self.program)}
+        self.assertEqual(
+            ranking[str(self.my_family.id)]["services_last_12m"], 2)
+        self.assertEqual(ranking[str(self.my_family.id)]["meals_served"], 110)
+        # Consent preserved unchanged, merge noted, person notified.
+        self.assertTrue(member.consents.get(kind="photo").granted)
+        self.my_family.refresh_from_db()
+        self.assertIn("Merged family 'Other Family'", self.my_family.notes)
+        self.assertTrue(NotificationLog.objects.filter(
+            phone="+14255554002").exists())
+        # Idempotent re-add: no duplicate member/family.
+        resp = self.add_member("+14255554002")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["already_member"])
+        self.assertEqual(FamilyMember.objects.filter(
+            phone="+14255554002").count(), 1)
+        self.assertEqual(Family.objects.count(), 1)
+
+    def test_add_existing_user_in_another_family_merges(self):
+        spouse_user = make_user("+14255554003", "Spouse User")
+        other, member = make_family(
+            "Spouse Family", phone="+14255554003", user=spouse_user)
+        join_program(other, self.program)
+        ServiceRecord.objects.create(
+            family=other, shelter=self.shelter,
+            service_date=self.today - timedelta(days=7), meals_served=40)
+        resp = self.add_member("+14255554003")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["merged"])
+        member.refresh_from_db()
+        self.assertEqual(member.family, self.my_family)
+        self.assertEqual(member.user, spouse_user)
+        self.assertEqual(ServiceRecord.objects.filter(
+            family=self.my_family).count(), 2)
+        # Membership deduped to one active row for the program.
+        self.assertEqual(ProgramMembership.objects.filter(
+            program=self.program, family=self.my_family,
+            status="active").count(), 1)
+
+    def test_add_existing_user_without_family_links(self):
+        lone = make_user("+14255554004", "Lone User")
+        resp = self.add_member("+14255554004", name="")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["linked_existing_user"])
+        member = FamilyMember.objects.get(phone="+14255554004")
+        self.assertEqual(member.family, self.my_family)
+        self.assertEqual(member.user, lone)
+        self.assertEqual(member.name, "Lone User")

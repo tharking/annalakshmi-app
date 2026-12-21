@@ -262,7 +262,7 @@ their program through the shelter.
 | --- | --- | --- |
 | `GET /api/v1/programs/` | signed in | Programs you belong to/supervise (admin: all; anonymous: default only) |
 | `POST /api/v1/programs/` | admin | Create a program (+ empty channel config) |
-| `GET /api/v1/programs/mine/` | signed in | My programs with `my_role`, `roles[]`, `coordinator_shelter_ids[]` (see [roles.md](roles.md)) |
+| `GET /api/v1/programs/mine/` | signed in | My programs with `my_role`, `roles[]`, `coordinator_shelter_ids[]`, plus two-level presentation `display_role`/`display_role_label` (Organizer vs Volunteer), `is_organizer`, `can_manage_setup`, `organizer_shelter_ids[]` (see [roles.md](roles.md)) |
 | `GET /api/v1/programs/<slug>/` | member/supervisor/admin | `404` cross-program |
 | `PATCH /api/v1/programs/<slug>/` | supervisor/admin | Branding/city/description; slug immutable |
 | `GET /api/v1/programs/<slug>/signup/` | public | Branding + active shelters, no private data; powers signup links |
@@ -352,7 +352,7 @@ volunteer, capability matrix, documented behaviors).
 
 | Call | Who | Notes |
 | --- | --- | --- |
-| `GET /auth/me/` | signed in | `family_id` may be null; `program_roles[]`, `volunteer_program_slugs`, `supervised_program_slugs`; `programs[]` entries also carry populated `my_role`, `roles[]`, `coordinator_shelter_ids[]` (same as `programs/mine/`) |
+| `GET /auth/me/` | signed in | `family_id` may be null; `is_organizer`, `program_roles[]` (incl. `display_role`/`display_role_label`/`can_manage_setup`/`organizer_shelter_ids[]`), `volunteer_program_slugs`, `supervised_program_slugs`; `programs[]` entries also carry populated `my_role`, `roles[]`, `coordinator_shelter_ids[]` and the display fields (same as `programs/mine/`) |
 | `POST /shelters/` , `PATCH /shelters/<id>/` | supervisor/admin | Adding/editing shelters is a supervisor duty |
 | `GET/POST /shelters/<id>/coordinators/` | coordinator/supervisor list; supervisor/admin add | Multiple per shelter, by phone; creates login only, no volunteer profile |
 | `DELETE /shelters/<id>/coordinators/<user_id>/` | supervisor/admin | Deactivate one coordinator |

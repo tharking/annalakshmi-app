@@ -118,7 +118,7 @@ class ProgramMemberDetailView(APIView):
         unknown = set(request.data) - EDITABLE_FIELDS
         if unknown:
             return Response(
-                {"detail": f"Fields not editable by a supervisor: "
+                {"detail": f"Fields not editable here: "
                            f"{sorted(unknown)}. Allowed: "
                            f"{sorted(EDITABLE_FIELDS)}."}, status=400)
         for field in ("name", "city", "area", "contact_email"):

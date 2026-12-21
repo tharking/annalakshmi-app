@@ -185,9 +185,9 @@ class FamilyMemberListCreateView(APIView):
             data["phone"] = data["phone"].strip()
         if data.get("phone"):
             data["phone"] = normalize_phone(data["phone"])
-            clash = _phone_clash_response(data["phone"], fam)
-            if clash is not None:
-                return clash
+            merged = self._merge_existing(request, fam, data)
+            if merged is not None:
+                return merged
         serializer = FamilyMemberSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         member = serializer.save(family=fam)
@@ -196,6 +196,73 @@ class FamilyMemberListCreateView(APIView):
             [f for f in _DETAIL_FIELDS if data.get(f)])
         self._save_consents(member, request.data.get("consents"))
         return Response(FamilyMemberSerializer(member).data, status=201)
+
+    def _merge_existing(self, request, fam, data):
+        """Kamal rule: adding a number that already exists (volunteer
+        record, login user, another family) merges into ONE family.
+
+        Returns a Response when the number already exists, else None
+        (caller creates a fresh member). Re-adding a number already
+        in this family is idempotent.
+        """
+        from apps.accounts.models import User
+
+        from .merge import merge_families
+
+        phone = data["phone"]
+        existing = FamilyMember.objects.filter(phone=phone).select_related(
+            "family").first()
+        user = User.objects.filter(phone=phone).first()
+        if existing is not None and existing.family_id == fam.id:
+            payload = FamilyMemberSerializer(existing).data
+            payload.update({"merged": False, "already_member": True})
+            return Response(payload, status=200)
+        if existing is not None:
+            counts = merge_families(fam, existing.family,
+                                    actor=request.user)
+            member = FamilyMember.objects.get(phone=phone, family=fam)
+            if data.get("relationship"):
+                member.relationship = data["relationship"]
+                member.save(update_fields=["relationship", "updated_at"])
+            self._save_consents(member, request.data.get("consents"))
+            self._notify_merged(request, fam, member)
+            payload = FamilyMemberSerializer(member).data
+            payload.update({"merged": True, "already_member": False,
+                            "merge": counts})
+            return Response(payload, status=200)
+        if user is not None:
+            # Login user with no volunteer record yet: link them as a
+            # member of this family instead of duplicating identity.
+            member = FamilyMember.objects.create(
+                family=fam, user=user,
+                name=data.get("name") or user.name or phone,
+                relationship=data.get("relationship") or "other",
+                phone=phone, phone_verified=bool(user.phone_verified_at))
+            self._save_consents(member, request.data.get("consents"))
+            self._notify_merged(request, fam, member)
+            payload = FamilyMemberSerializer(member).data
+            payload.update({"merged": True, "already_member": False,
+                            "linked_existing_user": True})
+            return Response(payload, status=200)
+        return None
+
+    @staticmethod
+    def _notify_merged(request, fam, member):
+        """Tell the merged person (logged/console until WhatsApp
+        connects). Minimal safeguard; consents are never widened."""
+        if member.is_minor or not member.phone:
+            return
+        try:
+            send_whatsapp(
+                member.phone, settings.WHATSAPP_FAMILY_INVITE_TEMPLATE,
+                body=(f"Namaste {member.name}! You were added to "
+                      f"{fam.name} on the Annalakshmi app, and your "
+                      "past service now counts with the family. "
+                      "Sign in with this mobile number to see it."),
+                reference_type="family_member", reference_id=member.id,
+                template_kind="family_invite")
+        except Exception:
+            pass  # notification failure never blocks the merge
 
     @staticmethod
     def _save_consents(member, consents):

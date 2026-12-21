@@ -45,7 +45,7 @@ def _require_family(request):
     if fam is None:
         return None, Response(
             {"detail": "Register your family first (POST families/), or ask a "
-                       "coordinator to add you."}, status=400)
+                       "organizer to add you."}, status=400)
     return fam, None
 
 
@@ -90,7 +90,7 @@ class ShiftGenerateView(APIView):
 
     def post(self, request):
         if not is_coordinator(request.user):
-            return Response({"detail": "Coordinator or admin access required."}, status=403)
+            return Response({"detail": "Organizer access required."}, status=403)
         weeks = int(request.data.get("weeks") or 12)
         shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
         if shelter_id:
@@ -387,7 +387,7 @@ class MenuListView(APIView):
 
     def post(self, request):
         if not is_coordinator(request.user):
-            return Response({"detail": "Only a coordinator can add menu items."}, status=403)
+            return Response({"detail": "Only an organizer can add menu items."}, status=403)
         serializer = MenuItemSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()

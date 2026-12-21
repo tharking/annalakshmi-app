@@ -66,7 +66,7 @@ const linking: LinkingOptions<AuthStackParamList> = {
 
 /**
  * Tabs follow the role(s) where the user serves: Cook together is a
- * volunteer capability, Manage is for organizers (shelter lead or lead
+ * volunteer capability, Manage is for organizers (organizer or lead
  * organizer). An organizer who is not a volunteer does not see
  * volunteer tabs, and vice versa. Tab labels are short and plain
  * (Home / Sundays / Cook together / Manage / Profile, audit §5/§7);

@@ -40,8 +40,7 @@ def shelter_or_404(request, shelter_id):
 def require_coordinator(request, shelter):
     if not can_coordinate_shelter(request.user, shelter):
         return Response(
-            {"detail": "Only this shelter's coordinator or the program "
-                       "supervisor can do that."}, status=403)
+            {"detail": "Only an organizer for this shelter can do that."}, status=403)
     return None
 
 
@@ -287,8 +286,8 @@ class ShelterCoordinatorsView(APIView):
         shelter = shelter_or_404(request, shelter_id)
         if not can_manage_program(request.user, shelter.program):
             return Response(
-                {"detail": "Only the Program Supervisor (or a global "
-                           "admin) can appoint shelter coordinators."},
+                {"detail": "Only an organizer with setup access can appoint "
+                           "organizers for a shelter."},
                 status=403)
         phone = normalize_phone(request.data.get("phone", ""))
         if len(phone) < 11:
@@ -320,8 +319,8 @@ class ShelterCoordinatorDetailView(APIView):
         shelter = shelter_or_404(request, shelter_id)
         if not can_manage_program(request.user, shelter.program):
             return Response(
-                {"detail": "Only the Program Supervisor (or a global "
-                           "admin) can remove shelter coordinators."},
+                {"detail": "Only an organizer with setup access can remove "
+                           "organizers for a shelter."},
                 status=403)
         assignment = get_object_or_404(
             CoordinatorAssignment, shelter=shelter, user_id=user_id)

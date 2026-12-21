@@ -1,6 +1,6 @@
 """Program scoping helpers.
 
-Access model:
+Access model (backend permission model, unchanged):
 - Global admin (staff/superuser): all programs.
 - Program Supervisor: their program(s), full management.
 - Shelter coordinator: the program(s) of their shelter(s).
@@ -8,6 +8,19 @@ Access model:
 - A signed-in user with no program ties yet (new signup, legacy data)
   is scoped to the default Sewa Annalakshmi program only, which keeps
   single-program behavior unchanged and never leaks other programs.
+
+Presentation model (what users see): two levels only. A supervisor
+OR a coordinator (or a global admin) is presented simply as an
+"Organizer"; everyone else with a membership is a "Volunteer".
+There is no Lead/Shelter organizer distinction in labels. The only
+functional differences surfaced are shelter scope
+(``organizer_shelter_ids``: every shelter for a supervisor/admin,
+their own shelters for a coordinator) and setup access
+(``can_manage_setup``: supervisor/admin only), because those decide
+which screens/actions exist. Backend role names (``roles``,
+``is_supervisor``, ``is_coordinator``) stay for permission checks
+and existing clients; new UI should label from ``display_role`` /
+``display_role_label``.
 """
 from apps.core.permissions import get_user_family
 
@@ -114,6 +127,20 @@ def coordinator_shelter_ids(user, program=None):
     return [str(pk) for pk in qs.values_list("shelter_id", flat=True)]
 
 
+def presentation_role(is_organizer, is_volunteer):
+    """Two-level display role: organizer wins over volunteer (an
+    organizer who also volunteers is labelled Organizer; their
+    volunteer membership still works). None = no role here."""
+    if is_organizer:
+        return "organizer"
+    if is_volunteer:
+        return "volunteer"
+    return None
+
+
+DISPLAY_ROLE_LABELS = {"organizer": "Organizer", "volunteer": "Volunteer"}
+
+
 def roles_for_program(user, program):
     """All roles a user holds in one program (program-first model).
 
@@ -123,10 +150,19 @@ def roles_for_program(user, program):
     (a supervisor who also coordinates a shelter and whose family is a
     member gets all three), highest first. Global admin is reported
     as ``admin`` plus any concrete roles they also hold.
+
+    Presentation fields collapse supervisor/coordinator/admin into
+    one Organizer level (see module docstring): ``is_organizer``,
+    ``display_role``/``display_role_label``, ``can_manage_setup``
+    and ``organizer_shelter_ids`` (all shelters for a
+    supervisor/admin, own shelters for a coordinator).
     """
     result = {"roles": [], "coordinator_shelter_ids": [],
               "is_supervisor": False, "is_coordinator": False,
-              "is_volunteer": False, "is_admin": is_global_admin(user)}
+              "is_volunteer": False, "is_admin": is_global_admin(user),
+              "is_organizer": False, "display_role": None,
+              "display_role_label": None, "can_manage_setup": False,
+              "organizer_shelter_ids": []}
     if program is None or not user or not user.is_authenticated:
         return result
     shelter_ids = coordinator_shelter_ids(user, program)
@@ -146,7 +182,38 @@ def roles_for_program(user, program):
     if result["is_volunteer"]:
         roles.append("volunteer")
     result["roles"] = roles
+    result["is_organizer"] = bool(
+        result["is_admin"] or result["is_supervisor"]
+        or result["is_coordinator"])
+    result["display_role"] = presentation_role(
+        result["is_organizer"], result["is_volunteer"])
+    result["display_role_label"] = DISPLAY_ROLE_LABELS.get(
+        result["display_role"])
+    # Setup (shelters, volunteer upload, channel config, appointing
+    # organizers) is the one place scope differs; label it as setup
+    # access, never as a different organizer title.
+    result["can_manage_setup"] = bool(
+        result["is_admin"] or result["is_supervisor"])
+    if result["can_manage_setup"]:
+        result["organizer_shelter_ids"] = [
+            str(pk) for pk in program.shelters.filter(is_active=True)
+            .values_list("id", flat=True)]
+    else:
+        result["organizer_shelter_ids"] = list(shelter_ids)
     return result
+
+
+def is_organizer(user, program=None):
+    """Presented as an Organizer: supervisor or coordinator (or
+    global admin), in ``program`` when given, else in any program."""
+    if not user or not user.is_authenticated:
+        return False
+    if is_global_admin(user):
+        return True
+    if program is not None:
+        return roles_for_program(user, program)["is_organizer"]
+    return bool(supervised_program_ids(user)
+                or coordinator_program_ids(user))
 
 
 def primary_role(user, program):

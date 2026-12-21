@@ -344,7 +344,7 @@ def _supervisor_section(program, today):
             meals=Sum("meals_served"))["meals"] or 0
         attention = []
         if not coordinators:
-            attention.append("No coordinator")
+            attention.append("No organizer yet")
         if unfilled and unfilled[0].date <= today + timedelta(days=14):
             attention.append(
                 f"Unfilled shift {unfilled[0].date.isoformat()}")
@@ -352,7 +352,7 @@ def _supervisor_section(program, today):
             attention.append("No upcoming shifts published")
         shelter_rows.append({
             "shelter": _shelter_ref(shelter),
-            "coordinators": [c.user.name or "Coordinator"
+            "coordinators": [c.user.name or "Organizer"
                              for c in coordinators],
             "has_coordinator": bool(coordinators),
             "next_service_date": mine[0].date.isoformat() if mine else None,
@@ -444,6 +444,14 @@ class ProgramHomeSummaryView(APIView):
             "program": {"slug": program.slug, "name": program.name,
                         "brand_name": program.brand_name},
             "roles": roles["roles"],
+            # Two-level presentation (Organizer vs Volunteer); the
+            # coordinator/supervisor sections below stay internal
+            # scope detail, never user-facing titles.
+            "display_role": roles["display_role"],
+            "display_role_label": roles["display_role_label"],
+            "is_organizer": roles["is_organizer"],
+            "can_manage_setup": roles["can_manage_setup"],
+            "organizer_shelter_ids": roles["organizer_shelter_ids"],
             "date": today.isoformat(),
             "volunteer": None, "coordinator": None, "supervisor": None,
         }

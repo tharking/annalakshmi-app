@@ -29,8 +29,8 @@ export interface PoolFamily {
 }
 
 /**
- * Families a shelter organizer/lead organizer can assign or map from: the full
- * program volunteer list (readable by shelter organizers of any shelter in
+ * Families an organizer can assign or map from: the full
+ * program volunteer list (readable by organizers of any shelter in
  * the program, privacy-safe, with each family's shelter mappings).
  * Families mapped to the shelter in view rank first, preferred ahead
  * of eligible; everyone else in the program is still assignable.
@@ -105,7 +105,7 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
 
 type Section = 'Sundays' | 'asks to serve' | 'volunteers' | 'menus';
 
-/** Shelter organizer (own shelter) / lead organizer shelter management. */
+/** Organizer (own shelter) / organizer shelter management. */
 export function ShelterManageScreen(
   { route }: { route: { params: { shelterId: Id; shelterName?: string } } },
 ) {
@@ -126,7 +126,7 @@ export function ShelterManageScreen(
         ))}
         <Chip label="Thank-you posts to approve" onPress={() => navigation.navigate(
           'RecognitionQueue', { shelterId, shelterName })} />
-        <Chip label="Shelter organizers" onPress={() => navigation.navigate(
+        <Chip label="Organizers" onPress={() => navigation.navigate(
           'Coordinators', { shelterId, shelterName })} />
       </View>
       {section === 'Sundays' ? <ShiftsSection shelterId={shelterId} /> : null}
@@ -558,7 +558,7 @@ export function ShiftManageScreen(
           : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
           : (pool.data ?? []).length === 0
             ? <EmptyState title="No families to assign"
-                message="No volunteer families in this program yet. Approve an ask to serve below, or ask the Lead organizer to add volunteers." />
+                message="No volunteer families in this program yet. Approve an ask to serve below, or ask an organizer to add volunteers." />
             : (pool.data ?? []).map((f) => (
               <Chip key={String(f.id)}
                 label={`${f.name}${f.detail ? ` · ${f.detail}` : ''}`}
@@ -678,7 +678,7 @@ function RecognitionCard({ post, onDone }: {
   );
 }
 
-/** Thank-you posts to approve: shelter organizer own shelter, lead organizer program. */
+/** Thank-you posts to approve: organizer own shelter, organizer program. */
 export function RecognitionQueueScreen(
   { route }: { route: { params?: { shelterId?: Id; shelterName?: string } } },
 ) {

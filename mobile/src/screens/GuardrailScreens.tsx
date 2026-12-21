@@ -279,7 +279,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
   );
 }
 
-/** Lead organizer: staged welcome welcome message groups. First chunk sends on
+/** Organizer: staged welcome welcome message groups. First chunk sends on
  * upload, then sending pauses for review (observation window when
  * the API reports one); the next chunk never auto-sends. */
 export function WhatsAppTrialBatchesScreen() {
@@ -435,7 +435,7 @@ function DuplicateCard({ slug, review, onResolved }: {
   );
 }
 
-/** Lead organizer: duplicate-phone uploads queued for merge review. */
+/** Organizer: duplicate-phone uploads queued for merge review. */
 export function DuplicateReviewsScreen() {
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
@@ -509,7 +509,7 @@ function ClaimCard({ slug, event, onUpdated }: {
   const act = async (action: ClaimEventAction) => {
     const copy: Record<ClaimEventAction, [string, string, string]> = {
       flag: ['Flag this claim?',
-        'The claim stays in place; it is marked for lead organizer review.',
+        'The claim stays in place; it is marked for organizer review.',
         'Flag'],
       clear: ['Clear this claim?',
         'Marks the claim reviewed and fine. The volunteer keeps their record and history.',
@@ -586,7 +586,7 @@ function ClaimCard({ slug, event, onUpdated }: {
   );
 }
 
-/** Lead organizer: phone-only records claimed via OTP. Normal claims
+/** Organizer: phone-only records claimed via OTP. Normal claims
  * need no action; mismatch/sensitive-history flags are reviewable. */
 export function ClaimEventsScreen() {
   const { currentProgram } = useAuth();

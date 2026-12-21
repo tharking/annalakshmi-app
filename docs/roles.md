@@ -5,6 +5,34 @@ program**; capabilities follow the role(s) held **in that program**.
 The same person can be supervisor in program A, coordinator of one
 shelter in program B, and a plain volunteer in program C.
 
+## Presentation: Organizer vs Volunteer (two levels)
+
+Users only ever see two levels. A **supervisor** OR a **coordinator**
+(or a global admin) is presented simply as an **Organizer**; everyone
+else with a membership is a **Volunteer**. There is no Lead/Shelter
+organizer distinction in any label, screen, or API display field.
+The backend permission model below is unchanged — supervisor and
+coordinator remain distinct backend roles — and the only functional
+differences surfaced are shelter scope (all shelters vs. own
+shelters) and setup access (adding shelters, uploading volunteers,
+channel config, appointing organizers), because those decide which
+screens and actions exist.
+
+API presentation fields (on `programs/mine/`, `auth/me/`
+`programs[]` + `program_roles[]`, and `home-summary/`):
+`display_role` (`organizer` | `volunteer` | null),
+`display_role_label` (`Organizer` | `Volunteer`), `is_organizer`,
+`can_manage_setup` (supervisor/admin), and `organizer_shelter_ids`
+(every shelter for a supervisor/admin, own shelters for a
+coordinator). `auth/me/` also carries a top-level `is_organizer`.
+Backend fields (`roles`, `my_role`, `is_supervisor`,
+`is_coordinator`, `coordinator_shelter_ids`) remain for permission
+checks and existing clients; new UI labels from the display fields.
+An organizer who also volunteers presents as Organizer and keeps
+full volunteer capability. Imported organizers
+([import-real-data.md](import-real-data.md)) receive both backend
+roles, so they are Organizers for all shelters with setup access.
+
 ## User vs volunteer
 
 - **User** = login identity only (phone + WhatsApp OTP). Signing in

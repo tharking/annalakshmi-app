@@ -162,12 +162,18 @@ Actual-user testing needs a browser link, not just the API.
    no CORS config is needed) and
    `EXPO_PUBLIC_APP_ENVIRONMENT=staging`.
 3. **Networking → Generate Domain**, deploy, open the domain.
-   Sign-in shows a clearly-labelled staging demo card (Supervisor
-   +15550100002, Coordinator +15550100001, Volunteer +15550100005).
-   No WhatsApp is sent: the backend returns `staging_demo_code`
-   only when `APP_ENVIRONMENT=staging` and the number is a seeded
-   fictional 555-010 demo number; production and real numbers
-   never receive a code in the response (tested).
+   Sign-in shows a clearly-labelled staging card with demo
+   shortcuts (+15550100002, +15550100001, +15550100005; remove
+   once real data replaces demo accounts). No WhatsApp is sent
+   yet: while WhatsApp is not connected, the backend returns
+   `staging_demo_code` for **any** number when
+   `APP_ENVIRONMENT=staging`, and the staging web build shows and
+   prefills it (Kamal, Dec 20, 2026). Anyone with the staging
+   link can therefore sign in as any number: share it with
+   testers only, never publicly, and turn this off by connecting
+   WhatsApp / moving to production. Production and local
+   (non-DEBUG) never receive a code in the response (tested).
+   Codes stay hashed at rest with the same expiry/attempt limits.
 4. Production web (later): same service shape with
    `EXPO_PUBLIC_APP_ENVIRONMENT=production` build arg and the
    production `BACKEND_URL`; demo card/code disappear.

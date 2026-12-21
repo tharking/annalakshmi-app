@@ -32,7 +32,7 @@ def _not_found(request):
         return JsonResponse({"detail": "This link is not valid."}, status=404)
     return HttpResponse(
         "<h1>Link not valid</h1><p>This link may have expired or been "
-        "revoked. Please ask your coordinator for a new one.</p>",
+        "revoked. Please ask your organizer for a new one.</p>",
         status=404, content_type="text/html")
 
 
@@ -180,7 +180,7 @@ class PartyActionLinksView(APIView):
             request.user, party.shift.shelter))
         if not (is_host or is_coord):
             return None, Response(
-                {"detail": "Only the host or shelter coordinator can "
+                {"detail": "Only the host or an organizer can "
                            "manage action links."}, status=403)
         return party, None
 

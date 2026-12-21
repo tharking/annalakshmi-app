@@ -23,7 +23,7 @@ class ImportCreateView(APIView):
 
     def post(self, request):
         if not is_coordinator(request.user):
-            return Response({"detail": "Coordinator or admin access required."}, status=403)
+            return Response({"detail": "Organizer access required."}, status=403)
         upload = request.FILES.get("file")
         if upload:
             rows = services.parse_rows(file_obj=upload)
@@ -50,7 +50,7 @@ class ImportPreviewView(APIView):
 
     def get(self, request, batch_id):
         if not is_coordinator(request.user):
-            return Response({"detail": "Coordinator or admin access required."}, status=403)
+            return Response({"detail": "Organizer access required."}, status=403)
         batch = get_object_or_404(ImportBatch, pk=batch_id)
         ids = user_program_ids(request.user)
         if ids is not None and batch.program_id not in ids:
@@ -66,7 +66,7 @@ class ImportApproveView(APIView):
 
     def post(self, request, batch_id):
         if not is_coordinator(request.user):
-            return Response({"detail": "Coordinator or admin access required."}, status=403)
+            return Response({"detail": "Organizer access required."}, status=403)
         batch = get_object_or_404(ImportBatch, pk=batch_id)
         if batch.program_id and not can_coordinate_program(
                 request.user, batch.program):

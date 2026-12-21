@@ -46,8 +46,8 @@ export const terms = {
   volunteer: 'Volunteer',
   organizer: 'Organizer',
   organizers: 'Organizers',
-  leadOrganizer: 'Lead organizer',
-  shelterLead: 'Shelter lead',
+  leadOrganizer: 'Organizer',
+  shelterLead: 'Organizer',
   manageShelter: 'Manage shelter',
   regulars: 'Regulars at this shelter',
   addToRegulars: 'Add to regulars',
@@ -175,8 +175,8 @@ const ROLE_LABELS: Record<string, string> = {
   shelter_lead: terms.shelterLead,
   organizer: terms.organizer,
   volunteer: terms.volunteer,
-  admin: 'Admin',
-  global_admin: 'Admin',
+  admin: terms.organizer,
+  global_admin: terms.organizer,
   host: terms.hostFamily,
   guest: terms.guestFamily,
   cook: 'Cooking',
@@ -184,7 +184,8 @@ const ROLE_LABELS: Record<string, string> = {
   cook_delivery: 'Cooking and delivering',
 };
 
-/** Human role name: supervisor -> Lead organizer, coordinator -> Shelter lead. */
+/** Human role name: supervisor/coordinator/admin all present as
+ * Organizer (two levels only); volunteer stays Volunteer. */
 export function roleLabel(value?: string | null): string {
   if (!value) return '';
   return ROLE_LABELS[value] ?? humanLabel(value);

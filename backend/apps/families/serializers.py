@@ -1,6 +1,6 @@
 """Privacy-first serializers.
 
-- Own family (or shelter lead): full member detail incl. date of
+- Own family (or organizer): full member detail incl. date of
   birth, Facebook/Instagram usernames and phone.
 - Any other volunteer: family name + area only. Never date of birth,
   usernames, home address, or phone. Children under 18 get no extra
@@ -54,7 +54,7 @@ class ConsentSerializer(serializers.ModelSerializer):
 
 
 class FamilyMemberSerializer(serializers.ModelSerializer):
-    """Full detail — only ever used for your own family / shelter leads."""
+    """Full detail — only ever used for your own family / organizers."""
 
     is_minor = serializers.ReadOnlyField()
     profile_complete = serializers.ReadOnlyField()
@@ -173,7 +173,7 @@ class PublicFamilySerializer(serializers.ModelSerializer):
 
 
 class FamilySerializer(serializers.ModelSerializer):
-    """Own-family view. Address is included only for the family/shelter lead."""
+    """Own-family view. Address is included only for the family/organizer."""
 
     members = FamilyMemberSerializer(many=True, read_only=True)
     name = serializers.CharField(

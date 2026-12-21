@@ -23,6 +23,13 @@ class ProgramSerializer(serializers.ModelSerializer):
     my_role = serializers.SerializerMethodField()
     roles = serializers.SerializerMethodField()
     coordinator_shelter_ids = serializers.SerializerMethodField()
+    # Two-level presentation: Organizer (supervisor/coordinator/
+    # admin) vs Volunteer. Label from these, never from my_role.
+    display_role = serializers.SerializerMethodField()
+    display_role_label = serializers.SerializerMethodField()
+    is_organizer = serializers.SerializerMethodField()
+    can_manage_setup = serializers.SerializerMethodField()
+    organizer_shelter_ids = serializers.SerializerMethodField()
 
     class Meta:
         model = Program
@@ -30,10 +37,15 @@ class ProgramSerializer(serializers.ModelSerializer):
                   "brand_name", "tagline", "logo_url", "is_active",
                   "is_default", "signup_url", "shelter_count",
                   "member_family_count", "my_role", "roles",
-                  "coordinator_shelter_ids", "created_at", "updated_at"]
+                  "coordinator_shelter_ids", "display_role",
+                  "display_role_label", "is_organizer",
+                  "can_manage_setup", "organizer_shelter_ids",
+                  "created_at", "updated_at"]
         read_only_fields = ["id", "is_default", "signup_url", "shelter_count",
                             "member_family_count", "my_role", "roles",
-                            "coordinator_shelter_ids",
+                            "coordinator_shelter_ids", "display_role",
+                            "display_role_label", "is_organizer",
+                            "can_manage_setup", "organizer_shelter_ids",
                             "created_at", "updated_at"]
 
     def get_signup_url(self, obj) -> str:
@@ -47,13 +59,25 @@ class ProgramSerializer(serializers.ModelSerializer):
             status=ProgramMembership.Status.ACTIVE).count()
 
     def _role_info(self, obj):
+        # Cached per program: eight role fields read this per row.
+        cache = getattr(self, "_role_info_cache", None)
+        if cache is None:
+            cache = self._role_info_cache = {}
+        if obj.pk in cache:
+            return cache[obj.pk]
         request = self.context.get("request")
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
-            return {"roles": [], "coordinator_shelter_ids": []}
-        from .permissions import roles_for_program
+            info = {"roles": [], "coordinator_shelter_ids": [],
+                    "display_role": None, "display_role_label": None,
+                    "is_organizer": False, "can_manage_setup": False,
+                    "organizer_shelter_ids": []}
+        else:
+            from .permissions import roles_for_program
 
-        return roles_for_program(user, obj)
+            info = roles_for_program(user, obj)
+        cache[obj.pk] = info
+        return info
 
     def get_my_role(self, obj) -> str | None:
         roles = self._role_info(obj)["roles"]
@@ -65,6 +89,21 @@ class ProgramSerializer(serializers.ModelSerializer):
 
     def get_coordinator_shelter_ids(self, obj) -> list:
         return self._role_info(obj)["coordinator_shelter_ids"]
+
+    def get_display_role(self, obj) -> str | None:
+        return self._role_info(obj)["display_role"]
+
+    def get_display_role_label(self, obj) -> str | None:
+        return self._role_info(obj)["display_role_label"]
+
+    def get_is_organizer(self, obj) -> bool:
+        return self._role_info(obj)["is_organizer"]
+
+    def get_can_manage_setup(self, obj) -> bool:
+        return self._role_info(obj)["can_manage_setup"]
+
+    def get_organizer_shelter_ids(self, obj) -> list:
+        return self._role_info(obj)["organizer_shelter_ids"]
 
 
 class PublicProgramSerializer(serializers.ModelSerializer):

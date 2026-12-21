@@ -57,7 +57,7 @@ class RecognitionGenerateView(APIView):
 
     def post(self, request):
         if not is_coordinator(request.user):
-            return Response({"detail": "Coordinator or admin access required."}, status=403)
+            return Response({"detail": "Organizer access required."}, status=403)
         shelter = None
         shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
         if shelter_id:
@@ -141,7 +141,7 @@ class RecognitionQueueView(APIView):
 
         if not is_coordinator(request.user):
             return Response(
-                {"detail": "Coordinator or supervisor access required."},
+                {"detail": "Organizer access required."},
                 status=403)
         qs = RecognitionPost.objects.select_related(
             "family", "shelter__program", "program").exclude(
@@ -191,8 +191,7 @@ class RecognitionDetailView(APIView):
         post, program = _post_or_404(request, post_id)
         if not _can_approve(request, post, program):
             return Response(
-                {"detail": "Only this shelter's coordinator or the program "
-                           "supervisor can edit this post."}, status=403)
+                {"detail": "Only an organizer for this shelter can edit this post."}, status=403)
         if post.status == RecognitionPost.Status.PUBLISHED:
             return Response({"detail": "Published posts cannot be edited."},
                             status=409)
@@ -224,8 +223,7 @@ class RecognitionActionView(APIView):
         post, program = _post_or_404(request, post_id)
         if not _can_approve(request, post, program):
             return Response(
-                {"detail": "Only this shelter's coordinator or the program "
-                           "supervisor can do that."}, status=403)
+                {"detail": "Only an organizer for this shelter can do that."}, status=403)
         if self.action == "approve":
             if post.status not in (RecognitionPost.Status.DRAFT,
                                    RecognitionPost.Status.REJECTED):

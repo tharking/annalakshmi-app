@@ -528,7 +528,7 @@ class PartyJoinRequestsView(APIView):
             request.user, party.shift.shelter))
         if not (is_host or is_coord):
             return Response(
-                {"detail": "Only the host or shelter coordinator can see "
+                {"detail": "Only the host or an organizer can see "
                            "join requests."}, status=403)
         return Response(JoinRequestSerializer(
             party.join_requests.select_related("family"), many=True).data)

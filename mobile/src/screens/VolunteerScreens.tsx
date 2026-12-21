@@ -80,7 +80,7 @@ async function shareOrCopy(text: string): Promise<'shared' | 'copied' | 'failed'
 
 /** Volunteer: open Sundays in the selected group, grouped by Sunday
  * with shelter + month filters and one action per Sunday. Asking
- * creates a waiting ask; the shelter organizer confirms. */
+ * creates a waiting ask; the organizer confirms. */
 export function OpenShiftsScreen() {
   const navigation = useNav();
   const { currentProgram, isVolunteer } = useAuth();
@@ -102,7 +102,7 @@ export function OpenShiftsScreen() {
       setNoticeByShift((m) => ({
         ...m,
         [String(shift.id)]: `Thank you — you asked to ${ROLE_LABEL[role].toLowerCase()} `
-          + `on ${formatDate(shift.date)}. The shelter organizer will confirm with you on WhatsApp.`,
+          + `on ${formatDate(shift.date)}. The organizer will confirm with you on WhatsApp.`,
       }));
       await applications.reload();
     } catch (e) {
@@ -146,7 +146,7 @@ export function OpenShiftsScreen() {
       <Text style={typography.body}>
         Sundays at {currentProgram?.brand_name ?? currentProgram?.name ?? 'Annalakshmi'}{' '}
         that still need a family to cook, deliver, or both. Tell us
-        &ldquo;we can serve&rdquo; and the shelter organizer will confirm
+        &ldquo;we can serve&rdquo; and the organizer will confirm
         with you on WhatsApp.
       </Text>
       <Button title="Sundays we asked for" variant="secondary"
@@ -212,7 +212,7 @@ export function OpenShiftsScreen() {
                     {errorByShift[String(s.id)]
                       ? <Notice message={errorByShift[String(s.id)]} tone="error" /> : null}
                     {alreadyAsked
-                      ? <Chip label={`You asked to ${ROLE_LABEL[choice].toLowerCase()} — waiting for the shelter organizer`} selected />
+                      ? <Chip label={`You asked to ${ROLE_LABEL[choice].toLowerCase()} — waiting for the organizer`} selected />
                       : (
                         <Button
                           title={choice
@@ -237,9 +237,9 @@ export function MyApplicationsScreen() {
     <Screen>
       <Text style={typography.title}>Sundays we asked for</Text>
       <Text style={typography.small}>
-        Sundays you asked for wait for the shelter organizer to confirm.
+        Sundays you asked for wait for the organizer to confirm.
         You will also hear on WhatsApp. To change your mind, message your
-        shelter organizer.
+        organizer.
       </Text>
       {applications.loading ? <Loading />
         : applications.error
@@ -307,7 +307,7 @@ export function ReplacementsScreen() {
               `Your family would serve on ${formatDate(r.shift_date)}${r.shelter?.name ? ` at ${r.shelter.name}` : ''}. The other family keeps it until the swap is confirmed.`,
               'We can take it');
             if (ok) void act(r.id, () => api.claimReplacement(r.id),
-              'Thank you. The other family (or the shelter organizer) confirms the swap; they keep the Sunday until then.');
+              'Thank you. The other family (or the organizer) confirms the swap; they keep the Sunday until then.');
           }} />
       ) : null}
       {r.status === 'claimed' && canConfirm(r) ? (
@@ -641,7 +641,7 @@ export function PartyDetailScreen(
       <Text style={typography.heading}>Menu and quantities</Text>
       {menu.length === 0
         ? <EmptyState title="Menu to be confirmed"
-            message="The shelter organizer adds the menu before the Sunday." />
+            message="The organizer adds the menu before the Sunday." />
         : menu.map((m) => (
           <Card key={String(m.id)}>
             <Text style={typography.body}>{m.name ?? 'Menu item'}</Text>

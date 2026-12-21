@@ -130,7 +130,7 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         self.assertEqual(porch["meals_all_time"], 110)
         helen = [s for s in sup["shelters"]
                  if s["shelter"]["name"] == "Helen's Place"][0]
-        self.assertIn("No coordinator", helen["attention"])
+        self.assertIn("No organizer yet", helen["attention"])
         self.assertEqual(sup["pending"]["recognition_drafts"], 1)
         self.assertEqual(len(sup["recent_service"]), 1)
 

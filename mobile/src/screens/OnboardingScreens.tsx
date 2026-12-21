@@ -182,7 +182,7 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
       <Text style={typography.body}>
         Your family serves together as one unit, about 2 to 3 Sundays a
         year. Adding family members is optional but recommended, so
-        everyone can be thanked. Lead organizers and shelter leads
+        everyone can be thanked. Organizers and organizers
         never need a family profile.
       </Text>
       <TextField label="Family name" value={name} onChangeText={setName}
