@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { FamilyMember, Shelter } from '../api/types';
 import {
   Button, Card, Chip, EmptyState, ErrorState, Loading, LogoHeader, Notice,
@@ -13,8 +13,8 @@ import type { OnboardingScreenProps } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 
-/** Load shelters for the current (or signup-link) program from the API;
- * fall back to the labelled starting list offline. */
+/** Load shelters for Annalakshmi (or the signup-link group) from the
+ * API; fall back to the labelled starting list offline. */
 export function useShelters(programSlug?: string) {
   const { currentProgram, pendingSignup } = useAuth();
   const slug = programSlug ?? pendingSignup.programSlug ?? currentProgram?.slug;
@@ -22,7 +22,7 @@ export function useShelters(programSlug?: string) {
     () => api.shelters(slug), [slug]);
   const fallback = slug && slug !== 'sewa-annalakshmi' ? [] : FALLBACK_SHELTERS;
   // Only claim the labelled offline list when it is actually shown;
-  // other programs surface the server error instead of fake shelters.
+  // other groups surface the server error instead of fake shelters.
   const offline = fallback.length > 0
     && (Boolean(error) || (data !== undefined && data.length === 0));
   return {
@@ -31,49 +31,208 @@ export function useShelters(programSlug?: string) {
   };
 }
 
+/** Split an API error into per-field messages (shown under each
+ * field) plus one plain summary. Backend messages are already
+ * written for people; raw field names never reach the screen. */
+function fieldErrorsFrom(e: unknown): {
+  fields: Record<string, string>; general?: string;
+} {
+  if (e instanceof ApiError && e.body && typeof e.body === 'object') {
+    const fields: Record<string, string> = {};
+    let general: string | undefined;
+    for (const [key, value] of Object.entries(
+      e.body as Record<string, unknown>)) {
+      if (key === 'code') continue;
+      const text = Array.isArray(value) ? String(value[0]) : String(value);
+      if (key === 'detail' || key === 'non_field_errors') general = text;
+      else fields[key] = text;
+    }
+    if (Object.keys(fields).length || general) return { fields, general };
+  }
+  return {
+    fields: {},
+    general: e instanceof Error ? e.message : 'That did not go through. Please try again.',
+  };
+}
+
+/** Human words for a Sunday's status; never show the raw value. */
+function sundayStatusLabel(status?: string): string | undefined {
+  if (!status) return undefined;
+  const labels: Record<string, string> = {
+    open: 'Needs a family',
+    assigned: 'Family confirmed',
+    confirmed: 'Family confirmed',
+    offered: 'Waiting for a family to reply',
+    completed: 'Done',
+    cancelled: 'Cancelled',
+    canceled: 'Cancelled',
+  };
+  return labels[status.toLowerCase()]
+    ?? status.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+}
+
 export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'FamilyRegistration'>) {
-  const { pendingSignup, currentProgram } = useAuth();
+  const {
+    pendingSignup, currentProgram, onboardingResume, hasFamily,
+    recordOnboardingProgress,
+  } = useAuth();
   const { shelters, offline, loading } = useShelters();
   const [name, setName] = useState('');
-  const [shelter, setShelter] = useState<Shelter | undefined>();
+  const [picked, setPicked] = useState<Shelter | undefined>();
+  const [changingShelter, setChangingShelter] = useState(false);
+  const [consent, setConsent] = useState({
+    photo: false, social_tagging: false, birthday: false,
+    contact_sharing: false,
+  });
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | undefined>();
+
+  // The shelter is asked once: a signup link (or an earlier step, or
+  // a resumed signup) already chose it, so it arrives preselected
+  // and is only shown, not asked again.
+  const chosenSlug = pendingSignup.shelterSlug ?? onboardingResume?.shelterSlug;
+  const shelter = picked ?? shelters.find((sh) => sh.slug === chosenSlug);
+
+  const recorded = useRef(false);
+  useEffect(() => {
+    if (recorded.current) return;
+    recorded.current = true;
+    recordOnboardingProgress(hasFamily ? 'members' : 'family', {
+      shelterSlug: chosenSlug,
+      programSlug: pendingSignup.programSlug ?? currentProgram?.slug,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pickShelter = (sh: Shelter) => {
+    setPicked(sh);
+    setChangingShelter(false);
+    recordOnboardingProgress('family', { shelterSlug: sh.slug });
+  };
+
   const save = async () => {
-    if (!name.trim()) { setError('Please enter your family name.'); return; }
-    setBusy(true); setError(undefined);
+    if (saved) { navigation.navigate('AddMembers'); return; }
+    if (!name.trim()) {
+      setFields({ name: 'Please enter your family name.' });
+      return;
+    }
+    setBusy(true); setError(undefined); setFields({});
     try {
       // A fallback (negative id) shelter cannot be sent to the server yet;
-      // the family picks/confirms the real shelter on the next screens.
-      await api.createFamily({
+      // the family confirms the real shelter on the last step.
+      const family = await api.createFamily({
         name: name.trim(),
-        // Signup links carry the program: registering joins it directly.
+        // Signup links carry where they are joining: registering joins it.
         ...((pendingSignup.programSlug ?? currentProgram?.slug)
           ? { program_slug: pendingSignup.programSlug ?? currentProgram?.slug }
           : {}),
         ...(shelter && String(shelter.id).length > 2
           ? { preferred_shelter: shelter.id } : {}),
       });
+      recordOnboardingProgress('members', { shelterSlug: shelter?.slug });
+      // Permissions are for the person signing up, all off unless they
+      // turn them on, and skippable: leaving them off is a full answer.
+      if (Object.values(consent).some(Boolean)) {
+        const me = family.members?.find((m) => m.is_primary)
+          ?? family.members?.[0];
+        if (me?.id) {
+          try {
+            await api.updateMemberConsents(me.id, consent);
+          } catch {
+            setSaved(true);
+            setError('Your family is registered, but we could not save '
+              + 'your permission choices. You can set them later in '
+              + 'your profile.');
+            return;
+          }
+        }
+      }
       navigation.navigate('AddMembers');
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your family.'); }
-    finally { setBusy(false); }
+    } catch (e) {
+      const parsed = fieldErrorsFrom(e);
+      setFields(parsed.fields);
+      setError(parsed.general
+        ?? 'Please check the highlighted fields and try again.');
+    } finally { setBusy(false); }
   };
+
+  if (hasFamily && !saved) {
+    return (
+      <Screen>
+        <LogoHeader compact />
+        <Text style={typography.title}>Your family</Text>
+        <Card>
+          <Text style={typography.body}>
+            Your family is already registered. Finish setting up by
+            adding family members and picking your shelter.
+          </Text>
+        </Card>
+        <Button title="Continue setting up"
+          onPress={() => navigation.navigate('AddMembers')} />
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       <LogoHeader compact />
       <Text style={typography.title}>Register your family</Text>
       <Text style={typography.body}>
-        Volunteering is per program, and your family serves as one unit,
-        about 2 to 3 times a year. Registering family members is optional
-        but recommended, so everyone gets recognised. Supervisor and
-        coordinator roles never require a family profile.
+        Your family serves together as one unit, about 2 to 3 Sundays a
+        year. Adding family members is optional but recommended, so
+        everyone can be thanked. Lead organizers and shelter leads
+        never need a family profile.
       </Text>
-      <TextField label="Family name" value={name} onChangeText={setName} placeholder="e.g. Sharma family" />
-      {loading ? <Loading /> : (
-        <ShelterPicker shelters={shelters} selectedId={shelter?.id} onSelect={setShelter} offlineNote={offline} />
+      <TextField label="Family name" value={name} onChangeText={setName}
+        placeholder="e.g. Sharma family" hint={fields.name} />
+      {loading ? <Loading /> : shelter && !changingShelter ? (
+        <Card>
+          <Text style={typography.heading}>Your shelter: {shelter.name}</Text>
+          <Text style={typography.body}>
+            {chosenSlug && shelter.slug === chosenSlug
+              ? 'This is the shelter from your signup link. We will '
+                + 'carry it through — you will not be asked again.'
+              : 'We will carry this choice through the next steps.'}
+          </Text>
+          <Button title="Change shelter" variant="ghost"
+            onPress={() => setChangingShelter(true)} />
+        </Card>
+      ) : (
+        <ShelterPicker shelters={shelters} selectedId={shelter?.id}
+          onSelect={pickShelter} offlineNote={offline} />
       )}
+      <Card>
+        <Text style={typography.heading}>Your permissions (optional)</Text>
+        <Text style={typography.body}>
+          Skip this if you like — everything stays off, and you can
+          change your mind any time in your profile. Children under 18
+          are always kept private and are never asked for these.
+        </Text>
+        <ToggleRow label="Use my photo in thank-you posts"
+          value={consent.photo}
+          onChange={(v) => setConsent((c) => ({ ...c, photo: v }))} />
+        <ToggleRow label="Tag me in thank-you posts"
+          description="Only if you give us your Facebook or Instagram username."
+          value={consent.social_tagging}
+          onChange={(v) => setConsent((c) => ({ ...c, social_tagging: v }))} />
+        <ToggleRow label="Send me birthday wishes"
+          description="Month and day only, never the year."
+          value={consent.birthday}
+          onChange={(v) => setConsent((c) => ({ ...c, birthday: v }))} />
+        <ToggleRow label="Share my phone number with my Sunday team"
+          description="Only the family cooking or delivering with you that Sunday."
+          value={consent.contact_sharing}
+          onChange={(v) => setConsent((c) => ({ ...c, contact_sharing: v }))} />
+      </Card>
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Save and add family members" onPress={save} loading={busy} />
-      <Button title="Skip for now" variant="ghost" onPress={() => navigation.navigate('ShelterPick')} />
+      <Button title={saved ? 'Continue to family members'
+        : 'Save and add family members'} onPress={save} loading={busy} />
+      <Button title="Skip for now" variant="ghost" onPress={() => {
+        recordOnboardingProgress('shelter', { shelterSlug: shelter?.slug });
+        navigation.navigate('ShelterPick');
+      }} />
     </Screen>
   );
 }
@@ -81,73 +240,208 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
 const EMPTY_MEMBER: FamilyMember = { name: '', relationship: '', phone: '', date_of_birth: '',
   facebook_id: '', instagram_id: '', whatsapp_id: '', is_minor_override: false };
 
+const RELATIONSHIPS: { value: string; label: string }[] = [
+  { value: 'spouse', label: 'Spouse' },
+  { value: 'child', label: 'Child' },
+  { value: 'parent', label: 'Parent' },
+  { value: 'other', label: 'Other' },
+];
+
+/** Age from a YYYY-MM-DD date of birth, or undefined if not usable. */
+function ageFromDob(dob?: string): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dob ?? '').trim());
+  if (!match) return undefined;
+  const born = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (Number.isNaN(born.getTime())) return undefined;
+  const now = new Date();
+  let age = now.getFullYear() - born.getFullYear();
+  if (now.getMonth() < born.getMonth()
+    || (now.getMonth() === born.getMonth() && now.getDate() < born.getDate())) {
+    age -= 1;
+  }
+  return age;
+}
+
 /** Reused in onboarding and from Profile. `onDone` decides where Done goes. */
 export function AddMembersScreen({ onDone }: { onDone: () => void }) {
+  const { hasAnyRole, onboardingResume, recordOnboardingProgress } = useAuth();
+  // From Profile this is just editing; only onboarding (or finishing
+  // an interrupted signup) records progress for the resume card.
+  const inOnboarding = !hasAnyRole || onboardingResume !== null;
   const [member, setMember] = useState<FamilyMember>(EMPTY_MEMBER);
   const [added, setAdded] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | undefined>();
   const set = (patch: Partial<FamilyMember>) => setMember((m) => ({ ...m, ...patch }));
+
+  const recorded = useRef(false);
+  useEffect(() => {
+    if (recorded.current || !inOnboarding) return;
+    recorded.current = true;
+    recordOnboardingProgress('members');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const age = ageFromDob(member.date_of_birth);
+  const isChildUnder18 = Boolean(member.is_minor_override)
+    || (age !== undefined && age < 18);
+
+  const setChildUnder18 = (v: boolean) => set(v
+    // Children under 18 are kept private: no phone or usernames.
+    ? { is_minor_override: true, phone: '', facebook_id: '',
+        instagram_id: '', whatsapp_id: '' }
+    : { is_minor_override: false });
+
   const add = async () => {
-    if (!member.name.trim()) { setError('Please enter the member name.'); return; }
-    setBusy(true); setError(undefined);
+    const problems: Record<string, string> = {};
+    if (!member.name.trim()) problems.name = 'Please enter their name.';
+    if (!member.relationship) {
+      problems.relationship = 'Choose how they are related to you.';
+    }
+    if (member.phone?.trim()
+      && member.phone.replace(/\D/g, '').length < 7) {
+      problems.phone = 'That phone number looks too short. Check it, '
+        + 'or leave it blank — a phone number is optional.';
+    }
+    if (member.date_of_birth?.trim() && age === undefined) {
+      problems.date_of_birth = 'Enter the date of birth as YYYY-MM-DD, '
+        + 'or leave it blank and finish it later.';
+    }
+    if (Object.keys(problems).length) { setFields(problems); return; }
+    setBusy(true); setError(undefined); setFields({});
     try {
-      // Blank optional fields are omitted so "finish later" really is later.
-      const body = Object.fromEntries(
-        Object.entries(member).filter(([, v]) => v !== '' && v !== undefined)) as FamilyMember;
+      // Blank optional fields are omitted, phone included: a spouse or
+      // child without a phone can always be added.
+      const body: FamilyMember = {
+        name: member.name.trim(),
+        relationship: member.relationship,
+        ...(member.phone?.trim() && !isChildUnder18
+          ? { phone: member.phone.trim() } : {}),
+        ...(member.date_of_birth?.trim()
+          ? { date_of_birth: member.date_of_birth.trim() } : {}),
+        ...(isChildUnder18 ? { is_minor_override: true } : {}),
+        ...(!isChildUnder18 && member.facebook_id?.trim()
+          ? { facebook_id: member.facebook_id.trim().replace(/^@/, '') } : {}),
+        ...(!isChildUnder18 && member.instagram_id?.trim()
+          ? { instagram_id: member.instagram_id.trim().replace(/^@/, '') } : {}),
+        ...(!isChildUnder18 && member.whatsapp_id?.trim()
+          ? { whatsapp_id: member.whatsapp_id.trim() } : {}),
+      };
       await api.addMember(body);
       setAdded((a) => [...a, member.name.trim()]);
       setMember(EMPTY_MEMBER);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not add this member.'); }
-    finally { setBusy(false); }
+    } catch (e) {
+      const parsed = fieldErrorsFrom(e);
+      setFields(parsed.fields);
+      setError(parsed.general
+        ?? 'Please check the highlighted fields and try again.');
+    } finally { setBusy(false); }
   };
+
+  const done = () => {
+    if (inOnboarding) recordOnboardingProgress('shelter');
+    onDone();
+  };
+
   return (
     <Screen>
       <Text style={typography.title}>Family members</Text>
       <Text style={typography.body}>
-        Optional but recommended. Date of birth and social IDs can be finished
-        later. Adult members verify their own phone; minors are protected and
-        their details are never shared publicly.
+        Optional but recommended, so everyone can be thanked. Date of
+        birth and Facebook/Instagram usernames can be finished later.
+        Adults verify their own phone number; children under 18 are
+        kept private and their details are never shared publicly.
       </Text>
       {added.length ? <Card><Text style={typography.heading}>Added</Text>
         {added.map((n) => <Text key={n} style={typography.body}>• {n}</Text>)}</Card> : null}
-      <TextField label="Full name" value={member.name} onChangeText={(v) => set({ name: v })} />
-      <TextField label="Relationship" value={member.relationship} onChangeText={(v) => set({ relationship: v })}
-        placeholder="e.g. Spouse, Daughter, Son" />
-      <ToggleRow label="This member is a minor" value={Boolean(member.is_minor_override)}
-        onChange={(v) => set({ is_minor_override: v })}
-        description="Minors are protected: no public profile, no direct messages." />
-      <TextField label="Mobile / WhatsApp number (optional)" value={member.phone}
-        onChangeText={(v) => set({ phone: v })} keyboardType="phone-pad"
-        hint="Adults verify their own number with a WhatsApp code." />
+      <TextField label="Full name" value={member.name}
+        onChangeText={(v) => set({ name: v })} hint={fields.name} />
+      <View style={{ gap: 6 }}>
+        <Text style={typography.body}>Relationship to you</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {RELATIONSHIPS.map((r) => (
+            <Chip key={r.value} label={r.label}
+              selected={member.relationship === r.value}
+              onPress={() => set({ relationship: r.value })} />
+          ))}
+        </View>
+        {fields.relationship
+          ? <Text style={typography.small}>{fields.relationship}</Text> : null}
+      </View>
+      <ToggleRow label="This member is a child under 18"
+        value={isChildUnder18} onChange={setChildUnder18}
+        description="Kept private: no public profile, no direct messages, no tagging in thank-you posts." />
+      {isChildUnder18 ? (
+        <Notice message={'For a child under 18 we only keep their name and, '
+          + 'if you add it, their date of birth. No phone number or '
+          + 'Facebook/Instagram username is asked for or stored.'} />
+      ) : (
+        <>
+          <TextField label="Mobile / WhatsApp number (optional)" value={member.phone}
+            onChangeText={(v) => set({ phone: v })} keyboardType="phone-pad"
+            hint={fields.phone
+              ?? 'Leave blank if they do not have one. Adults verify their own number with a WhatsApp code.'} />
+          <TextField label="Facebook username (optional, finish later)" value={member.facebook_id}
+            onChangeText={(v) => set({ facebook_id: v })} autoCapitalize="none"
+            hint={fields.facebook_id} />
+          <TextField label="Instagram username (optional, finish later)" value={member.instagram_id}
+            onChangeText={(v) => set({ instagram_id: v })} autoCapitalize="none"
+            hint={fields.instagram_id} />
+        </>
+      )}
       <TextField label="Date of birth (optional, finish later)" value={member.date_of_birth}
         onChangeText={(v) => set({ date_of_birth: v })} placeholder="YYYY-MM-DD"
-        hint="Private. Used only for age-appropriate recognition." />
-      <TextField label="Facebook ID (optional, finish later)" value={member.facebook_id}
-        onChangeText={(v) => set({ facebook_id: v })} autoCapitalize="none" />
-      <TextField label="Instagram ID (optional, finish later)" value={member.instagram_id}
-        onChangeText={(v) => set({ instagram_id: v })} autoCapitalize="none" />
-      <TextField label="WhatsApp ID (optional, finish later)" value={member.whatsapp_id}
-        onChangeText={(v) => set({ whatsapp_id: v })} autoCapitalize="none" />
+        hint={fields.date_of_birth
+          ?? 'Private. Used only for birthday wishes and keeping children under 18 private.'} />
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Add this member" onPress={add} loading={busy} />
-      <Button title={added.length ? 'Done' : 'Finish later'} variant="secondary" onPress={onDone} />
+      <Button title={added.length ? 'Done' : 'Finish later'} variant="secondary" onPress={done} />
     </Screen>
   );
 }
 
 export function ShelterPickScreen({ onFinish }: { onFinish: () => void }) {
-  const { pendingSignup, currentProgram, refreshPrograms } = useAuth();
+  const {
+    pendingSignup, currentProgram, onboardingResume,
+    recordOnboardingProgress,
+  } = useAuth();
   const programSlug = pendingSignup.programSlug ?? currentProgram?.slug;
   const { shelters, offline, loading } = useShelters();
-  const shifts = useAsync(() => api.shifts(programSlug), [programSlug]);
-  const [shelter, setShelter] = useState<Shelter | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
-  const linked = shelters.find((sh) => sh.slug === pendingSignup.shelterSlug);
-  const selected = shelter ?? linked;
+  const sundays = useAsync(() => api.shifts(programSlug), [programSlug]);
+  const [picked, setPicked] = useState<Shelter | undefined>();
+  const [changingShelter, setChangingShelter] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const openShifts = (shifts.data ?? []).filter(
+  // Waitlist confirmation lives in state (and in the persisted resume
+  // info), so joining shows a success screen instead of dropping the
+  // person back on a form with the confirmation lost.
+  const [waitlistSlug, setWaitlistSlug] = useState<string | undefined>(
+    onboardingResume?.waitlistShelterSlug);
+
+  // Asked once, carried through: signup link, family step, or a
+  // resumed signup all preselect the same shelter here.
+  const chosenSlug = pendingSignup.shelterSlug ?? onboardingResume?.shelterSlug;
+  const selected = picked ?? shelters.find((sh) => sh.slug === chosenSlug);
+  const joinedWaitlist = Boolean(selected?.slug)
+    && waitlistSlug === selected?.slug;
+
+  const recorded = useRef(false);
+  useEffect(() => {
+    if (recorded.current) return;
+    recorded.current = true;
+    recordOnboardingProgress('shelter', { shelterSlug: chosenSlug });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pickShelter = (sh: Shelter) => {
+    setPicked(sh);
+    setChangingShelter(false);
+    setError(undefined);
+    recordOnboardingProgress('shelter', { shelterSlug: sh.slug });
+  };
+
+  const openSundays = (sundays.data ?? []).filter(
     (s) => !selected || String(s.shelter?.id) === String(selected.id) || s.shelter?.name === selected.name);
   const joinWaitlist = async () => {
     const shelter = selected;
@@ -160,39 +454,72 @@ export function ShelterPickScreen({ onFinish }: { onFinish: () => void }) {
     try {
       if (programSlug) await api.joinProgram(programSlug, shelter.slug);
       await api.joinWaitlist(shelter.id, programSlug);
-      await refreshPrograms();
-      setNotice(`You are on the waitlist for ${shelter.name}. We will offer dates on WhatsApp.`);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not join the waitlist.'); }
-    finally { setBusy(false); }
+      // No refreshPrograms() here: refreshing flips the root
+      // navigator to the main app and unmounts this screen, which is
+      // exactly how the waitlist confirmation used to get lost.
+      // "Go to my home" (finishOnboarding) refreshes instead.
+      setWaitlistSlug(shelter.slug);
+      recordOnboardingProgress('shelter', {
+        shelterSlug: shelter.slug, waitlistShelterSlug: shelter.slug,
+      });
+    } catch (e) {
+      setError(fieldErrorsFrom(e).general
+        ?? 'Could not join the waitlist. Please try again.');
+    } finally { setBusy(false); }
   };
   return (
     <Screen>
       <Text style={typography.title}>Pick your shelter</Text>
       <Text style={typography.body}>
-        Choose where your family would like to serve. If no shift fits in the
-        next 3 months, join the waitlist or join a cooking party instead.
+        Choose where your family would like to serve. If no Sunday fits
+        in the next 3 months, join the waitlist and we will message you
+        when one opens, or cook together with another family instead.
       </Text>
-      {loading ? <Loading /> : (
-        <ShelterPicker shelters={shelters} selectedId={selected?.id} onSelect={setShelter} offlineNote={offline} />
+      {joinedWaitlist && selected ? (
+        <Card>
+          <Text style={typography.heading}>
+            You are on the waitlist for {selected.name}
+          </Text>
+          <Text style={typography.body}>
+            Thank you. We will message your family on WhatsApp when a
+            Sunday opens at {selected.name}, with other Sundays to
+            choose from if that one does not work. Nothing more to do
+            now — you can also cook together with another family any
+            time from your home screen.
+          </Text>
+        </Card>
+      ) : null}
+      {loading ? <Loading /> : selected && !changingShelter ? (
+        <Card>
+          <Text style={typography.heading}>Your shelter: {selected.name}</Text>
+          <Text style={typography.body}>
+            Carried over from your earlier choice, so you are not asked
+            again. Change it only if you would rather serve elsewhere.
+          </Text>
+          <Button title="Change shelter" variant="ghost"
+            onPress={() => setChangingShelter(true)} />
+        </Card>
+      ) : (
+        <ShelterPicker shelters={shelters} selectedId={selected?.id}
+          onSelect={pickShelter} offlineNote={offline} />
       )}
-      {selected ? (
+      {selected && !joinedWaitlist ? (
         <View style={{ gap: 8 }}>
-          <Text style={typography.heading}>Upcoming shifts at {selected.name}</Text>
-          {shifts.loading ? <Loading />
-            : shifts.error ? <ErrorState message={shifts.error} onRetry={shifts.reload} />
-            : openShifts.length === 0
-              ? <EmptyState title="No open shifts shown"
-                  message="Join the waitlist and we will offer your family a date on WhatsApp, with alternates." />
-              : openShifts.slice(0, 5).map((s) => (
+          <Text style={typography.heading}>Upcoming Sundays at {selected.name}</Text>
+          {sundays.loading ? <Loading />
+            : sundays.error ? <ErrorState message={sundays.error} onRetry={sundays.reload} />
+            : openSundays.length === 0
+              ? <EmptyState title="No open Sundays shown"
+                  message="Join the waitlist and we will message your family when a Sunday opens, with other Sundays to choose from." />
+              : openSundays.slice(0, 5).map((s) => (
                   <Card key={String(s.id)}>
                     <Text style={typography.body}>{formatDate(s.date)}</Text>
-                    {s.status ? <Chip label={s.status} /> : null}
+                    {s.status ? <Chip label={sundayStatusLabel(s.status) ?? ''} /> : null}
                   </Card>))}
           <Button title={`Join waitlist for ${selected.name}`} variant="secondary"
             onPress={joinWaitlist} loading={busy} />
         </View>
       ) : null}
-      {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Go to my home" onPress={onFinish} />
     </Screen>

@@ -1,10 +1,11 @@
 import React from 'react';
 import {
-  ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Switch,
+  ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Switch,
   Text, TextInput, View, type TextInputProps,
 } from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, radius, spacing, TAGLINE, typography } from '../theme';
+import { colors, radius, spacing, typography } from '../theme';
 import type { Shelter } from '../api/types';
 
 export function Screen({ children, scroll = true }: { children: React.ReactNode; scroll?: boolean }) {
@@ -12,21 +13,29 @@ export function Screen({ children, scroll = true }: { children: React.ReactNode;
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       {scroll ? <ScrollView contentContainerStyle={styles.scroll}>{inner}</ScrollView> : inner}
+      {/* Global confirm host: confirmAction() renders here, on every
+          platform. Alert.alert is a silent no-op on web (audit P0-1). */}
+      <ConfirmHost />
     </SafeAreaView>
   );
 }
 
-export function LogoHeader({ compact = false }: { compact?: boolean }) {
+/**
+ * Branding, once. The logo already carries the name and tagline, so no
+ * tagline text is repeated under it; Sewa Seattle stays as one small
+ * row. Compact is the default so the first screen is content, not
+ * branding (audit §4).
+ */
+export function LogoHeader({ compact = true }: { compact?: boolean }) {
   return (
-    <View style={styles.logoWrap}>
+    <View style={[styles.logoWrap, compact && styles.logoWrapCompact]}>
       <Image source={require('../../assets/annalakshmi-logo.png')}
         style={compact ? styles.logoSmall : styles.logo} resizeMode="contain"
         accessibilityLabel="Annalakshmi logo" />
-      <Text style={styles.tagline}>{TAGLINE}</Text>
       <View style={styles.sewaRow}>
         <Image source={require('../../assets/sewa-seattle-logo.jpg')} style={styles.sewaLogo}
           resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
-        <Text style={typography.small}>Sewa Seattle</Text>
+        <Text style={styles.sewaText}>Sewa Seattle</Text>
       </View>
     </View>
   );
@@ -39,6 +48,8 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading 
   const busy = disabled || loading;
   return (
     <Pressable onPress={onPress} disabled={busy} accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled: Boolean(busy), busy: Boolean(loading) }}
       style={({ pressed }) => [styles.button, styles[variant], pressed && styles.pressed, busy && styles.disabled]}>
       {loading ? <ActivityIndicator color={variant === 'primary' ? '#fff' : colors.purple} />
         : <Text style={[styles.buttonText, variant !== 'primary' && styles.buttonTextAlt,
@@ -51,7 +62,8 @@ export function TextField({ label, hint, ...props }: { label: string; hint?: str
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput {...props} placeholderTextColor={colors.muted} style={styles.input} />
+      <TextInput {...props} accessibilityLabel={props.accessibilityLabel ?? label}
+        placeholderTextColor={colors.muted} style={styles.input} />
       {hint ? <Text style={typography.small}>{hint}</Text> : null}
     </View>
   );
@@ -60,11 +72,54 @@ export function TextField({ label, hint, ...props }: { label: string; hint?: str
 export function Card({ children }: { children: React.ReactNode }) {
   return <View style={styles.card}>{children}</View>;
 }
+
 export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress?: () => void }) {
+  if (!onPress) {
+    return (
+      <View accessibilityRole="text" accessibilityLabel={label}
+        style={[styles.chip, selected && styles.chipSelected]}>
+        <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
+      </View>
+    );
+  }
   return (
-    <Pressable onPress={onPress} disabled={!onPress}
-      style={[styles.chip, selected && styles.chipSelected]}>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ selected: Boolean(selected) }} hitSlop={4}
+      style={({ pressed }) => [styles.chip, selected && styles.chipSelected, pressed && styles.pressed]}>
       <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * Hub list row (Manage hub, audit §4/§7): one row per destination with
+ * a waiting-count badge and a chevron, instead of equal-weight buttons.
+ * The badge only shows when there is work waiting (count > 0).
+ */
+export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disabled }: {
+  title: string; subtitle?: string;
+  badgeCount?: number; badgeLabel?: string;
+  onPress?: () => void; disabled?: boolean;
+}) {
+  const showBadge = badgeCount !== undefined && badgeCount > 0;
+  const label = [title, subtitle,
+    showBadge ? (badgeLabel ?? `${badgeCount} waiting`) : null,
+  ].filter(Boolean).join('. ');
+  return (
+    <Pressable onPress={onPress} disabled={disabled || !onPress}
+      accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={label}
+      accessibilityState={{ disabled: Boolean(disabled) }}
+      style={({ pressed }) => [styles.listRow, pressed && styles.pressed, disabled && styles.disabled]}>
+      <View style={styles.listRowText}>
+        <Text style={styles.listRowTitle}>{title}</Text>
+        {subtitle ? <Text style={typography.small}>{subtitle}</Text> : null}
+      </View>
+      {showBadge ? (
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text>
+        </View>
+      ) : null}
+      {onPress ? <Text style={styles.chevron} accessibilityElementsHidden importantForAccessibility="no">›</Text> : null}
     </Pressable>
   );
 }
@@ -82,6 +137,7 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
       </Text> : null}
       {shelters.map((s) => (
         <Pressable key={String(s.id)} onPress={() => onSelect(s)} accessibilityRole="radio"
+          accessibilityLabel={s.city ? `${s.name}, ${s.city}` : s.name}
           accessibilityState={{ selected: s.id === selectedId }}
           style={[styles.shelterRow, s.id === selectedId && styles.shelterSelected]}>
           <Text style={typography.body}>{s.name}</Text>
@@ -92,17 +148,27 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
   );
 }
 
+/** Whole row is the tap target; announced as one switch. */
 export function ToggleRow({ label, description, value, onChange }: {
   label: string; description?: string; value: boolean; onChange: (v: boolean) => void;
 }) {
   return (
-    <View style={styles.toggleRow}>
+    <Pressable onPress={() => onChange(!value)} accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityHint={description}
+      accessibilityState={{ checked: value }}
+      style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}>
       <View style={styles.toggleText}>
         <Text style={typography.body}>{label}</Text>
         {description ? <Text style={typography.small}>{description}</Text> : null}
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.purple }} />
-    </View>
+      {/* Display only: the row handles the tap, so a tap on the switch
+          itself cannot toggle twice. */}
+      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Switch value={value} onValueChange={onChange} accessible={false}
+          trackColor={{ true: colors.purple }} />
+      </View>
+    </Pressable>
   );
 }
 
@@ -114,7 +180,9 @@ export function CheckboxRow({ label, description, value, onChange, disabled }: {
 }) {
   return (
     <Pressable onPress={() => onChange(!value)} disabled={disabled}
-      accessibilityRole="checkbox" accessibilityState={{ checked: value, disabled }}
+      accessibilityRole="checkbox" accessibilityLabel={label}
+      accessibilityHint={description}
+      accessibilityState={{ checked: value, disabled }}
       style={[styles.checkRow, disabled && styles.disabled]}>
       <View style={[styles.checkBox, value && styles.checkBoxChecked]}>
         {value ? <Text style={styles.checkMark}>✓</Text> : null}
@@ -142,22 +210,144 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
     </Card>
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* Cross-platform confirm (audit P0-1)                                 */
+/*                                                                     */
+/* Alert.alert is unsupported in react-native-web, so every confirm   */
+/* was a silent no-op on web. confirmAction() now enqueues a request  */
+/* and the ConfirmHost rendered inside Screen shows it as a modal.    */
+/* Requests queue, so back-to-back confirms resolve in order.         */
+/* ------------------------------------------------------------------ */
+
+interface ConfirmRequest {
+  id: number;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  destructive: boolean;
+  resolve: (ok: boolean) => void;
+}
+
+let nextConfirmId = 1;
+const confirmQueue: ConfirmRequest[] = [];
+/** Mounted hosts, most recently focused last; only the last renders. */
+const confirmHosts: symbol[] = [];
+const confirmListeners = new Set<() => void>();
+
+function emitConfirm() {
+  confirmListeners.forEach((listener) => listener());
+}
+
+const DESTRUCTIVE_LABEL = /delete|remove|disconnect|revoke|discard|leave/i;
+
 /** Confirm dialog for destructive / public actions. Resolves true only
- * when the user explicitly confirms. */
+ * when the user explicitly confirms; cancel, backdrop tap, Escape and
+ * the Android back button all resolve false. */
 export function confirmAction(
   title: string, message: string, confirmLabel = 'Confirm',
+  options?: { cancelLabel?: string; destructive?: boolean },
 ): Promise<boolean> {
   return new Promise((resolve) => {
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-      { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) },
-    ], { cancelable: true, onDismiss: () => resolve(false) });
+    confirmQueue.push({
+      id: nextConfirmId++,
+      title,
+      message,
+      confirmLabel,
+      cancelLabel: options?.cancelLabel ?? 'Cancel',
+      destructive: options?.destructive ?? DESTRUCTIVE_LABEL.test(confirmLabel),
+      resolve,
+    });
+    emitConfirm();
   });
 }
 
+function settleConfirm(request: ConfirmRequest, ok: boolean) {
+  const index = confirmQueue.indexOf(request);
+  if (index >= 0) confirmQueue.splice(index, 1);
+  emitConfirm();
+  request.resolve(ok);
+}
+
+function ConfirmHost() {
+  const [, setTick] = React.useState(0);
+  const hostId = React.useRef<symbol>();
+  if (!hostId.current) hostId.current = Symbol('confirm-host');
+  const navigation = React.useContext(NavigationContext);
+
+  React.useEffect(() => {
+    const id = hostId.current as symbol;
+    const listener = () => setTick((t) => t + 1);
+    const bringToFront = () => {
+      const index = confirmHosts.indexOf(id);
+      if (index >= 0) confirmHosts.splice(index, 1);
+      confirmHosts.push(id);
+      emitConfirm();
+    };
+    confirmHosts.push(id);
+    confirmListeners.add(listener);
+    // A screen that regains focus (tab switch, going back) becomes the
+    // host, so the modal never renders inside a hidden screen.
+    const unsubscribe = navigation?.addListener?.('focus', bringToFront);
+    if (navigation?.isFocused?.()) bringToFront();
+    emitConfirm();
+    return () => {
+      confirmListeners.delete(listener);
+      const index = confirmHosts.indexOf(id);
+      if (index >= 0) confirmHosts.splice(index, 1);
+      unsubscribe?.();
+      emitConfirm();
+    };
+  }, [navigation]);
+
+  const request = confirmQueue[0];
+  const isActiveHost = confirmHosts[confirmHosts.length - 1] === hostId.current;
+  if (!request || !isActiveHost) return null;
+
+  const cancel = () => settleConfirm(request, false);
+  const confirm = () => settleConfirm(request, true);
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={cancel}>
+      <View style={styles.confirmBackdrop}>
+        <Pressable style={styles.confirmBackdropTap} onPress={cancel}
+          accessibilityRole="button" accessibilityLabel={request.cancelLabel} />
+        <View style={styles.confirmCard} accessibilityViewIsModal
+          importantForAccessibility="yes" accessibilityRole="alert"
+          accessibilityLabel={`${request.title}. ${request.message}`}>
+          <Text style={styles.confirmTitle}>{request.title}</Text>
+          <Text style={styles.confirmMessage}>{request.message}</Text>
+          <View style={styles.confirmButtons}>
+            <Pressable onPress={cancel} accessibilityRole="button"
+              accessibilityLabel={request.cancelLabel}
+              style={({ pressed }) => [styles.confirmButton, styles.confirmCancel, pressed && styles.pressed]}>
+              <Text style={styles.confirmCancelText}>{request.cancelLabel}</Text>
+            </Pressable>
+            <Pressable onPress={confirm} accessibilityRole="button"
+              accessibilityLabel={request.confirmLabel}
+              style={({ pressed }) => [styles.confirmButton,
+                request.destructive ? styles.confirmDanger : styles.confirmPrimary,
+                pressed && styles.pressed]}>
+              <Text style={styles.confirmPrimaryText}>{request.confirmLabel}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** Visible save/error feedback: a tinted, bordered box, announced to
+ * screen readers, instead of bare text that is easy to miss. */
 export function Notice({ message, tone = 'info' }: { message: string; tone?: 'info' | 'success' | 'error' }) {
-  return <Text style={[styles.notice, tone === 'success' && { color: colors.success },
-    tone === 'error' && { color: colors.danger }]}>{message}</Text>;
+  return (
+    <View accessibilityRole={tone === 'error' ? 'alert' : 'text'}
+      accessibilityLiveRegion={tone === 'error' ? 'assertive' : 'polite'}
+      style={[styles.noticeBox, styles[`notice_${tone}`]]}>
+      <Text style={[styles.notice, tone === 'success' && { color: colors.success },
+        tone === 'error' && { color: colors.danger }]}>{message}</Text>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -165,11 +355,12 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1 },
   content: { padding: spacing.md, gap: spacing.md },
   logoWrap: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.md },
-  logo: { width: 180, height: 180 }, logoSmall: { width: 96, height: 96 },
-  tagline: { fontSize: 17, fontWeight: '600', color: colors.maroon, fontStyle: 'italic' },
+  logoWrapCompact: { paddingVertical: spacing.sm },
+  logo: { width: 120, height: 120 }, logoSmall: { width: 72, height: 72 },
   sewaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  sewaLogo: { width: 36, height: 36, borderRadius: 18 },
-  button: { borderRadius: radius.md, paddingVertical: 14, paddingHorizontal: spacing.md, alignItems: 'center' },
+  sewaLogo: { width: 24, height: 24, borderRadius: 12 },
+  sewaText: { fontSize: 13, color: colors.muted },
+  button: { borderRadius: radius.md, minHeight: 48, paddingVertical: 14, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
   primary: { backgroundColor: colors.purple },
   secondary: { backgroundColor: colors.goldLight },
   danger: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.danger },
@@ -183,21 +374,52 @@ const styles = StyleSheet.create({
     borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 12, fontSize: 16, color: colors.text },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md,
     gap: spacing.sm, borderWidth: 1, borderColor: colors.border },
-  chip: { borderWidth: 1, borderColor: colors.gold, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, alignSelf: 'flex-start' },
+  chip: { borderWidth: 1, borderColor: colors.gold, borderRadius: 999,
+    minHeight: 44, paddingHorizontal: 14, paddingVertical: 8,
+    alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'center' },
   chipSelected: { backgroundColor: colors.purple, borderColor: colors.purple },
   chipText: { color: colors.purple, fontWeight: '600' }, chipTextSelected: { color: '#fff' },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    minHeight: 60, backgroundColor: colors.surface, borderWidth: 1,
+    borderColor: colors.border, borderRadius: radius.md,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  listRowText: { flex: 1, gap: 2 },
+  listRowTitle: { fontSize: 16, fontWeight: '600', color: colors.text },
+  badge: { minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 8,
+    backgroundColor: colors.maroon, alignItems: 'center', justifyContent: 'center' },
+  badgeText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  chevron: { fontSize: 24, color: colors.muted },
   shelterRow: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
-    borderRadius: radius.md, padding: spacing.md },
+    borderRadius: radius.md, padding: spacing.md, minHeight: 48, justifyContent: 'center' },
   shelterSelected: { borderColor: colors.purple, borderWidth: 2, backgroundColor: '#F3EAFB' },
   warning: { color: colors.warning, fontSize: 14 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, minHeight: 48 },
   toggleText: { flex: 1, gap: 2 },
-  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.sm },
+  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.sm, minHeight: 48 },
   checkBox: { width: 26, height: 26, borderRadius: 6, borderWidth: 2,
     borderColor: colors.purple, alignItems: 'center', justifyContent: 'center',
     backgroundColor: colors.surface, marginTop: 2 },
   checkBoxChecked: { backgroundColor: colors.purple },
   checkMark: { color: '#fff', fontSize: 16, fontWeight: '700', lineHeight: 18 },
   state: { padding: spacing.xl, alignItems: 'center' },
-  notice: { fontSize: 15, color: colors.purple },
+  noticeBox: { borderWidth: 1, borderRadius: radius.md, padding: spacing.md },
+  notice_info: { backgroundColor: '#F3EAFB', borderColor: colors.purpleLight },
+  notice_success: { backgroundColor: '#E6F4EA', borderColor: colors.success },
+  notice_error: { backgroundColor: '#FDECEA', borderColor: colors.danger },
+  notice: { fontSize: 15, lineHeight: 21, color: colors.purple },
+  confirmBackdrop: { flex: 1, backgroundColor: 'rgba(42, 24, 54, 0.55)',
+    alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
+  confirmBackdropTap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  confirmCard: { width: '100%', maxWidth: 420, backgroundColor: colors.surface,
+    borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
+  confirmTitle: { fontSize: 19, lineHeight: 25, fontWeight: '700', color: colors.purple },
+  confirmMessage: { fontSize: 16, lineHeight: 23, color: colors.text },
+  confirmButtons: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+  confirmButton: { flex: 1, minHeight: 48, borderRadius: radius.md,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
+  confirmCancel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  confirmCancelText: { fontSize: 16, fontWeight: '600', color: colors.purple },
+  confirmPrimary: { backgroundColor: colors.purple },
+  confirmDanger: { backgroundColor: colors.danger },
+  confirmPrimaryText: { fontSize: 16, fontWeight: '600', color: '#fff', textAlign: 'center' },
 });

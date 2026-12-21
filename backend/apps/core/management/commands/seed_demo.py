@@ -18,7 +18,12 @@ from apps.programs.models import (
     ProgramSupervisor,
     get_default_program,
 )
-from apps.shelters.models import STARTING_SHELTERS, CoordinatorAssignment, Shelter
+from apps.shelters.models import (
+    STARTING_SHELTERS,
+    CoordinatorAssignment,
+    Shelter,
+    ShelterVolunteer,
+)
 from apps.shifts.models import CookingParty, MenuItem, ServiceRecord
 from apps.shifts.services import fix_non_sunday_shifts, generate_shifts
 
@@ -72,9 +77,13 @@ class Command(BaseCommand):
 
         coordinator, _ = User.objects.get_or_create(
             phone="+15550100001",
-            defaults={"name": "Demo Coordinator", "is_staff": True})
-        if not coordinator.is_staff:
-            coordinator.is_staff = True
+            defaults={"name": "Demo Shelter Lead"})
+        if coordinator.name == "Demo Coordinator":
+            coordinator.name = "Demo Shelter Lead"
+            coordinator.save(update_fields=["name"])
+        if coordinator.is_staff:
+            # Pure shelter-organizer demo (audit): not a global admin.
+            coordinator.is_staff = False
             coordinator.save(update_fields=["is_staff"])
         for shelter in shelters.values():
             CoordinatorAssignment.objects.get_or_create(user=coordinator, shelter=shelter)
@@ -108,6 +117,8 @@ class Command(BaseCommand):
                 program=program, family=fam,
                 defaults={"status": ProgramMembership.Status.ACTIVE,
                           "joined_via": "seed"})
+            ShelterVolunteer.objects.get_or_create(
+                shelter=shelter_list[i % len(shelter_list)], family=fam)
             families.append(fam)
 
         # Past services: family 01 served most, tapering down, across shelters.

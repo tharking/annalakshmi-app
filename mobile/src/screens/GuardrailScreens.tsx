@@ -21,7 +21,7 @@ const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
 
 /* ------------------------------------------------------------------ */
-/* Welcome trial batches                                               */
+/* Welcome messages                                               */
 /* ------------------------------------------------------------------ */
 
 function CleanupSection({ slug, batch, members, onBatch }: {
@@ -52,8 +52,8 @@ function CleanupSection({ slug, batch, members, onBatch }: {
     const ok = await confirmAction(
       action === 'remove' ? 'Remove selected volunteers?' : 'Mark selected volunteers?',
       action === 'remove'
-        ? `${selected.length} selected volunteer(s) will be removed from this program and any queued welcome cancelled. Only volunteers actually in this batch are affected; the result says how many were.`
-        : `${selected.length} selected volunteer(s) will be marked for cleanup review. Nobody is removed. Only volunteers actually in this batch are affected.`,
+        ? `${selected.length} selected volunteers will be removed from this program and any queued welcome cancelled. Only volunteers actually in this batch are affected; the result says how many were.`
+        : `${selected.length} selected volunteers will be marked for cleanup review. Nobody is removed. Only volunteers actually in this batch are affected.`,
       action === 'remove' ? 'Remove' : 'Mark');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -66,7 +66,7 @@ function CleanupSection({ slug, batch, members, onBatch }: {
         ? 'Cleanup recorded. Refresh to see the updated batch.'
         : affected === 0
           ? 'No selected volunteer was in this batch, so nothing changed.'
-          : `${affected} volunteer(s) ${action === 'remove' ? 'removed from the program; queued welcomes cancelled' : 'marked for cleanup review'}.`);
+          : `${affected} volunteers ${action === 'remove' ? 'removed from the program; queued welcomes cancelled' : 'marked for cleanup review'}.`);
       if (affected) setSelected([]);
     } catch (e) {
       setError(errText(e, 'Cleanup did not go through. Nothing was changed.'));
@@ -98,14 +98,14 @@ function CleanupSection({ slug, batch, members, onBatch }: {
             <CheckboxRow key={fid} label={name}
               description={[
                 m.whatsapp_opt_in_status
-                  ? `opt-in: ${m.whatsapp_opt_in_status.replace(/_/g, ' ')}` : '',
+                  ? `agreed to WhatsApp messages: ${m.whatsapp_opt_in_status.replace(/_/g, ' ')}` : '',
                 m.whatsapp_scheduling_mode === 'manual_only'
                   ? 'manual-only' : '',
                 m.membership_status && m.membership_status !== 'active'
                   ? m.membership_status : '',
               ].filter(Boolean).join(' · ') || undefined}
               value={selected.includes(fid)}
-              onChange={(v) => setSelected((s) => (v
+              onChange={(v) => setSelected(s => (v
                 ? [...s, fid] : s.filter((x) => x !== fid)))} />
           );
         })}
@@ -226,7 +226,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
 
   return (
     <Card>
-      <Text style={typography.heading}>Welcome trial batch</Text>
+      <Text style={typography.heading}>Welcome welcome message group</Text>
       {batch.created_at ? (
         <Text style={typography.small}>
           Started {formatDate(batch.created_at)}
@@ -254,7 +254,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
                 value={overrideAck} onChange={setOverrideAck} />
               <TextField label="Reason for sending early (required, recorded)"
                 value={overrideReason} onChangeText={setOverrideReason}
-                multiline placeholder="e.g. Shelter shift this weekend needs these volunteers now" />
+                multiline placeholder="e.g. Shelter Sunday this weekend needs these volunteers now" />
               <Button title="Override and send next batch" variant="danger"
                 loading={busy}
                 disabled={!overrideAck || !overrideReason.trim()}
@@ -279,7 +279,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
   );
 }
 
-/** Supervisor: staged welcome trial batches. First chunk sends on
+/** Lead organizer: staged welcome welcome message groups. First chunk sends on
  * upload, then sending pauses for review (observation window when
  * the API reports one); the next chunk never auto-sends. */
 export function WhatsAppTrialBatchesScreen() {
@@ -301,7 +301,7 @@ export function WhatsAppTrialBatchesScreen() {
     (all) => all.map((b) => (b.id === updated.id ? updated : b)));
   return (
     <Screen>
-      <Text style={typography.title}>Welcome trial batches</Text>
+      <Text style={typography.title}>Welcome messages</Text>
       <Text style={typography.body}>
         Welcome messages for uploaded volunteers send in staged trial
         batches to protect the WhatsApp account: the first batch sends,
@@ -315,8 +315,8 @@ export function WhatsAppTrialBatchesScreen() {
           ? <ErrorState message={batchesAsync.error}
               onRetry={batchesAsync.reload} />
           : batches.length === 0
-            ? <EmptyState title="No welcome trial batches yet"
-                message="Upload volunteers with a WhatsApp opt-in attestation and the first trial batch will appear here." />
+            ? <EmptyState title="No welcome welcome message groups yet"
+                message="Upload volunteers with a WhatsApp agreed to WhatsApp messages confirmation they agreed and the first welcome message group will appear here." />
             : batches.map((batch) => (
               <BatchCard key={batch.id} slug={currentProgram.slug}
                 batch={batch} members={membersAsync.data ?? []}
@@ -355,7 +355,7 @@ function DuplicateCard({ slug, review, onResolved }: {
       merge_into_existing: [
         'Merge into the existing family?',
         'The existing family keeps its memberships and history; this '
-        + 'program membership, shelter mapping and opt-in attestation '
+        + 'program membership, shelter mapping and agreed to WhatsApp messages confirmation they agreed '
         + 'are applied to it. Nothing is deleted.',
         'Merge'],
       create_separate: [
@@ -405,8 +405,8 @@ function DuplicateCard({ slug, review, onResolved }: {
       </Text>
       <Text style={typography.small}>
         {review.opt_in_basis
-          ? `WhatsApp opt-in attestation on the row: ${review.opt_in_basis}`
-          : 'No WhatsApp opt-in attestation on this row (opt-in stays unknown).'}
+          ? `WhatsApp agreed to WhatsApp messages confirmation they agreed on the row: ${review.opt_in_basis}`
+          : 'No WhatsApp agreed to WhatsApp messages confirmation they agreed on this row (agreed to WhatsApp messages stays unknown).'}
       </Text>
       {open ? (
         <>
@@ -435,7 +435,7 @@ function DuplicateCard({ slug, review, onResolved }: {
   );
 }
 
-/** Supervisor: duplicate-phone uploads queued for merge review. */
+/** Lead organizer: duplicate-phone uploads queued for merge review. */
 export function DuplicateReviewsScreen() {
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
@@ -458,7 +458,7 @@ export function DuplicateReviewsScreen() {
       : all.map((r) => (r.id === updated.id ? updated : r))));
   return (
     <Screen>
-      <Text style={typography.title}>Duplicate-phone reviews</Text>
+      <Text style={typography.title}>Same phone number twice</Text>
       <Text style={typography.body}>
         Uploaded rows whose phone already belongs to a volunteer are
         queued here — never silently skipped, merged, or duplicated.
@@ -509,7 +509,7 @@ function ClaimCard({ slug, event, onUpdated }: {
   const act = async (action: ClaimEventAction) => {
     const copy: Record<ClaimEventAction, [string, string, string]> = {
       flag: ['Flag this claim?',
-        'The claim stays in place; it is marked for supervisor review.',
+        'The claim stays in place; it is marked for lead organizer review.',
         'Flag'],
       clear: ['Clear this claim?',
         'Marks the claim reviewed and fine. The volunteer keeps their record and history.',
@@ -586,7 +586,7 @@ function ClaimCard({ slug, event, onUpdated }: {
   );
 }
 
-/** Supervisor: phone-only records claimed via OTP. Normal claims
+/** Lead organizer: phone-only records claimed via OTP. Normal claims
  * need no action; mismatch/sensitive-history flags are reviewable. */
 export function ClaimEventsScreen() {
   const { currentProgram } = useAuth();
@@ -616,7 +616,7 @@ export function ClaimEventsScreen() {
   ];
   return (
     <Screen>
-      <Text style={typography.title}>Claimed volunteer records</Text>
+      <Text style={typography.title}>Matched volunteer records</Text>
       <Text style={typography.body}>
         Phone-only volunteers who signed in with their phone claimed
         their existing record and history. Signing in proves the
@@ -635,7 +635,7 @@ export function ClaimEventsScreen() {
               onRetry={eventsAsync.reload} />
           : visible.length === 0
             ? <EmptyState title="No claims here"
-                message="Claimed volunteer records will appear here when a phone-only volunteer signs in." />
+                message="Matched volunteer records will appear here when a phone-only volunteer signs in." />
             : visible.map((event) => (
               <ClaimCard key={event.id} slug={currentProgram.slug}
                 event={event}

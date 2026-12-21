@@ -1,0 +1,245 @@
+/**
+ * Plain-language glossary for Annalakshmi (UX audit §5).
+ *
+ * One term per concept, in the words volunteers use: Sunday, serving,
+ * cook together, ask, swap. Internal scheduling words (shift, slot,
+ * offer, application, claim, replacement, queue, roster, channel,
+ * opt-in, attestation, trial batch, program) must not reach the UI.
+ * API/model names keep their internal names; every user-visible enum
+ * value goes through a label function here so terms cannot drift.
+ */
+
+/** Canonical user-facing terms. Use these instead of inventing synonyms. */
+export const terms = {
+  appName: 'Annalakshmi',
+  orgName: 'Sewa Seattle',
+  tagline: 'Together We Serve Better',
+  headline: 'Cook a meal. Serve with love.',
+  // The unit of service is a Sunday, never a shift/slot/run.
+  sunday: 'Sunday',
+  sundays: 'Sundays',
+  sundayService: 'Sunday service',
+  yourNextService: 'Your next service',
+  openSundays: 'Open Sundays',
+  sundaysWeAskedFor: 'Sundays we asked for',
+  aSundayForYourFamily: 'A Sunday for your family',
+  allSundays: 'All Sundays',
+  manageSunday: 'Manage Sunday',
+  findSubstitute: 'Find a substitute',
+  swapSunday: 'Swap a Sunday',
+  weCanServe: 'We can serve this Sunday',
+  weCanCook: 'We can cook',
+  weCanDeliver: 'We can deliver',
+  weCanCookAndDeliver: 'We can cook and deliver',
+  // Cooking together, never a cooking party.
+  cookTogether: 'Cook together',
+  hostFamily: 'Host family',
+  guestFamily: 'Guest family',
+  askToJoin: 'Ask to join',
+  familiesWhoAskedToJoin: 'Families who asked to join',
+  menuAndInviteCard: 'Menu and invite card',
+  delivery: 'Delivery',
+  deliveringTheFood: 'Delivering the food',
+  // People and places.
+  family: 'Family',
+  shelter: 'Shelter',
+  volunteer: 'Volunteer',
+  organizer: 'Organizer',
+  organizers: 'Organizers',
+  leadOrganizer: 'Lead organizer',
+  shelterLead: 'Shelter lead',
+  manageShelter: 'Manage shelter',
+  regulars: 'Regulars at this shelter',
+  addToRegulars: 'Add to regulars',
+  childUnder18: 'Child (under 18), kept private',
+  // Thank-you posts, never recognition/awards queue.
+  thankYouPosts: 'Thank-you posts',
+  thankYouPostsToApprove: 'Thank-you posts to approve',
+  thankYouLevel: 'Thank-you level',
+  // Joining and settings: name Annalakshmi, never "the program".
+  joinAnnalakshmi: 'Join Annalakshmi',
+  annalakshmiSettings: 'Annalakshmi settings',
+  chooseWhereYouServe: 'Choose where you serve',
+  switchWhereYouServe: 'Switch where you serve',
+  // WhatsApp consent in plain words, never opt-in/attestation.
+  agreedToWhatsApp: 'Agreed to WhatsApp messages',
+  hasNotAgreedYet: "Hasn't agreed to WhatsApp messages yet",
+  youConfirmTheyAgreed: 'You confirm they agreed',
+  howDoYouKnow: 'How do you know? (saved with your name)',
+  welcomeMessages: 'Welcome messages',
+  // Data cleanup in plain words.
+  samePhoneNumberTwice: 'Same phone number twice',
+  matchedRecords: 'Matched records',
+  signedInAndMatched: 'Signed in and matched to their old record',
+  deleteCompletely: 'Delete completely',
+  removeFromAnnalakshmi: 'Remove from Annalakshmi (history kept)',
+  testMode: 'Test mode',
+  waitlist: 'Waitlist',
+  nothingWaiting: 'Nothing waiting',
+} as const;
+
+export type Term = (typeof terms)[keyof typeof terms];
+
+/** Humanize an unknown enum value: snake_case/kebab-case -> Capitalized words. */
+export function humanLabel(value?: string | null): string {
+  if (!value) return '';
+  const words = value.trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  if (!words) return '';
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  // Sundays / service
+  open: 'Needs a family',
+  assigned: 'Confirmed',
+  confirmed: 'Confirmed',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  canceled: 'Cancelled',
+  scheduled: 'Planned',
+  en_route: 'On our way',
+  delivered: 'Delivered',
+  waiting: 'Waiting',
+  // Asking / being asked
+  pending: 'Waiting',
+  offered: 'Asked, waiting for reply',
+  accepted: 'Accepted',
+  declined: 'Declined',
+  approved: 'Approved',
+  rejected: 'Not approved',
+  waitlisted: 'On the waitlist',
+  // Thank-you posts
+  draft: 'Draft',
+  published: 'Published',
+  queued: 'Waiting',
+  queued_for_review: 'Waiting to be checked',
+  awaiting_review: 'Waiting to be checked',
+  // Membership / records
+  active: 'Active',
+  inactive: 'Inactive',
+  claimed: 'Matched',
+  already_in_program: 'Already in Annalakshmi',
+  duplicate_review: terms.samePhoneNumberTwice,
+  duplicate_in_file: 'Repeated in the file',
+  flagged: 'Needs checking',
+  resolved: 'Done',
+  cleared: 'Done',
+  clear: 'Done',
+  create_separate: 'Keep as a separate family',
+  merge_into_existing: 'Match to the family already listed',
+  discard: 'Discard',
+  discarded: 'Discarded',
+  create: 'Add as new',
+  // WhatsApp consent / messaging
+  attested: 'Confirmed they agreed',
+  opted_out: 'Asked not to get WhatsApp messages',
+  unknown: 'Not known yet',
+  manual_only: 'Only Sundays they pick',
+  auto: 'Automatic Sunday offers',
+  dry_run: terms.testMode,
+  live: 'Live',
+  paused: 'Paused',
+  disabled: 'Turned off',
+  enabled: 'Turned on',
+  link_revoked: 'Link turned off',
+  // Jobs on a Sunday
+  cook: 'Cooking',
+  delivery: 'Delivering',
+  cook_delivery: 'Cooking and delivering',
+  // Misc outcomes
+  expired: 'Expired',
+  failed: 'Did not go through',
+  error: 'Something went wrong',
+  warning: 'Needs attention',
+  assets_pending: 'Photos still uploading',
+  confirmation_required: 'Needs confirmation',
+  pending_auth: 'Waiting to connect',
+  none: 'No thank-you level yet',
+};
+
+/**
+ * Human, capitalized label for a raw status/enum value.
+ * Never render a raw enum (e.g. `cook_delivery`) in the UI.
+ */
+export function statusLabel(value?: string | null): string {
+  if (!value) return '';
+  return STATUS_LABELS[value] ?? humanLabel(value);
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  supervisor: terms.leadOrganizer,
+  program_supervisor: terms.leadOrganizer,
+  lead_organizer: terms.leadOrganizer,
+  coordinator: terms.shelterLead,
+  shelter_coordinator: terms.shelterLead,
+  shelter_lead: terms.shelterLead,
+  organizer: terms.organizer,
+  volunteer: terms.volunteer,
+  admin: 'Admin',
+  global_admin: 'Admin',
+  host: terms.hostFamily,
+  guest: terms.guestFamily,
+  cook: 'Cooking',
+  delivery: 'Delivering',
+  cook_delivery: 'Cooking and delivering',
+};
+
+/** Human role name: supervisor -> Lead organizer, coordinator -> Shelter lead. */
+export function roleLabel(value?: string | null): string {
+  if (!value) return '';
+  return ROLE_LABELS[value] ?? humanLabel(value);
+}
+
+/** Thank-you level (Platinum/Gold/Silver), never a raw tier enum. */
+export function tierLabel(value?: string | null): string {
+  if (!value || value === 'none') return 'No thank-you level yet';
+  return humanLabel(value);
+}
+
+export interface RelationshipOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * Relationship picker options for adding a family member.
+ * Values are the backend choices; labels are what people see.
+ * ("Self" is the signed-in person, so it is not an add-member choice.)
+ */
+export const relationshipOptions: RelationshipOption[] = [
+  { value: 'spouse', label: 'Spouse / partner' },
+  { value: 'child', label: 'Child' },
+  { value: 'parent', label: 'Parent' },
+  { value: 'sibling', label: 'Sibling' },
+  { value: 'other', label: 'Other' },
+];
+
+/** Every relationship value, including the signed-in person. */
+export const allRelationshipOptions: RelationshipOption[] = [
+  { value: 'self', label: 'Myself' },
+  ...relationshipOptions,
+];
+
+export const RELATIONSHIP_OPTIONS = relationshipOptions;
+
+export function relationshipLabel(value?: string | null): string {
+  if (!value) return '';
+  return allRelationshipOptions.find((o) => o.value === value)?.label
+    ?? humanLabel(value);
+}
+
+/**
+ * Real plurals, never "(s)". Returns the word only, for use after a
+ * count the caller already prints:
+ *   `${n} ${plural(n, 'Sunday', 'Sundays')}` -> "3 Sundays"
+ * The plural form defaults to singular + "s".
+ */
+export function plural(count: number, singular: string, pluralForm?: string): string {
+  return count === 1 ? singular : (pluralForm ?? `${singular}s`);
+}
+
+/** Count plus word: countLabel(1, 'Sunday') -> "1 Sunday",
+ * countLabel(2, 'family', 'families') -> "2 families". */
+export function countLabel(count: number, singular: string, pluralForm?: string): string {
+  return `${count} ${plural(count, singular, pluralForm)}`;
+}

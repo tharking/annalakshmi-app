@@ -5,10 +5,10 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type { Offer, Shelter, Shift } from '../api/types';
 import {
-  Button, Card, Chip, EmptyState, ErrorState, Loading, LogoHeader, Notice,
-  Screen, ShelterPicker,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
+  Notice, Screen, ShelterPicker,
 } from '../components/ui';
-import { roleSummary, useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
@@ -18,6 +18,35 @@ import { ProgramSwitcher } from './ProgramScreens';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
+
+/** Plain-language labels (audit §5); raw API values never shown. */
+const STATUS_LABELS: Record<string, string> = {
+  open: 'Needs a family', assigned: 'Family confirmed', confirmed: 'Confirmed',
+  offered: 'Waiting for your reply', accepted: 'Confirmed',
+  declined: 'Declined', pending: 'Waiting', approved: 'Confirmed',
+  rejected: 'Not this time', completed: 'Done', cancelled: 'Cancelled',
+  en_route: 'On our way', delivered: 'Delivered', scheduled: 'Planned',
+  active: 'Active', waiting: 'Waiting', claimed: 'Substitute found',
+  expired: 'Expired', none: 'No level yet',
+};
+const statusLabel = (status?: string | null) => (
+  status ? (STATUS_LABELS[status]
+    ?? status.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())) : '');
+const roleLabel = (role?: string | null) => (
+  role === 'cook' ? 'Cooking' : role === 'delivery' ? 'Delivering'
+    : role === 'cook_delivery' ? 'Cooking and delivering' : '');
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+const organizerLabel = (program?: {
+  roles?: string[]; my_role?: string | null;
+} | null) => {
+  const all = program?.roles?.length ? program.roles
+    : (program?.my_role ? [program.my_role] : []);
+  const labels: string[] = [];
+  if (all.includes('admin') || all.includes('supervisor')) labels.push('Lead organizer');
+  if (all.includes('coordinator')) labels.push('Shelter organizer');
+  if (all.includes('volunteer')) labels.push('Volunteer');
+  return labels.join(' · ') || 'Volunteer';
+};
 
 export { HomeScreen } from './HomeScreens';
 
@@ -35,38 +64,38 @@ export function ShiftsScreen() {
     (a, b) => String(a.date).localeCompare(String(b.date)));
   return (
     <Screen>
-      <Text style={typography.title}>Shifts</Text>
+      <Text style={typography.title}>Sundays</Text>
       <Text style={typography.small}>
-        {currentProgram?.brand_name ?? currentProgram?.name} · {roleSummary(currentProgram)}.
-        Fair scheduling: every family is offered 2 to 3 services a year.
+        {currentProgram?.brand_name ?? currentProgram?.name} · {organizerLabel(currentProgram)}.
+        Fair turns: every family is offered 2 to 3 Sundays a year.
       </Text>
       {isVolunteer ? (
-        <Button title="Open shifts — apply" variant="secondary"
+        <Button title="Open Sundays — we can serve" variant="secondary"
           onPress={() => navigation.navigate('OpenShifts')} />
       ) : null}
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : sorted.length === 0
-          ? <EmptyState title="No shifts yet" message="Published shifts will appear here." />
+          ? <EmptyState title="No Sundays yet" message="Sundays will appear here once they are added." />
           : sorted.map((s) => (
               <Card key={String(s.id)}>
-                <Text style={typography.heading}>{s.shelter?.name ?? 'Shelter shift'}</Text>
+                <Text style={typography.heading}>{s.shelter?.name ?? 'Sunday service'}</Text>
                 <Text style={typography.body}>
                   {formatDate(s.date)}
                   {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
                   {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
                 </Text>
                 <Text style={typography.small}>
-                  Cook: {s.cook_family?.name ?? 'open'} · Delivery:{' '}
-                  {s.delivery_family?.name ?? 'open'}
+                  Cooking: {s.cook_family?.name ?? 'needs a family'} · Delivering:{' '}
+                  {s.delivery_family?.name ?? 'needs a family'}
                 </Text>
-                {s.status ? <Chip label={s.status} /> : null}
+                {s.status ? <Chip label={statusLabel(s.status)} /> : null}
                 {canManage(s.shelter?.id) ? (
-                  <Button title="Assign / manage shift" variant="secondary"
+                  <Button title="Assign a family / manage this Sunday" variant="secondary"
                     onPress={() => navigation.navigate('ShiftManage',
                       { shiftId: s.id })} />
                 ) : null}
                 {s.party_id ? (
-                  <Button title="Cooking party invite card" variant="ghost"
+                  <Button title="Cook together: invite card" variant="ghost"
                     onPress={() => navigation.navigate('PartyDetail',
                       { partyId: s.party_id! })} />
                 ) : null}
@@ -87,7 +116,7 @@ export function ShiftOfferScreen() {
     try {
       const result = await action() as { alternates?: Shift[] } | undefined;
       if (result?.alternates?.length) {
-        // Decline returns 3 alternate Sundays; keep them on screen to choose.
+        // Declining returns 3 other Sundays; keep them on screen to choose.
         setAlternatesByOffer((m) => ({ ...m, [String(offer.id)]: result.alternates ?? [] }));
         setNotice('No problem. Here are 3 other Sundays to choose from.');
       } else { setNotice(done); await reload(); }
@@ -97,54 +126,65 @@ export function ShiftOfferScreen() {
   };
   return (
     <Screen>
-      <Text style={typography.title}>Shift offers</Text>
+      <Text style={typography.title}>A Sunday for your family</Text>
       <Text style={typography.small}>
-        The same offer is sent on WhatsApp. Accepting here confirms your family;
-        reminders and replacement help follow if plans change.
+        The same Sunday is sent on WhatsApp. Saying yes here confirms your
+        family; reminders follow, and we can find a substitute if plans change.
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {actionError ? <Notice message={actionError} tone="error" /> : null}
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : (data ?? []).length === 0
-          ? <EmptyState title="No offers right now"
-              message="When your family is offered a date, it will appear here with 3 alternates." />
+          ? <EmptyState title="No Sunday for your family right now"
+              message="When a Sunday is offered to your family, it will appear here with other Sundays to choose from." />
           : (data ?? []).map((offer) => {
               const alternates = alternatesByOffer[String(offer.id)] ?? offer.alternates ?? [];
               const busy = busyId === String(offer.id);
               return (
                 <Card key={String(offer.id)}>
                   <Text style={typography.heading}>
-                    {offer.shift?.shelter?.name ?? 'Shelter shift'}
+                    {offer.shift?.shelter?.name ?? 'Sunday service'}
                   </Text>
                   <Text style={typography.body}>{formatDate(offer.shift?.date)}</Text>
                   <Text style={typography.small}>
-                    {offer.role ? `${offer.role} · ` : ''}
-                    Cook: {offer.shift?.cook_family?.name ?? 'open'} · Delivery:{' '}
-                    {offer.shift?.delivery_family?.name ?? 'open'}
+                    {offer.role ? `${roleLabel(offer.role)} · ` : ''}
+                    Cooking: {offer.shift?.cook_family?.name ?? 'needs a family'} · Delivering:{' '}
+                    {offer.shift?.delivery_family?.name ?? 'needs a family'}
                   </Text>
-                  {offer.status ? <Chip label={offer.status} /> : null}
+                  {offer.status ? <Chip label={statusLabel(offer.status)} /> : null}
                   {offer.status === 'offered' ? (
                     <>
-                      <Button title="Accept this date" loading={busy}
-                        onPress={() => act(offer, () => api.acceptOffer(offer.id), 'Accepted. Thank you for serving.')} />
-                      <Button title="Decline" variant="danger" disabled={busy}
-                        onPress={() => act(offer, () => api.declineOffer(offer.id), 'Declined. We will offer the date to another family.')} />
+                      <Button title="Yes, we can serve" loading={busy}
+                        onPress={() => act(offer, () => api.acceptOffer(offer.id), 'Confirmed. Thank you for serving.')} />
+                      <Button title="We can't this Sunday" variant="danger" disabled={busy}
+                        onPress={async () => {
+                          const ok = await confirmAction("We can't this Sunday?",
+                            'We will offer this Sunday to another family and show you other Sundays to choose from.',
+                            "We can't");
+                          if (ok) void act(offer, () => api.declineOffer(offer.id),
+                            'No problem. We will offer this Sunday to another family.');
+                        }} />
                     </>
                   ) : null}
                   {offer.status === 'accepted' ? (
-                    <Button title="Request a replacement" variant="secondary"
+                    <Button title="Can't make it? Find a substitute" variant="secondary"
                       loading={busy}
-                      onPress={() => act(offer, () => api.requestReplacement(offer.id),
-                        'Replacement requested. Your family stays assigned until another family claims and the swap is confirmed.')} />
+                      onPress={async () => {
+                        const ok = await confirmAction('Find a substitute?',
+                          'Your family keeps this Sunday until another family confirms they can take it, so the shelter is never left without food.',
+                          'Find a substitute');
+                        if (ok) void act(offer, () => api.requestReplacement(offer.id),
+                          'We are looking for a substitute. Your family keeps this Sunday until another family confirms.');
+                      }} />
                   ) : null}
                   {alternates.length ? (
                     <View style={{ gap: 8 }}>
-                      <Text style={typography.heading}>Or choose an alternate</Text>
+                      <Text style={typography.heading}>Or choose another Sunday</Text>
                       {alternates.slice(0, 3).map((alt) => (
                         <Button key={String(alt.id)} variant="secondary" disabled={busy}
                           title={`${formatDate(alt.date)}${alt.shelter?.name ? ` · ${alt.shelter.name}` : ''}`}
                           onPress={() => act(offer, () => api.chooseAlternate(offer.id, alt.id),
-                            'Alternate chosen. Thank you for serving.')} />
+                            'Sunday chosen. Thank you for serving.')} />
                       ))}
                     </View>
                   ) : null}
@@ -174,23 +214,24 @@ export function WaitlistScreen() {
     <Screen>
       <Text style={typography.title}>Waitlist</Text>
       <Text style={typography.body}>
-        No shift in the next 3 months? Join the waitlist, or join a cooking
-        party instead. Either way your family stays in the rotation.
+        No Sunday open in the next 3 months? Join the waitlist, or cook
+        together with another family instead. Either way your family stays
+        in the rotation, and we will message you when a Sunday opens.
       </Text>
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {actionError ? <Notice message={actionError} tone="error" /> : null}
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : (data ?? []).length === 0
           ? <EmptyState title="Not on a waitlist" message="Pick a shelter below to join." />
           : (data ?? []).map((w) => (
               <Card key={String(w.id)}>
                 <Text style={typography.body}>Shelter waitlist</Text>
-                {w.position ? <Text style={typography.small}>Position {w.position}</Text> : null}
-                {w.status ? <Chip label={w.status} /> : null}
+                {w.position ? <Text style={typography.small}>Number {w.position} in line</Text> : null}
+                {w.status ? <Chip label={statusLabel(w.status)} /> : null}
               </Card>))}
       {sheltersLoading ? <Loading /> : (
         <ShelterPicker shelters={shelters} selectedId={shelter?.id} onSelect={setShelter} offlineNote={offline} />
       )}
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {actionError ? <Notice message={actionError} tone="error" /> : null}
       <Button title="Join waitlist" onPress={join} loading={busy} />
     </Screen>
   );
@@ -208,24 +249,34 @@ export function CookingPartiesScreen() {
     setBusyId(String(id)); setNotice(undefined); setActionError(undefined);
     try {
       await api.requestToJoinParty(id);
-      setNotice('Request sent. The host family accepts first; their address is shared only after they accept. Joining counts as a service.');
-    } catch (e) { setActionError(e instanceof Error ? e.message : 'Could not send the request.'); }
+      setNotice('Asked to join. The host family replies first; their address is shared only after they accept. Cooking together counts as serving.');
+    } catch (e) { setActionError(e instanceof Error ? e.message : 'Could not ask to join.'); }
     finally { setBusyId(undefined); }
   };
   return (
     <Screen>
-      <Text style={typography.title}>Cooking parties</Text>
+      <Text style={typography.title}>Cook together</Text>
       <Text style={typography.small}>
-        Join another family&apos;s cooking party when no shift is open. The host
-        accepts your request before any address is shared, and joining counts
-        as a service for recognition.
+        Cook together with a host family when no Sunday is open. The host
+        family accepts before any address is shared, and cooking together
+        counts as serving.
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {actionError ? <Notice message={actionError} tone="error" /> : null}
+      <Card>
+        <Text style={typography.heading}>Offer to host / cook together</Text>
+        <Text style={typography.small}>
+          Hosting starts from a Sunday your family is cooking for: once a
+          Sunday is yours, invite other families to cook together at your
+          home from that Sunday&apos;s invite card.
+        </Text>
+        <Button title="See open Sundays" variant="secondary"
+          onPress={() => navigation.navigate('OpenShifts')} />
+      </Card>
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : (data ?? []).length === 0
-          ? <EmptyState title="No cooking parties listed"
-              message="Parties open for guests will appear here. You can also join a shelter waitlist." />
+          ? <EmptyState title="No host families listed yet"
+              message="Families cooking together who welcome guests will appear here. You can also join a shelter waitlist, or offer to host from a Sunday your family is cooking for." />
           : (data ?? []).map((p) => (
               <Card key={String(p.id)}>
                 <Text style={typography.heading}>{p.title ?? p.host_family?.name ?? 'Host family'}</Text>
@@ -234,16 +285,18 @@ export function CookingPartiesScreen() {
                   {p.area ? ` · ${p.area}` : ''}
                 </Text>
                 {p.capacity_guests !== undefined
-                  ? <Text style={typography.small}>{Math.max(0, p.capacity_guests - (p.accepted_guest_count ?? 0))} guest spot(s) open</Text> : null}
+                  ? <Text style={typography.small}>{Math.max(0, p.capacity_guests - (p.accepted_guest_count ?? 0))} {plural(Math.max(0, p.capacity_guests - (p.accepted_guest_count ?? 0)), 'guest spot', 'guest spots')} open</Text> : null}
+                {p.invite_card?.shelter
+                  ? <Text style={typography.small}>Serving {p.invite_card.shelter.name}</Text> : null}
                 {p.address
-                  ? <Text style={typography.body}>Address (host accepted): {p.address}</Text>
-                  : <Text style={typography.small}>Address shared after the host accepts your request.</Text>}
+                  ? <Text style={typography.body}>Host family address: {p.address}</Text>
+                  : <Text style={typography.small}>Address shared after the host family accepts you.</Text>}
                 {p.my_join_status
-                  ? <Chip label={`Your request: ${p.my_join_status}`} selected /> : null}
+                  ? <Chip label={`You asked to join: ${statusLabel(p.my_join_status)}`} selected /> : null}
                 <Button title="Invite card, menu and photos" variant="secondary"
                   onPress={() => navigation.navigate('PartyDetail', { partyId: p.id })} />
-                {isVolunteer && !p.my_join_status ? (
-                  <Button title="Request to join" loading={busyId === String(p.id)}
+                {isVolunteer && !p.my_join_status && !p.invite_card?.is_host ? (
+                  <Button title="Ask to join" loading={busyId === String(p.id)}
                     onPress={() => requestJoin(p.id)} />
                 ) : null}
               </Card>))}
@@ -255,16 +308,16 @@ export function MenuPartyCardScreen() {
   const { data, error, loading, reload } = useAsync(() => api.menus());
   return (
     <Screen>
-      <Text style={typography.title}>Menu / party card</Text>
+      <Text style={typography.title}>Menu for your Sunday</Text>
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : (data ?? []).length === 0
-          ? <EmptyState title="No menu published yet"
-              message="Your coordinator publishes the menu and party card here before your shift." />
+          ? <EmptyState title="No menu yet"
+              message="Your shelter organizer adds the menu here before your Sunday." />
           : (data ?? []).map((m) => (
               <Card key={String(m.id)}>
                 <Text style={typography.heading}>{m.name ?? 'Menu'}</Text>
                 <Text style={typography.small}>
-                  {m.category ?? ''}{m.serves ? ` · serves about ${m.serves}` : ''}
+                  {m.category ? m.category.replace(/^./, (c) => c.toUpperCase()) : ''}{m.serves ? ` · one batch serves about ${m.serves}` : ''}
                 </Text>
                 {m.description ? <Text style={typography.body}>{m.description}</Text> : null}
                 {m.recipe_notes ? <Text style={typography.small}>{m.recipe_notes}</Text> : null}
@@ -278,31 +331,37 @@ export function DeliveryRunScreen() {
   const { data, error, loading, reload } = useAsync(() => api.myDeliveryRuns());
   const [busyId, setBusyId] = useState<string | undefined>();
   const [actionError, setActionError] = useState<string | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
   const setStatus = async (id: string | number, status: string) => {
     setBusyId(String(id)); setActionError(undefined);
-    try { await api.updateDeliveryStatus(id, status); await reload(); }
+    try {
+      await api.updateDeliveryStatus(id, status);
+      setNotice(status === 'delivered' ? 'Marked delivered. Thank you for serving.' : 'Marked on our way.');
+      await reload();
+    }
     catch (e) { setActionError(e instanceof Error ? e.message : 'Could not update the delivery status.'); }
     finally { setBusyId(undefined); }
   };
   return (
     <Screen>
-      <Text style={typography.title}>Delivery run</Text>
+      <Text style={typography.title}>Delivery</Text>
       <Text style={typography.small}>
-        Your phone number is shared only with the coordinator and, on delivery
-        day, the delivery volunteer for your shift.
+        Your phone number is shared only with your shelter organizer and,
+        on the day, the family delivering or cooking that Sunday.
       </Text>
+      {notice ? <Notice message={notice} tone="success" /> : null}
       {actionError ? <Notice message={actionError} tone="error" /> : null}
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : (data ?? []).length === 0
-          ? <EmptyState title="No delivery run assigned"
-              message="When your family has an accepted shift, the delivery details appear here." />
+          ? <EmptyState title="No delivery assigned"
+              message="When your family is delivering on a Sunday, the details appear here." />
           : (data ?? []).map((run) => (
               <Card key={String(run.id)}>
                 <Text style={typography.heading}>{run.shift?.shelter?.name ?? 'Shelter delivery'}</Text>
                 <Text style={typography.body}>{formatDate(run.shift?.date)}</Text>
                 {run.shift?.shelter?.address ? <Text style={typography.body}>{run.shift.shelter.address}</Text> : null}
                 {run.notes ? <Text style={typography.small}>{run.notes}</Text> : null}
-                {run.status ? <Chip label={run.status} /> : null}
+                {run.status ? <Chip label={statusLabel(run.status)} /> : null}
                 <Button title="On our way" variant="secondary" loading={busyId === String(run.id)}
                   onPress={() => setStatus(run.id, 'en_route')} />
                 <Button title="Delivered" loading={busyId === String(run.id)}
@@ -323,25 +382,26 @@ export function RecognitionScreen() {
     [shelter?.id]);
   return (
     <Screen>
-      <Text style={typography.title}>Recognition and awards</Text>
+      <Text style={typography.title}>Thank-you posts and levels</Text>
       <Text style={typography.body}>
-        Per shelter, by services in the last 12 months: top 5 families are
-        Platinum, the next 10 Gold, and every other serving family Silver.
-        Cooking-party joins count as services.
+        Thank-you levels, per shelter, by Sundays served in the last
+        12 months: top 5 families are Platinum, the next 10 Gold, and every
+        other serving family Silver. Cooking together counts as serving.
       </Text>
       <ShelterPicker shelters={shelters} selectedId={shelter?.id} onSelect={setShelter} offlineNote={offline} />
-      <Text style={typography.heading}>Awards{shelter ? ` · ${shelter.name}` : ''}</Text>
+      <Text style={typography.heading}>Thank-you levels{shelter ? ` · ${shelter.name}` : ''}</Text>
       {awards.loading ? <Loading /> : awards.error ? <ErrorState message={awards.error} onRetry={awards.reload} />
         : (awards.data ?? []).length === 0
-          ? <EmptyState title="No awards published yet" message="Awards appear after services are recorded." />
+          ? <EmptyState title="No levels yet" message="Thank-you levels appear after Sundays are recorded." />
           : (awards.data ?? []).map((a, i) => (
               <Card key={String(a.family_id ?? i)}>
                 <Text style={typography.body}>{a.family_name ?? 'Family'}</Text>
-                <Chip label={a.tier ?? 'Silver'} />
+                <Chip label={a.tier && a.tier !== 'none'
+                  ? a.tier.replace(/^./, (c) => c.toUpperCase()) : 'Silver'} />
                 {a.services_last_12m !== undefined
-                  ? <Text style={typography.small}>{a.services_last_12m} service(s) in the last 12 months</Text> : null}
+                  ? <Text style={typography.small}>{a.services_last_12m} {plural(a.services_last_12m, 'Sunday', 'Sundays')} served in the last 12 months</Text> : null}
               </Card>))}
-      <Text style={typography.heading}>Recent recognition</Text>
+      <Text style={typography.heading}>Recent thank-you posts</Text>
       {recognition.loading ? <Loading />
         : recognition.error ? <ErrorState message={recognition.error} onRetry={recognition.reload} />
         : (recognition.data ?? []).length === 0
@@ -373,14 +433,14 @@ export function ProfilePrivacyScreen() {
         </Text>
         {currentProgram ? (
           <Text style={typography.small}>
-            {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
+            {currentProgram.brand_name ?? currentProgram.name} · {organizerLabel(currentProgram)}
           </Text>
         ) : null}
         {rolePrograms.length > 1 ? (
           <Text style={typography.small}>
-            Roles in other programs: {rolePrograms
+            Your roles elsewhere: {rolePrograms
               .filter((p) => p.slug !== currentProgram?.slug)
-              .map((p) => `${p.brand_name ?? p.name} (${roleSummary(p)})`)
+              .map((p) => `${p.brand_name ?? p.name} (${organizerLabel(p)})`)
               .join(' · ')}
           </Text>
         ) : null}
@@ -391,29 +451,31 @@ export function ProfilePrivacyScreen() {
               : <Text style={typography.small}>
                   {family.data?.name ?? 'Family'}
                   {family.data?.members?.length
-                    ? ` · ${family.data.members.length} member(s)` : ''}
+                    ? ` · ${family.data.members.length} ${plural(family.data.members.length, 'member', 'members')}` : ''}
                 </Text>)
           : (
             <Text style={typography.small}>
-              No family/volunteer profile on this account.
+              No family profile on this account.
               {(isSupervisor || isCoordinator)
-                ? ' That is fine — supervisor/coordinator work needs no family registration.'
+                ? ' That is fine — organizing needs no family profile.'
                 : ''}
             </Text>
           )}
       </Card>
-      <ProgramSwitcher />
+      {rolePrograms.length > 1 ? <ProgramSwitcher /> : null}
       {hasFamily || isVolunteer ? (
         <>
-          <Button title="Family profile, members, FB/IG and privacy" variant="secondary"
+          <Button title="Family profile, members, usernames and privacy" variant="secondary"
             onPress={() => navigation.navigate('FamilyProfile')} />
-          <Button title="My service history (all programs)" variant="secondary"
+          <Button title="My service history" variant="secondary"
             onPress={() => navigation.navigate('MyHistory')} />
-          <Button title="Join another program / shelter" variant="secondary"
+          <Button title="My shelters" variant="secondary"
+            onPress={() => navigation.navigate('MyShelters')} />
+          <Button title="Join Annalakshmi at another shelter" variant="secondary"
             onPress={() => navigation.navigate('JoinProgram')} />
         </>
       ) : (
-        <Button title="Register a family to volunteer (optional)" variant="secondary"
+        <Button title="Add a family to volunteer (optional)" variant="secondary"
           onPress={() => navigation.navigate('JoinProgram')} />
       )}
       <Button title="Change phone number (WhatsApp verified)" variant="secondary"
@@ -421,28 +483,33 @@ export function ProfilePrivacyScreen() {
       <Card>
         <Text style={typography.heading}>Who sees what</Text>
         <Text style={typography.small}>
-          Your address and phone are visible only to your coordinator and
-          that Sunday&apos;s delivery volunteer. Date of birth and social
-          IDs stay private unless you turn sharing on in the family
-          profile. Minors are never shown publicly. A host address is
-          shared only after the host accepts a join request.
+          Your address and phone are visible only to your lead and shelter
+          organizers and that Sunday&apos;s cooking and delivering families.
+          Date of birth and Facebook / Instagram usernames stay private
+          unless you turn sharing on in the family profile. Children under
+          18 are never shown publicly. A host family&apos;s address is shared
+          only after they accept a family who asked to join.
         </Text>
       </Card>
       {(isSupervisor || isCoordinator) ? (
-        <Button title="Manage (shelters, shifts, volunteers)" variant="secondary"
+        <Button title="Manage (shelters, Sundays, volunteers)" variant="secondary"
           onPress={() => navigation.navigate('ManageProgram')} />
       ) : null}
       {isSupervisor ? (
         <>
-          <Button title="Program settings" variant="secondary"
+          <Button title="Annalakshmi settings" variant="secondary"
             onPress={() => navigation.navigate('ProgramSettings')} />
           <Button title="WhatsApp / Facebook / Instagram settings" variant="secondary"
             onPress={() => navigation.navigate('ChannelSettings')} />
-          <Button title="Add a shelter (supervisor)" variant="secondary"
+          <Button title="Add a shelter (lead organizer)" variant="secondary"
             onPress={() => navigation.navigate('ShelterEdit', {})} />
         </>
       ) : null}
-      <Button title="Sign out" variant="danger" onPress={() => void signOut()} />
+      <Button title="Sign out" variant="danger" onPress={async () => {
+        if (await confirmAction('Sign out?', 'You will need a WhatsApp code to sign in again.', 'Sign out')) {
+          void signOut();
+        }
+      }} />
     </Screen>
   );
 }

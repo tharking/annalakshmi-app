@@ -12,10 +12,31 @@ export interface PendingSignup {
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Admin',
-  supervisor: 'Program Supervisor',
-  coordinator: 'Shelter Coordinator',
+  supervisor: 'Lead organizer',
+  coordinator: 'Shelter lead',
   volunteer: 'Volunteer',
 };
+
+/** Where an interrupted signup left off. `step` is the next thing
+ * they still owe: register the family, add family members, or pick
+ * a shelter. Home shows a "Finish setting up" card from this until
+ * onboarding finishes or the person dismisses it. */
+export type OnboardingStep = 'family' | 'members' | 'shelter';
+export interface OnboardingResume {
+  step: OnboardingStep;
+  /** Shelter chosen once (signup link or an earlier step). Carried
+   * through every later step so it is never asked again. */
+  shelterSlug?: string;
+  programSlug?: string;
+  /** Set once the waitlist join succeeded, so the confirmation is
+   * still there if they come back instead of being lost. */
+  waitlistShelterSlug?: string;
+  updatedAt?: string;
+}
+interface StoredOnboarding extends OnboardingResume { dismissed?: boolean }
+const onboardingKey = (phone?: string) =>
+  `annalakshmi.onboardingResume.${phone ?? 'unknown'}`;
+const PENDING_SIGNUP_KEY = 'annalakshmi.pendingSignup';
 export function rolesOf(program: Program | null | undefined): Role[] {
   return program?.roles ?? (program?.my_role ? [program.my_role] : []);
 }
@@ -45,6 +66,24 @@ interface AuthState {
   refreshSession: () => Promise<void>;
   signInWithOtp: (phone: string, code: string) => Promise<void>;
   finishOnboarding: () => void;
+  /** Non-null while signup was started but not finished (and not
+   * dismissed). Persisted per phone number, so signing in again on
+   * this device resumes instead of silently skipping setup. */
+  onboardingResume: OnboardingResume | null;
+  onboardingIncomplete: boolean;
+  /** Screens call this as each step is reached/completed. Merges
+   * with what is stored; a shelterSlug here is also carried into
+   * pendingSignup so later steps preselect it. */
+  recordOnboardingProgress: (
+    step: OnboardingStep, extra?: Partial<OnboardingResume>) => void;
+  /** Home's resume card calls this, then navigates by `step`
+   * (members -> AddMembers; family/shelter need a main-stack route
+   * to FamilyRegistration/ShelterPick or their JoinProgram/
+   * MyShelters equivalents). Returns the resume info (or null). */
+  resumeOnboarding: () => OnboardingResume | null;
+  /** True after resumeOnboarding() until finish/dismiss. */
+  onboardingResumeRequested: boolean;
+  dismissOnboardingResume: () => void;
   signOut: () => Promise<void>;
   // Derived role state for the selected program. Capabilities follow
   // the role(s) held in *this* program only.
@@ -85,7 +124,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [programs, setPrograms] = useState<Program[]>([]);
   const [currentProgram, setCurrentProgramState] = useState<Program | null>(null);
   const [programChosen, setProgramChosen] = useState(false);
-  const [pendingSignup, setPendingSignup] = useState<PendingSignup>({});
+  const [pendingSignup, setPendingSignupState] = useState<PendingSignup>({});
+  const [onboardingResume, setOnboardingResume] =
+    useState<OnboardingResume | null>(null);
+  const [onboardingResumeRequested, setOnboardingResumeRequested] =
+    useState(false);
+
+  // Signup-link target (which shelter they came for) survives the
+  // app being closed before sign-in, so the shelter is asked once.
+  const setPendingSignup = useCallback((pending: PendingSignup) => {
+    setPendingSignupState(pending);
+    if (pending.programSlug || pending.shelterSlug) {
+      void storage.setItemAsync(PENDING_SIGNUP_KEY, JSON.stringify(pending));
+    } else {
+      void storage.deleteItemAsync(PENDING_SIGNUP_KEY);
+    }
+  }, []);
+
+  const persistResume = useCallback(async (
+    phone: string | undefined, value: StoredOnboarding | null) => {
+    if (value) {
+      await storage.setItemAsync(onboardingKey(phone), JSON.stringify(value));
+    } else {
+      await storage.deleteItemAsync(onboardingKey(phone));
+    }
+  }, []);
 
   const rolePrograms = useMemo(
     () => programs.filter((p) => rolesOf(p).length > 0), [programs]);
@@ -140,6 +203,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       list = programsFromMe(me);
     }
     await applyPrograms(list, opts);
+    // Restore interrupted onboarding for this phone number. A family
+    // that already exists means the family step is done even if the
+    // app died before recording the next step.
+    try {
+      const raw = await storage.getItemAsync(onboardingKey(me.phone));
+      const stored = raw ? JSON.parse(raw) as StoredOnboarding : null;
+      if (stored && !stored.dismissed) {
+        const resume: OnboardingResume = { ...stored };
+        delete (resume as StoredOnboarding).dismissed;
+        if (resume.step === 'family' && (me.has_family ?? me.family_id)) {
+          resume.step = 'members';
+        }
+        setOnboardingResume(resume);
+      } else {
+        setOnboardingResume(null);
+      }
+    } catch { setOnboardingResume(null); }
     // Set user LAST: setting it earlier mounts the onboarding
     // ("Join a program") stack before programs/roles load, and the
     // root navigator then sticks on that stack.
@@ -155,6 +235,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       try {
+        const rawPending = await storage.getItemAsync(PENDING_SIGNUP_KEY);
+        if (rawPending) {
+          try { setPendingSignupState(JSON.parse(rawPending)); } catch { /* ignore */ }
+        }
         if (await tokenStore.get()) await loadSession();
       } catch { await tokenStore.clear(); } // stale token: start signed out
       finally { setRestoring(false); }
@@ -179,16 +263,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await loadSession({ forceSelection: true });
   }, [loadSession]);
 
+  const recordOnboardingProgress = useCallback((
+    step: OnboardingStep, extra: Partial<OnboardingResume> = {},
+  ) => {
+    setOnboardingResume((prev) => {
+      const next: OnboardingResume = {
+        ...prev, ...extra, step,
+        shelterSlug: extra.shelterSlug ?? prev?.shelterSlug,
+        programSlug: extra.programSlug ?? prev?.programSlug,
+        updatedAt: new Date().toISOString(),
+      };
+      void persistResume(user?.phone, next);
+      return next;
+    });
+    if (extra.shelterSlug || extra.programSlug) {
+      setPendingSignupState((prev) => {
+        const next = {
+          programSlug: extra.programSlug ?? prev.programSlug,
+          shelterSlug: extra.shelterSlug ?? prev.shelterSlug,
+        };
+        void storage.setItemAsync(PENDING_SIGNUP_KEY, JSON.stringify(next));
+        return next;
+      });
+    }
+  }, [persistResume, user?.phone]);
+
+  const resumeOnboarding = useCallback(() => {
+    if (onboardingResume) setOnboardingResumeRequested(true);
+    return onboardingResume;
+  }, [onboardingResume]);
+
+  const dismissOnboardingResume = useCallback(() => {
+    setOnboardingResumeRequested(false);
+    setOnboardingResume((prev) => {
+      if (prev) void persistResume(user?.phone, { ...prev, dismissed: true });
+      return null;
+    });
+  }, [persistResume, user?.phone]);
+
   const finishOnboarding = useCallback(() => {
     setProgramChosen(true);
+    setOnboardingResume(null);
+    setOnboardingResumeRequested(false);
+    void persistResume(user?.phone, null);
+    setPendingSignup({});
     void refreshSession();
-  }, [refreshSession]);
+  }, [persistResume, refreshSession, setPendingSignup, user?.phone]);
 
   const signOut = useCallback(async () => {
     await tokenStore.clear();
     setUser(null); setPrograms([]); setCurrentProgramState(null);
     setProgramChosen(false); setPendingSignup({});
-  }, []);
+    // Keep the persisted resume for this phone: signing back in
+    // resumes setup. Only the in-memory copy goes.
+    setOnboardingResume(null); setOnboardingResumeRequested(false);
+  }, [setPendingSignup]);
 
   const value = useMemo<AuthState>(() => {
     const currentRoles = rolesOf(currentProgram);
@@ -196,6 +325,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user, restoring, programs, rolePrograms, currentProgram, programChosen,
       setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
       refreshSession, signInWithOtp, finishOnboarding, signOut,
+      onboardingResume, onboardingIncomplete: onboardingResume !== null,
+      recordOnboardingProgress, resumeOnboarding,
+      onboardingResumeRequested, dismissOnboardingResume,
       currentRoles,
       isAdmin: currentRoles.includes('admin'),
       isSupervisor: currentRoles.includes('supervisor') || currentRoles.includes('admin'),
@@ -206,8 +338,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hasFamily: Boolean(user?.has_family ?? user?.family_id),
     };
   }, [user, restoring, programs, rolePrograms, currentProgram, programChosen,
-    setCurrentProgram, pendingSignup, refreshPrograms, refreshSession,
-    signInWithOtp, finishOnboarding, signOut]);
+    setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
+    refreshSession, signInWithOtp, finishOnboarding, signOut,
+    onboardingResume, recordOnboardingProgress, resumeOnboarding,
+    onboardingResumeRequested, dismissOnboardingResume]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 export function useAuth(): AuthState {

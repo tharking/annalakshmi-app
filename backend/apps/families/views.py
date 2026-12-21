@@ -28,7 +28,8 @@ def _phone_clash_response(phone, family, exclude_member=None):
         return None
     if User.objects.filter(phone=phone).exists():
         return Response(
-            {"detail": "That number already belongs to a login account.",
+            {"detail": "That number is already used by someone who signs in with it. "
+             "Leave it blank, or use their own number.",
              "code": "phone_taken_by_user"}, status=409)
     clash = FamilyMember.objects.filter(phone=phone).exclude(
         family=family)
@@ -36,7 +37,8 @@ def _phone_clash_response(phone, family, exclude_member=None):
         clash = clash.exclude(pk=exclude_member.pk)
     if clash.exists():
         return Response(
-            {"detail": "That number belongs to another volunteer family.",
+            {"detail": "That number is already on another volunteer family's record. "
+             "Leave it blank, or check the number.",
              "code": "phone_taken_by_volunteer"}, status=409)
     return None
 
@@ -89,7 +91,8 @@ class FamilyCreateView(APIView):
                 program = Program.objects.filter(
                     slug=request.data["program_slug"], is_active=True).first()
                 if program is None:
-                    return Response({"detail": "Unknown program.",
+                    return Response({"detail": "We could not find the Annalakshmi group in "
+                                     "that signup link. Check the link and try again.",
                                      "code": "unknown_program"}, status=400)
                 ProgramMembership.objects.update_or_create(
                     program=program, family=existing,
@@ -100,8 +103,8 @@ class FamilyCreateView(APIView):
                     existing, context={"request": request}).data
                 data["joined_program_slug"] = program.slug
                 return Response(data, status=200)
-            return Response({"detail": "You already belong to a family. "
-                                       "Use GET/PATCH families/me/."}, status=400)
+            return Response({"detail": "Your family is already registered. "
+                                       "You can update it from your family profile."}, status=400)
         data = {k: v for k, v in request.data.items() if k != "program_slug"}
         serializer = FamilySerializer(data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)
@@ -154,7 +157,7 @@ class MyFamilyView(APIView):
         fam = _own_family_or_404(request)
         if fam is None:
             return Response({"detail": "No family yet. POST families/ to register, "
-                                       "or continue solo and join a cooking party."},
+                                       "or continue on your own and cook together with another family."},
                             status=404)
         return Response(FamilySerializer(fam, context={"request": request}).data)
 
@@ -178,6 +181,8 @@ class FamilyMemberListCreateView(APIView):
         if fam is None:
             return Response({"detail": "Register your family first."}, status=404)
         data = dict(request.data)
+        if isinstance(data.get("phone"), str):
+            data["phone"] = data["phone"].strip()
         if data.get("phone"):
             data["phone"] = normalize_phone(data["phone"])
             clash = _phone_clash_response(data["phone"], fam)
@@ -194,7 +199,7 @@ class FamilyMemberListCreateView(APIView):
 
     @staticmethod
     def _save_consents(member, consents):
-        # Minors: birthday/social/photo consent is never switched on via API
+        # Children under 18: birthday/tagging/photo permission is never switched on
         # without a guardian; keep them off regardless of payload.
         if not isinstance(consents, dict):
             return
@@ -273,7 +278,7 @@ class FamilyMemberInviteView(APIView):
             return Response({"detail": "No family yet."}, status=404)
         member = get_object_or_404(FamilyMember, pk=member_id, family=fam)
         if member.is_minor:
-            return Response({"detail": "Minors do not get their own login."}, status=400)
+            return Response({"detail": "Children under 18 do not get their own login."}, status=400)
         if not member.phone:
             return Response({"detail": "Add this member's mobile number first."}, status=400)
         from apps.programs.models import ProgramMembership
@@ -336,8 +341,9 @@ class MemberConfirmDetailsView(APIView):
         if member.user_id != request.user.id:
             return Response(
                 {"detail": "Only the person themselves can confirm "
-                           "their own details, after claiming their "
-                           "record by signing in with their phone.",
+                           "their own details, after signing in with "
+                           "their phone number so we can match them to "
+                           "their record.",
                  "code": "not_own_record"}, status=403)
         data = {f: request.data[f] for f in _DETAIL_FIELDS
                 if f in request.data}

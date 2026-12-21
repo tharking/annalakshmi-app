@@ -1,29 +1,144 @@
 """Privacy-first serializers.
 
-- Own family (or coordinator): full member detail incl. DOB/social/phone.
-- Any other volunteer: family name + area only. Never DOB, social IDs,
-  home address, or phone. Minors get no extra exposure anywhere.
+- Own family (or shelter lead): full member detail incl. date of
+  birth, Facebook/Instagram usernames and phone.
+- Any other volunteer: family name + area only. Never date of birth,
+  usernames, home address, or phone. Children under 18 get no extra
+  exposure anywhere, and their social usernames are never stored
+  through this serializer.
+
+Errors are written for people, per field: the app shows each message
+next to the field it belongs to, so no raw choice/enum text leaks.
 """
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.permissions import get_user_family, is_coordinator
 
 from .models import Consent, Family, FamilyMember
 
+# What people actually type (the old form even suggested "Spouse,
+# Daughter, Son") mapped to the stored choice. Case-insensitive.
+RELATIONSHIP_ALIASES = {
+    "self": "self", "me": "self", "myself": "self",
+    "spouse": "spouse", "partner": "spouse", "wife": "spouse",
+    "husband": "spouse", "spouse / partner": "spouse",
+    "child": "child", "daughter": "child", "son": "child",
+    "kid": "child", "children": "child",
+    "parent": "parent", "mother": "parent", "father": "parent",
+    "mom": "parent", "dad": "parent", "mum": "parent",
+    "sibling": "sibling", "brother": "sibling", "sister": "sibling",
+    "other": "other", "friend": "other", "relative": "other",
+    "family": "other",
+}
+
 
 class ConsentSerializer(serializers.ModelSerializer):
+    kind = serializers.CharField(
+        error_messages={"required": "Choose what this permission is for.",
+                        "blank": "Choose what this permission is for."})
+
     class Meta:
         model = Consent
         fields = ["id", "kind", "granted", "updated_at"]
         read_only_fields = ["id", "updated_at"]
 
+    def validate_kind(self, value):
+        kind = str(value).strip().lower()
+        if kind not in Consent.Kind.values:
+            raise serializers.ValidationError(
+                "Choose one of: birthday wishes, tagging in thank-you "
+                "posts, using a photo in thank-you posts, or sharing a "
+                "phone number with the Sunday team.")
+        return kind
+
 
 class FamilyMemberSerializer(serializers.ModelSerializer):
-    """Full detail — only ever used for your own family / coordinators."""
+    """Full detail — only ever used for your own family / shelter leads."""
 
     is_minor = serializers.ReadOnlyField()
     profile_complete = serializers.ReadOnlyField()
     consents = ConsentSerializer(many=True, read_only=True)
+    # Declared explicitly: the model defaults made phone required in
+    # DRF even though it is labelled optional in the app, so a spouse
+    # or child without a phone could not be added at all. Phone,
+    # usernames and date of birth are all truly optional: omitted,
+    # blank and null are all accepted.
+    name = serializers.CharField(
+        max_length=120,
+        error_messages={"required": "Please enter their name.",
+                        "blank": "Please enter their name."})
+    relationship = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True)
+    phone = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=20,
+        error_messages={"max_length": "That phone number looks too long. "
+                                     "Check it and try again."})
+    date_of_birth = serializers.DateField(
+        required=False, allow_null=True,
+        error_messages={"invalid": "Enter the date of birth as "
+                                   "YYYY-MM-DD, or leave it blank and "
+                                   "finish it later."})
+    facebook_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=120)
+    instagram_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=120)
+    whatsapp_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=120)
+    is_minor_override = serializers.BooleanField(
+        required=False, allow_null=True)
+
+    def validate_relationship(self, value):
+        text = str(value or "").strip().lower()
+        if not text:
+            # Adding a member without picking: "other", never "self"
+            # (self is the person who registered the family).
+            return FamilyMember.Relationship.OTHER
+        mapped = RELATIONSHIP_ALIASES.get(text)
+        if mapped is None:
+            raise serializers.ValidationError(
+                "Please choose how they are related to you: Spouse, "
+                "Child, Parent, or Other.")
+        return mapped
+
+    def validate_phone(self, value):
+        return str(value or "").strip()
+
+    def validate_facebook_id(self, value):
+        return str(value or "").strip()
+
+    def validate_instagram_id(self, value):
+        return str(value or "").strip()
+
+    def validate_whatsapp_id(self, value):
+        return str(value or "").strip()
+
+    def validate_date_of_birth(self, value):
+        if value and value > timezone.localdate():
+            raise serializers.ValidationError(
+                "That date of birth is in the future. Check it, or "
+                "leave it blank and finish it later.")
+        return value
+
+    def validate(self, attrs):
+        # Children under 18 are kept private: no Facebook/Instagram/
+        # WhatsApp usernames are stored for them, whatever was sent.
+        dob = attrs.get("date_of_birth",
+                        getattr(self.instance, "date_of_birth", None))
+        minor_flag = attrs.get(
+            "is_minor_override",
+            getattr(self.instance, "is_minor_override", None))
+        is_child = bool(minor_flag)
+        if not is_child and dob:
+            today = timezone.localdate()
+            age = today.year - dob.year - (
+                (today.month, today.day) < (dob.month, dob.day))
+            is_child = age < 18
+        if is_child:
+            attrs["facebook_id"] = ""
+            attrs["instagram_id"] = ""
+            attrs["whatsapp_id"] = ""
+        return attrs
 
     class Meta:
         model = FamilyMember
@@ -32,7 +147,8 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
                   "facebook_id", "facebook_id_verified",
                   "instagram_id", "instagram_id_verified", "whatsapp_id",
                   "profile_details_source",
-                  "is_primary", "is_minor", "profile_complete", "consents",
+                  "is_primary", "is_minor", "is_minor_override",
+                  "profile_complete", "consents",
                   "created_at", "updated_at"]
         # Verified flags are set only by the person's own confirmation
         # (confirm-details / self edit), never by a payload flag.
@@ -57,9 +173,20 @@ class PublicFamilySerializer(serializers.ModelSerializer):
 
 
 class FamilySerializer(serializers.ModelSerializer):
-    """Own-family view. Address is included only for the family/coordinator."""
+    """Own-family view. Address is included only for the family/shelter lead."""
 
     members = FamilyMemberSerializer(many=True, read_only=True)
+    name = serializers.CharField(
+        max_length=160,
+        error_messages={"required": "Please enter your family name.",
+                        "blank": "Please enter your family name."})
+    contact_email = serializers.EmailField(
+        required=False, allow_blank=True, allow_null=True,
+        error_messages={"invalid": "That email address does not look "
+                                   "right. Check it, or leave it blank."})
+
+    def validate_contact_email(self, value):
+        return str(value or "").strip()
 
     class Meta:
         model = Family

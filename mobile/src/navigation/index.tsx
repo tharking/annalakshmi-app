@@ -4,7 +4,7 @@ import { NavigationContainer, type LinkingOptions } from '@react-navigation/nati
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { roleSummary, useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 import { OtpVerifyScreen, PublicSignupScreen, SignInScreen } from '../screens/AuthScreens';
 import { AddMembersScreen, FamilyRegistrationScreen, ShelterPickScreen } from '../screens/OnboardingScreens';
 import {
@@ -65,10 +65,12 @@ const linking: LinkingOptions<AuthStackParamList> = {
 };
 
 /**
- * Tabs follow the role(s) in the selected program: Parties is a
- * volunteer capability, Manage is supervisor/coordinator. A
- * supervisor/coordinator who is not a volunteer does not see volunteer
- * tabs, and vice versa.
+ * Tabs follow the role(s) where the user serves: Cook together is a
+ * volunteer capability, Manage is for organizers (shelter lead or lead
+ * organizer). An organizer who is not a volunteer does not see
+ * volunteer tabs, and vice versa. Tab labels are short and plain
+ * (Home / Sundays / Cook together / Manage / Profile, audit §5/§7);
+ * route names keep their internal names.
  */
 function MainTabs() {
   const { currentProgram, isSupervisor, isCoordinator, isVolunteer } = useAuth();
@@ -77,6 +79,9 @@ function MainTabs() {
     <Tabs.Navigator screenOptions={({ route }) => ({
       ...headerOptions,
       tabBarActiveTintColor: colors.purple,
+      // Muted purple passes AA on white; the default inactive gray did not.
+      tabBarInactiveTintColor: colors.muted,
+      tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
       tabBarIcon: ({ color, size }) => {
         const icons = {
           Home: 'home', Shifts: 'calendar', Parties: 'people',
@@ -86,24 +91,25 @@ function MainTabs() {
       },
     })}>
       <Tabs.Screen name="Home" component={HomeScreen} options={{
+        tabBarLabel: 'Home',
         title: currentProgram
           ? `${currentProgram.brand_name ?? currentProgram.name}`
           : 'Annalakshmi',
       }} />
       <Tabs.Screen name="Shifts" component={ShiftsScreen} options={{
-        title: `Shifts · ${roleSummary(currentProgram)}`,
+        tabBarLabel: 'Sundays', title: 'Sundays',
       }} />
       {isVolunteer ? (
         <Tabs.Screen name="Parties" component={CookingPartiesScreen}
-          options={{ title: 'Cooking parties' }} />
+          options={{ tabBarLabel: 'Cook together', title: 'Cook together' }} />
       ) : null}
       {showManage ? (
         <Tabs.Screen name="Manage" component={ManageHubScreen} options={{
-          title: isSupervisor ? 'Manage program' : 'Manage shelter',
+          tabBarLabel: 'Manage', title: 'Manage',
         }} />
       ) : null}
       <Tabs.Screen name="Profile" component={ProfilePrivacyScreen}
-        options={{ title: 'Profile & privacy' }} />
+        options={{ tabBarLabel: 'Profile', title: 'Profile' }} />
     </Tabs.Navigator>
   );
 }
@@ -136,11 +142,11 @@ export function RootNavigator() {
       ) : needsProgramSelection ? (
         <MainStack.Navigator screenOptions={headerOptions}>
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen}
-            options={{ title: 'Choose a program' }} />
+            options={{ title: 'Choose where you serve' }} />
         </MainStack.Navigator>
       ) : !hasAnyRole ? (
         <OnboardingStack.Navigator screenOptions={headerOptions}>
-          <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join a program' }}>
+          <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
             {() => <JoinProgramScreen onFinish={finishOnboarding} />}
           </OnboardingStack.Screen>
           <OnboardingStack.Screen name="FamilyRegistration" component={FamilyRegistrationScreen}
@@ -155,40 +161,40 @@ export function RootNavigator() {
       ) : (
         <MainStack.Navigator screenOptions={headerOptions}>
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
-          <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch program' }} />
-          <MainStack.Screen name="ShiftOffer" component={ShiftOfferScreen} options={{ title: 'Shift offers' }} />
-          <MainStack.Screen name="Waitlist" component={WaitlistScreen} />
-          <MainStack.Screen name="CookingParties" component={CookingPartiesScreen} options={{ title: 'Cooking parties' }} />
-          <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cooking party' }} />
-          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu / party card' }} />
-          <MainStack.Screen name="DeliveryRun" component={DeliveryRunScreen} options={{ title: 'Delivery run' }} />
-          <MainStack.Screen name="Recognition" component={RecognitionScreen} options={{ title: 'Recognition & awards' }} />
+          <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
+          <MainStack.Screen name="ShiftOffer" component={ShiftOfferScreen} options={{ title: 'A Sunday for your family' }} />
+          <MainStack.Screen name="Waitlist" component={WaitlistScreen} options={{ title: 'Waitlist' }} />
+          <MainStack.Screen name="CookingParties" component={CookingPartiesScreen} options={{ title: 'Cook together' }} />
+          <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
+          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu and invite card' }} />
+          <MainStack.Screen name="DeliveryRun" component={DeliveryRunScreen} options={{ title: 'Delivery' }} />
+          <MainStack.Screen name="Recognition" component={RecognitionScreen} options={{ title: 'Thank-you posts' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>
           <MainStack.Screen name="FamilyProfile" component={FamilyProfileScreen} options={{ title: 'Family profile' }} />
           <MainStack.Screen name="MyHistory" component={MyHistoryScreen} options={{ title: 'My service history' }} />
           <MainStack.Screen name="PhoneChange" component={PhoneChangeScreen} options={{ title: 'Change phone number' }} />
-          <MainStack.Screen name="JoinProgram" component={JoinProgramScreen} options={{ title: 'Join a program' }} />
-          <MainStack.Screen name="OpenShifts" component={OpenShiftsScreen} options={{ title: 'Open shifts' }} />
-          <MainStack.Screen name="MyApplications" component={MyApplicationsScreen} options={{ title: 'My applications' }} />
-          <MainStack.Screen name="Replacements" component={ReplacementsScreen} />
+          <MainStack.Screen name="JoinProgram" component={JoinProgramScreen} options={{ title: 'Join Annalakshmi' }} />
+          <MainStack.Screen name="OpenShifts" component={OpenShiftsScreen} options={{ title: 'Open Sundays' }} />
+          <MainStack.Screen name="MyApplications" component={MyApplicationsScreen} options={{ title: 'Sundays we asked for' }} />
+          <MainStack.Screen name="Replacements" component={ReplacementsScreen} options={{ title: 'Find a substitute' }} />
           <MainStack.Screen name="MyShelters" component={MySheltersScreen} options={{ title: 'My shelters' }} />
           <MainStack.Screen name="PhotoUpload" component={PhotoUploadScreen} options={{ title: 'Upload photos' }} />
           <MainStack.Screen name="ShelterEdit" component={ShelterEditScreen} options={{ title: 'Shelter' }} />
-          <MainStack.Screen name="Roster" component={RosterScreen} options={{ title: 'Program roster' }} />
-          <MainStack.Screen name="Volunteers" component={VolunteersScreen} />
+          <MainStack.Screen name="Roster" component={RosterScreen} options={{ title: 'All Sundays' }} />
+          <MainStack.Screen name="Volunteers" component={VolunteersScreen} options={{ title: 'Volunteers' }} />
           <MainStack.Screen name="VolunteerDetail" component={VolunteerDetailScreen} options={{ title: 'Volunteer' }} />
           <MainStack.Screen name="VolunteerImport" component={VolunteerImportScreen} options={{ title: 'Upload volunteers' }} />
-          <MainStack.Screen name="WhatsAppTrialBatches" component={WhatsAppTrialBatchesScreen} options={{ title: 'Welcome trial batches' }} />
-          <MainStack.Screen name="DuplicateReviews" component={DuplicateReviewsScreen} options={{ title: 'Duplicate-phone reviews' }} />
-          <MainStack.Screen name="ClaimEvents" component={ClaimEventsScreen} options={{ title: 'Claimed records' }} />
-          <MainStack.Screen name="Supervisors" component={SupervisorsScreen} options={{ title: 'Program Supervisors' }} />
-          <MainStack.Screen name="Coordinators" component={CoordinatorsScreen} />
+          <MainStack.Screen name="WhatsAppTrialBatches" component={WhatsAppTrialBatchesScreen} options={{ title: 'Welcome messages' }} />
+          <MainStack.Screen name="DuplicateReviews" component={DuplicateReviewsScreen} options={{ title: 'Same phone number twice' }} />
+          <MainStack.Screen name="ClaimEvents" component={ClaimEventsScreen} options={{ title: 'Matched records' }} />
+          <MainStack.Screen name="Supervisors" component={SupervisorsScreen} options={{ title: 'Organizers' }} />
+          <MainStack.Screen name="Coordinators" component={CoordinatorsScreen} options={{ title: 'Organizers' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
-          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage shift' }} />
-          <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Recognition approval' }} />
-          <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Program settings' }} />
+          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Sunday' }} />
+          <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts to approve' }} />
+          <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Annalakshmi settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="ManageProgram" component={ManageHubScreen} options={{ title: 'Manage' }} />
         </MainStack.Navigator>

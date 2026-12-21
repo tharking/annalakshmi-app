@@ -8,20 +8,20 @@ import { colors, radius, spacing, typography } from '../theme';
 import { Chip } from './ui';
 
 /** Shared WhatsApp-guardrail labels/display (docs/roles.md). Copy is
- * plain about the two opt-out levels so supervisors never confuse
+ * plain about the two opt-out levels so lead organizers never confuse
  * MANUAL (manual-only) with LEAVE/STOP (program opt-out). */
 
 export const OPT_IN_LABEL: Record<WhatsAppOptInStatus, string> = {
-  unknown: 'Opt-in unknown',
-  attested: 'Opt-in attested',
-  confirmed: 'Opt-in confirmed',
+  unknown: 'Agreed to WhatsApp messages unknown',
+  attested: 'Agreed to WhatsApp messages attested',
+  confirmed: 'Agreed to WhatsApp messages confirmed',
   opted_out: 'Opted out',
 };
 export const OPT_IN_HELP: Record<WhatsAppOptInStatus, string> = {
-  unknown: 'No opt-in basis recorded, so no shift messages are sent.',
-  attested: 'A supervisor attested this existing volunteer agreed to WhatsApp coordination.',
+  unknown: 'No agreed to WhatsApp messages basis recorded, so no Sunday messages are sent.',
+  attested: 'A lead organizer attested this existing volunteer agreed to WhatsApp coordination.',
   confirmed: 'The volunteer confirmed WhatsApp messages themselves.',
-  opted_out: 'Program opt-out (LEAVE/STOP). No program messages. A supervisor cannot override a STOP; only the volunteer can re-opt-in.',
+  opted_out: 'Program opt-out (LEAVE/STOP). No program messages. A lead organizer cannot override a STOP; only the volunteer can re-agreed to WhatsApp messages.',
 };
 export const SCHEDULING_LABEL: Record<SchedulingMode, string> = {
   auto: 'Auto-scheduling',
@@ -39,7 +39,7 @@ export function schedulingModeOf(optIn?: WhatsAppOptIn | null): SchedulingMode {
     ?? (optIn?.auto_scheduling_opted_out ? 'manual_only' : 'auto');
 }
 
-/** Opt-in + scheduling chips for list rows and detail. Program
+/** Agreed to WhatsApp messages + scheduling chips for list rows and detail. Program
  * opt-out replaces the scheduling chip (they are out entirely). */
 export function OptInChips({ status, mode }: {
   status?: WhatsAppOptInStatus; mode?: SchedulingMode;
@@ -51,7 +51,7 @@ export function OptInChips({ status, mode }: {
       {status !== 'opted_out' && mode
         ? <Chip label={SCHEDULING_LABEL[mode]} selected={mode === 'manual_only'} />
         : null}
-      {status === 'unknown' ? <Chip label="No shift messages" /> : null}
+      {status === 'unknown' ? <Chip label="No Sunday messages" /> : null}
     </View>
   );
 }
@@ -214,7 +214,7 @@ export function BatchWarning({ batch }: { batch: WhatsAppSendBatch }) {
   return (
     <View style={styles.warningBox} accessibilityRole="alert">
       <Text style={styles.warningTitle}>
-        Warning: too many opt-outs in the trial batch
+        Warning: too many opt-outs in the welcome message group
       </Text>
       {batch.warning_message ? (
         <Text style={styles.warningBody}>{batch.warning_message}</Text>

@@ -21,7 +21,7 @@ import { typography } from '../theme';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
-/** Current program + role(s), with a persisted switcher. Shown on
+/** Current program + roles, with a persisted switcher. Shown on
  * Home/Profile so the selected program and role are always visible. */
 export function ProgramSwitcher() {
   const navigation = useNavigation<Nav>();
@@ -66,7 +66,7 @@ export function isSupervisorOfCurrent(
     || user?.supervised_program_slugs?.includes(programSlug));
 }
 
-/** Supervisor: edit program name/branding/city shown on signup links. */
+/** Lead organizer: edit program name/branding/city shown on signup links. */
 export function ProgramSettingsScreen() {
   const { currentProgram, refreshPrograms } = useAuth();
   const [form, setForm] = useState({ name: '', brand_name: '', tagline: '',
@@ -145,7 +145,7 @@ const SECRET_FIELDS = [
 const META_CONNECT_REDIRECT = 'annalakshmi://meta-connect';
 
 const META_NOT_CONFIGURED_NOTE =
-  "One-tap connect isn't set up by the operator yet — use manual tokens below.";
+  "One-tap connect is not set up yet. Nothing is broken: a lead organizer can finish Meta setup later, or use Advanced account settings below. Volunteers are not affected.";
 
 /** Parse session_id/status/error out of the auth redirect URL
  * (annalakshmi://meta-connect?session_id=..&status=assets_pending). */
@@ -226,7 +226,7 @@ function pageLabel(page: MetaPage): string {
 }
 
 /**
- * Supervisor: this program's own WhatsApp account and Facebook /
+ * Lead organizer: this program's own WhatsApp account and Facebook /
  * Instagram handles. Secrets are write-only — the server returns only
  * configured status + masked last 4, and blank means "leave unchanged".
  */
@@ -257,6 +257,7 @@ export function ChannelSettingsScreen() {
     useState<string | undefined>();
   const [selectedPageId, setSelectedPageId] = useState<string | undefined>();
   const [connectInstagram, setConnectInstagram] = useState(true);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const refreshMetaStatus = useCallback(async () => {
     if (!slug) return;
@@ -284,7 +285,7 @@ export function ChannelSettingsScreen() {
       const next: Record<string, string | boolean> = {};
       for (const [key, value] of Object.entries(data)) {
         if (typeof value === 'string' || typeof value === 'boolean') next[key] = value;
-        // Numeric guardrail settings (trial batch size, thresholds,
+        // Numeric guardrail settings (welcome message group size, thresholds,
         // observation window) edit as text, save back as numbers.
         else if (typeof value === 'number') next[key] = String(value);
       }
@@ -316,7 +317,7 @@ export function ChannelSettingsScreen() {
 
   if (!currentProgram) {
     return <Screen><EmptyState title="No program selected"
-      message="Channel settings belong to a program." /></Screen>;
+      message="Account settings belong to a program." /></Screen>;
   }
   if (loading) return <Screen><Loading /></Screen>;
   if (error) {
@@ -369,7 +370,7 @@ export function ChannelSettingsScreen() {
             `${key.replace(/_/g, ' ')} must be a whole number of 0 or more.`);
         }
         if (key === 'whatsapp_trial_batch_size' && value < 1) {
-          throw new Error('Trial batch size must be at least 1.');
+          throw new Error('Welcome message group size must be at least 1.');
         }
         if (key === 'whatsapp_trial_opt_out_threshold_percent' && value > 100) {
           throw new Error('Opt-out warning threshold must be 100% or less.');
@@ -381,46 +382,46 @@ export function ChannelSettingsScreen() {
       }
       await api.updateChannelConfig(currentProgram.slug, body);
       setSecrets({});
-      setNotice('Channel settings saved for this program.');
+      setNotice('Account settings saved for this program.');
       await reload();
     } catch (e) {
       setActionError(e instanceof Error ? e.message
-        : 'Could not save channel settings.');
+        : 'Could not save account settings.');
     } finally { setBusy(false); }
   };
-  const runTest = async (channel: 'whatsapp' | 'facebook' | 'instagram') => {
+  const runTest = async (account: 'whatsapp' | 'facebook' | 'instagram') => {
     const live = (data?.posting_mode ?? form.posting_mode) === 'live';
-    const enabled = channel === 'whatsapp' ? Boolean(form.whatsapp_enabled)
-      : channel === 'facebook' ? Boolean(form.facebook_enabled)
+    const enabled = account === 'whatsapp' ? Boolean(form.whatsapp_enabled)
+      : account === 'facebook' ? Boolean(form.facebook_enabled)
         : Boolean(form.instagram_enabled);
     // A live social test publishes a public post: explicit confirm first.
-    if (live && enabled && channel !== 'whatsapp') {
+    if (live && enabled && account !== 'whatsapp') {
       const ok = await confirmAction(
-        `Live ${channel} test?`,
+        `Live ${account} test?`,
         'Posting mode is live, so this test will publish a real public '
-        + `post on ${channel}. Continue?`,
+        + `post on ${account}. Continue?`,
         'Publish test post');
       if (!ok) return;
     }
-    if (live && enabled && channel === 'whatsapp') {
+    if (live && enabled && account === 'whatsapp') {
       const ok = await confirmAction('Live WhatsApp test?',
         'Posting mode is live, so a real test message will be sent to your own phone only.',
         'Send test');
       if (!ok) return;
     }
-    setTesting(channel); setActionError(undefined);
+    setTesting(account); setActionError(undefined);
     try {
       const result = await api.testChannel(
-        currentProgram.slug, channel, live && enabled);
+        currentProgram.slug, account, live && enabled);
       setTestResults((r) => [result, ...r]);
     } catch (e) {
       setActionError(e instanceof Error ? e.message
-        : `The ${channel} test did not go through.`);
+        : `The ${account} test did not go through.`);
     } finally { setTesting(undefined); }
   };
 
   // --- One-tap Meta connect. Connecting stores the account/token
-  // only; enabling the channel / live posting stays manual below.
+  // only; enabling the account / live posting stays manual below.
   const finishSelect = async (
     session: MetaConnectSession, payload: MetaConnectSelectPayload,
   ) => {
@@ -433,7 +434,7 @@ export function ChannelSettingsScreen() {
       setSetupNotes(result.setup?.notes ?? []);
       setMetaNoticeTone('success');
       setMetaNotice(
-        'Connected. Channel stays off/dry-run until you enable it below.');
+        'Connected. Account stays off/test mode until you enable it below.');
       await refreshMetaStatus();
       await reload();
     } catch (e) {
@@ -444,12 +445,12 @@ export function ChannelSettingsScreen() {
 
   /** Assets are in: auto-select a single choice, else show the
    * picker. A lone Page with a linked Instagram still goes through
-   * the picker so the Instagram toggle is the supervisor's call. */
+   * the picker so the Instagram toggle is the lead organizer's call. */
   const handleMetaSession = async (session: MetaConnectSession) => {
     if (session.status === 'completed') {
       setMetaNoticeTone('success');
       setMetaNotice(
-        'Connected. Channel stays off/dry-run until you enable it below.');
+        'Connected. Account stays off/test mode until you enable it below.');
       await refreshMetaStatus();
       await reload();
       return;
@@ -501,7 +502,7 @@ export function ChannelSettingsScreen() {
     setPendingSession(session);
   };
 
-  const connectMeta = async (channel: MetaConnectChannel) => {
+  const connectMeta = async (account: MetaConnectChannel) => {
     if (Platform.OS === 'web') {
       // expo-web-browser auth sessions need the native app scheme
       // redirect; on web they cannot return to the app.
@@ -509,12 +510,12 @@ export function ChannelSettingsScreen() {
         'app yet. Use the mobile app, or Advanced: manual tokens below.');
       return;
     }
-    setMetaBusy(channel); setMetaError(undefined); setMetaNotice(undefined);
+    setMetaBusy(account); setMetaError(undefined); setMetaNotice(undefined);
     setSetupNotes([]); setPendingSession(undefined);
     setSelectedWhatsAppKey(undefined); setSelectedPageId(undefined);
     setConnectInstagram(true);
     try {
-      const start = await api.metaConnectStart(currentProgram.slug, channel);
+      const start = await api.metaConnectStart(currentProgram.slug, account);
       const result = await WebBrowser.openAuthSessionAsync(
         start.authorization_url, META_CONNECT_REDIRECT);
       if (result.type !== 'success') {
@@ -573,19 +574,19 @@ export function ChannelSettingsScreen() {
   };
 
   const disconnectMeta = async (
-    channel: MetaConnectChannel | 'instagram', label: string,
+    account: MetaConnectChannel | 'instagram', label: string,
   ) => {
     const ok = await confirmAction(`Disconnect ${label}?`,
       `This removes the connected ${label} account/token for this `
-      + 'program, so the channel stops using it. You can reconnect '
+      + 'program, so the account stops using it. You can reconnect '
       + 'later, or paste a manual token below.',
       'Disconnect');
     if (!ok) return;
-    setMetaBusy(`disconnect-${channel}`);
+    setMetaBusy(`disconnect-${account}`);
     setMetaError(undefined); setMetaNotice(undefined); setSetupNotes([]);
     try {
       setMetaStatus(await api.metaConnectDisconnect(
-        currentProgram.slug, channel));
+        currentProgram.slug, account));
       setMetaNoticeTone('success');
       setMetaNotice(`${label} disconnected.`);
       await reload();
@@ -625,14 +626,14 @@ export function ChannelSettingsScreen() {
       <Text style={typography.body}>
         These accounts belong to {currentProgram.brand_name ?? currentProgram.name}
         {' '}only. Tokens are stored encrypted and never shown again.
-        Posting stays in dry-run until you switch it to live.
+        Posting stays in test mode until you switch it to live.
       </Text>
       <Card>
         <Text style={typography.heading}>Connect accounts</Text>
         <Text style={typography.small}>
           One-tap connect signs you in with Meta and stores the account
           for this program. Connecting does not turn anything on: the
-          channel stays off/dry-run until you enable it below.
+          account stays off/test mode until you enable it below.
         </Text>
         <Text style={typography.body}>
           {metaStatusLine('WhatsApp', metaStatus?.whatsapp,
@@ -733,7 +734,7 @@ export function ChannelSettingsScreen() {
                   selectedPage.instagram.username ?? 'linked account'}`}
                 value={connectInstagram}
                 onChange={setConnectInstagram}
-                description="Uses the Instagram business account linked to this Page. Posting still stays off/dry-run until you enable it below." />
+                description="Uses the Instagram business account linked to this Page. Posting still stays off/test mode until you enable it below." />
             ) : null}
             <Button
               title={pendingSession.channel === 'whatsapp'
@@ -772,12 +773,17 @@ export function ChannelSettingsScreen() {
             }} />
         ) : null}
       </Card>
+      <Button title={showAdvanced
+          ? 'Hide advanced account settings'
+          : 'Advanced account settings (templates, tokens, message rules)'}
+        variant="secondary" onPress={() => setShowAdvanced(v => !v)} />
+      {showAdvanced ? (<>
       <Card>
         <Text style={typography.heading}>WhatsApp account</Text>
         <ToggleRow label="WhatsApp enabled for this program"
           value={Boolean(form.whatsapp_enabled)}
           onChange={(v) => set('whatsapp_enabled', v)}
-          description="Offers, reminders and codes send from this number." />
+          description="Sunday invitations, reminders and codes send from this number." />
         <TextField label="Display number" value={text('whatsapp_display_number')}
           onChangeText={(v) => set('whatsapp_display_number', v)}
           keyboardType="phone-pad" placeholder="+1 425 555 0100" />
@@ -790,7 +796,7 @@ export function ChannelSettingsScreen() {
         <TextField label="OTP template name" value={text('whatsapp_otp_template')}
           onChangeText={(v) => set('whatsapp_otp_template', v)} autoCapitalize="none"
           hint="Blank uses the deployment default template." />
-        <TextField label="Shift offer template name" value={text('whatsapp_offer_template')}
+        <TextField label="Sunday invitation template name" value={text('whatsapp_offer_template')}
           onChangeText={(v) => set('whatsapp_offer_template', v)} autoCapitalize="none" />
         <TextField label="Reminder (1 month) template"
           value={text('whatsapp_reminder_1month_template')}
@@ -807,14 +813,14 @@ export function ChannelSettingsScreen() {
           hint="Sent once when a volunteer is added: approved list, reply YES / MANUAL / LEAVE / STOP." />
       </Card>
       <Card>
-        <Text style={typography.heading}>WhatsApp opt-in guardrails</Text>
+        <Text style={typography.heading}>WhatsApp messages — who agreed</Text>
         <ToggleRow
-          label="Require volunteer-confirmed opt-in"
+          label="Only message volunteers who confirmed themselves"
           value={form.whatsapp_opt_in_strictness === 'confirmation_required'}
           onChange={(v) => set('whatsapp_opt_in_strictness',
             v ? 'confirmation_required' : 'attestation_allowed')}
-          description="Off (default): a supervisor attestation that an existing volunteer agreed to WhatsApp coordination is enough for shift messages. On: only volunteers who confirmed themselves receive business-initiated shift messages; attested and unknown are blocked. Opted-out is always blocked." />
-        <TextField label="Welcome trial batch size"
+          description="Off (default): a lead organizer confirming an existing volunteer agreed to WhatsApp coordination is enough for Sunday messages. On: only volunteers who confirmed themselves receive business-initiated Sunday messages; attested and unknown are blocked. Opted-out is always blocked." />
+        <TextField label="Welcome message group size"
           value={text('whatsapp_trial_batch_size')}
           onChangeText={(v) => set('whatsapp_trial_batch_size', v)}
           keyboardType="number-pad"
@@ -856,10 +862,10 @@ export function ChannelSettingsScreen() {
         <TextField label="Instagram handle" value={text('instagram_handle')}
           onChangeText={(v) => set('instagram_handle', v)} autoCapitalize="none"
           placeholder="@sewa.seattle" />
-        <ToggleRow label="Live posting (off = dry-run, log only)"
+        <ToggleRow label="Live posting (off = test mode, log only)"
           value={form.posting_mode === 'live'}
           onChange={(v) => set('posting_mode', v ? 'live' : 'dry_run')}
-          description="Recognition posts publish only when this is on and the channel is enabled." />
+          description="Thank-you posts publish only when this is on and the account is enabled." />
       </Card>
       <Card>
         <Text style={typography.heading}>
@@ -869,20 +875,21 @@ export function ChannelSettingsScreen() {
           Only needed if one-tap connect above is unavailable, or you
           manage Meta tokens yourself. Tokens are write-only: leave a
           field blank to keep the stored value. Saving a manual token
-          does not enable the channel either.
+          does not enable the account either.
         </Text>
         {SECRET_FIELDS.map(([key, label]) => (
           <TextField key={key} label={label} value={secrets[key] ?? ''}
-            onChangeText={(v) => setSecrets((s) => ({ ...s, [key]: v }))}
+            onChangeText={(v) => setSecrets(s => ({ ...s, [key]: v }))}
             autoCapitalize="none" secureTextEntry hint={secretStatus(key)} />
         ))}
       </Card>
+      </>) : null}
       <Card>
-        <Text style={typography.heading}>Test channels</Text>
+        <Text style={typography.heading}>Test accounts</Text>
         <Text style={typography.small}>
           Mode: {String(form.posting_mode ?? data?.posting_mode ?? 'dry_run') === 'live'
             ? 'live (real sends/posts, with confirmation)'
-            : 'dry-run (simulated, nothing sent or posted)'}.
+            : 'test mode (simulated, nothing sent or posted)'}.
           WhatsApp tests go to your own phone only. Save settings first
           if you changed the mode or toggles.
         </Text>
@@ -910,7 +917,7 @@ export function ChannelSettingsScreen() {
       </Card>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {actionError ? <Notice message={actionError} tone="error" /> : null}
-      <Button title="Save channel settings" onPress={save} loading={busy} />
+      <Button title="Save account settings" onPress={save} loading={busy} />
     </Screen>
   );
 }

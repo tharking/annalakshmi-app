@@ -29,8 +29,8 @@ export interface PoolFamily {
 }
 
 /**
- * Families a coordinator/supervisor can assign or map from: the full
- * program volunteer list (readable by coordinators of any shelter in
+ * Families a shelter organizer/lead organizer can assign or map from: the full
+ * program volunteer list (readable by shelter organizers of any shelter in
  * the program, privacy-safe, with each family's shelter mappings).
  * Families mapped to the shelter in view rank first, preferred ahead
  * of eligible; everyone else in the program is still assignable.
@@ -46,9 +46,9 @@ export function useVolunteerPool(shelterId: Id) {
       if (!id) return [];
       const mappings = m.shelter_mappings ?? [];
       const here = mappings.find(
-        (s) => String(s.shelter_id) === String(shelterId));
+        s => String(s.shelter_id) === String(shelterId));
       const elsewhere = mappings.filter(
-        (s) => s.is_active && String(s.shelter_id) !== String(shelterId));
+        s => s.is_active && String(s.shelter_id) !== String(shelterId));
       let rank = 3;
       let detail: string | undefined;
       if (here?.is_active && here.preferred) {
@@ -60,7 +60,7 @@ export function useVolunteerPool(shelterId: Id) {
       } else if (here) {
         rank = 5; detail = 'left this shelter';
       } else if (elsewhere.length) {
-        detail = `mapped to ${elsewhere.map((s) => s.shelter_name).join(', ')}`;
+        detail = `mapped to ${elsewhere.map(s => s.shelter_name).join(', ')}`;
       }
       return [{
         rank,
@@ -80,11 +80,11 @@ export function useVolunteerPool(shelterId: Id) {
   };
 }
 
-/** Delete a shift, honouring the confirmed-assignment guard: a 409
+/** Delete a Sunday, honouring the confirmed-assignment guard: a 409
  * means confirmed families exist; force only after explicit confirm. */
 export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
-  const ok = await confirmAction('Delete this shift?',
-    'The shift, its applications and offers will be removed.', 'Delete shift');
+  const ok = await confirmAction('Delete this Sunday?',
+    'The Sunday, its asks to serve and Sunday invitations will be removed.', 'Delete Sunday');
   if (!ok) return false;
   try {
     await api.deleteShift(shiftId);
@@ -93,7 +93,7 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
     if (e instanceof ApiError && e.status === 409
       && /confirmed/i.test(e.message)) {
       const force = await confirmAction('Confirmed assignments exist',
-        `${e.message}\n\nForce-delete cancels assignments, party, delivery run and applications, and notifies the families.`,
+        `${e.message}\n\nForce-delete cancels assignments, party, delivery and asks to serve, and notifies the families.`,
         'Force delete');
       if (!force) return false;
       await api.deleteShift(shiftId, true);
@@ -103,17 +103,17 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
   }
 }
 
-type Section = 'shifts' | 'applications' | 'volunteers' | 'menus';
+type Section = 'Sundays' | 'asks to serve' | 'volunteers' | 'menus';
 
-/** Coordinator (own shelter) / supervisor shelter management. */
+/** Shelter organizer (own shelter) / lead organizer shelter management. */
 export function ShelterManageScreen(
   { route }: { route: { params: { shelterId: Id; shelterName?: string } } },
 ) {
   const navigation = useNav();
   const { shelterId, shelterName } = route.params;
-  const [section, setSection] = useState<Section>('shifts');
+  const [section, setSection] = useState<Section>('Sundays');
   const sections: [Section, string][] = [
-    ['shifts', 'Shifts'], ['applications', 'Applications'],
+    ['Sundays', 'Sundays'], ['asks to serve', 'Asks to serve'],
     ['volunteers', 'Volunteers'], ['menus', 'Menus'],
   ];
   return (
@@ -124,13 +124,13 @@ export function ShelterManageScreen(
           <Chip key={key} label={label} selected={section === key}
             onPress={() => setSection(key)} />
         ))}
-        <Chip label="Recognition queue" onPress={() => navigation.navigate(
+        <Chip label="Thank-you posts to approve" onPress={() => navigation.navigate(
           'RecognitionQueue', { shelterId, shelterName })} />
-        <Chip label="Coordinators" onPress={() => navigation.navigate(
+        <Chip label="Shelter organizers" onPress={() => navigation.navigate(
           'Coordinators', { shelterId, shelterName })} />
       </View>
-      {section === 'shifts' ? <ShiftsSection shelterId={shelterId} /> : null}
-      {section === 'applications'
+      {section === 'Sundays' ? <ShiftsSection shelterId={shelterId} /> : null}
+      {section === 'asks to serve'
         ? <ApplicationsSection shelterId={shelterId} /> : null}
       {section === 'volunteers'
         ? <VolunteersSection shelterId={shelterId} /> : null}
@@ -153,7 +153,7 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
 
   const add = async () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
-      setError('Enter the shift date as YYYY-MM-DD.'); return;
+      setError('Enter the Sunday date as YYYY-MM-DD.'); return;
     }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
@@ -161,32 +161,32 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
         shelter_id: shelterId, date: date.trim(),
         ...(meals.trim() ? { meals_needed: Number(meals) } : {}),
       });
-      setNotice(`Shift added for ${formatDate(shift.date)}. It inherits the shelter menu.`);
+      setNotice(`Sunday added for ${formatDate(shift.date)}. It inherits the shelter menu.`);
       setDate(''); setMeals('');
       await shifts.reload();
-    } catch (e) { setError(errText(e, 'Could not add that shift.')); }
+    } catch (e) { setError(errText(e, 'Could not add that Sunday.')); }
     finally { setBusy(false); }
   };
   const remove = async (shiftId: Id) => {
     setError(undefined); setNotice(undefined);
     try {
       if (await deleteShiftWithGuard(shiftId)) {
-        setNotice('Shift deleted.');
+        setNotice('Sunday deleted.');
         await shifts.reload();
       }
-    } catch (e) { setError(errText(e, 'Could not delete that shift.')); }
+    } catch (e) { setError(errText(e, 'Could not delete that Sunday.')); }
   };
 
   const sorted = [...(shifts.data ?? [])].sort(
     (a, b) => String(a.date).localeCompare(String(b.date)));
   return (
     <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Shifts</Text>
+      <Text style={typography.heading}>Sundays</Text>
       {shifts.loading ? <Loading />
         : shifts.error ? <ErrorState message={shifts.error} onRetry={shifts.reload} />
         : sorted.length === 0
-          ? <EmptyState title="No shifts yet" message="Add the first shift below." />
-          : sorted.map((s) => (
+          ? <EmptyState title="No Sundays yet" message="Add the first Sunday below." />
+          : sorted.map(s => (
             <Card key={String(s.id)}>
               <Pressable onPress={() => navigation.navigate('ShiftManage',
                 { shiftId: s.id })}>
@@ -200,20 +200,20 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
                   {s.delivery_family?.name ?? 'open'}
                 </Text>
                 {s.status ? <Chip label={s.status} /> : null}
-                <Text style={typography.small}>Tap to assign, review applications, or fix.</Text>
+                <Text style={typography.small}>Tap to assign, review asks to serve, or fix.</Text>
               </Pressable>
-              <Button title="Delete shift" variant="danger"
+              <Button title="Delete Sunday" variant="danger"
                 onPress={() => void remove(s.id)} />
             </Card>))}
       <Card>
-        <Text style={typography.heading}>Add a shift</Text>
+        <Text style={typography.heading}>Add a Sunday</Text>
         <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
           autoCapitalize="none" placeholder="2026-12-27" />
         <TextField label="Meals needed (optional, defaults to shelter)" value={meals}
           onChangeText={setMeals} keyboardType="number-pad" />
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
-        <Button title="Add shift" onPress={add} loading={busy} />
+        <Button title="Add Sunday" onPress={add} loading={busy} />
       </Card>
     </View>
   );
@@ -225,6 +225,13 @@ function ApplicationCard({ application, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const act = async (approve: boolean) => {
+    const ok = await confirmAction(
+      approve ? 'Approve and assign?' : 'Say no to this family?',
+      approve
+        ? `${application.family?.name ?? 'This family'} will be assigned and messaged on WhatsApp. Other waiting asks for a filled job will close.`
+        : `${application.family?.name ?? 'This family'} will not be assigned this Sunday.`,
+      approve ? 'Approve and assign' : 'Say no');
+    if (!ok) return;
     setBusy(true); setError(undefined);
     try {
       if (approve) await api.approveApplication(application.id);
@@ -239,7 +246,7 @@ function ApplicationCard({ application, onDone }: {
       <Text style={typography.small}>
         {formatDate(application.shift_date)}
         {application.shelter_name ? ` · ${application.shelter_name}` : ''}
-        {' · '}{application.role} · {application.status}
+        {' · '}{application.role === 'cook_delivery' ? 'Cook + delivery' : application.role === 'cook' ? 'Cook' : 'Delivery'} · {application.status === 'pending' ? 'Waiting' : application.status}
       </Text>
       {application.message
         ? <Text style={typography.small}>“{application.message}”</Text> : null}
@@ -250,7 +257,7 @@ function ApplicationCard({ application, onDone }: {
         <>
           <Button title="Approve and assign" loading={busy}
             onPress={() => void act(true)} />
-          <Button title="Reject" variant="danger" disabled={busy}
+          <Button title="Say no" variant="danger" disabled={busy}
             onPress={() => void act(false)} />
         </>
       ) : null}
@@ -264,26 +271,26 @@ function ApplicationsSection({ shelterId }: { shelterId: Id }) {
   const applications = useAsync(async () => {
     const shifts = await api.shifts(slug, { shelter: shelterId });
     const upcoming = shifts
-      .filter((s) => s.status !== 'completed' && s.status !== 'cancelled')
+      .filter(s => s.status !== 'completed' && s.status !== 'cancelled')
       .slice(0, 30);
     const lists = await Promise.all(
-      upcoming.map((s) => api.shiftApplications(s.id, 'pending')
+      upcoming.map(s => api.shiftApplications(s.id, 'pending')
         .catch(() => [] as ShiftApplication[])));
     return lists.flat();
   }, [slug, shelterId]);
   return (
     <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Pending applications</Text>
+      <Text style={typography.heading}>Pending asks to serve</Text>
       <Text style={typography.small}>
-        Applying never auto-assigns. Approving assigns the slot and
-        closes other pending applications for a now-filled slot.
+        Applying never auto-assigns. Approving assigns the job and
+        closes other pending asks to serve for a now-filled job.
       </Text>
       {applications.loading ? <Loading />
         : applications.error
           ? <ErrorState message={applications.error} onRetry={applications.reload} />
           : (applications.data ?? []).length === 0
-            ? <EmptyState title="No pending applications"
-                message="Volunteer applications for this shelter's open shifts will appear here." />
+            ? <EmptyState title="No pending asks to serve"
+                message="Volunteer asks to serve for this shelter's open Sundays will appear here." />
             : (applications.data ?? []).map((a) => (
               <ApplicationCard key={String(a.id)} application={a}
                 onDone={applications.reload} />))}
@@ -388,13 +395,13 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
     finally { setBusyId(undefined); }
   };
   const selectedIds = new Set(
-    (selections.data ?? []).map((s) => String(s.menu_item)));
+    (selections.data ?? []).map(s => String(s.menu_item)));
 
   return (
     <View style={{ gap: 12 }}>
       <Text style={typography.heading}>Shelter menu</Text>
       <Text style={typography.small}>
-        Selected from the shared menu library. New shifts inherit this
+        Selected from the shared menu library. New Sundays inherit this
         menu; serves can be overridden per shelter.
       </Text>
       {selections.loading ? <Loading />
@@ -403,7 +410,7 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
           : (selections.data ?? []).length === 0
             ? <EmptyState title="No menu selected yet"
                 message="Add items from the library below." />
-            : (selections.data ?? []).map((s) => (
+            : (selections.data ?? []).map(s => (
               <Card key={String(s.id)}>
                 <Text style={typography.body}>
                   {s.menu_item_detail?.name ?? 'Menu item'}
@@ -480,7 +487,9 @@ export function ShiftManageScreen(
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
-  const act = async (fn: () => Promise<unknown>, done: string) => {
+  const act = async (fn: () => Promise<unknown>, done: string,
+    confirm?: [string, string, string]) => {
+    if (confirm && !(await confirmAction(...confirm))) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       await fn();
@@ -493,7 +502,7 @@ export function ShiftManageScreen(
 
   if (shift.loading) return <Screen><Loading /></Screen>;
   if (shift.error || !shift.data) {
-    return <Screen><ErrorState message={shift.error ?? 'Shift not found.'}
+    return <Screen><ErrorState message={shift.error ?? 'Sunday not found.'}
       onRetry={shift.reload} /></Screen>;
   }
   const s = shift.data;
@@ -502,7 +511,7 @@ export function ShiftManageScreen(
   ];
   return (
     <Screen>
-      <Text style={typography.title}>{s.shelter?.name ?? 'Shift'}</Text>
+      <Text style={typography.title}>{s.shelter?.name ?? 'Sunday'}</Text>
       <Text style={typography.body}>
         {formatDate(s.date)}
         {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
@@ -514,27 +523,29 @@ export function ShiftManageScreen(
         <Text style={typography.body}>Cook: {s.cook_family?.name ?? 'open'}</Text>
         <Text style={typography.body}>Delivery: {s.delivery_family?.name ?? 'open'}</Text>
         {s.pending_applications !== undefined
-          ? <Text style={typography.small}>{s.pending_applications} pending application(s)</Text> : null}
+          ? <Text style={typography.small}>{s.pending_applications} families asked to serve</Text> : null}
         {s.open_replacements !== undefined
-          ? <Text style={typography.small}>{s.open_replacements} open replacement(s)</Text> : null}
+          ? <Text style={typography.small}>{s.open_replacements} open substitutes</Text> : null}
         {s.party_id ? (
-          <Button title="View cooking party / invite card" variant="secondary"
+          <Button title="View cook-together Sunday / invite card" variant="secondary"
             onPress={() => navigation.navigate('PartyDetail',
               { partyId: s.party_id! })} />
         ) : null}
         <Button title="Unassign cook" variant="ghost" disabled={busy || !s.cook_family}
           onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
-            'Cook slot freed.')} />
+            'Cook job freed.',
+            ['Free the cook job?', 'The family will no longer be assigned to cook this Sunday.', 'Free job'])} />
         <Button title="Unassign delivery" variant="ghost"
           disabled={busy || !s.delivery_family}
           onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
-            'Delivery slot freed.')} />
+            'Delivery job freed.',
+            ['Free the delivery job?', 'The family will no longer be assigned to deliver this Sunday.', 'Free job'])} />
       </Card>
       <Card>
         <Text style={typography.heading}>Assign / reassign</Text>
         <Text style={typography.small}>
-          Cook and delivery are separate slots; one family may hold both.
-          Assigning syncs the offer, delivery run and cooking party.
+          Cook and delivery are separate jobs; one family may hold both.
+          Assigning syncs the Sunday invitation, delivery and cook-together Sunday.
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {roleOptions.map(([value, label]) => (
@@ -547,7 +558,7 @@ export function ShiftManageScreen(
           : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
           : (pool.data ?? []).length === 0
             ? <EmptyState title="No families to assign"
-                message="No volunteer families in this program yet. Approve an application below, or ask the Program Supervisor to add volunteers." />
+                message="No volunteer families in this program yet. Approve an ask to serve below, or ask the Lead organizer to add volunteers." />
             : (pool.data ?? []).map((f) => (
               <Chip key={String(f.id)}
                 label={`${f.name}${f.detail ? ` · ${f.detail}` : ''}`}
@@ -557,14 +568,15 @@ export function ShiftManageScreen(
         <Button title="Assign selected family" loading={busy} disabled={!familyId}
           onPress={() => familyId && void act(
             () => api.assignShift(shiftId, familyId, role),
-            'Assignment saved. The family is notified on WhatsApp.')} />
+            'Assignment saved. The family is notified on WhatsApp.',
+            ['Assign this family?', 'They will be messaged on WhatsApp about this Sunday.', 'Assign'])} />
       </Card>
-      <Text style={typography.heading}>Applications</Text>
+      <Text style={typography.heading}>Asks to serve</Text>
       {applications.loading ? <Loading />
         : applications.error
           ? <ErrorState message={applications.error} onRetry={applications.reload} />
           : (applications.data ?? []).length === 0
-            ? <EmptyState title="No applications for this shift" />
+            ? <EmptyState title="No asks to serve for this Sunday" />
             : (applications.data ?? []).map((a) => (
               <ApplicationCard key={String(a.id)} application={a}
                 onDone={async () => {
@@ -573,12 +585,12 @@ export function ShiftManageScreen(
                 }} />))}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Delete shift" variant="danger" disabled={busy}
+      <Button title="Delete Sunday" variant="danger" disabled={busy}
         onPress={() => void (async () => {
           setError(undefined);
           try {
             if (await deleteShiftWithGuard(shiftId)) navigation.goBack();
-          } catch (e) { setError(errText(e, 'Could not delete that shift.')); }
+          } catch (e) { setError(errText(e, 'Could not delete that Sunday.')); }
         })()} />
     </Screen>
   );
@@ -605,7 +617,7 @@ function RecognitionCard({ post, onDone }: {
 
   return (
     <Card>
-      <Text style={typography.body}>{post.title ?? post.family_name ?? 'Recognition post'}</Text>
+      <Text style={typography.body}>{post.title ?? post.family_name ?? 'Thank-you post'}</Text>
       <Text style={typography.small}>
         {[post.shelter_name, post.family_name, post.award_tier]
           .filter(Boolean).join(' · ')}
@@ -637,12 +649,16 @@ function RecognitionCard({ post, onDone }: {
       {post.status === 'approved' ? (
         <Button title="Publish approved post" loading={busy}
           onPress={() => void act(async () => {
+            const ok = await confirmAction('Publish this thank-you post?',
+              'If Facebook/Instagram is connected and live, this posts publicly. In test mode nothing is posted.',
+              'Publish');
+            if (!ok) return 'Not published.';
             const result = await api.publishRecognition(id);
             const summary = result.results
               .map((r) => `${r.channel}: ${r.status}${r.error ? ` (${r.error})` : ''}`)
               .join(' · ');
             return `Publish result — ${summary || result.post.status || 'done'}. `
-              + 'Dry-run channels log only and post nothing.';
+              + 'Test mode accounts log only and post nothing.';
           })} />
       ) : null}
       {post.status !== 'published' && post.status !== 'rejected' ? (
@@ -662,7 +678,7 @@ function RecognitionCard({ post, onDone }: {
   );
 }
 
-/** Recognition approval queue: coordinator own shelter, supervisor program. */
+/** Thank-you posts to approve: shelter organizer own shelter, lead organizer program. */
 export function RecognitionQueueScreen(
   { route }: { route: { params?: { shelterId?: Id; shelterName?: string } } },
 ) {
@@ -673,23 +689,23 @@ export function RecognitionQueueScreen(
     [shelterId, status]);
   return (
     <Screen>
-      <Text style={typography.title}>Recognition approval</Text>
+      <Text style={typography.title}>Thank-you posts to approve</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
         Posts publish only after approval, and then only when the
-        channel is enabled, live, and credentialed. Dry-run logs only.
+        account is enabled, live, and credentialed. Test mode logs only.
       </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {[undefined, 'draft', 'approved', 'rejected'].map((s) => (
+        {[undefined, 'draft', 'approved', 'rejected'].map(s => (
           <Chip key={s ?? 'all'} label={s ?? 'All'} selected={status === s}
-            onPress={() => setStatus(s)} />
+            onPress={() => setStatus} />
         ))}
       </View>
       {queue.loading ? <Loading />
         : queue.error ? <ErrorState message={queue.error} onRetry={queue.reload} />
         : (queue.data ?? []).length === 0
-          ? <EmptyState title="Queue is empty"
-              message="Draft recognition posts awaiting approval will appear here." />
+          ? <EmptyState title="Waiting is empty"
+              message="Draft thank-you posts awaiting approval will appear here." />
           : (queue.data ?? []).map((post) => (
             <RecognitionCard key={String(post.id)} post={post}
               onDone={queue.reload} />))}

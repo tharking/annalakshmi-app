@@ -68,21 +68,24 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
             `${program.city ? ` in ${program.city}` : ''}. ` +
             (program.tagline ? `${program.tagline}. ` : '')
           : 'Annalakshmi families prepare and deliver home-cooked meals to local shelters. '}
-        Families serve about 2 to 3 times a year. Scheduling is fair and
-        family based: we offer your family a date on WhatsApp, and you can
-        accept, decline, or pick an alternate.
+        Families serve about 2 to 3 Sundays a year. We message your
+        family on WhatsApp with a Sunday you can serve, and you can say
+        yes, say no, or pick another Sunday. If we already have your
+        family on our list, signing in with your WhatsApp number brings
+        back your past service.
       </Text>
       <Card>
         <Text style={typography.heading}>
-          {shelter ? `Serving ${shelter.name}` : 'Shelters in this program'}
+          {shelter ? `Serving ${shelter.name}` : 'Shelters we serve'}
         </Text>
         <Text style={typography.body}>
           {shelter ? 'You followed a signup link for this shelter.'
             : shelters.map((sh) => sh.name).join('  ·  ')}
         </Text>
         <Text style={typography.small}>
-          No shift open right now? Join the waitlist, or join another family&apos;s
-          cooking party. Joining a party counts as a service too.
+          No Sunday open right now? Join the waitlist and we will message
+          you when one opens, or cook together with another family. That
+          counts as serving too.
         </Text>
       </Card>
       <Button title="Sign up with WhatsApp"
@@ -99,8 +102,8 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
 export function StagingDemoCard({ onPick }: { onPick?: (phone: string) => void }) {
   if (!IS_STAGING) return null;
   const accounts: [string, string][] = [
-    ['Program Supervisor', '+15550100002'],
-    ['Shelter Coordinator', '+15550100001'],
+    ['Lead organizer', '+15550100002'],
+    ['Shelter lead', '+15550100001'],
     ['Volunteer family', '+15550100005'],
   ];
   return (
