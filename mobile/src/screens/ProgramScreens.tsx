@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as WebBrowser from 'expo-web-browser';
@@ -502,6 +502,13 @@ export function ChannelSettingsScreen() {
   };
 
   const connectMeta = async (channel: MetaConnectChannel) => {
+    if (Platform.OS === 'web') {
+      // expo-web-browser auth sessions need the native app scheme
+      // redirect; on web they cannot return to the app.
+      setMetaError('One-tap Meta connect is not available in the web ' +
+        'app yet. Use the mobile app, or Advanced: manual tokens below.');
+      return;
+    }
     setMetaBusy(channel); setMetaError(undefined); setMetaNotice(undefined);
     setSetupNotes([]); setPendingSession(undefined);
     setSelectedWhatsAppKey(undefined); setSelectedPageId(undefined);

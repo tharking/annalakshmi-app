@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+import { storage } from '../utils/storage';
 import type {
   ActionLink, Award, ChannelConfig, ChannelTestResult, ClaimEvent,
   ClaimEventAction, ConfirmDetailsResult, CoordinatorAssignment,
@@ -17,11 +17,18 @@ import type {
 export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://localhost:8000/api/v1';
 
+/** Build environment. Staging web builds show demo accounts and the
+ * staging demo code; production builds never do. Set at build time
+ * (EXPO_PUBLIC_APP_ENVIRONMENT=staging) by the Railway web service. */
+export const APP_ENVIRONMENT =
+  process.env.EXPO_PUBLIC_APP_ENVIRONMENT ?? 'production';
+export const IS_STAGING = APP_ENVIRONMENT === 'staging';
+
 const TOKEN_KEY = 'annalakshmi.authToken';
 export const tokenStore = {
-  get: () => SecureStore.getItemAsync(TOKEN_KEY),
-  set: (token: string) => SecureStore.setItemAsync(TOKEN_KEY, token),
-  clear: () => SecureStore.deleteItemAsync(TOKEN_KEY),
+  get: () => storage.getItemAsync(TOKEN_KEY),
+  set: (token: string) => storage.setItemAsync(TOKEN_KEY, token),
+  clear: () => storage.deleteItemAsync(TOKEN_KEY),
 };
 
 /** Error with a message safe to show to the user. Never fake success.
@@ -114,7 +121,7 @@ export const api = {
   // --- Auth: phone + WhatsApp OTP only. Signing in creates a user and
   // nothing else (no family/volunteer profile is forced).
   requestOtp: (phone: string, programSlug?: string) =>
-    request<{ detail?: string; dev_code?: string }>('auth/otp/request/', {
+    request<{ detail?: string; dev_code?: string; staging_demo_code?: string }>('auth/otp/request/', {
       method: 'POST', auth: false,
       body: { phone, ...(programSlug ? { program_slug: programSlug } : {}) },
     }),

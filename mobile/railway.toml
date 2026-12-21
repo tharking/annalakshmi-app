@@ -1,0 +1,17 @@
+# Railway web frontend service. Create the service from the GitHub
+# repo with Root Directory = mobile; Railway reads this file there.
+# Service name: web. Environment: staging.
+# Variables: BACKEND_URL=https://backend-staging-62aabd55.up.railway.app
+# (runtime), plus build args EXPO_PUBLIC_API_BASE_URL=/api/v1 and
+# EXPO_PUBLIC_APP_ENVIRONMENT=staging if overriding Dockerfile defaults.
+# Generate a Railway domain for the service after first deploy.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.web"
+
+[deploy]
+startCommand = "node web-server.js"
+healthcheckPath = "/"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3

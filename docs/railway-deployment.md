@@ -27,6 +27,7 @@ Services in each environment:
 | `Postgres` | Railway Postgres plugin | Provides `DATABASE_URL` reference variable |
 | `Redis` | Railway Redis plugin | Provides `REDIS_URL`; shared cache for rate limits |
 | `cron-reminders` | Same repo/image, cron schedule | Daily `send_reminders`; see Cron below |
+| `web` | GitHub repo, Root Directory `mobile`, `Dockerfile.web` | Expo web export + same-origin `/api` proxy to backend; see Step 4b |
 
 Staging first. Production is a copy of staging with its own database,
 secrets, and `APP_ENVIRONMENT=production` — never shared values.
@@ -145,6 +146,31 @@ shelters, OTP request for a demo number (`+15550100002`) with the code
 read from service logs, OTP verify returns a token. Point the mobile
 app at `https://<staging-domain>/api/v1` (`EXPO_PUBLIC_API_BASE_URL`)
 for end-to-end testing with actual users.
+
+## Step 4b — Web frontend service (staging) [Either]
+
+Actual-user testing needs a browser link, not just the API.
+
+1. In `staging`: **+ New → GitHub Repo → `tharking/annalakshmi-app`**
+   → service name `web`. Settings: **Root Directory:** `mobile`
+   (Railway reads `mobile/railway.toml`, which builds
+   `mobile/Dockerfile.web`).
+2. Variables: `BACKEND_URL=https://backend-staging-62aabd55.up.railway.app`
+   (runtime; update if the backend domain changes). Build defaults
+   in the Dockerfile already set `EXPO_PUBLIC_API_BASE_URL=/api/v1`
+   (relative — the web server proxies `/api` to `BACKEND_URL`, so
+   no CORS config is needed) and
+   `EXPO_PUBLIC_APP_ENVIRONMENT=staging`.
+3. **Networking → Generate Domain**, deploy, open the domain.
+   Sign-in shows a clearly-labelled staging demo card (Supervisor
+   +15550100002, Coordinator +15550100001, Volunteer +15550100005).
+   No WhatsApp is sent: the backend returns `staging_demo_code`
+   only when `APP_ENVIRONMENT=staging` and the number is a seeded
+   fictional 555-010 demo number; production and real numbers
+   never receive a code in the response (tested).
+4. Production web (later): same service shape with
+   `EXPO_PUBLIC_APP_ENVIRONMENT=production` build arg and the
+   production `BACKEND_URL`; demo card/code disappear.
 
 ## Step 5 — Cron services [Either]
 

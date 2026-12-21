@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
@@ -888,7 +888,14 @@ export function VolunteerImportScreen() {
         copyToCacheDirectory: true,
       });
       if (picked.canceled || !picked.assets?.[0]) return;
-      const text = await FileSystem.readAsStringAsync(picked.assets[0].uri);
+      const asset = picked.assets[0];
+      // Web: expo-file-system cannot read picker URIs; the asset
+      // carries a File/Blob (or a blob: URI fetch can read).
+      const webFile = (asset as { file?: Blob }).file;
+      const text = Platform.OS === 'web'
+        ? (webFile ? await webFile.text()
+          : await (await fetch(asset.uri)).text())
+        : await FileSystem.readAsStringAsync(asset.uri);
       setCsv(text);
       setPreview(undefined); setResult(undefined);
     } catch (e) { setError(errText(e, 'Could not read that file.')); }

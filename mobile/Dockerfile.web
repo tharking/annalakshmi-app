@@ -1,0 +1,29 @@
+# Web frontend for Railway staging: Expo web export served by a
+# dependency-free Node static server that proxies /api to the backend
+# (same-origin, no CORS). Build context / Root Directory = mobile/.
+#
+# Build args (Railway service variables marked as build args, or
+# --build-arg locally):
+#   EXPO_PUBLIC_API_BASE_URL=/api/v1          (relative: same-origin proxy)
+#   EXPO_PUBLIC_APP_ENVIRONMENT=staging       (demo sign-in UX)
+# Runtime env:
+#   BACKEND_URL=https://backend-staging-62aabd55.up.railway.app
+#   PORT is injected by Railway.
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+ARG EXPO_PUBLIC_API_BASE_URL=/api/v1
+ARG EXPO_PUBLIC_APP_ENVIRONMENT=staging
+ENV EXPO_PUBLIC_API_BASE_URL=$EXPO_PUBLIC_API_BASE_URL \
+    EXPO_PUBLIC_APP_ENVIRONMENT=$EXPO_PUBLIC_APP_ENVIRONMENT
+RUN npx expo export --platform web --output-dir dist
+
+FROM node:20-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /app/dist ./dist
+COPY web-server.js ./
+EXPOSE 8080
+CMD ["node", "web-server.js"]

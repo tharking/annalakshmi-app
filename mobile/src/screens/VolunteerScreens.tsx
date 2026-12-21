@@ -507,9 +507,18 @@ export function PhotoUploadScreen(
     try {
       const form = new FormData();
       const name = asset.fileName ?? `photo-${Date.now()}.jpg`;
-      form.append('image', {
-        uri: asset.uri, name, type: asset.mimeType ?? 'image/jpeg',
-      } as unknown as Blob);
+      // Web: image-picker assets carry a real File; the RN
+      // {uri,name,type} shape only works on native.
+      const webFile = (asset as { file?: Blob }).file;
+      if (webFile) {
+        form.append('image', webFile, name);
+      } else if (asset.uri.startsWith('blob:') || asset.uri.startsWith('data:')) {
+        form.append('image', await (await fetch(asset.uri)).blob(), name);
+      } else {
+        form.append('image', {
+          uri: asset.uri, name, type: asset.mimeType ?? 'image/jpeg',
+        } as unknown as Blob);
+      }
       if (partyId) form.append('party', String(partyId));
       if (shiftId) form.append('shift', String(shiftId));
       if (caption.trim()) form.append('caption', caption.trim());

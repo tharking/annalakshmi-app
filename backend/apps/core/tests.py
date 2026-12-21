@@ -113,6 +113,31 @@ class OTPTests(AnnalakshmiAPITestCase):
                                 format="json")
         self.assertNotIn("dev_code", resp.data)
 
+    @override_settings(DEBUG=False, APP_ENVIRONMENT="staging")
+    def test_staging_demo_code_for_demo_number_only(self):
+        resp = self.client.post("/api/v1/auth/otp/request/",
+                                {"phone": "+15550100002"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("staging_demo_code", resp.data)
+        self.assertNotIn("dev_code", resp.data)
+        # The returned code actually signs the demo account in.
+        resp2 = self.client.post(
+            "/api/v1/auth/otp/verify/",
+            {"phone": "+15550100002", "code": resp.data["staging_demo_code"]},
+            format="json")
+        self.assertEqual(resp2.status_code, 200)
+        # A real-looking number on staging never gets a code back.
+        resp3 = self.client.post("/api/v1/auth/otp/request/",
+                                {"phone": "+14255550106"}, format="json")
+        self.assertNotIn("staging_demo_code", resp3.data)
+
+    @override_settings(DEBUG=False, APP_ENVIRONMENT="production")
+    def test_no_staging_demo_code_in_production(self):
+        resp = self.client.post("/api/v1/auth/otp/request/",
+                                {"phone": "+15550100002"}, format="json")
+        self.assertNotIn("staging_demo_code", resp.data)
+        self.assertNotIn("dev_code", resp.data)
+
 
 class FamilyPrivacyTests(AnnalakshmiAPITestCase):
     def setUp(self):

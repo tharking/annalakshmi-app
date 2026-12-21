@@ -1,7 +1,7 @@
 import React, {
   createContext, useCallback, useContext, useEffect, useMemo, useState,
 } from 'react';
-import * as SecureStore from 'expo-secure-store';
+import { storage } from '../utils/storage';
 import { api, tokenStore } from '../api/client';
 import type { Program, Role, User } from '../api/types';
 
@@ -26,7 +26,7 @@ export function roleSummary(program: Program | null | undefined): string {
 
 interface AuthState {
   user: User | null;
-  restoring: boolean;          // true while we check SecureStore on launch
+  restoring: boolean;          // true while we check stored session on launch
   /** Programs from programs/mine (roles attached). May include the
    * default program with no roles for a brand-new user. */
   programs: Program[];
@@ -98,7 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ) => {
     setPrograms(list);
     const withRoles = list.filter((p) => rolesOf(p).length > 0);
-    const saved = await SecureStore.getItemAsync(PROGRAM_KEY);
+    const saved = await storage.getItemAsync(PROGRAM_KEY);
     const savedProgram = withRoles.find((p) => p.slug === saved);
     if (withRoles.length > 1 && opts.forceSelection) {
       // Pre-select the saved program, but the user confirms the choice.
@@ -115,7 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCurrentProgramState(chosen);
     setProgramChosen(withRoles.length <= 1 || Boolean(savedProgram));
     if (chosen && withRoles.length > 0) {
-      void SecureStore.setItemAsync(PROGRAM_KEY, chosen.slug);
+      void storage.setItemAsync(PROGRAM_KEY, chosen.slug);
     }
   }, []);
 
@@ -164,7 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setCurrentProgram = useCallback((program: Program) => {
     setCurrentProgramState(program);
     setProgramChosen(true);
-    void SecureStore.setItemAsync(PROGRAM_KEY, program.slug);
+    void storage.setItemAsync(PROGRAM_KEY, program.slug);
   }, []);
 
   const signInWithOtp = useCallback(async (phone: string, code: string) => {
