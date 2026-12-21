@@ -600,3 +600,78 @@ export interface Award {
   services_last_12m?: number; meals_served?: number; last_served?: string;
 }
 export interface OtpVerifyResponse { token: string; user: User; is_new_user: boolean; }
+
+// --- Role-first home summary (GET programs/{slug}/home-summary/)
+export interface HomeShiftRef {
+  shift_id: string; offer_id?: string | null; date: string;
+  start_time?: string | null;
+  shelter: { id: string; name: string; city?: string; area?: string };
+  role?: string | null; meals_needed?: number; status?: string;
+  menu?: string[]; party_id?: string | null; party_title?: string | null;
+  open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
+}
+export interface HomePartyPending {
+  join_requests_pending: number; parties_needing_menu: number;
+  parties_needing_photos: number;
+  items: { party_id: string; title: string; date: string;
+    host_family_name: string; shelter_name?: string | null;
+    pending_join_requests: number; needs_menu: boolean;
+    needs_photos: boolean }[];
+}
+export interface HomeVolunteer {
+  family_name: string; next_shift: HomeShiftRef | null;
+  pending_offers_count: number; pending_offers: HomeShiftRef[];
+  history: { total_services: number; services_last_12m: number;
+    meals_served: number; last_served?: string | null;
+    award_tier?: string | null };
+  future_signups: { applications_pending: number;
+    applications: (HomeShiftRef & { application_id: string; status: string })[];
+    waitlist: { shelter_name: string; position: number; status: string }[];
+    open_shifts: HomeShiftRef[] };
+  party_actions: HomePartyPending;
+}
+export interface HomeShelterQueue {
+  queue: { waitlist_waiting: number; applications_pending: number;
+    mapped_volunteers: number; queued_volunteers: number };
+  served: { families_served_last_12m: number; services_last_12m: number;
+    meals_last_12m: number };
+}
+export interface HomeCoordinatorShelter extends HomeShelterQueue {
+  shelter: { id: string; name: string; city?: string; area?: string };
+  next_available_slot: HomeShiftRef | null;
+  upcoming_shifts: number; upcoming_unfilled_count: number;
+  party_host_pending: HomePartyPending;
+  recognition_pending_count: number;
+  recognition_pending: { id: string; title: string; shelter_name: string }[];
+}
+export interface HomeSupervisorShelter extends HomeShelterQueue {
+  shelter: { id: string; name: string; city?: string; area?: string };
+  coordinators: string[]; has_coordinator: boolean;
+  next_service_date?: string | null;
+  next_available_slot: HomeShiftRef | null;
+  upcoming_shifts: number; upcoming_unfilled_count: number;
+  filled_upcoming_count: number; meals_all_time: number;
+  last_service_date?: string | null; attention: string[];
+}
+export interface HomeSummary {
+  program: { slug: string; name: string; brand_name?: string };
+  roles: string[]; date: string;
+  volunteer: HomeVolunteer | null;
+  coordinator: { shelters: HomeCoordinatorShelter[];
+    totals: Record<string, number> } | null;
+  supervisor: {
+    totals: { engaged_volunteers: number; engaged_definition: string;
+      active_volunteers: number; meals_served_last_12m: number;
+      meals_served_all_time: number; services_last_12m: number;
+      services_all_time: number; families_served_last_12m: number;
+      shelters: number; whatsapp_opt_in: Record<string, number> };
+    shelters: HomeSupervisorShelter[];
+    pending: Record<string, number>;
+    channels: { whatsapp_enabled: boolean; whatsapp_display_number?: string;
+      facebook_enabled: boolean; facebook_handle?: string;
+      instagram_enabled: boolean; instagram_handle?: string;
+      posting_mode: string };
+    recent_service: { date: string; shelter_name?: string | null;
+      family_name: string; kind: string; meals_served: number }[];
+  } | null;
+}

@@ -25,6 +25,7 @@ from apps.families.views import (
     MyFamilyView,
 )
 from apps.imports.views import ImportApproveView, ImportCreateView, ImportPreviewView
+from apps.programs.home_views import ProgramHomeSummaryView
 from apps.programs.meta_views import (
     MetaConnectCallbackView,
     MetaConnectCompleteView,
@@ -127,6 +128,8 @@ api = [
          name="program-signup"),
     path("programs/<slug:slug>/join/", ProgramJoinView.as_view(),
          name="program-join"),
+    path("programs/<slug:slug>/home-summary/",
+         ProgramHomeSummaryView.as_view(), name="program-home-summary"),
     path("programs/<slug:slug>/members/", ProgramMembersView.as_view(),
          name="program-members"),
     path("programs/<slug:slug>/members/<uuid:family_id>/",

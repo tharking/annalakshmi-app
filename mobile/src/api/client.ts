@@ -4,6 +4,7 @@ import type {
   ClaimEventAction, ConfirmDetailsResult, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
   FamilyMember, Id, ImportConfirm, ImportPreview,
+  HomeSummary,
   JoinRequest, Menu, MetaConnectChannel, MetaConnectSelectPayload,
   MetaConnectSelectResult, MetaConnectSession, MetaConnectStart,
   MetaConnectStatus, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Party, Photo,
@@ -186,6 +187,9 @@ export const api = {
     }),
   updateProgram: (slug: string, body: Partial<Program>) =>
     request<Program>(`programs/${enc(slug)}/`, { method: 'PATCH', body }),
+  /** Role-first Home payload: sections only for roles held here. */
+  homeSummary: (slug: string) =>
+    request<HomeSummary>(`programs/${enc(slug)}/home-summary/`),
 
   // --- Program volunteers. The members list is readable by the
   // supervisor/admin and by coordinators of any shelter in the

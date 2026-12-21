@@ -1,0 +1,461 @@
+"""Role-first home summary: GET programs/{slug}/home-summary/
+
+One program-scoped, role-checked payload driving the Home screen.
+Sections are present only for roles the caller actually holds in this
+program (global admin gets supervisor + coordinator over all shelters):
+
+- volunteer: next/current assigned shift, pending offers, history
+  (services, last served, award tier), future signups (applications,
+  waitlist, open shifts), party-host actions.
+- coordinator: per coordinated shelter — queue status (waitlist,
+  pending applications, mapped volunteers), served/queued counts,
+  next available slot, party-host pending actions, recognition posts
+  pending approval.
+- supervisor: program totals first (engaged volunteers, meals served
+  last 12 months + all time, services), per-shelter status cards,
+  pending actions, channel status, recent service.
+
+Privacy: names/dates/counts only. No phones, addresses, DOB or social
+IDs anywhere in this payload. Cross-program access is 404.
+"""
+from datetime import timedelta
+
+from django.db.models import Count, Max, Q, Sum
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.communications.models import WhatsAppOptIn
+from apps.core.permissions import get_user_family
+from apps.recognition.models import RecognitionPost
+from apps.recognition.services import award_rankings
+from apps.shelters.models import Shelter
+from apps.shifts.models import (
+    CookingParty,
+    JoinRequest,
+    Photo,
+    ServiceRecord,
+    Shift,
+    ShiftApplication,
+    ShiftOffer,
+    WaitlistEntry,
+)
+
+from .models import DuplicatePhoneReview, ProgramMembership
+from .permissions import coordinator_shelter_ids, roles_for_program
+from .views import _program_or_404
+
+HORIZON_DAYS = 56  # upcoming-fill window: next 8 Sundays
+
+
+def _shelter_ref(shelter):
+    return {"id": str(shelter.id), "name": shelter.name,
+            "city": shelter.city, "area": shelter.area}
+
+
+def _open_roles(shift):
+    """Roles still unfilled on a shift (accepted offers fill them)."""
+    accepted = {o.role for o in shift.offers.all()
+                if o.status == ShiftOffer.Status.ACCEPTED}
+    if ShiftOffer.Role.COOK_DELIVERY in accepted:
+        return []
+    roles = []
+    if ShiftOffer.Role.COOK not in accepted:
+        roles.append("cook")
+    if ShiftOffer.Role.DELIVERY not in accepted:
+        roles.append("delivery")
+    return roles
+
+
+def _shift_ref(shift, role=None, offer_id=None):
+    party = next(iter(shift.parties.all()), None)
+    return {
+        "shift_id": str(shift.id),
+        "offer_id": str(offer_id) if offer_id else None,
+        "date": shift.date.isoformat(),
+        "start_time": shift.start_time.isoformat() if shift.start_time else None,
+        "shelter": _shelter_ref(shift.shelter),
+        "role": role,
+        "meals_needed": shift.meals_needed,
+        "status": shift.status,
+        "menu": [m.name for m in shift.menu_items.all()],
+        "party_id": str(party.id) if party else None,
+        "party_title": party.title if party else None,
+        "open_roles": _open_roles(shift),
+    }
+
+
+def _upcoming_shifts(program, shelter_ids=None, today=None):
+    today = today or timezone.localdate()
+    qs = (Shift.objects.filter(shelter__program=program, date__gte=today,
+                               date__lte=today + timedelta(days=HORIZON_DAYS))
+          .exclude(status=Shift.Status.CANCELLED)
+          .select_related("shelter")
+          .prefetch_related("offers", "menu_items", "parties")
+          .order_by("date", "shelter__name"))
+    if shelter_ids is not None:
+        qs = qs.filter(shelter_id__in=shelter_ids)
+    return list(qs)
+
+
+def _next_available(shifts):
+    for shift in shifts:
+        if _open_roles(shift):
+            return _shift_ref(shift)
+    return None
+
+
+def _party_pending(program, shelter_ids=None, host_family=None, today=None):
+    """Party-host actions: join requests awaiting host, missing menu/photos."""
+    today = today or timezone.localdate()
+    qs = (CookingParty.objects.filter(program=program, date__gte=today)
+          .exclude(status=CookingParty.Status.CANCELLED)
+          .select_related("host_family", "shift__shelter")
+          .prefetch_related("join_requests", "menu_items")
+          .order_by("date"))
+    if shelter_ids is not None:
+        qs = qs.filter(shift__shelter_id__in=shelter_ids)
+    if host_family is not None:
+        qs = qs.filter(host_family=host_family)
+    items, join_pending, need_menu, need_photos = [], 0, 0, 0
+    party_ids = [p.id for p in qs]
+    photo_party_ids = set(Photo.objects.filter(party_id__in=party_ids)
+                          .values_list("party_id", flat=True))
+    for party in qs:
+        pending = sum(1 for r in party.join_requests.all()
+                      if r.status == JoinRequest.Status.PENDING)
+        needs_menu = not party.menu_items.all()
+        # Photos are due after service; flag only past parties here via
+        # the caller's window (upcoming parties cannot have photos yet).
+        needs_photos = party.date < today and party.id not in photo_party_ids
+        if pending or needs_menu or needs_photos:
+            join_pending += pending
+            need_menu += int(needs_menu)
+            need_photos += int(needs_photos)
+            items.append({
+                "party_id": str(party.id), "title": party.title,
+                "date": party.date.isoformat(),
+                "host_family_name": party.host_family.name,
+                "shelter_name": (party.shift.shelter.name
+                                 if party.shift_id else None),
+                "pending_join_requests": pending,
+                "needs_menu": needs_menu, "needs_photos": needs_photos,
+            })
+    return {"join_requests_pending": join_pending,
+            "parties_needing_menu": need_menu,
+            "parties_needing_photos": need_photos,
+            "items": items[:10]}
+
+
+def _volunteer_section(program, family, today):
+    offers = (ShiftOffer.objects.filter(
+        family=family, shift__shelter__program=program,
+        shift__date__gte=today,
+        status__in=[ShiftOffer.Status.ACCEPTED, ShiftOffer.Status.OFFERED])
+        .select_related("shift__shelter")
+        .prefetch_related("shift__offers", "shift__menu_items", "shift__parties")
+        .order_by("shift__date"))
+    accepted = [o for o in offers if o.status == ShiftOffer.Status.ACCEPTED]
+    pending = [o for o in offers if o.status == ShiftOffer.Status.OFFERED]
+    next_shift = None
+    if accepted:
+        offer = accepted[0]
+        next_shift = _shift_ref(offer.shift, role=offer.role, offer_id=offer.id)
+        next_shift["replacement_requested"] = bool(
+            offer.replacement_requested_at)
+        next_shift["is_today"] = offer.shift.date == today
+
+    since = today - timedelta(days=365)
+    records = ServiceRecord.objects.filter(
+        family=family, verified=True, shelter__program=program)
+    agg = records.aggregate(
+        total=Count("id"), meals=Sum("meals_served"),
+        last=Max("service_date"))
+    last12 = records.filter(service_date__gte=since).count()
+    tier = None
+    for row in award_rankings(program=program, today=today):
+        if row["family_id"] == str(family.id):
+            tier = row["tier"]
+            break
+
+    applications = (ShiftApplication.objects.filter(
+        family=family, shift__shelter__program=program,
+        shift__date__gte=today, status=ShiftApplication.Status.PENDING)
+        .select_related("shift__shelter")
+        .prefetch_related("shift__offers", "shift__menu_items", "shift__parties")
+        .order_by("shift__date"))
+    waitlist = (WaitlistEntry.objects.filter(
+        family=family, program=program,
+        status=WaitlistEntry.Status.WAITING)
+        .select_related("shelter").order_by("created_at"))
+    waitlist_rows = []
+    for entry in waitlist:
+        ahead = WaitlistEntry.objects.filter(
+            program=program, shelter=entry.shelter,
+            status=WaitlistEntry.Status.WAITING,
+            created_at__lt=entry.created_at).count()
+        waitlist_rows.append({
+            "shelter_name": entry.shelter.name if entry.shelter else "Any shelter",
+            "position": ahead + 1, "status": entry.status})
+    open_shifts = [s for s in _upcoming_shifts(program, today=today)
+                   if _open_roles(s)][:5]
+
+    return {
+        "family_name": family.name,
+        "next_shift": next_shift,
+        "pending_offers_count": len(pending),
+        "pending_offers": [_shift_ref(o.shift, role=o.role, offer_id=o.id)
+                           for o in pending[:3]],
+        "history": {
+            "total_services": agg["total"] or 0,
+            "services_last_12m": last12,
+            "meals_served": agg["meals"] or 0,
+            "last_served": agg["last"].isoformat() if agg["last"] else None,
+            "award_tier": tier,
+        },
+        "future_signups": {
+            "applications_pending": len(applications),
+            "applications": [
+                {**_shift_ref(a.shift, role=a.role),
+                 "application_id": str(a.id), "status": a.status}
+                for a in applications[:5]],
+            "waitlist": waitlist_rows,
+            "open_shifts": [_shift_ref(s) for s in open_shifts],
+        },
+        "party_actions": _party_pending(program, host_family=family,
+                                        today=today),
+    }
+
+
+def _shelter_queue(shelter, today, since):
+    waitlist = WaitlistEntry.objects.filter(
+        Q(shelter=shelter) | Q(shelter__isnull=True, program=shelter.program),
+        status=WaitlistEntry.Status.WAITING).count()
+    applications = ShiftApplication.objects.filter(
+        shift__shelter=shelter, shift__date__gte=today,
+        status=ShiftApplication.Status.PENDING).count()
+    mapped = shelter.volunteer_mappings.filter(
+        is_active=True, eligible=True).count()
+    served = ServiceRecord.objects.filter(
+        shelter=shelter, verified=True, service_date__gte=since).aggregate(
+        families=Count("family", distinct=True), services=Count("id"),
+        meals=Sum("meals_served"))
+    return {
+        "queue": {"waitlist_waiting": waitlist,
+                  "applications_pending": applications,
+                  "mapped_volunteers": mapped,
+                  "queued_volunteers": mapped + waitlist},
+        "served": {"families_served_last_12m": served["families"] or 0,
+                   "services_last_12m": served["services"] or 0,
+                   "meals_last_12m": served["meals"] or 0},
+    }
+
+
+def _coordinator_section(program, shelter_ids, today):
+    since = today - timedelta(days=365)
+    shelters = Shelter.objects.filter(
+        id__in=shelter_ids, program=program, is_active=True).order_by("name")
+    upcoming = _upcoming_shifts(program, shelter_ids=shelter_ids, today=today)
+    rows, totals = [], {"applications_pending": 0, "waitlist_waiting": 0,
+                        "recognition_pending": 0, "party_join_pending": 0,
+                        "unfilled_slots": 0}
+    for shelter in shelters:
+        mine = [s for s in upcoming if s.shelter_id == shelter.id]
+        unfilled = [s for s in mine if _open_roles(s)]
+        party = _party_pending(program, shelter_ids=[shelter.id], today=today)
+        recognition = RecognitionPost.objects.filter(
+            shelter=shelter, status=RecognitionPost.Status.DRAFT)
+        queue = _shelter_queue(shelter, today, since)
+        rows.append({
+            "shelter": _shelter_ref(shelter),
+            **queue,
+            "next_available_slot": _next_available(mine),
+            "upcoming_shifts": len(mine),
+            "upcoming_unfilled_count": len(unfilled),
+            "party_host_pending": party,
+            "recognition_pending_count": recognition.count(),
+            "recognition_pending": [
+                {"id": str(p.id), "title": p.title,
+                 "shelter_name": shelter.name}
+                for p in recognition.order_by("-created_at")[:5]],
+        })
+        totals["applications_pending"] += queue["queue"]["applications_pending"]
+        totals["waitlist_waiting"] += queue["queue"]["waitlist_waiting"]
+        totals["recognition_pending"] += recognition.count()
+        totals["party_join_pending"] += party["join_requests_pending"]
+        totals["unfilled_slots"] += len(unfilled)
+    totals["pending_actions"] = (
+        totals["applications_pending"] + totals["recognition_pending"]
+        + totals["party_join_pending"])
+    return {"shelters": rows, "totals": totals}
+
+
+def _supervisor_section(program, today):
+    since = today - timedelta(days=365)
+    shelters = list(Shelter.objects.filter(program=program, is_active=True)
+                    .order_by("name"))
+    upcoming = _upcoming_shifts(program, today=today)
+    records = ServiceRecord.objects.filter(
+        verified=True, shelter__program=program)
+    totals_agg = records.aggregate(
+        services=Count("id"), meals=Sum("meals_served"),
+        families=Count("family", distinct=True), last=Max("service_date"))
+    last12 = records.filter(service_date__gte=since).aggregate(
+        services=Count("id"), meals=Sum("meals_served"),
+        families=Count("family", distinct=True))
+    # Engaged = active member families who served in the last 12
+    # months OR hold a future accepted shift / pending application /
+    # waitlist place. Defined in the payload so the UI can explain it.
+    active_family_ids = set(ProgramMembership.objects.filter(
+        program=program, status=ProgramMembership.Status.ACTIVE)
+        .values_list("family_id", flat=True))
+    engaged_ids = set(records.filter(service_date__gte=since)
+                      .values_list("family_id", flat=True))
+    engaged_ids |= set(ShiftOffer.objects.filter(
+        shift__shelter__program=program, shift__date__gte=today,
+        status=ShiftOffer.Status.ACCEPTED).values_list("family_id", flat=True))
+    engaged_ids |= set(ShiftApplication.objects.filter(
+        shift__shelter__program=program, shift__date__gte=today,
+        status=ShiftApplication.Status.PENDING)
+        .values_list("family_id", flat=True))
+    engaged_ids |= set(WaitlistEntry.objects.filter(
+        program=program, status=WaitlistEntry.Status.WAITING)
+        .values_list("family_id", flat=True))
+    engaged = len(active_family_ids & engaged_ids)
+
+    optins = WhatsAppOptIn.objects.filter(program=program)
+    whatsapp = {status: optins.filter(status=status).count()
+                for status in WhatsAppOptIn.Status.values}
+    whatsapp["manual_only"] = optins.filter(
+        auto_scheduling_opted_out=True).count()
+
+    shelter_rows = []
+    for shelter in shelters:
+        mine = [s for s in upcoming if s.shelter_id == shelter.id]
+        unfilled = [s for s in mine if _open_roles(s)]
+        coordinators = shelter.coordinator_assignments.filter(
+            is_active=True).select_related("user")
+        queue = _shelter_queue(shelter, today, since)
+        last_service = records.filter(shelter=shelter).aggregate(
+            last=Max("service_date"), meals=Sum("meals_served"))["last"]
+        meals_all = records.filter(shelter=shelter).aggregate(
+            meals=Sum("meals_served"))["meals"] or 0
+        attention = []
+        if not coordinators:
+            attention.append("No coordinator")
+        if unfilled and unfilled[0].date <= today + timedelta(days=14):
+            attention.append(
+                f"Unfilled shift {unfilled[0].date.isoformat()}")
+        if not mine:
+            attention.append("No upcoming shifts published")
+        shelter_rows.append({
+            "shelter": _shelter_ref(shelter),
+            "coordinators": [c.user.name or "Coordinator"
+                             for c in coordinators],
+            "has_coordinator": bool(coordinators),
+            "next_service_date": mine[0].date.isoformat() if mine else None,
+            "next_available_slot": _next_available(mine),
+            "upcoming_shifts": len(mine),
+            "upcoming_unfilled_count": len(unfilled),
+            "filled_upcoming_count": len(mine) - len(unfilled),
+            **queue,
+            "meals_all_time": meals_all,
+            "last_service_date": (last_service.isoformat()
+                                  if last_service else None),
+            "attention": attention,
+        })
+
+    config = getattr(program, "channel_config", None)
+    channels = {
+        "whatsapp_enabled": bool(config and config.whatsapp_enabled),
+        "whatsapp_display_number": (config.whatsapp_display_number
+                                    if config else ""),
+        "facebook_enabled": bool(config and config.facebook_enabled),
+        "facebook_handle": config.facebook_handle if config else "",
+        "instagram_enabled": bool(config and config.instagram_enabled),
+        "instagram_handle": config.instagram_handle if config else "",
+        "posting_mode": config.posting_mode if config else "dry_run",
+    }
+    pending = {
+        "recognition_drafts": RecognitionPost.objects.filter(
+            program=program, status=RecognitionPost.Status.DRAFT).count(),
+        "applications_pending": ShiftApplication.objects.filter(
+            shift__shelter__program=program, shift__date__gte=today,
+            status=ShiftApplication.Status.PENDING).count(),
+        "duplicate_reviews_open": DuplicatePhoneReview.objects.filter(
+            program=program,
+            status=DuplicatePhoneReview.Status.OPEN).count()
+        if hasattr(DuplicatePhoneReview.Status, "OPEN") else 0,
+        "party_join_pending": JoinRequest.objects.filter(
+            party__program=program, party__date__gte=today,
+            status=JoinRequest.Status.PENDING).count(),
+        "unfilled_slots_next_8_weeks": sum(
+            1 for s in upcoming if _open_roles(s)),
+        "shelters_needing_attention": sum(
+            1 for r in shelter_rows if r["attention"]),
+    }
+    pending["pending_actions"] = (
+        pending["recognition_drafts"] + pending["applications_pending"]
+        + pending["duplicate_reviews_open"] + pending["party_join_pending"])
+    recent = records.select_related("family", "shelter").order_by(
+        "-service_date")[:5]
+    return {
+        "totals": {
+            "engaged_volunteers": engaged,
+            "engaged_definition": (
+                "Active volunteer families who served in the last "
+                "12 months or hold a future shift, application or "
+                "waitlist place."),
+            "active_volunteers": len(active_family_ids),
+            "meals_served_last_12m": last12["meals"] or 0,
+            "meals_served_all_time": totals_agg["meals"] or 0,
+            "services_last_12m": last12["services"] or 0,
+            "services_all_time": totals_agg["services"] or 0,
+            "families_served_last_12m": last12["families"] or 0,
+            "shelters": len(shelters),
+            "whatsapp_opt_in": whatsapp,
+        },
+        "shelters": shelter_rows,
+        "pending": pending,
+        "channels": channels,
+        "recent_service": [{
+            "date": r.service_date.isoformat(),
+            "shelter_name": r.shelter.name if r.shelter else None,
+            "family_name": r.family.name, "kind": r.kind,
+            "meals_served": r.meals_served,
+        } for r in recent],
+    }
+
+
+class ProgramHomeSummaryView(APIView):
+    """GET programs/{slug}/home-summary/ — role-first Home payload."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, slug):
+        program = _program_or_404(request, slug)
+        today = timezone.localdate()
+        roles = roles_for_program(request.user, program)
+        is_admin = roles["is_admin"]
+        payload = {
+            "program": {"slug": program.slug, "name": program.name,
+                        "brand_name": program.brand_name},
+            "roles": roles["roles"],
+            "date": today.isoformat(),
+            "volunteer": None, "coordinator": None, "supervisor": None,
+        }
+        family = get_user_family(request.user)
+        if roles["is_volunteer"] and family is not None:
+            payload["volunteer"] = _volunteer_section(program, family, today)
+        if roles["is_coordinator"] or is_admin:
+            shelter_ids = (list(Shelter.objects.filter(
+                program=program, is_active=True).values_list("id", flat=True))
+                if is_admin else coordinator_shelter_ids(request.user, program))
+            payload["coordinator"] = _coordinator_section(
+                program, shelter_ids, today)
+        if roles["is_supervisor"] or is_admin:
+            payload["supervisor"] = _supervisor_section(program, today)
+        return Response(payload)
