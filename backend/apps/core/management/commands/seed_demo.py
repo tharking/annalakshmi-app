@@ -20,7 +20,7 @@ from apps.programs.models import (
 )
 from apps.shelters.models import STARTING_SHELTERS, CoordinatorAssignment, Shelter
 from apps.shifts.models import CookingParty, MenuItem, ServiceRecord
-from apps.shifts.services import generate_shifts
+from apps.shifts.services import fix_non_sunday_shifts, generate_shifts
 
 SHELTER_INFO = {
     "Porchlight": ("Seattle", "Seattle", 60),
@@ -130,6 +130,11 @@ class Command(BaseCommand):
                       "city": "Bellevue", "area": "Bellevue", "capacity_guests": 8})
         party.menu_items.set(MenuItem.objects.all()[:4])
 
+        # Correct any future demo shifts seeded on a wrong weekday
+        # (service day is Sunday), then top up the next 12 Sundays.
+        fixed = fix_non_sunday_shifts(shelter_list, today=today)
+        if fixed["moved"] or fixed["deleted"] or fixed["skipped"]:
+            self.stdout.write(f"Shift dates fixed: {fixed}")
         shifts_created = 0
         for shelter in shelter_list:
             shifts_created += len(generate_shifts(shelter, weeks=12))

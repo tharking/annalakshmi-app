@@ -144,6 +144,45 @@ def generate_shifts(shelter, weeks=12, start=None):
     return created
 
 
+def fix_non_sunday_shifts(shelters, today=None):
+    """Move future non-Sunday shifts to the following Sunday. Idempotent.
+
+    Service day is Sunday. Demo/staging data seeded with a wrong
+    weekday (e.g. Saturday) is corrected in place so offers,
+    applications and parties keep pointing at the same shift. If the
+    target Sunday already has a shift for that shelter, the stray is
+    deleted only when nothing references it; otherwise it is left
+    alone and reported as skipped. Past shifts are history and are
+    never touched.
+    """
+    today = today or timezone.localdate()
+    moved, deleted, skipped = 0, 0, 0
+    strays = (Shift.objects.filter(shelter__in=shelters, date__gte=today)
+              .exclude(status=Shift.Status.CANCELLED)
+              .order_by("date"))
+    for shift in strays:
+        if shift.date.weekday() == 6:  # Sunday
+            continue
+        target = shift.date + timedelta(days=(6 - shift.date.weekday()) % 7)
+        clash = Shift.objects.filter(
+            shelter=shift.shelter, date=target).exclude(pk=shift.pk).exists()
+        if not clash:
+            shift.date = target
+            shift.save(update_fields=["date", "updated_at"])
+            # Keep a linked cooking party on the same day.
+            shift.parties.filter(date__lt=target).update(date=target)
+            moved += 1
+        elif (not shift.offers.exists()
+              and not shift.applications.exists()
+              and not shift.parties.exists()
+              and not hasattr(shift, "delivery_run")):
+            shift.delete()
+            deleted += 1
+        else:
+            skipped += 1
+    return {"moved": moved, "deleted": deleted, "skipped": skipped}
+
+
 def offer_shift_to_next_family(shift, exclude_family_ids=()):
     """Offer an open shift to the best-ranked family (waitlist first)."""
     waiting = (WaitlistEntry.objects.filter(status=WaitlistEntry.Status.WAITING)

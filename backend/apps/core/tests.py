@@ -16,6 +16,7 @@ from apps.shifts.models import CookingParty, ServiceRecord, Shift, ShiftOffer
 from apps.shifts.services import (
     accept_offer,
     decline_offer,
+    fix_non_sunday_shifts,
     generate_shifts,
     next_sundays,
     rank_families,
@@ -243,6 +244,34 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         self.assertEqual(len(first), 4)
         self.assertEqual(len(second), 0)
         self.assertEqual(Shift.objects.filter(shelter=self.shelter).count(), 4)
+        self.assertTrue(all(s.date.weekday() == 6 and s.date >= self.today
+                            for s in first))
+
+    def test_fix_non_sunday_shifts_moves_saturday_to_sunday(self):
+        saturday = next_sundays(self.today, 1)[0] - timedelta(days=1)
+        if saturday < self.today:  # today is Sunday; use next Saturday
+            saturday += timedelta(days=7)
+        stray = Shift.objects.create(shelter=self.shelter, date=saturday)
+        past = Shift.objects.create(
+            shelter=self.shelter, date=self.today - timedelta(days=3))
+        result = fix_non_sunday_shifts([self.shelter], today=self.today)
+        self.assertEqual(result["moved"], 1)
+        stray.refresh_from_db()
+        self.assertEqual(stray.date.weekday(), 6)
+        self.assertEqual(stray.date, saturday + timedelta(days=1))
+        past.refresh_from_db()  # history untouched
+        self.assertEqual(past.date, self.today - timedelta(days=3))
+        # Idempotent.
+        self.assertEqual(
+            fix_non_sunday_shifts([self.shelter], today=self.today),
+            {"moved": 0, "deleted": 0, "skipped": 0})
+
+    def test_fix_demo_shift_dates_refuses_production(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        with override_settings(APP_ENVIRONMENT="production"):
+            with self.assertRaises(CommandError):
+                call_command("fix_demo_shift_dates")
 
     def test_ranking_prefers_least_served_and_same_area(self):
         busy, _ = make_family("Busy Family", area="Seattle")

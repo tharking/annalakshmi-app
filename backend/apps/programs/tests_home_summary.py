@@ -134,6 +134,27 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         self.assertEqual(sup["pending"]["recognition_drafts"], 1)
         self.assertEqual(len(sup["recent_service"]), 1)
 
+    def test_past_shifts_excluded_from_open_and_next_service(self):
+        # A past open shift must never appear as an open Sunday or as
+        # a shelter's next service.
+        Shift.objects.create(shelter=self.shelter,
+                             date=self.today - timedelta(days=1))
+        Shift.objects.create(shelter=self.other_shelter,
+                             date=self.today - timedelta(days=2))
+        auth(self.client, self.vol_user)
+        vol = self.client.get(self.url()).data["volunteer"]
+        open_dates = [s["date"]
+                      for s in vol["future_signups"]["open_shifts"]]
+        self.assertTrue(open_dates)
+        self.assertTrue(all(d >= self.today.isoformat()
+                            for d in open_dates))
+        auth(self.client, self.sup_user)
+        sup = self.client.get(self.url()).data["supervisor"]
+        for row in sup["shelters"]:
+            if row["next_service_date"]:
+                self.assertGreaterEqual(row["next_service_date"],
+                                        self.today.isoformat())
+
     def test_cross_program_404_and_privacy(self):
         other = Program.objects.create(name="Austin", slug="austin-home")
         auth(self.client, self.vol_user)

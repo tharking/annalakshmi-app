@@ -13,7 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
-import { formatDate, formatTime, looksLikePhone } from '../utils/format';
+import { formatDate, formatTime, localTodayISO, looksLikePhone } from '../utils/format';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -46,7 +46,7 @@ export function OpenShiftsScreen() {
     finally { setBusyKey(undefined); }
   };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localTodayISO();
   const open = (shifts.data ?? []).filter((s) =>
     s.status !== 'completed' && s.status !== 'cancelled'
     && (!s.date || s.date >= today)
