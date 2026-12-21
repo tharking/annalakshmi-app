@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { displayName } from '../utils/displayName';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,7 +14,7 @@ import {
   welcomeBatchText,
 } from '../components/guardrails';
 import {
-  Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState,
+  Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, ListRow,
   Loading, LogoHeader, Notice, Screen, TextField, ToggleRow,
 } from '../components/ui';
 import { roleSummary, useAuth } from '../context/AuthContext';
@@ -196,34 +197,18 @@ export function ManageHubScreen() {
       <Text style={typography.body}>
         {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
       </Text>
-      {isSupervisor ? (
-        <Card>
-          <Text style={typography.heading}>Organizer</Text>
-          <Text style={typography.small}>You are an organizer for all shelters, with setup access. Setup items are marked below.</Text>
-          <Button title="All Sundays — who is cooking & delivering" variant="secondary"
-            onPress={() => navigation.navigate('Roster')} />
-          <Button title="Volunteers (add, upload, edit)" variant="secondary"
-            onPress={() => navigation.navigate('Volunteers')} />
-          <Button title="Setup: Upload volunteers from a spreadsheet (CSV)" variant="secondary"
-            onPress={() => navigation.navigate('VolunteerImport')} />
-          <Button title="Welcome messages (WhatsApp)" variant="secondary"
-            onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
-          <Button title={`Same phone number twice${badge(waiting.data?.dupes)}`} variant="secondary"
-            onPress={() => navigation.navigate('DuplicateReviews')} />
-          <Button title={`Matched volunteer records${badge(waiting.data?.claims)}`} variant="secondary"
-            onPress={() => navigation.navigate('ClaimEvents')} />
-          <Button title="Organizers" variant="secondary"
-            onPress={() => navigation.navigate('Supervisors')} />
-          <Button title={`Thank-you posts to approve${badge(waiting.data?.posts)}`} variant="secondary"
-            onPress={() => navigation.navigate('RecognitionQueue')} />
-          <Button title="Setup: Annalakshmi settings" variant="secondary"
-            onPress={() => navigation.navigate('ProgramSettings')} />
-          <Button title="Setup: WhatsApp / Facebook / Instagram accounts" variant="secondary"
-            onPress={() => navigation.navigate('ChannelSettings')} />
-          <Button title="Setup: Add a shelter" variant="secondary"
-            onPress={() => navigation.navigate('ShelterEdit', {})} />
-        </Card>
-      ) : null}
+      {isSupervisor ? (<>
+        <ListRow title="All Sundays" subtitle="Who is cooking and delivering"
+          onPress={() => navigation.navigate('Roster')} />
+        <ListRow title="Volunteers" subtitle="Search, add, tap a family for history"
+          onPress={() => navigation.navigate('Volunteers')} />
+        <ListRow title="Thank-you posts to approve"
+          badgeCount={waiting.data?.posts}
+          onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow title="Setup" subtitle="Uploads, welcome messages, organizers, accounts, settings"
+          badgeCount={(waiting.data?.dupes ?? 0) + (waiting.data?.claims ?? 0)}
+          onPress={() => navigation.navigate('SetupHub')} />
+      </>) : null}
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}
       </Text>
@@ -242,27 +227,31 @@ export function ManageHubScreen() {
                 ? 'Add the first shelter for this program.'
                 : 'No shelter is assigned to you in this program yet. Ask an organizer.'} />
           : myShelters.map(s => (
-            <Card key={String(s.id)}>
-              <Text style={typography.heading}>{s.name}</Text>
-              <Text style={typography.small}>
-                {[s.city, s.area].filter(Boolean).join(' · ')}
-                {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-                {s.is_active === false ? ' · inactive' : ''}
-              </Text>
-              <Button title="Manage shelter" variant="secondary"
-                onPress={() => navigation.navigate('ShelterManage',
-                  { shelterId: s.id, shelterName: s.name })} />
-              {isSupervisor ? (
-                <>
-                  <Button title="Edit shelter" variant="ghost"
-                    onPress={() => navigation.navigate('ShelterEdit',
-                      { shelterId: s.id })} />
-                  <Button title="Organizers" variant="ghost"
-                    onPress={() => navigation.navigate('Coordinators',
-                      { shelterId: s.id, shelterName: s.name })} />
-                </>
-              ) : null}
-            </Card>))}
+            <ListRow key={String(s.id)} title={s.name}
+              subtitle={[s.city, s.area].filter(Boolean).join(' · ')
+                + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')
+                + (s.is_active === false ? ' · inactive' : '')}
+              onPress={() => navigation.navigate('ShelterManage',
+                { shelterId: s.id, shelterName: s.name })} />))}
+    </Screen>
+  );
+}
+
+
+/** Setup: everything that is not day-to-day, one level down. */
+export function SetupHubScreen() {
+  const navigation = useNav();
+  return (
+    <Screen>
+      <Text style={typography.title}>Setup</Text>
+      <ListRow title="Upload volunteers (CSV)" onPress={() => navigation.navigate('VolunteerImport')} />
+      <ListRow title="Welcome messages (WhatsApp)" onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
+      <ListRow title="Same phone number twice" onPress={() => navigation.navigate('DuplicateReviews')} />
+      <ListRow title="Matched volunteer records" onPress={() => navigation.navigate('ClaimEvents')} />
+      <ListRow title="Organizers" onPress={() => navigation.navigate('Supervisors')} />
+      <ListRow title="Add a shelter" onPress={() => navigation.navigate('ShelterEdit', {})} />
+      <ListRow title="Annalakshmi settings" onPress={() => navigation.navigate('ProgramSettings')} />
+      <ListRow title="WhatsApp / Facebook / Instagram accounts" onPress={() => navigation.navigate('ChannelSettings')} />
     </Screen>
   );
 }
@@ -399,7 +388,7 @@ export function RosterScreen() {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {[undefined, 'open', 'assigned', 'completed', 'cancelled'].map(s => (
           <Chip key={s ?? 'any'} label={s ?? 'Any status'}
-            selected={status === s} onPress={() => setStatus} />
+            selected={status === s} onPress={() => setStatus(s)} />
         ))}
       </View>
       <TextField label="From date (YYYY-MM-DD, optional)" value={from}
@@ -415,25 +404,16 @@ export function RosterScreen() {
         : (roster.data ?? []).length === 0
           ? <EmptyState title="No Sundays match"
               message="Try a wider date range, or add Sundays from a shelter's Manage screen." />
-          : (roster.data ?? []).map((row) => (
-            <Pressable key={String(row.shift_id)}
+          : (roster.data ?? []).slice(0, 50).map((row) => (
+            <ListRow key={String(row.shift_id)}
+              title={`${row.shelter.name} · ${formatDate(row.date)}`}
+              subtitle={`Cook: ${displayName(row.cook_family?.name, 'open')} · Delivery: ${displayName(row.delivery_family?.name, 'open')}${row.status ? ` · ${row.status}` : ''}${row.meals_needed ? ` · ${row.meals_needed} meals` : ''}`}
               onPress={() => navigation.navigate('ShiftManage',
-                { shiftId: row.shift_id })}>
-              <Card>
-                <Text style={typography.heading}>{row.shelter.name}</Text>
-                <Text style={typography.body}>
-                  {formatDate(row.date)}
-                  {row.start_time ? ` · ${formatTime(row.start_time)}` : ''}
-                  {row.meals_needed ? ` · ${row.meals_needed} meals` : ''}
-                </Text>
-                <Text style={typography.small}>
-                  Cook: {row.cook_family?.name ?? 'open'} · Delivery:{' '}
-                  {row.delivery_family?.name ?? 'open'}
-                  {row.delivery_run_status ? ` (${row.delivery_run_status})` : ''}
-                </Text>
-                {row.status ? <Chip label={row.status} /> : null}
-              </Card>
-            </Pressable>))}
+                { shiftId: row.shift_id })} />))}
+      {(roster.data ?? []).length > 50 ? (
+        <Text style={typography.small}>
+          Showing first 50 of {(roster.data ?? []).length}. Narrow by shelter, status, or dates.
+        </Text>) : null}
       <Button title="Refresh" variant="ghost" onPress={roster.reload} />
     </Screen>
   );
@@ -454,6 +434,8 @@ export function VolunteersScreen() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
 
   const add = async () => {
     if (!slug) return;
@@ -490,24 +472,24 @@ export function VolunteersScreen() {
         Phone-only volunteers need no account; if that phone later signs
         up, the record is claimed with history preserved.
       </Text>
-      <Button title="Setup: Upload volunteers from a spreadsheet (CSV)" variant="secondary"
-        onPress={() => navigation.navigate('VolunteerImport')} />
-      <Button title="Welcome messages" variant="secondary"
-        onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
-      <Button title="Same phone number twice" variant="secondary"
-        onPress={() => navigation.navigate('DuplicateReviews')} />
+      <TextField label="Search volunteers" value={query} onChangeText={setQuery}
+        placeholder="Type a name" autoCapitalize="none" />
+      {members.data ? <Text style={typography.small}>
+        {(members.data ?? []).filter((m) => !query.trim() || (m.family_name ?? m.family?.name ?? '').toLowerCase().includes(query.trim().toLowerCase())).length}
+        {' '}of {(members.data ?? []).length} volunteer families
+      </Text> : null}
       {members.loading ? <Loading />
         : members.error ? <ErrorState message={members.error} onRetry={members.reload} />
         : (members.data ?? []).length === 0
           ? <EmptyState title="No volunteer families yet"
               message="Share the program signup link, add one below, or upload a CSV." />
-          : (members.data ?? []).map((m) => (
+          : (members.data ?? []).filter((m) => !query.trim() || (m.family_name ?? m.family?.name ?? '').toLowerCase().includes(query.trim().toLowerCase())).slice(0, showAll ? undefined : 50).map((m) => (
             <Pressable key={String(m.id)}
               onPress={() => (m.family_id ?? m.family?.id) && navigation.navigate(
                 'VolunteerDetail', { familyId: (m.family_id ?? m.family!.id) })}>
               <Card>
                 <Text style={typography.body}>
-                  {m.family_name ?? m.family?.name ?? 'Family'}
+                  {displayName(m.family_name ?? m.family?.name)}
                 </Text>
                 <Text style={typography.small}>
                   {[m.family?.city, m.family?.area].filter(Boolean).join(' · ')}
@@ -536,6 +518,9 @@ export function VolunteersScreen() {
                 <Text style={typography.small}>Tap for history, agreed to WhatsApp messages, edit, or remove.</Text>
               </Card>
             </Pressable>))}
+      {!showAll && (members.data ?? []).length > 50 ? (
+        <Button title="Show all volunteers" variant="secondary"
+          onPress={() => setShowAll(true)} />) : null}
       <Card>
         <Text style={typography.heading}>Add a volunteer by phone</Text>
         <Text style={typography.small}>

@@ -159,6 +159,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
 
 
 class PublicFamilySerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
     """Safe view for other volunteers: no address/phone/DOB/social, ever."""
 
     member_count = serializers.SerializerMethodField()
@@ -168,8 +169,13 @@ class PublicFamilySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "city", "area", "member_count"]
         read_only_fields = fields
 
+    def get_name(self, obj) -> str:
+        from apps.core.utils import display_name
+        return display_name(obj.name)
+
     def get_member_count(self, obj) -> int:
-        return obj.members.count()
+        cached = getattr(obj, "_prefetched_objects_cache", {}).get("members")
+        return len(cached) if cached is not None else obj.members.count()
 
 
 class FamilySerializer(serializers.ModelSerializer):

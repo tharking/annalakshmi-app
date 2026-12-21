@@ -76,6 +76,10 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.communications.optin import ensure_opt_in
+from apps.core.management.commands.cleanup_names import (
+    normalized_name,
+    parse_people,
+)
 from apps.core.utils import mask_phone, normalize_phone
 from apps.families.models import Family, FamilyMember
 from apps.programs.models import (
@@ -340,13 +344,52 @@ class Command(BaseCommand):
             family.preferred_shelter = shelter
             family.save(update_fields=["preferred_shelter", "updated_at"])
 
-    def _family_by_name(self, name):
-        """Unique family in this program matching a family/member name."""
+    def _family_by_name(self, name, people=None):
+        """Unique family in this program matching a family/member name.
+
+        Multi-person history names split into members, so the first
+        person alone may match several families; the full people
+        set disambiguates.
+        """
         if not name:
             return None
         families = list(Family.objects.filter(
             Q(name__iexact=name) | Q(members__name__iexact=name),
-            program_memberships__program=self.program).distinct()[:2])
+            program_memberships__program=self.program).distinct()
+            .prefetch_related("members"))
+        if len(families) > 1 and people and len(people) > 1:
+            wanted = {normalized_name(person) for person in people}
+            exact = [f for f in families
+                     if wanted <= {normalized_name(m.name)
+                                   for m in f.members.all()}]
+            if len(exact) == 1:
+                return exact[0]
+            if exact:
+                families = exact
+        if len(families) > 1:
+            # Prefer the family named for this person (primary)
+            # over families where she is one member among several.
+            primary_named = [f for f in families
+                             if normalized_name(f.name)
+                             == normalized_name(name)
+                             or any(m.is_primary and normalized_name(m.name)
+                                    == normalized_name(name)
+                                    for m in f.members.all())]
+            if len(primary_named) == 1:
+                return primary_named[0]
+            if primary_named:
+                with_phone = [f for f in primary_named
+                              if any(m.phone for m in f.members.all())]
+                if len(with_phone) == 1:
+                    return with_phone[0]
+                # Exact-name variants from split history: attribute
+                # to the earliest such family deterministically;
+                # cleanup_names merges name-only variants into the
+                # phone family and flags the rest for a human.
+                return sorted(primary_named,
+                              key=lambda f: f.created_at)[0]
+        if len(families) > 1 and people:
+            return sorted(families, key=lambda f: f.created_at)[0]
         if len(families) > 1:
             raise RowError(f"name {name!r} matches several families in "
                            "this program; add the phone to disambiguate.")
@@ -362,8 +405,14 @@ class Command(BaseCommand):
         fields filled (and a phone-as-name replaced by a real name);
         real names are never overwritten.
         """
-        display_name = name or family_name or phone
-        display_family = family_name or name or phone
+        # Multi-person history names ("A, B, C") become individual
+        # family members; family/primary display is the first person.
+        people = parse_people(name) or parse_people(family_name)
+        display_name = people[0] if people else (name or family_name
+                                                 or phone)
+        display_family = (family_name if family_name
+                          and len(parse_people(family_name)) < 2
+                          else display_name)
         family = None
         member = None
         if phone:
@@ -381,8 +430,8 @@ class Command(BaseCommand):
             else:
                 # A name-only record (e.g. from a services file with
                 # no phone) gains its phone instead of duplicating.
-                named = self._family_by_name(display_family) \
-                    or self._family_by_name(display_name)
+                named = self._family_by_name(display_family, people) \
+                    or self._family_by_name(display_name, people)
                 if named is not None:
                     primary = (named.members.filter(is_primary=True).first()
                                or named.members.order_by("created_at").first())
@@ -394,8 +443,8 @@ class Command(BaseCommand):
                                                     "updated_at"])
                         member, family = primary, named
         elif display_name:
-            family = self._family_by_name(display_family) \
-                or self._family_by_name(display_name)
+            family = self._family_by_name(display_family, people) \
+                or self._family_by_name(display_name, people)
             if family is not None:
                 member = (family.members.filter(is_primary=True).first()
                           or family.members.order_by("created_at").first())
@@ -411,6 +460,12 @@ class Command(BaseCommand):
                 phone=phone, is_primary=True,
                 profile_details_source=SOURCE)
             self.counts[count_created_key] += 1
+            for person in people[1:]:
+                FamilyMember.objects.create(
+                    family=family, user=None, name=person,
+                    relationship=FamilyMember.Relationship.OTHER,
+                    phone="", is_primary=False,
+                    profile_details_source=SOURCE)
         else:
             changed = []
             if phone and family.name == phone and display_family != phone:
@@ -427,6 +482,16 @@ class Command(BaseCommand):
                     and display_name != phone:
                 member.name = display_name
                 member.save(update_fields=["name", "updated_at"])
+            existing_names = {normalized_name(n) for n in
+                              family.members.values_list("name", flat=True)}
+            for person in people:
+                if normalized_name(person) not in existing_names:
+                    FamilyMember.objects.create(
+                        family=family, user=None, name=person,
+                        relationship=FamilyMember.Relationship.OTHER,
+                        phone="", is_primary=False,
+                        profile_details_source=SOURCE)
+                    existing_names.add(normalized_name(person))
 
         self._ensure_membership_and_opt_in(family)
         if shelter is not None:
@@ -615,8 +680,10 @@ class Command(BaseCommand):
                 family = members[0].family
                 self._ensure_membership_and_opt_in(family)
                 return family
-            named = self._family_by_name(family_name or name) \
-                or self._family_by_name(name)
+            people = parse_people(name) or parse_people(family_name)
+            named = self._family_by_name(
+                people[0] if people else (family_name or name), people) \
+                or self._family_by_name(name, people)
             if named is not None:
                 primary = (named.members.filter(is_primary=True).first()
                            or named.members.order_by("created_at").first())

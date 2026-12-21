@@ -10,7 +10,7 @@ import { FALLBACK_SHELTERS } from '../data/shelters';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { OnboardingScreenProps } from '../navigation/types';
-import { typography } from '../theme';
+import { colors, typography } from '../theme';
 import { formatDate } from '../utils/format';
 
 /** Load shelters for Annalakshmi (or the signup-link group) from the
@@ -273,7 +273,9 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | undefined>();
-  const set = (patch: Partial<FamilyMember>) => setMember((m) => ({ ...m, ...patch }));
+  const [savedMsg, setSavedMsg] = useState<string | undefined>();
+  const set = (patch: Partial<FamilyMember>) => { setSavedMsg(undefined); setMember((m) => ({ ...m, ...patch })); };
+
 
   const recorded = useRef(false);
   useEffect(() => {
@@ -308,7 +310,11 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       problems.date_of_birth = 'Enter the date of birth as YYYY-MM-DD, '
         + 'or leave it blank and finish it later.';
     }
-    if (Object.keys(problems).length) { setFields(problems); return; }
+    if (Object.keys(problems).length) {
+      setFields(problems);
+      setError(Object.values(problems).join(' '));
+      return;
+    }
     setBusy(true); setError(undefined); setFields({});
     try {
       // Blank optional fields are omitted, phone included: a spouse or
@@ -329,6 +335,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
           ? { whatsapp_id: member.whatsapp_id.trim() } : {}),
       };
       await api.addMember(body);
+      setSavedMsg(`${member.name.trim()} added to your family.`);
       setAdded((a) => [...a, member.name.trim()]);
       setMember(EMPTY_MEMBER);
     } catch (e) {
@@ -358,16 +365,16 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       <TextField label="Full name" value={member.name}
         onChangeText={(v) => set({ name: v })} hint={fields.name} />
       <View style={{ gap: 6 }}>
-        <Text style={typography.body}>Relationship to you</Text>
+        <Text style={[typography.body, fields.relationship ? { color: colors.danger, fontWeight: '700' } : null]}>Relationship to you (required)</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {RELATIONSHIPS.map((r) => (
             <Chip key={r.value} label={r.label}
               selected={member.relationship === r.value}
-              onPress={() => set({ relationship: r.value })} />
+              onPress={() => { set({ relationship: r.value }); setFields((f) => ({ ...f, relationship: '' })); setError(undefined); }} />
           ))}
         </View>
         {fields.relationship
-          ? <Text style={typography.small}>{fields.relationship}</Text> : null}
+          ? <Text style={[typography.body, { color: colors.danger, fontWeight: '600' }]}>{fields.relationship}</Text> : null}
       </View>
       <ToggleRow label="This member is a child under 18"
         value={isChildUnder18} onChange={setChildUnder18}
@@ -395,6 +402,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         hint={fields.date_of_birth
           ?? 'Private. Used only for birthday wishes and keeping children under 18 private.'} />
       {error ? <Notice message={error} tone="error" /> : null}
+      {savedMsg ? <Notice message={savedMsg} tone="success" /> : null}
       <Button title="Add this member" onPress={add} loading={busy} />
       <Button title={added.length ? 'Done' : 'Finish later'} variant="secondary" onPress={done} />
     </Screen>

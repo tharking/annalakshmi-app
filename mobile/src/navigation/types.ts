@@ -59,6 +59,7 @@ export type MainStackParamList = {
   ProgramSettings: undefined;
   ChannelSettings: undefined;
   ManageProgram: undefined;
+  SetupHub: undefined;
 };
 export type TabParamList = {
   Home: undefined; Shifts: undefined; Parties: undefined;

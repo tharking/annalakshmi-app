@@ -231,9 +231,14 @@ class ProgramMembersView(APIView):
 
             raise Http404("Program not found.")
         qs = program.memberships.filter(
-            status=ProgramMembership.Status.ACTIVE).select_related(
+            status=ProgramMembership.Status.ACTIVE)
+        q = (request.query_params.get("q") or "").strip()
+        if q:
+            qs = qs.filter(family__name__icontains=q)
+        qs = qs.select_related(
             "family", "program").prefetch_related(
-            "family__members", "family__shelter_mappings__shelter")
+            "family__members", "family__shelter_mappings__shelter",
+            "family__whatsapp_opt_ins")
         return Response(ProgramMembershipSerializer(qs, many=True).data)
 
     def post(self, request, slug):

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
+import { displayName } from '../utils/displayName';
 import { Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
 import type { Id, Recognition, ShiftApplication, ShiftRole } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, ListRow, Loading,
   Notice, Screen, TextField, ToggleRow,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
@@ -128,6 +129,8 @@ export function ShelterManageScreen(
           'RecognitionQueue', { shelterId, shelterName })} />
         <Chip label="Organizers" onPress={() => navigation.navigate(
           'Coordinators', { shelterId, shelterName })} />
+        <Chip label="Edit shelter" onPress={() => navigation.navigate(
+          'ShelterEdit', { shelterId })} />
       </View>
       {section === 'Sundays' ? <ShiftsSection shelterId={shelterId} /> : null}
       {section === 'asks to serve'
@@ -167,44 +170,38 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
     } catch (e) { setError(errText(e, 'Could not add that Sunday.')); }
     finally { setBusy(false); }
   };
-  const remove = async (shiftId: Id) => {
-    setError(undefined); setNotice(undefined);
-    try {
-      if (await deleteShiftWithGuard(shiftId)) {
-        setNotice('Sunday deleted.');
-        await shifts.reload();
-      }
-    } catch (e) { setError(errText(e, 'Could not delete that Sunday.')); }
-  };
 
   const sorted = [...(shifts.data ?? [])].sort(
     (a, b) => String(a.date).localeCompare(String(b.date)));
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const upcoming = sorted.filter((x) => new Date(`${x.date}T00:00:00`) >= today);
+  const past = sorted.filter((x) => new Date(`${x.date}T00:00:00`) < today).reverse();
+  const [showPast, setShowPast] = useState(false);
+  const row = (x: (typeof sorted)[number]) => (
+    <ListRow key={String(x.id)}
+      title={`${formatDate(x.date)}${x.meals_needed ? ` · ${x.meals_needed} meals` : ''}`}
+      subtitle={`Cook: ${displayName(x.cook_family?.name, 'open')} · Delivery: ${displayName(x.delivery_family?.name, 'open')}${x.status ? ` · ${x.status}` : ''}`}
+      onPress={() => navigation.navigate('ShiftManage', { shiftId: x.id })} />
+  );
   return (
     <View style={{ gap: 12 }}>
       <Text style={typography.heading}>Sundays</Text>
+      <Text style={typography.small}>Tap a Sunday to assign, reassign, review asks, or delete it.</Text>
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
       {shifts.loading ? <Loading />
         : shifts.error ? <ErrorState message={shifts.error} onRetry={shifts.reload} />
         : sorted.length === 0
           ? <EmptyState title="No Sundays yet" message="Add the first Sunday below." />
-          : sorted.map(s => (
-            <Card key={String(s.id)}>
-              <Pressable onPress={() => navigation.navigate('ShiftManage',
-                { shiftId: s.id })}>
-                <Text style={typography.body}>
-                  {formatDate(s.date)}
-                  {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-                  {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-                </Text>
-                <Text style={typography.small}>
-                  Cook: {s.cook_family?.name ?? 'open'} · Delivery:{' '}
-                  {s.delivery_family?.name ?? 'open'}
-                </Text>
-                {s.status ? <Chip label={s.status} /> : null}
-                <Text style={typography.small}>Tap to assign, review asks to serve, or fix.</Text>
-              </Pressable>
-              <Button title="Delete Sunday" variant="danger"
-                onPress={() => void remove(s.id)} />
-            </Card>))}
+          : (<>
+              <Text style={typography.body}>Upcoming ({upcoming.length})</Text>
+              {upcoming.length ? upcoming.map(row)
+                : <Text style={typography.small}>No upcoming Sundays. Add one below.</Text>}
+              {past.length ? (
+                <Button title={showPast ? 'Hide past Sundays' : `Show past Sundays (${past.length})`}
+                  variant="ghost" onPress={() => setShowPast(!showPast)} />) : null}
+              {showPast ? past.slice(0, 50).map(row) : null}
+            </>)}
       <Card>
         <Text style={typography.heading}>Add a Sunday</Text>
         <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
@@ -483,6 +480,7 @@ export function ShiftManageScreen(
     () => api.shiftApplications(shiftId), [shiftId]);
   const [role, setRole] = useState<ShiftRole>('cook_delivery');
   const [familyId, setFamilyId] = useState<Id | undefined>();
+  const [poolQuery, setPoolQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -559,13 +557,19 @@ export function ShiftManageScreen(
           : (pool.data ?? []).length === 0
             ? <EmptyState title="No families to assign"
                 message="No volunteer families in this program yet. Approve an ask to serve below, or ask an organizer to add volunteers." />
-            : (pool.data ?? []).map((f) => (
+            : (<>
+              <TextField label="Search families" value={poolQuery}
+                onChangeText={setPoolQuery} placeholder="Type a name" autoCapitalize="none" />
+              {(pool.data ?? []).filter((f) => !poolQuery.trim()
+                || f.name.toLowerCase().includes(poolQuery.trim().toLowerCase()))
+                .slice(0, 30).map((f) => (
               <Chip key={String(f.id)}
-                label={`${f.name}${f.detail ? ` · ${f.detail}` : ''}`}
+                label={`${displayName(f.name)}${f.detail ? ` · ${f.detail}` : ''}`}
                 selected={String(familyId) === String(f.id)}
                 onPress={() => setFamilyId(f.id)} />
-            ))}
-        <Button title="Assign selected family" loading={busy} disabled={!familyId}
+              ))}
+              </>)}
+        <Button title={familyId ? "Assign selected family" : "Pick a family above to assign"} loading={busy} disabled={!familyId}
           onPress={() => familyId && void act(
             () => api.assignShift(shiftId, familyId, role),
             'Assignment saved. The family is notified on WhatsApp.',
@@ -698,7 +702,7 @@ export function RecognitionQueueScreen(
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {[undefined, 'draft', 'approved', 'rejected'].map(s => (
           <Chip key={s ?? 'all'} label={s ?? 'All'} selected={status === s}
-            onPress={() => setStatus} />
+            onPress={() => setStatus(s)} />
         ))}
       </View>
       {queue.loading ? <Loading />

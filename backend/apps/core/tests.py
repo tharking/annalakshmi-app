@@ -1,7 +1,7 @@
 """Backend test suite: OTP, privacy, scheduling, awards, imports, contract."""
 from datetime import date, timedelta
 
-from django.test import override_settings
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient, APITestCase
@@ -680,3 +680,13 @@ class HealthzTests(AnnalakshmiAPITestCase):
             "MEDIA_STORAGE_BACKEND": "local",
         }
         self.assertEqual(production_config_errors(cfg), [])
+
+
+class DisplayNameTests(TestCase):
+    def test_phone_as_name_never_renders(self):
+        from apps.core.utils import display_name
+        self.assertEqual(display_name("+14255550123"), "Volunteer family")
+        self.assertEqual(display_name("~Asha Kumar"), "Asha Kumar")
+        self.assertEqual(display_name("Asha Kumar, Raj Kumar"),
+                         "Asha Kumar & Raj Kumar")
+        self.assertEqual(display_name(""), "Volunteer family")

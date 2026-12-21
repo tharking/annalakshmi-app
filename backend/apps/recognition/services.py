@@ -11,6 +11,7 @@ from django.conf import settings
 from django.db.models import Count, Max, Sum
 from django.utils import timezone
 
+from apps.core.utils import display_name
 from apps.shifts.models import ServiceRecord
 
 from .models import RecognitionPost
@@ -39,7 +40,7 @@ def award_rankings(shelter=None, today=None, program=None):
                 else "gold" if i < PLATINUM_COUNT + GOLD_COUNT else "silver")
         result.append({
             "rank": i + 1, "family_id": str(row["family_id"]),
-            "family_name": row["family__name"], "services_last_12m": row["services"],
+            "family_name": display_name(row["family__name"]), "services_last_12m": row["services"],
             "meals_served": row["meals"] or 0, "last_served": row["last_served"],
             "tier": tier,
         })
@@ -66,7 +67,7 @@ def generate_recognition_posts(shelter=None, publish=False, program=None):
         group = [r for r in rankings if r["tier"] == tier]
         if not group:
             continue
-        names = ", ".join(r["family_name"] for r in group)
+        names = " · ".join(r["family_name"] for r in group)
         body = (f"With gratitude to our {label} families at {shelter_name} over the "
                 f"last 12 months: {names}. Thank you for cooking and delivering with "
                 f"love. Want your family to serve 2-3 Sundays a year? Sign up here: "

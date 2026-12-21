@@ -215,9 +215,10 @@ export function OpenShiftsScreen() {
                       ? <Chip label={`You asked to ${ROLE_LABEL[choice].toLowerCase()} — waiting for the organizer`} selected />
                       : (
                         <Button
-                          title={choice
+                          title={!isVolunteer ? 'Join as a volunteer to serve'
+                            : choice
                             ? `We can ${ROLE_LABEL[choice].toLowerCase()} this Sunday`
-                            : 'We can serve this Sunday'}
+                            : 'Choose cook or deliver above'}
                           disabled={!isVolunteer || !choice}
                           loading={busyId === String(s.id)}
                           onPress={() => choice && void apply(s, choice)} />

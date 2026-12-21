@@ -179,3 +179,74 @@ class ImportRealDataView(APIView):
             "replace_demo": replace_demo,
             "counts": counts,
         })
+
+
+class CleanupNamesView(APIView):
+    """Run cleanup_names. Counts only out.
+
+    Multipart fields: ``mode`` = dry-run|run (default dry-run),
+    optional ``file`` CSV (phone,resolved_name) with names resolved
+    from WhatsApp contacts/roster for phone-as-name records,
+    ``program`` slug, ``confirm_production`` bool.
+    """
+
+    permission_classes = [IsAuthenticated, IsStaffOrSuperuser]
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        request=inline_serializer("CleanupNamesUpload", fields={
+            "file": serializers.FileField(required=False),
+            "mode": serializers.ChoiceField(
+                choices=["dry-run", "run"], required=False),
+            "program": serializers.CharField(required=False),
+            "confirm_production": serializers.BooleanField(required=False),
+        }),
+        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        mode = str(request.data.get("mode") or "dry-run").strip().lower()
+        if mode not in ("dry-run", "run"):
+            return Response(
+                {"detail": "mode must be 'dry-run' or 'run'."}, status=400)
+        confirm_production = _parse_bool(
+            request.data.get("confirm_production"), "confirm_production")
+        if confirm_production is None:
+            return Response(
+                {"detail": "confirm_production must be true or false."},
+                status=400)
+        environment = getattr(settings, "APP_ENVIRONMENT", "") or "local"
+        if environment == "production" and not confirm_production:
+            return Response(
+                {"detail": "Refusing cleanup in production without "
+                           "confirm_production=true. Dry-run first."},
+                status=403)
+        upload = request.FILES.get("file")
+        if upload is not None and upload.size > _MAX_MEMBER_BYTES:
+            return Response({"detail": "Resolved-names CSV is too large."},
+                            status=400)
+        kwargs = {"dry_run": mode == "dry-run",
+                  "confirm_production": confirm_production}
+        program = str(request.data.get("program") or "").strip()
+        if program:
+            kwargs["program"] = program
+        out = io.StringIO()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                if upload is not None:
+                    path = Path(tmp) / "resolved-names.csv"
+                    path.write_bytes(upload.read())
+                    kwargs["resolved_names"] = str(path)
+                call_command("cleanup_names", stdout=out, **kwargs)
+        except CommandError:
+            logger.warning("cleanup_names_api failed user=%s mode=%s",
+                           request.user.pk, mode)
+            return Response(
+                {"detail": "Cleanup failed; nothing was written.",
+                 "mode": mode}, status=400)
+        counts = {key: int(value)
+                  for key, value in _COUNT_LINE.findall(out.getvalue())}
+        logger.info("cleanup_names_api user=%s mode=%s counts=%s",
+                    request.user.pk, mode, counts)
+        return Response({"mode": mode, "environment": environment,
+                         "counts": counts})

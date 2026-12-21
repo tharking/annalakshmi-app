@@ -144,3 +144,36 @@ curl -s -X POST https://backend-staging-62aabd55.up.railway.app/api/v1/admin/imp
 Fields: `file` (zip, any subset of the three CSVs), `mode`
 (`dry-run` default, or `run`), `replace_demo`, optional `program`
 slug. Production refuses without `confirm_production=true`.
+
+## Name cleanup after import
+
+History rows often name a whole cooking group in one field
+("Person One, Person Two, Person Three") and roster rows may have
+no name, leaving the phone number as the name. Import now splits
+multi-person names into individual family members at import time
+(history stays with the family). For data imported before that,
+run the idempotent cleanup (dry-run first):
+
+```bash
+python manage.py cleanup_names --dry-run \
+  --resolved-names phone-name-resolution.csv
+python manage.py cleanup_names \
+  --resolved-names phone-name-resolution.csv
+```
+
+`phone-name-resolution.csv` is `phone,resolved_name` resolved
+privately from WhatsApp contacts/roster; it is applied only where
+the current name is the phone number itself. Cleanup also strips
+WhatsApp "~" push-name markers, merges exact name-variant
+duplicate families when exactly one has a phone, and flags
+remaining phone-as-name families in notes ("Name needed (Core
+cleanup)") instead of inventing names. Counts only are printed.
+
+On Railway staging (no shell), staff token + optional CSV upload:
+
+```bash
+curl -s -X POST https://backend-staging-62aabd55.up.railway.app/api/v1/admin/cleanup-names/ \
+  -H "Authorization: Token <STAFF_TOKEN>" \
+  -F file=@phone-name-resolution.csv -F mode=dry-run
+# then mode=run
+```

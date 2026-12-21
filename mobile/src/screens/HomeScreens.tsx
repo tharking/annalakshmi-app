@@ -251,10 +251,6 @@ function VolunteerSection({ vol, reload }: {
           onPress={() => navigation.navigate('OpenShifts')} />
         <Button title="Cook together" variant="secondary"
           onPress={() => navigation.navigate('CookingParties')} />
-        <Button title="Waitlist" variant="secondary"
-          onPress={() => navigation.navigate('Waitlist')} />
-        <Button title="My shelters" variant="secondary"
-          onPress={() => navigation.navigate('MyShelters')} />
       </Card>
       <SectionTitle>Offer to host / cook together</SectionTitle>
       <Card>
@@ -422,7 +418,7 @@ function LeadOrganizerSection({ sup }: {
             message="Add your first shelter to start scheduling Sundays." />
         : sup.shelters.map((row) => (
             <LeadOrganizerShelterCard key={row.shelter.id} row={row} />))}
-      <SectionTitle>Accounts and all Sundays</SectionTitle>
+      <SectionTitle>Accounts</SectionTitle>
       <Card>
         <Text style={typography.body}>
           WhatsApp: {sup.channels.whatsapp_enabled
@@ -442,13 +438,6 @@ function LeadOrganizerSection({ sup }: {
           {opt.opted_out ?? 0} asked to stop ·{' '}
           {opt.manual_only ?? 0} only Sundays they pick
         </Text>
-        <Button title="WhatsApp / Facebook / Instagram settings"
-          variant="secondary"
-          onPress={() => navigation.navigate('ChannelSettings')} />
-        <Button title="All Sundays — who is cooking and delivering" variant="secondary"
-          onPress={() => navigation.navigate('Roster')} />
-        <Button title="Volunteers" variant="secondary"
-          onPress={() => navigation.navigate('Volunteers')} />
       </Card>
       {sup.recent_service.length ? (
         <Card>

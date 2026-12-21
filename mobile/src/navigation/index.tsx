@@ -14,7 +14,7 @@ import {
 } from '../screens/MainScreens';
 import { ChannelSettingsScreen, ProgramSettingsScreen } from '../screens/ProgramScreens';
 import {
-  CoordinatorsScreen, JoinProgramScreen, ManageHubScreen, ProgramSelectScreen,
+  CoordinatorsScreen, JoinProgramScreen, ManageHubScreen, SetupHubScreen, ProgramSelectScreen,
   RosterScreen, ShelterEditScreen, SupervisorsScreen, VolunteerDetailScreen,
   VolunteerImportScreen, VolunteersScreen,
 } from '../screens/RoleScreens';
@@ -196,6 +196,7 @@ export function RootNavigator() {
           <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts to approve' }} />
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Annalakshmi settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
+          <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
           <MainStack.Screen name="ManageProgram" component={ManageHubScreen} options={{ title: 'Manage' }} />
         </MainStack.Navigator>
       )}

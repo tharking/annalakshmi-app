@@ -57,7 +57,7 @@ class ShiftListView(APIView):
 
     def get(self, request):
         qs = Shift.objects.select_related("shelter", "shelter__program") \
-            .prefetch_related("offers__family")
+            .prefetch_related("offers__family__members", "menu_items", "parties")
         ids = user_program_ids(request.user)
         if ids is not None:
             qs = qs.filter(shelter__program_id__in=ids)
@@ -72,6 +72,13 @@ class ShiftListView(APIView):
                     qs = qs.filter(**{lookup: date_cls.fromisoformat(value)})
                 except ValueError:
                     return Response({"detail": f"'{param}' must be YYYY-MM-DD."}, status=400)
+        if not request.query_params.get("from") and not request.query_params.get("to"):
+            from datetime import timedelta
+
+            from django.utils import timezone
+            today = timezone.localdate()
+            qs = qs.filter(date__gte=today - timedelta(days=7),
+                           date__lte=today + timedelta(days=56))
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
         return Response(ShiftSerializer(qs[:200], many=True,

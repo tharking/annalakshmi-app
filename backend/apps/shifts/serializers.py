@@ -44,10 +44,19 @@ class ShiftSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "status", "created_at", "updated_at"]
 
     def _slot(self, obj, slot):
-        for offer in obj.offers.filter(status__in=["accepted", "completed"]):
-            if offer.role == "cook_delivery" or offer.role == slot:
-                return PublicFamilySerializer(offer.family).data
-        return None
+        cache = getattr(self, "_slot_cache", None)
+        if cache is None:
+            cache = self._slot_cache = {}
+        key = (obj.pk, slot)
+        if key not in cache:
+            result = None
+            for offer in obj.offers.all():
+                if offer.status in ("accepted", "completed") and (
+                        offer.role == "cook_delivery" or offer.role == slot):
+                    result = PublicFamilySerializer(offer.family).data
+                    break
+            cache[key] = result
+        return cache[key]
 
     def get_assigned_family(self, obj) -> dict | None:
         return self._slot(obj, "cook")
@@ -59,8 +68,8 @@ class ShiftSerializer(serializers.ModelSerializer):
         return self._slot(obj, "delivery")
 
     def get_party_id(self, obj) -> str | None:
-        party = obj.parties.order_by("created_at").first()
-        return str(party.id) if party else None
+        parties = sorted(obj.parties.all(), key=lambda x: x.created_at)
+        return str(parties[0].id) if parties else None
 
 
 class ShiftOfferSerializer(serializers.ModelSerializer):

@@ -154,18 +154,37 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
                   "joined_via", "created_at", "updated_at"]
         read_only_fields = fields
 
-    def get_whatsapp_opt_in_status(self, obj) -> str:
-        """Opt-in status only (basis/attester stay supervisor-only in
-        the member detail payload)."""
-        from apps.communications.optin import opt_in_payload
+    def _opt_in_record(self, obj):
+        # Prefetched in list views; avoids 2 payload builds (each with
+        # several queries) per row at 400+ volunteers.
+        cache = getattr(self, "_opt_in_cache", None)
+        if cache is None:
+            cache = self._opt_in_cache = {}
+        if obj.pk not in cache:
+            records = getattr(obj.family, "_prefetched_objects_cache", {}).get(
+                "whatsapp_opt_ins")
+            if records is not None:
+                cache[obj.pk] = next(
+                    (r for r in records if r.program_id == obj.program_id), None)
+            else:
+                from apps.communications.optin import get_opt_in
+                cache[obj.pk] = get_opt_in(obj.program, obj.family)
+        return cache[obj.pk]
 
-        return opt_in_payload(obj.program, obj.family)["status"]
+    def get_whatsapp_opt_in_status(self, obj) -> str:
+        record = self._opt_in_record(obj)
+        if record is not None:
+            return record.status
+        members = getattr(obj.family, "_prefetched_objects_cache", {}).get("members")
+        if members is not None:
+            return "confirmed" if any(m.user_id for m in members) else "unknown"
+        from apps.communications.optin import family_has_login
+        return "confirmed" if family_has_login(obj.family) else "unknown"
 
     def get_whatsapp_scheduling_mode(self, obj) -> str:
-        """auto | manual_only (auto-scheduling opt-out)."""
-        from apps.communications.optin import opt_in_payload
-
-        return opt_in_payload(obj.program, obj.family)["scheduling_mode"]
+        record = self._opt_in_record(obj)
+        return ("manual_only" if record and record.auto_scheduling_opted_out
+                else "auto")
 
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
     def get_shelter_mappings(self, obj) -> list:
