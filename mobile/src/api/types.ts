@@ -783,7 +783,9 @@ export interface HomeShiftRef {
   shift_id: string; offer_id?: string | null; date: string;
   start_time?: string | null;
   shelter: { id: string; name: string; city?: string; area?: string };
-  role?: string | null; meals_needed?: number; status?: string;
+  role?: string | null; meals_needed?: number; total_meals?: number;
+  linked_shifts?: { shift_id: string; shelter_id: string; name: string; meals_needed: number }[];
+  status?: string;
   menu?: string[]; party_id?: string | null; party_title?: string | null;
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
 }

@@ -295,7 +295,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           cooking party, one delivery pickup
           {s.group?.delivery_pickup
             ? ` from ${s.group.delivery_pickup.address
-              ?? `the host family's place${s.group.delivery_pickup.city ? ` in ${s.group.delivery_pickup.city}` : ''}`}`
+              || `the host family's place${s.group.delivery_pickup.city ? ` in ${s.group.delivery_pickup.city}` : ''}`}`
             : ''}.
           {s.group?.basis === 'city_area'
             ? ' Grouped by city/area — add shelter coordinates to confirm distance.'

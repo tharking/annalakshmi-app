@@ -109,14 +109,14 @@ function ShiftLine({ shift }: { shift: HomeShiftRef }) {
   return (
     <>
       <Text style={typography.heading}>
-        {shift.shelter.name}
+        {[shift.shelter.name, ...(shift.linked_shifts ?? []).map((g) => g.name)].join(' + ')}
         {shift.is_today ? ' · Today' : ''}
       </Text>
       <Text style={typography.body}>
         {formatDate(shift.date)}
         {shift.start_time ? ` · ${formatTime(shift.start_time)}` : ''}
         {shift.role ? ` · ${roleLabel(shift.role)}` : ''}
-        {shift.meals_needed ? ` · ${shift.meals_needed} meals` : ''}
+        {shift.total_meals && shift.linked_shifts?.length ? ` · ${shift.total_meals} meals total` : shift.meals_needed ? ` · ${shift.meals_needed} meals` : ''}
       </Text>
       {shift.menu?.length
         ? <Text style={typography.small}>Menu: {shift.menu.join(', ')}</Text>

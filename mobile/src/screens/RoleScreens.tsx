@@ -545,7 +545,7 @@ export function VolunteersScreen() {
               message="Share the program signup link, add one below, or upload a CSV."
               actionTitle="Upload volunteers"
               onAction={() => navigation.navigate('VolunteerImport')} />
-          : (members.data ?? []).filter((m) => !query.trim() || (m.family_name ?? m.family?.name ?? '').toLowerCase().includes(query.trim().toLowerCase())).slice(0, showAll ? undefined : 50).map((m) => (
+          : [...(members.data ?? [])].sort((a, b) => Number(displayName(a.family_name ?? a.family?.name) === 'Name not added yet') - Number(displayName(b.family_name ?? b.family?.name) === 'Name not added yet')).filter((m) => !query.trim() || (m.family_name ?? m.family?.name ?? '').toLowerCase().includes(query.trim().toLowerCase())).slice(0, showAll ? undefined : 50).map((m) => (
             <Pressable key={String(m.id)}
               onPress={() => (m.family_id ?? m.family?.id) && navigation.navigate(
                 'VolunteerDetail', { familyId: (m.family_id ?? m.family!.id) })}>
@@ -559,7 +559,7 @@ export function VolunteersScreen() {
                 <Text style={typography.small}>
                   {[m.family?.city, m.family?.area].filter(Boolean).join(' · ')}
                   {m.family?.member_count ? ` · ${m.family.member_count} members` : ''}
-                  {m.joined_via ? ` · joined via ${m.joined_via}` : ''}
+                  {m.joined_via && !['import_real_data', 'seed', 'import'].includes(m.joined_via) ? ` · joined via ${m.joined_via.replace(/_/g, ' ')}` : ''}
                   {m.status && m.status !== 'active' ? ` · ${m.status}` : ''}
                 </Text>
                 {(m.shelter_mappings ?? []).some(s => s.is_active) ? (

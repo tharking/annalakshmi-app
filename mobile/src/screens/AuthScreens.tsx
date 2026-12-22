@@ -85,8 +85,13 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
         Home-cooked meals for local shelters, 2–3 Sundays a year.
       </Text>
       <Text style={typography.small}>
-        {shelters.map((sh) => sh.name).join(' · ')}
-        {shelter ? ` — you came for ${shelter.name}` : ''}
+        {(() => {
+          const shown = shelter && !shelters.slice(0, 5).some((sh) => sh.slug === shelter.slug)
+            ? [shelter, ...shelters.slice(0, 4)] : shelters.slice(0, 5);
+          return shown.map((sh) => sh.name).join(' · ')
+            + (shelters.length > shown.length ? ` · and ${shelters.length - shown.length} more` : '')
+            + (shelter ? ` — you came for ${shelter.name}` : '');
+        })()}
       </Text>
       <TextField label="Mobile number (WhatsApp)" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
