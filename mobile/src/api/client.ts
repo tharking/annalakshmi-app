@@ -11,6 +11,7 @@ import type {
   Program, ProgramMembership, ProgramSupervisor, Recognition,
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftRole,
+  SimulationLink, SimulationLinkCreate,
   SupervisorFamily, User, VolunteerHistory, WaitlistEntry, WhatsAppOptIn,
   WhatsAppSendBatch,
 } from './types';
@@ -24,6 +25,10 @@ export const API_BASE_URL =
 export const APP_ENVIRONMENT =
   process.env.EXPO_PUBLIC_APP_ENVIRONMENT ?? 'production';
 export const IS_STAGING = APP_ENVIRONMENT === 'staging';
+/** WhatsApp simulation links exist only on staging/local backends;
+ * production builds never show the entry (backend refuses too). */
+export const IS_SIMULATION_ENV = IS_STAGING
+  || APP_ENVIRONMENT === 'local' || __DEV__;
 
 const TOKEN_KEY = 'annalakshmi.authToken';
 export const tokenStore = {
@@ -514,6 +519,15 @@ export const api = {
     request<ActionLink>(`parties/${id}/action-links/`, { method: 'POST', body: {} }),
   revokeActionLink: (id: Id) =>
     request<unknown>(`action-links/${id}/revoke/`, { method: 'POST', body: {} }),
+  /** Staging/local-only WhatsApp simulation links: mint (URL shown
+   * once), list metadata, revoke. Backend 404s in production. */
+  createSimulationLink: (body: SimulationLinkCreate) =>
+    request<SimulationLink>('simulation-links/', { method: 'POST', body }),
+  simulationLinks: (programSlug?: string) =>
+    list<SimulationLink>(`simulation-links/${qs({ program: programSlug })}`),
+  revokeSimulationLink: (id: Id) =>
+    request<SimulationLink>(`simulation-links/${id}/revoke/`,
+      { method: 'POST', body: {} }),
   menus: (shiftId?: Id) => list<Menu>(`menus/${qs({ shift: shiftId })}`),
   createMenuItem: (body: {
     name: string; category: string; description?: string; shift_id?: Id;

@@ -94,7 +94,7 @@ class ReplacementRequestAdmin(admin.ModelAdmin):
 
 @admin.register(VolunteerActionToken)
 class VolunteerActionTokenAdmin(admin.ModelAdmin):
-    list_display = ["family", "party", "shift", "expires_at", "revoked_at",
-                    "use_count"]
-    list_filter = ["expires_at"]
+    list_display = ["family", "kind", "party", "shift", "expires_at",
+                    "revoked_at", "use_count", "last_action"]
+    list_filter = ["kind", "expires_at"]
     readonly_fields = ["token_hash"]

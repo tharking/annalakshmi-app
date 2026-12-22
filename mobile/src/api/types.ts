@@ -600,6 +600,31 @@ export interface ActionLink {
   expires_at?: string; revoked_at?: string | null; use_count?: number;
   url?: string;
 }
+/** Staging/local-only WhatsApp simulation link kinds (backend
+ * VolunteerActionToken.SimulationKind). Dead in production. */
+export type SimulationKind =
+  | 'offer' | 'reminder' | 'replacement' | 'welcome'
+  | 'family_invite' | 'party_decision' | 'upload_pics' | 'otp';
+export interface SimulationLink {
+  id: Id; kind: SimulationKind; kind_label?: string;
+  simulation: boolean; environment?: string;
+  family_id?: string; family_name?: string;
+  program_id?: string | null; program_slug?: string | null;
+  shift_id?: string | null; offer_id?: string | null;
+  replacement_id?: string | null; party_id?: string | null;
+  member_id?: string | null; join_request_id?: string | null;
+  expires_at?: string; revoked_at?: string | null;
+  use_count?: number; last_action?: string; last_result?: string;
+  last_action_at?: string | null; created_at?: string;
+  /** Present only in the create response; shown once. */
+  url?: string;
+}
+export interface SimulationLinkCreate {
+  kind: SimulationKind; program_slug?: string;
+  family_id?: Id; shift_id?: Id; offer_id?: Id;
+  replacement_id?: Id; party_id?: Id; member_id?: Id;
+  join_request_id?: Id; expires_in_hours?: number;
+}
 export interface Menu {
   id: Id; program?: Id | null; name?: string; description?: string; category?: string;
   allergens?: string; is_vegetarian?: boolean; serves?: number; recipe_notes?: string;

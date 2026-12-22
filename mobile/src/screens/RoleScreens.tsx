@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
-import { api, ApiError } from '../api/client';
+import { api, ApiError, IS_SIMULATION_ENV } from '../api/client';
 import type {
   Id, ImportConfirm, ImportPreview, RecordableOptInStatus, Shelter,
 } from '../api/types';
@@ -250,6 +250,11 @@ export function ManageHubScreen() {
       <Text style={typography.body}>
         {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
       </Text>
+      {IS_SIMULATION_ENV ? (
+        <ListRow icon="logo-whatsapp" title="WhatsApp simulation links"
+          subtitle="Staging only — simulate WhatsApp replies"
+          onPress={() => navigation.navigate('SimulationLinks')} />
+      ) : null}
       {isSupervisor ? (<>
         <ListRow icon="calendar" title="All Sundays"
           onPress={() => navigation.navigate('Roster')} />
@@ -300,6 +305,11 @@ export function SetupHubScreen() {
       <Text style={typography.title}>Setup</Text>
       <ListRow icon="cloud-upload" title="Upload volunteers" onPress={() => navigation.navigate('VolunteerImport')} />
       <ListRow icon="logo-whatsapp" title="Welcome messages" onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
+      {IS_SIMULATION_ENV ? (
+        <ListRow icon="flask" title="WhatsApp simulation links"
+          subtitle="Staging only"
+          onPress={() => navigation.navigate('SimulationLinks')} />
+      ) : null}
       <ListRow icon="copy" title="Duplicate phones" onPress={() => navigation.navigate('DuplicateReviews')} />
       <ListRow icon="link" title="Matched records" onPress={() => navigation.navigate('ClaimEvents')} />
       <ListRow icon="people-circle" title="Organizers" onPress={() => navigation.navigate('Supervisors')} />

@@ -105,6 +105,11 @@ from apps.shifts.role_views import (
     ShiftCreateView,
     ShiftDetailView,
 )
+from apps.shifts.simulation_views import (
+    SimulationLinkRevokeView,
+    SimulationLinksView,
+    SimulationPageView,
+)
 from apps.shifts.views import (
     DeliveryRunStatusView,
     JoinRequestActionView,
@@ -357,6 +362,12 @@ api = [
          PartyActionLinksView.as_view(), name="party-action-links"),
     path("action-links/<uuid:token_id>/revoke/",
          ActionLinkRevokeView.as_view(), name="action-link-revoke"),
+    # Staging/local-only WhatsApp simulation links (organizer-minted).
+    path("simulation-links/", SimulationLinksView.as_view(),
+         name="simulation-links"),
+    path("simulation-links/<uuid:token_id>/revoke/",
+         SimulationLinkRevokeView.as_view(),
+         name="simulation-link-revoke"),
     path("awards/", AwardsView.as_view(), name="awards"),
     path("imports/", ImportCreateView.as_view(), name="import-create"),
     path("imports/<uuid:batch_id>/preview/", ImportPreviewView.as_view(),
@@ -374,6 +385,9 @@ urlpatterns = [
          name="party-action-link-photos"),
     path("party/<str:raw_token>/join-requests/<uuid:join_id>/<str:action>/",
          PartyActionLinkView.as_view(), name="party-action-link-join"),
+    # Public staging simulation page (bearer token; dead in production).
+    path("simulate/<str:raw_token>/", SimulationPageView.as_view(),
+         name="simulation-page"),
     path("", web.dashboard, name="web-dashboard"),
     path("shelters/", web.shelter_list, name="web-shelters"),
     path("shelters/add/", web.shelter_add, name="web-shelter-add"),

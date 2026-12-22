@@ -25,6 +25,7 @@ import {
 import {
   ClaimEventsScreen, DuplicateReviewsScreen, WhatsAppTrialBatchesScreen,
 } from '../screens/GuardrailScreens';
+import { SimulationLinksScreen } from '../screens/SimulationScreens';
 import {
   FamilyProfileScreen, MyApplicationsScreen, MyHistoryScreen, MySheltersScreen,
   OpenShiftsScreen, PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
@@ -206,6 +207,7 @@ export function RootNavigator() {
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
           <MainStack.Screen name="ManageProgram" component={ManageHubScreen} options={{ title: 'Manage' }} />
+          <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp simulation (staging)' }} />
         </MainStack.Navigator>
       )}
     </NavigationContainer>

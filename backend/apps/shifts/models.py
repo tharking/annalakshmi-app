@@ -510,12 +510,32 @@ class VolunteerActionToken(TimeStampedUUIDModel):
     days after the service date; revocable. The link reveals only that
     party's invite card (host view), photo upload, and join-request
     management (requester first names only).
+
+    The same hashed-token row also backs staging-only WhatsApp
+    *simulation* links (``kind`` set, ``actions`` empty, served at
+    /simulate/<token>/): while Meta templates are in review and the
+    provider is the console, an organizer mints a clearly-labelled
+    simulation link that stands in for one WhatsApp message/reply
+    (offer, reminder, replacement, welcome keywords, family invite,
+    party decision, photo upload, OTP). Simulation links can only be
+    created and used when APP_ENVIRONMENT is staging or local; in
+    production they are indistinguishable from an invalid link.
     """
 
     class Action(models.TextChoices):
         VIEW_INVITE = "view_invite", "View/download invite card"
         UPLOAD_PHOTOS = "upload_photos", "Upload photos"
         MANAGE_JOIN_REQUESTS = "manage_join_requests", "Approve/decline join requests"
+
+    class SimulationKind(models.TextChoices):
+        OFFER = "offer", "Shift offer (accept / decline / alternates)"
+        REMINDER = "reminder", "Reminder (confirm / substitute)"
+        REPLACEMENT = "replacement", "Replacement ask (cover / decline)"
+        WELCOME = "welcome", "Welcome keywords (YES/MANUAL/LEAVE/STOP/START)"
+        FAMILY_INVITE = "family_invite", "Family invite (confirm)"
+        PARTY_DECISION = "party_decision", "Cooking party decision"
+        UPLOAD_PICS = "upload_pics", "Upload pictures"
+        OTP = "otp", "Sign-in code (OTP)"
 
     family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
                                related_name="action_tokens")
@@ -528,6 +548,29 @@ class VolunteerActionToken(TimeStampedUUIDModel):
     shift = models.ForeignKey(Shift, null=True, blank=True,
                               on_delete=models.CASCADE,
                               related_name="action_tokens")
+    # Simulation scope (blank kind = ordinary party action link).
+    # Exactly the objects the simulated message is about; the public
+    # page re-checks they still belong together before acting.
+    kind = models.CharField(max_length=30, choices=SimulationKind.choices,
+                            blank=True, default="", db_index=True)
+    offer = models.ForeignKey(ShiftOffer, null=True, blank=True,
+                              on_delete=models.CASCADE,
+                              related_name="action_tokens")
+    replacement = models.ForeignKey(ReplacementRequest, null=True,
+                                    blank=True, on_delete=models.CASCADE,
+                                    related_name="action_tokens")
+    member = models.ForeignKey("families.FamilyMember", null=True,
+                               blank=True, on_delete=models.CASCADE,
+                               related_name="action_tokens")
+    join_request = models.ForeignKey(JoinRequest, null=True, blank=True,
+                                     on_delete=models.CASCADE,
+                                     related_name="action_tokens")
+    # Last simulated reply + human-readable result state, shown on
+    # the simulation page and in the organizer list. Never a raw
+    # token, phone number, or OTP code.
+    last_action = models.CharField(max_length=40, blank=True)
+    last_result = models.TextField(blank=True)
+    last_action_at = models.DateTimeField(null=True, blank=True)
     token_hash = models.CharField(max_length=64, unique=True, db_index=True)
     actions = models.JSONField(default=list)
     expires_at = models.DateTimeField(db_index=True)

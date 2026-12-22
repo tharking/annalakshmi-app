@@ -47,7 +47,7 @@ const WEB_SYMBOLS: Record<string, string> = {
   calendar: '▦', people: '👥', heart: '♥', settings: '⚙', home: '⌂',
   grid: '▦', 'person-circle': '◉', 'cloud-upload': '⬆',
   'logo-whatsapp': '✆', copy: '⧉', link: '🔗', 'people-circle': '👥',
-  'add-circle': '+', options: '⚙', 'share-social': '↗', restaurant: '🍽',
+  'add-circle': '+', options: '⚙', 'share-social': '↗', restaurant: '🍽', flask: '🧪',
   refresh: '↻', camera: '📷', checkmark: '✓',
 };
 export function AppIcon({ name, size = 24, color }: {

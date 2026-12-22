@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{ environment_label }} simulation — {{ brand }}</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#fdf6ec;color:#333}
+  .wrap{max-width:560px;margin:0 auto;padding:16px}
+  .card{background:#fff;border-radius:16px;padding:20px;box-shadow:0 2px 12px rgba(0,0,0,.08);margin-bottom:16px}
+  h1{font-size:22px;margin:4px 0} h2{font-size:17px;margin:0 0 10px}
+  .brand{color:#b3541e;font-weight:700;letter-spacing:.02em}
+  .muted{color:#777;font-size:14px} .row{margin:6px 0}
+  .banner{background:#fff3cd;border:2px dashed #b3541e;border-radius:12px;padding:12px 14px;margin-bottom:16px}
+  .banner strong{text-transform:uppercase;letter-spacing:.04em}
+  .bubble{background:#e7f6e7;border-radius:14px;padding:14px;margin:12px 0;white-space:pre-line}
+  .notice{background:#e7f6e7;border-radius:10px;padding:10px;margin-bottom:12px}
+  .error{background:#fde8e8;border-radius:10px;padding:10px;margin-bottom:12px}
+  .code{font-size:34px;font-weight:800;letter-spacing:.18em;text-align:center;padding:10px}
+  button{background:#b3541e;color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:15px;cursor:pointer;display:block;width:100%;margin:8px 0}
+  button.secondary{background:#eee;color:#333}
+  input[type=file],input[type=text]{margin:8px 0;width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:10px}
+  label{display:block;margin:8px 0}
+  .join{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #eee;padding:10px 0}
+  .join form{flex:1}.join button{margin:4px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">{{ brand }}</div>
+  <div class="muted">{{ tagline }}</div>
+  <div class="banner" role="note">
+    <strong>{{ environment_label }} simulation</strong> — this page stands in
+    for a WhatsApp message while templates are in review. It is not WhatsApp,
+    no real WhatsApp message is sent, and replies here change {{ environment_label|lower }} data only.
+    Simulation: {{ kind_label }}.
+  </div>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  {% if result %}<div class="notice"><strong>Result:</strong> {{ result }}</div>{% endif %}
+  <div class="card">
+    <h1>{{ title }}</h1>
+    {% for label, value in details %}
+    <div class="row"><strong>{{ label }}:</strong> {{ value }}</div>
+    {% endfor %}
+    {% if phone_masked %}<div class="row"><strong>WhatsApp number:</strong> {{ phone_masked }}</div>{% endif %}
+    <div class="bubble">{{ message }}</div>
+    {% if state %}<p><strong>{{ state }}</strong></p>{% endif %}
+    {% if otp_code %}
+    <p class="muted" style="text-align:center">{{ environment_label }} code (shown only in staging/local simulation):</p>
+    <div class="code">{{ otp_code }}</div>
+    {% endif %}
+
+    {% for action in actions %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="{{ action.value }}">
+      <button type="submit" {% if action.secondary %}class="secondary"{% endif %}>{{ action.label }}</button>
+    </form>
+    {% endfor %}
+
+    {% if alternates %}
+    <h2>Other Sundays</h2>
+    {% for shift in alternates %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="choose_alternate">
+      <input type="hidden" name="shift_id" value="{{ shift.id }}">
+      <button type="submit">Choose {{ shift.shelter.name }} — Sunday {{ shift.date }}</button>
+    </form>
+    {% endfor %}
+    {% endif %}
+
+    {% if join_requests %}
+    <h2>Join requests</h2>
+    {% for join in join_requests %}
+    <div class="join">
+      <span>{{ join.first_name }} ({{ join.guest_count }} guest{{ join.guest_count|pluralize }}) — {{ join.status_label }}</span>
+      {% if join.status == "pending" %}
+      <span>
+        <form method="post">{% csrf_token %}
+          <input type="hidden" name="action" value="accept_join">
+          <input type="hidden" name="join_id" value="{{ join.id }}">
+          <button type="submit">Accept</button>
+        </form>
+        <form method="post">{% csrf_token %}
+          <input type="hidden" name="action" value="decline_join">
+          <input type="hidden" name="join_id" value="{{ join.id }}">
+          <button class="secondary" type="submit">Decline</button>
+        </form>
+      </span>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    {% if upload %}
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="upload">
+      <label>Picture <input type="file" name="image" accept="image/*" required></label>
+      <label>Caption <input type="text" name="caption" maxlength="255"></label>
+      <label><input type="checkbox" name="consent_confirmed" value="true" required>
+        Everyone pictured consented to sharing this photo.</label>
+      <button type="submit">Upload picture</button>
+    </form>
+    {% endif %}
+
+    {% if otp %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="verify_code">
+      <label>Enter the code
+        <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+      </label>
+      <button class="secondary" type="submit">Verify code</button>
+    </form>
+    {% endif %}
+  </div>
+  <p class="muted">This simulation link is just for this test, expires
+  {{ token.expires_at|date:"M j, Y" }}, and can be revoked by an organizer.
+  No account or app needed.</p>
+</div>
+</body>
+</html>

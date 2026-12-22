@@ -386,6 +386,25 @@ volunteer, capability matrix, documented behaviors).
 | `POST /party/<token>/join-requests/<id>/accept/` / `decline/` | public (bearer link) | Host approves/declines; wrong-party/expired/revoked/tampered → generic `404` |
 | `GET/POST /parties/<id>/action-links/` | host/coordinator/supervisor | List link metadata / mint fresh link (URL once) |
 | `POST /action-links/<id>/revoke/` | host/coordinator/supervisor | Revoke a link immediately |
+| `POST /simulation-links/` | coordinator (own shelter) / supervisor, **staging/local only** | Mint a WhatsApp simulation link `{kind, family_id?, shift_id?, offer_id?, replacement_id?, party_id?, member_id?, join_request_id?, program_slug?, expires_in_hours?}`; URL returned once, only its hash stored |
+| `GET /simulation-links/?program=<slug>` | coordinator/supervisor in scope, staging/local only | Recent simulation link metadata (never URLs/tokens) |
+| `POST /simulation-links/<id>/revoke/` | coordinator/supervisor in scope | Revoke immediately (works even in production, so a link can always be killed) |
+| `GET/POST /simulate/<token>/` | public (bearer token), **staging/local only** | Clearly-labelled staging simulation page for one WhatsApp message/reply; generic `404` when invalid/expired/revoked or in production |
+
+WhatsApp simulation links (staging only, while Meta templates are in
+review and the provider is the console): an organizer mints a link per
+journey — `offer` (accept/decline/alternates), `reminder`
+(confirm/substitute), `replacement` (cover/decline), `welcome`
+(YES/MANUAL/LEAVE/STOP/START via `handle_inbound_keyword`),
+`family_invite` (confirm), `party_decision` (host decides / guest
+views), `upload_pics`, `otp` (staging code shown on the page only).
+They reuse the hashed `VolunteerActionToken` row (`kind` set), expire
+(default 72h, max 14d), are revocable and rate-limited, and both
+creation and use refuse unless `APP_ENVIRONMENT` is `staging` or
+`local`, and downstream sends are forced to the console provider so
+a simulated reply never messages a real volunteer — in production a simulation link is a generic `404`. The
+mobile entry is Manage/Setup → "WhatsApp simulation links" (hidden in
+production builds).
 
 Phone-only volunteers: CSV upload and `POST /programs/<slug>/members/`
 with `{phone, name}` create family+member with **no login account**;

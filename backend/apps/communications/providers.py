@@ -9,11 +9,30 @@ stub for the OTP template; free-form text outside the 24h window needs an
 approved template in Meta Business Manager, so `send_text` also goes through
 a template name when one is supplied.
 """
+import contextvars
 import json
 import logging
 import urllib.request
+from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
+
+# While set, every send is forced to the console provider (logged,
+# status=dev, nothing real leaves). Staging simulation links wrap
+# their domain action in this so a simulated reply can never trigger
+# a real WhatsApp confirmation/welcome/OTP to a volunteer, even if a
+# live provider is later configured on staging.
+_force_console = contextvars.ContextVar(
+    "whatsapp_force_console", default=False)
+
+
+@contextmanager
+def force_console_whatsapp():
+    token = _force_console.set(True)
+    try:
+        yield
+    finally:
+        _force_console.reset(token)
 
 
 class ConsoleProvider:
@@ -107,6 +126,11 @@ def send_whatsapp(phone, template="", body="", payload=None, user=None,
 
     config = resolve_whatsapp(program)
     template = resolve_template(program, template_kind, fallback=template)
+    if _force_console.get():
+        return ConsoleProvider().send(
+            phone, template, body=body, payload=payload, user=user,
+            reference_type=reference_type, reference_id=reference_id,
+            program=program, config=config)
     return get_provider(program=program, config=config).send(
         phone, template, body=body, payload=payload, user=user,
         reference_type=reference_type, reference_id=reference_id,

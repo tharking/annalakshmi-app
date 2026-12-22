@@ -23,6 +23,11 @@ def _hash(raw_token):
     return hashlib.sha256(raw_token.encode()).hexdigest()
 
 
+# Shared with simulation links (apps.shifts.simulation), which reuse
+# this token model, hashing, expiry/revoke and rate limiting.
+hash_token = _hash
+
+
 def create_action_link(family, party=None, shift=None, actions=None,
                        created_by=None, program=None):
     """Create a token; returns (token_obj, raw_token, url). Raw token
@@ -54,7 +59,8 @@ def resolve_action_token(raw_token, action=None):
         return None
     token = VolunteerActionToken.objects.select_related(
         "family", "program", "party__host_family", "party__shift__shelter",
-        "shift__shelter__program").filter(token_hash=_hash(raw_token)).first()
+        "shift__shelter__program").filter(
+        token_hash=_hash(raw_token), kind="").first()
     if token is None or not token.is_valid:
         return None
     if action is not None and action not in (token.actions or []):
