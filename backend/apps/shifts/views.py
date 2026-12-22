@@ -82,6 +82,25 @@ class ShiftListView(APIView):
                            date__lte=today + timedelta(days=56))
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
+        view = request.query_params.get("view")
+        today = timezone.localdate()
+        if view == "needs_action":
+            rows = [sh for sh in qs if sh.lifecycle_stage in (
+                "waiting_for_pics", "ready_for_post")
+                or (sh.date >= today and sh.lifecycle_stage in (
+                    "unassigned", "confirmed"))]
+            order = {"ready_for_post": 0, "waiting_for_pics": 1,
+                      "unassigned": 2, "confirmed": 3}
+            rows.sort(key=lambda sh: (order.get(sh.lifecycle_stage, 9),
+                                      sh.date))
+            return Response(ShiftSerializer(
+                rows[:200], many=True, context={"request": request}).data)
+        if view != "all":
+            # Default: past unassigned/cancelled Sundays are noise,
+            # not action items; waiting/ready/completed past stays.
+            qs = qs.exclude(date__lt=today, status__in=[
+                Shift.Status.OPEN, Shift.Status.OFFERED,
+                Shift.Status.CANCELLED])
         stage = request.query_params.get("stage")
         if stage:
             # Lifecycle stage filter (derived for past Confirmed).
@@ -166,6 +185,10 @@ class OfferActionView(APIView):
             return err
         offer = get_object_or_404(ShiftOffer, pk=offer_id, family=fam)
         if self.action == "accept":
+            if offer.shift.date < timezone.localdate():
+                return Response(
+                    {"detail": "That Sunday has passed, so it can no "
+                               "longer be confirmed."}, status=409)
             if offer.status != ShiftOffer.Status.OFFERED:
                 return Response({"detail": "This offer is no longer open."}, status=400)
             services.accept_offer(offer)
@@ -188,6 +211,9 @@ class OfferActionView(APIView):
             shift = get_object_or_404(
                 Shift, pk=shift_id,
                 shelter__program=offer.shift.shelter.program)
+            if shift.date < timezone.localdate():
+                return Response(
+                    {"detail": "That Sunday has passed."}, status=409)
             if shift.status != Shift.Status.OPEN:
                 return Response({"detail": "That Sunday is no longer open."}, status=400)
             new_offer, _ = ShiftOffer.objects.get_or_create(
@@ -690,6 +716,15 @@ class SundayMenuView(APIView):
         if shift.lifecycle_stage in ("completed", "cancelled"):
             return Response({"detail": "This Sunday is already completed."},
                             status=400)
+        if cook is None:
+            return Response(
+                {"detail": "Assign a host family first, then choose "
+                           "the menu together."}, status=409)
+        if shift.date < timezone.localdate():
+            return Response(
+                {"detail": "That Sunday has passed; confirm the meal "
+                           "prepared instead of choosing a menu."},
+                status=409)
         ids = request.data.get("menu_item_ids") or []
         if not isinstance(ids, list):
             return Response({"detail": "menu_item_ids must be a list."},

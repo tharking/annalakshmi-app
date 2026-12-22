@@ -3,7 +3,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { NavigationContainer, type LinkingOptions } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Ionicons } from '@expo/vector-icons';
+import { AppIcon } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { OtpVerifyScreen, PublicSignupScreen, SignInScreen } from '../screens/AuthScreens';
 import { AddMembersScreen, FamilyRegistrationScreen, ShelterPickScreen } from '../screens/OnboardingScreens';
@@ -81,14 +81,14 @@ function MainTabs() {
       tabBarActiveTintColor: colors.purple,
       // Muted purple passes AA on white; the default inactive gray did not.
       tabBarInactiveTintColor: colors.muted,
-      tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
-      tabBarStyle: { height: 64, paddingBottom: 8, paddingTop: 6 },
+      tabBarStyle: { height: 72, paddingBottom: 12, paddingTop: 8 },
+      tabBarLabelStyle: { fontSize: 12, fontWeight: '600', marginBottom: 2 },
       tabBarIcon: ({ color, size }) => {
         const icons = {
           Home: 'home', Shifts: 'calendar', Parties: 'people',
           Manage: 'grid', Profile: 'person-circle',
         } as const;
-        return <Ionicons name={icons[route.name]} size={size} color={color} />;
+        return <AppIcon name={icons[route.name]} size={size} color={color} />;
       },
     })}>
       <Tabs.Screen name="Home" component={HomeScreen} options={{

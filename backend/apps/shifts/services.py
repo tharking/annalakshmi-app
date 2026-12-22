@@ -743,8 +743,20 @@ def sunday_post_caption(shift):
     return "\n".join(lines)
 
 
+PLACEHOLDER_FAMILY_NAMES = {"my family", "family", "unknown", ""}
+
+
+def _placeholder_family(shift):
+    cook = slot_family(shift, "cook")
+    return cook is None or cook.name.strip().lower() in PLACEHOLDER_FAMILY_NAMES
+
+
 def submit_host_details(shift, actor, attendees, meal, meals_count):
     """Host confirms pics/attendees/meal/meals -> Ready for post."""
+    if _placeholder_family(shift):
+        raise ValueError(
+            "Add your real family name first, so the thank-you post "
+            "does not say 'My family'.")
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
         raise ValueError("This Sunday is not waiting for pics.")
     if not str(attendees or "").strip():
@@ -773,6 +785,10 @@ def submit_host_details(shift, actor, attendees, meal, meals_count):
 
 def confirm_sunday_posted(shift, actor):
     """Organizer copied caption, made FB/IG post -> Completed."""
+    if _placeholder_family(shift):
+        raise ValueError(
+            "Add the host family's real name before posting, so the "
+            "thank-you post does not say 'My family'.")
     if shift.lifecycle_stage != Shift.Stage.READY_FOR_POST:
         raise ValueError("This Sunday is not ready for post.")
     shift.posted_at = timezone.now()

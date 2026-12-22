@@ -653,7 +653,7 @@ export interface HomeVolunteer {
   pending_offers_count: number; pending_offers: HomeShiftRef[];
   history: { total_services: number; services_last_12m: number;
     meals_served: number; last_served?: string | null;
-    award_tier?: string | null };
+    award_tier?: string | null; pending_post_services?: number };
   future_signups: { applications_pending: number;
     applications: (HomeShiftRef & { application_id: string; status: string })[];
     waitlist: { shelter_name: string; position: number; status: string }[];
@@ -683,6 +683,11 @@ export interface HomeSupervisorShelter extends HomeShelterQueue {
   filled_upcoming_count: number; meals_all_time: number;
   last_service_date?: string | null; attention: string[];
 }
+export interface HomeLifecycleItem {
+  shift_id: string; date: string; shelter_name: string;
+  shelter_id: string; family_name?: string | null; stage: string;
+  photo_count: number; caption?: string | null; photos: string[];
+}
 export interface HomeSummary {
   program: { slug: string; name: string; brand_name?: string };
   roles: string[]; date: string;
@@ -691,7 +696,9 @@ export interface HomeSummary {
   organizer_shelter_ids?: string[];
   volunteer: HomeVolunteer | null;
   coordinator: { shelters: HomeCoordinatorShelter[];
-    totals: Record<string, number> } | null;
+    totals: Record<string, number>;
+    ready_for_post_items?: HomeLifecycleItem[];
+    waiting_for_pics_items?: HomeLifecycleItem[] } | null;
   supervisor: {
     totals: { engaged_volunteers: number; engaged_definition: string;
       active_volunteers: number; meals_served_last_12m: number;
@@ -700,6 +707,8 @@ export interface HomeSummary {
       shelters: number; whatsapp_opt_in: Record<string, number> };
     shelters: HomeSupervisorShelter[];
     pending: Record<string, number>;
+    ready_for_post_items?: HomeLifecycleItem[];
+    waiting_for_pics_items?: HomeLifecycleItem[];
     channels: { whatsapp_enabled: boolean; whatsapp_display_number?: string;
       facebook_enabled: boolean; facebook_handle?: string;
       instagram_enabled: boolean; instagram_handle?: string;

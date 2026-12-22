@@ -89,6 +89,13 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [joined, setJoined] = useState(false);
+  const programInfo = useAsync(
+    () => (slug.trim() ? api.publicProgram(slug.trim()).catch(() => undefined)
+      : Promise.resolve(undefined)), [slug]);
+  const shelterOptions = programInfo.data?.shelters ?? [];
+  const selectedShelter = shelterOptions.find((s) => s.slug === shelterSlug);
+  const fromLink = Boolean(pendingSignup.programSlug);
   const routeNames = navigation.getState()?.routeNames ?? [];
   const canRegisterFlow = routeNames.includes('FamilyRegistration');
 
@@ -108,8 +115,10 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
         await api.joinProgram(programSlug, shelterSlug.trim() || undefined);
       }
       await refreshSession();
-      setNotice('You have joined this program as a volunteer family.');
-      onFinish?.();
+      setJoined(true);
+      setNotice('You have joined. Taking you home…');
+      if (onFinish) onFinish();
+      else if (navigation.canGoBack()) navigation.goBack();
     } catch (e) { setError(errText(e, 'Could not join this program.')); }
     finally { setBusy(false); }
   };
@@ -119,7 +128,8 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       <LogoHeader compact />
       <Text style={typography.title}>Join a program</Text>
       <Text style={typography.body}>
-        {user?.phone ? `Signed in as ${user.phone}. ` : ''}
+        {user?.phone
+          ? `Signed in as •••${user.phone.slice(-4)}. ` : ''}
         Volunteering is per program: your family joins a program, then
         picks shelters inside it. If an organizer added you by phone
         before, signing in with that number claims your existing
@@ -127,11 +137,27 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       </Text>
       <Card>
         <Text style={typography.heading}>Join as a volunteer family</Text>
-        <TextField label="Program code (from your signup link)" value={slug}
-          onChangeText={setSlug} autoCapitalize="none"
-          placeholder="e.g. sewa-annalakshmi" />
-        <TextField label="Shelter code (optional)" value={shelterSlug}
-          onChangeText={setShelterSlug} autoCapitalize="none" />
+        {fromLink || programInfo.data ? (
+          <Text style={typography.body}>
+            Joining {programInfo.data?.brand_name ?? programInfo.data?.name
+              ?? 'Annalakshmi'}
+            {selectedShelter ? ` · serving ${selectedShelter.name}` : ''}
+          </Text>
+        ) : (
+          <TextField label="Program code (from your signup link)" value={slug}
+            onChangeText={setSlug} autoCapitalize="none"
+            placeholder="e.g. sewa-annalakshmi" />
+        )}
+        {shelterOptions.length ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {shelterOptions.map((s) => (
+              <Chip key={s.slug ?? s.name} label={s.name}
+                selected={shelterSlug === s.slug}
+                onPress={() => setShelterSlug(
+                  shelterSlug === s.slug ? '' : (s.slug ?? ''))} />
+            ))}
+          </View>
+        ) : null}
         {!hasFamily ? (
           <TextField label="Family name" value={familyName}
             onChangeText={setFamilyName} placeholder="e.g. Sharma family"
@@ -139,8 +165,9 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
         ) : null}
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
-        <Button title={hasFamily ? 'Join this program' : 'Register family and join'}
-          onPress={join} loading={busy} />
+        <Button title={joined ? 'Joined ✓'
+            : hasFamily ? 'Join this program' : 'Register family and join'}
+          onPress={join} loading={busy} disabled={joined} />
         {canRegisterFlow ? (
           <Button title="Register with members and pick a shelter" variant="secondary"
             onPress={() => (navigation as Nav).navigate(
@@ -177,14 +204,19 @@ export function ManageHubScreen() {
   // Waiting-work badges so Manage shows where action is needed.
   const waiting = useAsync(async () => {
     if (!slug || !isSupervisor) return {};
-    const [posts, dupes, claims] = await Promise.allSettled([
+    const [posts, dupes, claims, home] = await Promise.allSettled([
       api.recognitionQueue({ status: 'draft' }),
       api.duplicateReviews(slug, 'open'),
       api.claimEvents(slug, 'flagged'),
+      api.homeSummary(slug),
     ]);
     const count = (r: PromiseSettledResult<unknown[]>) =>
       (r.status === 'fulfilled' ? r.value.length : 0);
-    return { posts: count(posts), dupes: count(dupes), claims: count(claims) };
+    const ready = home.status === 'fulfilled'
+      ? (home.value.coordinator?.totals.ready_for_post
+        ?? home.value.supervisor?.pending.ready_for_post ?? 0) : 0;
+    return { posts: count(posts) + ready, dupes: count(dupes),
+      claims: count(claims) };
   }, [slug, isSupervisor]);
   const badge = (n?: number) => (n ? ` (${n} waiting)` : '');
 

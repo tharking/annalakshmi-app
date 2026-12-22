@@ -12,7 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
-import { formatDate, formatTime } from '../utils/format';
+import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { useShelters } from './OnboardingScreens';
 import { ProgramSwitcher } from './ProgramScreens';
 
@@ -73,9 +73,14 @@ function SundayCard({ s, canManage, isHost, onDone }: {
   const [meal, setMeal] = useState(s.host_meal ?? '');
   const [meals, setMeals] = useState(
     s.host_meals_count ? String(s.host_meals_count) : '');
+  const [familyName, setFamilyName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const stage = stageOf(s);
+  const isPast = String(s.date) < localTodayISO();
+  const placeholderFamily = !s.cook_family
+    || ['my family', 'family', 'unknown'].includes(
+      (s.cook_family.name ?? '').trim().toLowerCase());
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true); setError(undefined);
     try { await fn(); await onDone(); }
@@ -98,7 +103,8 @@ function SundayCard({ s, canManage, isHost, onDone }: {
       <Text style={typography.small}>
         Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'not chosen yet'}
       </Text>
-      {(isHost || canManage) && stage !== 'completed' && stage !== 'cancelled' ? (
+      {(isHost || canManage) && s.cook_family && !isPast
+        && stage !== 'completed' && stage !== 'cancelled' ? (
         <Button title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
           variant="secondary"
           onPress={() => navigation.navigate('MenuPartyCard', { shiftId: s.id })} />
@@ -113,6 +119,16 @@ function SundayCard({ s, canManage, isHost, onDone }: {
           <Button title={`Upload pics${s.photo_count ? ` (${s.photo_count} added)` : ''}`}
             variant="secondary"
             onPress={() => navigation.navigate('PhotoUpload', { shiftId: s.id })} />
+          {placeholderFamily && isHost ? (<>
+            <Notice message="Add your real family name first, so the thank-you post does not say 'My family'." tone="error" />
+            <TextField label="Your family name" value={familyName}
+              onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
+            <Button title="Save family name" variant="secondary" loading={busy}
+              onPress={() => void act(async () => {
+                if (!familyName.trim()) throw new Error('Enter your family name.');
+                await api.updateMyFamily({ name: familyName.trim() });
+              })} />
+          </>) : null}
           <TextField label="Who attended" value={attendees}
             onChangeText={setAttendees} placeholder="Names of everyone who cooked" />
           <TextField label="Meal prepared" value={meal}
@@ -129,9 +145,12 @@ function SundayCard({ s, canManage, isHost, onDone }: {
       {stage === 'ready_for_post' && canManage ? (
         <>
           <Text style={typography.small}>
-            Copy this caption for Facebook / Instagram, add the pics,
-            make the post, then confirm.
+            Copy this caption for Facebook / Instagram, add the pics
+            ({s.photo_count ?? 0} uploaded), make the post, then confirm.
           </Text>
+          {placeholderFamily ? (
+            <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
+          ) : null}
           <Text selectable style={typography.body}>{s.post_caption ?? ''}</Text>
           <Button title="Copy / share caption" variant="secondary"
             onPress={() => void Share.share({ message: s.post_caption ?? '' })} />
@@ -162,8 +181,25 @@ export function ShiftsScreen() {
   const canManage = (shelterId?: string | number) => isSupervisor
     || (isCoordinator && shelterId !== undefined
       && coordinatorShelterIds.includes(String(shelterId)));
+  const [filter, setFilter] = useState<'needs' | 'upcoming' | 'all'>('needs');
+  const today = localTodayISO();
   const sorted = [...(data ?? [])].sort(
     (a, b) => String(a.date).localeCompare(String(b.date)));
+  const needsAction = sorted.filter((s) => {
+    const stage = stageOf(s);
+    return stage === 'ready_for_post' || stage === 'waiting_for_pics'
+      || (String(s.date) >= today
+        && (stage === 'unassigned' || stage === 'confirmed'));
+  }).sort((a, b) => {
+    const order: Record<string, number> = {
+      ready_for_post: 0, waiting_for_pics: 1, unassigned: 2, confirmed: 3 };
+    return (order[stageOf(a)] ?? 9) - (order[stageOf(b)] ?? 9)
+      || String(a.date).localeCompare(String(b.date));
+  });
+  const upcoming = sorted.filter((s) => String(s.date) >= today
+    && stageOf(s) !== 'cancelled');
+  const visible = filter === 'needs' ? needsAction
+    : filter === 'upcoming' ? upcoming : sorted;
   return (
     <Screen>
       <Text style={typography.title}>Sundays</Text>
@@ -175,11 +211,22 @@ export function ShiftsScreen() {
         <Button title="Open Sundays — we can serve" variant="secondary"
           onPress={() => navigation.navigate('OpenShifts')} />
       ) : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <Chip label={`Needs action (${needsAction.length})`}
+          selected={filter === 'needs'} onPress={() => setFilter('needs')} />
+        <Chip label={`Upcoming (${upcoming.length})`}
+          selected={filter === 'upcoming'} onPress={() => setFilter('upcoming')} />
+        <Chip label="All Sundays" selected={filter === 'all'}
+          onPress={() => setFilter('all')} />
+      </View>
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
-        : sorted.length === 0
-          ? <EmptyState title="No Sundays yet" message="Sundays will appear here once they are added." />
+        : visible.length === 0
+          ? <EmptyState title={filter === 'needs' ? 'Nothing needs action' : 'No Sundays yet'}
+              message={filter === 'needs'
+                ? 'Ready-to-post, waiting-for-pics and upcoming Sundays needing a family will appear here.'
+                : 'Sundays will appear here once they are added.'} />
           : STAGES.map(([stage, label]) => {
-              const rows = sorted.filter((x) => stageOf(x) === stage);
+              const rows = visible.filter((x) => stageOf(x) === stage);
               if (!rows.length) return null;
               return (
                 <View key={stage} style={{ gap: 8 }}>

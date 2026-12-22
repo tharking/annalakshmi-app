@@ -194,6 +194,10 @@ class ShiftAssignView(APIView):
             return Response(
                 {"detail": f"role must be one of {ShiftOffer.Role.values}."},
                 status=400)
+        if self.action == "assign" and shift.date < timezone.localdate():
+            return Response(
+                {"detail": "That Sunday has passed, so it can no "
+                           "longer be assigned."}, status=409)
         try:
             if self.action == "assign":
                 family = _program_family(request.data.get("family_id"),
@@ -244,6 +248,10 @@ class ShiftApplyView(APIView):
             return Response(
                 {"detail": f"role must be one of {ShiftOffer.Role.values}."},
                 status=400)
+        if shift.date < timezone.localdate():
+            return Response(
+                {"detail": "That Sunday has passed, so you can no "
+                           "longer ask for it."}, status=409)
         if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
             return Response({"detail": "This shift is no longer open."},
                             status=409)
@@ -298,6 +306,11 @@ class ApplicationActionView(APIView):
         application.reviewed_by = request.user
         application.reviewed_at = timezone.now()
         if self.action == "approve":
+            if shift.date < timezone.localdate():
+                return Response(
+                    {"detail": "That Sunday has passed, so this ask "
+                               "can no longer be confirmed."},
+                    status=409)
             if not services.slot_open(shift, application.role):
                 return Response({"detail": "That slot is already filled."},
                                 status=409)

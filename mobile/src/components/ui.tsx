@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Switch,
+  ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch,
   Text, TextInput, View, type TextInputProps,
 } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
@@ -41,6 +41,25 @@ export function LogoHeader({ compact = true }: { compact?: boolean }) {
   );
 }
 
+/** Ionicons font does not load in the web bundle (empty circles in
+ * E2E screenshots); web falls back to a plain symbol glyph. */
+const WEB_SYMBOLS: Record<string, string> = {
+  calendar: '▦', people: '👥', heart: '♥', settings: '⚙', home: '⌂',
+  grid: '▦', 'person-circle': '◉', 'cloud-upload': '⬆',
+  'logo-whatsapp': '✆', copy: '⧉', link: '🔗', 'people-circle': '👥',
+  'add-circle': '+', options: '⚙', 'share-social': '↗', restaurant: '🍽',
+  refresh: '↻', camera: '📷', checkmark: '✓',
+};
+export function AppIcon({ name, size = 24, color }: {
+  name: keyof typeof Ionicons.glyphMap; size?: number; color: string;
+}) {
+  if (Platform.OS === 'web') {
+    return <Text style={{ fontSize: size - 4, color, lineHeight: size }}>
+      {WEB_SYMBOLS[name] ?? '•'}</Text>;
+  }
+  return <Ionicons name={name} size={size} color={color} />;
+}
+
 export function Button({ title, onPress, variant = 'primary', disabled, loading, icon }: {
   title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   disabled?: boolean; loading?: boolean; icon?: keyof typeof Ionicons.glyphMap;
@@ -53,7 +72,7 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading,
       style={({ pressed }) => [styles.button, styles[variant], pressed && styles.pressed, busy && styles.disabled]}>
       {loading ? <ActivityIndicator color={variant === 'primary' ? '#fff' : colors.purple} />
         : <View style={styles.buttonInner}>
-            {icon ? <Ionicons name={icon} size={20}
+            {icon ? <AppIcon name={icon} size={20}
               color={variant === 'primary' ? '#fff' : variant === 'danger' ? colors.danger : colors.purple} /> : null}
             <Text style={[styles.buttonText, variant !== 'primary' && styles.buttonTextAlt,
               variant === 'danger' && { color: colors.danger }]}>{title}</Text>
@@ -155,7 +174,7 @@ export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disa
       style={({ pressed }) => [styles.listRow, pressed && styles.pressed, disabled && styles.disabled]}>
       {avatarName ? <Avatar name={avatarName} /> : icon ? (
         <View style={styles.listRowIcon}>
-          <Ionicons name={icon} size={24} color={colors.purple} />
+          <AppIcon name={icon} size={24} color={colors.purple} />
         </View>) : null}
       <View style={styles.listRowText}>
         <Text style={styles.listRowTitle}>{title}</Text>
@@ -188,7 +207,7 @@ export function IconLabel({ icon, label }: {
 }) {
   return (
     <View style={styles.iconLabel} accessibilityRole="text" accessibilityLabel={label}>
-      <Ionicons name={icon} size={18} color={colors.purple} />
+      <AppIcon name={icon} size={18} color={colors.purple} />
       <Text style={typography.small}>{label}</Text>
     </View>
   );

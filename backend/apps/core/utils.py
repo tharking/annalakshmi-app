@@ -24,7 +24,8 @@ def display_name(raw, fallback="Volunteer family"):
     names lose the tilde, comma multi-person names join with &.
     """
     name = str(raw or "").strip()
-    if not name or _PHONE_LIKE.match(name):
+    if not name or name.lower() in ("my family", "family", "unknown") \
+            or _PHONE_LIKE.match(name):
         return fallback
     parts = []
     for part in name.split(","):

@@ -36,7 +36,8 @@ function Stat({ value, label, sub }: {
 }) {
   return (
     <View style={styles.stat}>
-      <Text style={[styles.statValue, String(value).length > 6 && { fontSize: 17 }]} numberOfLines={1}
+      <Text style={[styles.statValue, String(value).length > 10
+        ? { fontSize: 14 } : String(value).length > 6 && { fontSize: 17 }]} numberOfLines={2}
         adjustsFontSizeToFit minimumFontScale={0.6}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
       {sub ? <Text style={styles.statSub}>{sub}</Text> : null}
@@ -195,7 +196,9 @@ function VolunteerSection({ vol, reload }: {
       <Card>
         <StatRow>
           <Stat value={vol.history.total_services} label="Services"
-            sub={`${vol.history.services_last_12m} in last 12 months`} />
+            sub={vol.history.pending_post_services
+              ? `incl. ${vol.history.pending_post_services} ready/waiting to post`
+              : `${vol.history.services_last_12m} in last 12 months`} />
           <Stat value={vol.history.meals_served} label="Meals served" />
           <Stat value={tierLabel(vol.history.award_tier)} label="Thank-you level"
             sub={vol.history.last_served
@@ -560,6 +563,28 @@ export function HomeScreen() {
                     {plural(coord.totals.applications_pending, 'family', 'families')}{' '}
                     asked to serve and{' '}
                     {plural(coord.totals.applications_pending, 'is', 'are')} waiting.
+                  </Text>
+                ) : null}
+                {(coord?.totals.ready_for_post ?? sup?.pending.ready_for_post) ? (
+                  <Pressable accessibilityRole="button"
+                    onPress={() => navigation.navigate('RecognitionQueue')}>
+                    <Text style={[typography.body, { fontWeight: '700' }]}>
+                      {coord?.totals.ready_for_post
+                        ?? sup?.pending.ready_for_post} Sunday
+                      {(coord?.totals.ready_for_post
+                        ?? sup?.pending.ready_for_post) === 1 ? '' : 's'} ready
+                      for post — tap for caption, pics and copy ›
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {(coord?.totals.waiting_for_pics
+                  ?? sup?.pending.waiting_for_pics) ? (
+                  <Text style={typography.body}>
+                    {coord?.totals.waiting_for_pics
+                      ?? sup?.pending.waiting_for_pics} Sunday
+                    {(coord?.totals.waiting_for_pics
+                      ?? sup?.pending.waiting_for_pics) === 1 ? '' : 's'}{' '}
+                    waiting for pics from the host family.
                   </Text>
                 ) : null}
                 {coord?.totals.recognition_pending ? (

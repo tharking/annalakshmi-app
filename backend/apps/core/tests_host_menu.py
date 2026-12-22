@@ -172,7 +172,7 @@ class EndToEndFlowTests(AnnalakshmiAPITestCase):
             phone="+14255550401", name="Organizer")
         ProgramSupervisor.objects.create(program=program, user=organizer)
         shift = Shift.objects.create(
-            shelter=shelter, date=timezone.localdate() - timedelta(days=1))
+            shelter=shelter, date=timezone.localdate() + timedelta(days=7))
         # 1 signup as volunteer (OTP, staging/dev code in DEBUG)
         with override_settings(DEBUG=True):
             resp = self.client.post(
@@ -201,8 +201,7 @@ class EndToEndFlowTests(AnnalakshmiAPITestCase):
             f"/api/v1/applications/{app_id}/approve/", {}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
-        # Past Sunday: confirmed then waiting for pics.
-        self.assertEqual(resp.data["lifecycle_stage"], "waiting_for_pics")
+        self.assertEqual(resp.data["lifecycle_stage"], "confirmed")
         self.assertTrue(resp.data["party_id"])
         party_id = resp.data["party_id"]
         # 4 set menu, 5 invite card shows menu
@@ -216,6 +215,12 @@ class EndToEndFlowTests(AnnalakshmiAPITestCase):
         self.assertEqual(
             [m["name"] for m in resp.data["invite_card"]["menu"]],
             ["Dal Tadka"])
+        # Sunday passes; placeholder family name must be fixed first.
+        Shift.objects.filter(pk=shift.pk).update(
+            date=timezone.localdate() - timedelta(days=1))
+        from apps.families.models import Family
+        Family.objects.filter(members__user=host_user).update(
+            name="E2E Host Family")
         # 6 upload pics (record), host submit -> ready for post
         Photo.objects.create(
             shift=shift, image_url="https://example.com/e2e.jpg",

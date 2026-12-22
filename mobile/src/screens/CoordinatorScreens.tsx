@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { displayName } from '../utils/displayName';
-import { Pressable, Text, View } from 'react-native';
+import { Image, Pressable, Share, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
@@ -13,7 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
-import { formatDate, formatTime } from '../utils/format';
+import { formatDate, formatTime, localTodayISO } from '../utils/format';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -528,9 +528,17 @@ export function ShiftManageScreen(
         <Text style={typography.body}>
           Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'not chosen yet'}
         </Text>
-        <Button title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
-          variant="secondary"
-          onPress={() => navigation.navigate('MenuPartyCard', { shiftId })} />
+        {s.cook_family && String(s.date) >= localTodayISO() ? (
+          <Button title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
+            variant="secondary"
+            onPress={() => navigation.navigate('MenuPartyCard', { shiftId })} />
+        ) : (
+          <Text style={typography.small}>
+            {s.cook_family
+              ? 'This Sunday has passed — menu can no longer be chosen.'
+              : 'Assign a host family first, then choose the menu together.'}
+          </Text>
+        )}
         {s.party_id ? (
           <Button title="View cook-together Sunday / invite card" variant="secondary"
             onPress={() => navigation.navigate('PartyDetail',
@@ -546,6 +554,13 @@ export function ShiftManageScreen(
             'Delivery job freed.',
             ['Free the delivery job?', 'The family will no longer be assigned to deliver this Sunday.', 'Free job'])} />
       </Card>
+      {String(s.date) < localTodayISO() ? (
+        <Card><Text style={typography.body}>
+          This Sunday has passed, so it can no longer be assigned or
+          confirmed. Waiting-for-pics and ready-for-post steps still work
+          from Sundays / Thank-you posts.
+        </Text></Card>
+      ) : (
       <Card>
         <Text style={typography.heading}>Assign / reassign</Text>
         <Text style={typography.small}>
@@ -582,6 +597,7 @@ export function ShiftManageScreen(
             'Assignment saved. The family is notified on WhatsApp.',
             ['Assign this family?', 'They will be messaged on WhatsApp about this Sunday.', 'Assign'])} />
       </Card>
+      )}
       <Text style={typography.heading}>Asks to serve</Text>
       {applications.loading ? <Loading />
         : applications.error
@@ -698,6 +714,16 @@ export function RecognitionQueueScreen(
   const queue = useAsync(
     () => api.recognitionQueue({ shelter: shelterId, status }),
     [shelterId, status]);
+  const { currentProgram } = useAuth();
+  const slug = currentProgram?.slug;
+  const home = useAsync(
+    () => (slug ? api.homeSummary(slug) : Promise.resolve(undefined)),
+    [slug]);
+  const readyItems = (home.data?.coordinator?.ready_for_post_items
+    ?? home.data?.supervisor?.ready_for_post_items ?? [])
+    .filter((i) => !shelterId || i.shelter_id === String(shelterId));
+  const [readyBusy, setReadyBusy] = useState<string | undefined>();
+  const [readyNotice, setReadyNotice] = useState<string | undefined>();
   return (
     <Screen>
       <Text style={typography.title}>Thank-you posts to approve</Text>
@@ -706,6 +732,46 @@ export function RecognitionQueueScreen(
         Posts publish only after approval, and then only when the
         account is enabled, live, and credentialed. Test mode logs only.
       </Text>
+      {readyItems.length ? (<>
+        <Text style={typography.heading}>
+          Ready for post ({readyItems.length})
+        </Text>
+        {readyNotice ? <Notice message={readyNotice} tone="success" /> : null}
+        {readyItems.map((item) => (
+          <Card key={item.shift_id}>
+            <Text style={typography.heading}>
+              {item.shelter_name} · {formatDate(item.date)}
+            </Text>
+            <Text style={typography.small}>
+              Host: {item.family_name ?? 'host family'} ·{' '}
+              {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {item.photos.slice(0, 6).map((uri) => (
+                <Image key={uri} source={{ uri }}
+                  style={{ width: 96, height: 96, borderRadius: 12 }}
+                  accessibilityLabel="Service photo" />
+              ))}
+            </View>
+            <Text selectable style={typography.body}>{item.caption ?? ''}</Text>
+            <Button title="Copy / share caption" variant="secondary"
+              onPress={() => void Share.share(
+                { message: item.caption ?? '' })} />
+            <Button title="Posted — mark completed"
+              loading={readyBusy === item.shift_id}
+              onPress={() => void (async () => {
+                setReadyBusy(item.shift_id);
+                try {
+                  await api.confirmSundayPosted(item.shift_id);
+                  setReadyNotice('Marked completed. Thank you!');
+                  await home.reload();
+                } catch (e) {
+                  setReadyNotice(errText(e, 'Could not mark posted.'));
+                } finally { setReadyBusy(undefined); }
+              })()} />
+          </Card>
+        ))}
+      </>) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {[undefined, 'draft', 'approved', 'rejected'].map(s => (
           <Chip key={s ?? 'all'} label={s ?? 'All'} selected={status === s}

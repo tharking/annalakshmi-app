@@ -149,6 +149,61 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
             "items": items[:10]}
 
 
+def _lifecycle_items(program, shelter_ids=None):
+    """Ready-for-post + waiting-for-pics Sundays (organizer queue)."""
+    from apps.shifts.services import slot_family, sunday_post_caption
+    qs = (Shift.objects.filter(
+        shelter__program=program,
+        status__in=[Shift.Status.READY_FOR_POST,
+                    Shift.Status.WAITING_FOR_PICS])
+        .select_related("shelter")
+        .prefetch_related("offers__family", "menu_items", "photos")
+        .order_by("date"))
+    if shelter_ids is not None:
+        qs = qs.filter(shelter_id__in=shelter_ids)
+    ready, waiting = [], []
+    for shift in qs:
+        # Past Confirmed derives waiting; stored waiting rows only here,
+        # derived ones added below via status assigned + past date.
+        cook = slot_family(shift, "cook")
+        item = {
+            "shift_id": str(shift.id), "date": shift.date.isoformat(),
+            "shelter_name": shift.shelter.name,
+            "shelter_id": str(shift.shelter_id),
+            "family_name": cook.name if cook else None,
+            "stage": shift.lifecycle_stage,
+            "photo_count": shift.photos.count(),
+            "caption": (sunday_post_caption(shift)
+                        if shift.lifecycle_stage == "ready_for_post"
+                        else None),
+            "photos": [ph.image.url if ph.image else ph.image_url
+                       for ph in shift.photos.all()
+                       if ph.image or ph.image_url],
+        }
+        (ready if shift.lifecycle_stage == "ready_for_post"
+         else waiting).append(item)
+    # Derived waiting: past assigned, not yet submitted/completed.
+    derived = (Shift.objects.filter(
+        shelter__program=program, status=Shift.Status.ASSIGNED,
+        date__lt=timezone.localdate())
+        .select_related("shelter")
+        .prefetch_related("offers__family", "photos").order_by("date"))
+    if shelter_ids is not None:
+        derived = derived.filter(shelter_id__in=shelter_ids)
+    for shift in derived:
+        cook = slot_family(shift, "cook")
+        waiting.append({
+            "shift_id": str(shift.id), "date": shift.date.isoformat(),
+            "shelter_name": shift.shelter.name,
+            "shelter_id": str(shift.shelter_id),
+            "family_name": cook.name if cook else None,
+            "stage": "waiting_for_pics",
+            "photo_count": shift.photos.count(),
+            "caption": None, "photos": []})
+    waiting.sort(key=lambda i: i["date"])
+    return ready, waiting
+
+
 def _volunteer_section(program, family, today):
     offers = (ShiftOffer.objects.filter(
         family=family, shift__shelter__program=program,
@@ -174,6 +229,25 @@ def _volunteer_section(program, family, today):
         total=Count("id"), meals=Sum("meals_served"),
         last=Max("service_date"))
     last12 = records.filter(service_date__gte=since).count()
+    # Host Sundays waiting for pics / ready for post are real service
+    # even before a ServiceRecord exists (record lands at delivery/
+    # completion). Count them so history never reads 0 after serving.
+    from apps.shifts.services import slot_family
+    pending_shifts = []
+    for shift in (Shift.objects.filter(
+            shelter__program=program, date__lte=today,
+            status__in=[Shift.Status.ASSIGNED,
+                        Shift.Status.WAITING_FOR_PICS,
+                        Shift.Status.READY_FOR_POST])
+            .select_related("shelter").prefetch_related("offers__family")):
+        cook = slot_family(shift, "cook")
+        if cook and cook.id == family.id and not records.filter(
+                shelter=shift.shelter,
+                service_date=shift.date).exists():
+            pending_shifts.append(shift)
+    pending_meals = sum(s.host_meals_count or s.meals_needed or 0
+                        for s in pending_shifts)
+    pending_last = max((s.date for s in pending_shifts), default=None)
     tier = None
     for row in award_rankings(program=program, today=today):
         if row["family_id"] == str(family.id):
@@ -209,11 +283,16 @@ def _volunteer_section(program, family, today):
         "pending_offers": [_shift_ref(o.shift, role=o.role, offer_id=o.id)
                            for o in pending[:3]],
         "history": {
-            "total_services": agg["total"] or 0,
-            "services_last_12m": last12,
-            "meals_served": agg["meals"] or 0,
-            "last_served": agg["last"].isoformat() if agg["last"] else None,
+            "total_services": (agg["total"] or 0) + len(pending_shifts),
+            "services_last_12m": last12 + sum(
+                1 for s in pending_shifts if s.date >= since),
+            "meals_served": (agg["meals"] or 0) + pending_meals,
+            "last_served": max(
+                [d for d in (agg["last"], pending_last) if d],
+                default=None).isoformat() if (agg["last"] or pending_last)
+                else None,
             "award_tier": tier,
+            "pending_post_services": len(pending_shifts),
         },
         "future_signups": {
             "applications_pending": len(applications),
@@ -260,7 +339,11 @@ def _coordinator_section(program, shelter_ids, today):
     upcoming = _upcoming_shifts(program, shelter_ids=shelter_ids, today=today)
     rows, totals = [], {"applications_pending": 0, "waitlist_waiting": 0,
                         "recognition_pending": 0, "party_join_pending": 0,
-                        "unfilled_slots": 0}
+                        "unfilled_slots": 0, "ready_for_post": 0,
+                        "waiting_for_pics": 0}
+    ready_items, waiting_items = _lifecycle_items(program, shelter_ids)
+    totals["ready_for_post"] = len(ready_items)
+    totals["waiting_for_pics"] = len(waiting_items)
     for shelter in shelters:
         mine = [s for s in upcoming if s.shelter_id == shelter.id]
         unfilled = [s for s in mine if _open_roles(s)]
@@ -288,8 +371,11 @@ def _coordinator_section(program, shelter_ids, today):
         totals["unfilled_slots"] += len(unfilled)
     totals["pending_actions"] = (
         totals["applications_pending"] + totals["recognition_pending"]
-        + totals["party_join_pending"])
-    return {"shelters": rows, "totals": totals}
+        + totals["party_join_pending"] + totals["ready_for_post"]
+        + totals["waiting_for_pics"])
+    return {"shelters": rows, "totals": totals,
+            "ready_for_post_items": ready_items,
+            "waiting_for_pics_items": waiting_items}
 
 
 def _supervisor_section(program, today):
@@ -396,9 +482,13 @@ def _supervisor_section(program, today):
         "shelters_needing_attention": sum(
             1 for r in shelter_rows if r["attention"]),
     }
+    ready_items, waiting_items = _lifecycle_items(program)
+    pending["ready_for_post"] = len(ready_items)
+    pending["waiting_for_pics"] = len(waiting_items)
     pending["pending_actions"] = (
         pending["recognition_drafts"] + pending["applications_pending"]
-        + pending["duplicate_reviews_open"] + pending["party_join_pending"])
+        + pending["duplicate_reviews_open"] + pending["party_join_pending"]
+        + pending["ready_for_post"] + pending["waiting_for_pics"])
     recent = records.select_related("family", "shelter").order_by(
         "-service_date")[:5]
     return {
@@ -419,6 +509,8 @@ def _supervisor_section(program, today):
         },
         "shelters": shelter_rows,
         "pending": pending,
+        "ready_for_post_items": ready_items,
+        "waiting_for_pics_items": waiting_items,
         "channels": channels,
         "recent_service": [{
             "date": r.service_date.isoformat(),
