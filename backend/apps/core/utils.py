@@ -23,12 +23,26 @@ PLACEHOLDER_FAMILY_NAMES = {"my family", "family", "unknown", "me", ""}
 PLACEHOLDER_PERSON_NAMES = {"me", "myself", "primary member", "unknown", ""}
 
 
+_MASKED_NAME = re.compile(r"^[•·.*\s-]*\d{0,4}$")
+
+
+def is_masked_name(name):
+    """Masked imports ("•••", "•••1234") are not real names: they
+    read as broken in captions/cards and must prompt for the real
+    name like other placeholders."""
+    text = str(name or "").strip()
+    return bool(text) and ("•" in text or "*" in text) \
+        and bool(_MASKED_NAME.match(text))
+
+
 def is_placeholder_family_name(name):
-    return str(name or "").strip().lower() in PLACEHOLDER_FAMILY_NAMES
+    return str(name or "").strip().lower() in PLACEHOLDER_FAMILY_NAMES \
+        or is_masked_name(name)
 
 
 def is_placeholder_person_name(name):
-    return str(name or "").strip().lower() in PLACEHOLDER_PERSON_NAMES
+    return str(name or "").strip().lower() in PLACEHOLDER_PERSON_NAMES \
+        or is_masked_name(name)
 
 
 def display_name(raw, fallback="Volunteer family"):
@@ -43,7 +57,8 @@ def display_name(raw, fallback="Volunteer family"):
     parts = []
     for part in name.split(","):
         part = part.strip().lstrip("~").strip()
-        if part and not _PHONE_LIKE.match(part):
+        if part and not _PHONE_LIKE.match(part) \
+                and not is_masked_name(part):
             parts.append(part)
     if not parts:
         return fallback

@@ -490,13 +490,14 @@ export function HomeScreen() {
     [slug]);
   // Onboarding resume: AuthContext exposes no setup state, so derive
   // it from family + shelter membership. Dismissal is local only.
-  const [setupDismissed, setSetupDismissed] = useState(false);
+  // null = dismissal not loaded yet: never flash the nag, then hide it.
+  const [setupDismissed, setSetupDismissed] = useState<boolean | null>(null);
   const setupKey = `setup-dismissed:${user?.phone ?? 'anon'}`;
   useEffect(() => {
     let live = true;
     void storage.getItemAsync(setupKey).then((v) => {
-      if (live && v === '1') setSetupDismissed(true);
-    });
+      if (live) setSetupDismissed(v === '1');
+    }).catch(() => { if (live) setSetupDismissed(false); });
     return () => { live = false; };
   }, [setupKey]);
   const mappings = useAsync(
@@ -627,7 +628,9 @@ export function HomeScreen() {
                 ) : null}
               </Card>
             ) : null}
-            {(!setupDismissed || needsFamilyName) && setupSteps.length ? (
+            {vol ? <VolunteerSection vol={vol} reload={summary.reload} /> : null}
+            {/* Below next service: setup never competes with it. */}
+            {(setupDismissed === false || needsFamilyName) && setupSteps.length ? (
               <Card>
                 <Text style={typography.heading}>Finish setting up</Text>
                 <Text style={typography.body}>
@@ -666,7 +669,6 @@ export function HomeScreen() {
                 ) : null}
               </Card>
             ) : null}
-            {vol ? <VolunteerSection vol={vol} reload={summary.reload} /> : null}
             {coord || sup ? (
               <>
                 <SectionTitle>Organizer</SectionTitle>

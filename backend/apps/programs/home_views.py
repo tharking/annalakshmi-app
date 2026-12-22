@@ -70,6 +70,10 @@ def _open_roles(shift):
 
 
 def _shift_ref(shift, role=None, offer_id=None):
+    from apps.shifts.services import grouped_shifts, primary_of
+
+    shift = primary_of(shift)
+    grouped = grouped_shifts(shift)
     party = next(iter(shift.parties.all()), None)
     return {
         "shift_id": str(shift.id),
@@ -79,6 +83,11 @@ def _shift_ref(shift, role=None, offer_id=None):
         "shelter": _shelter_ref(shift.shelter),
         "role": role,
         "meals_needed": shift.meals_needed,
+        "total_meals": sum(g.meals_needed for g in grouped),
+        "linked_shifts": [
+            {"shift_id": str(g.id), "shelter_id": str(g.shelter_id),
+             "name": g.shelter.name, "meals_needed": g.meals_needed}
+            for g in grouped[1:]],
         "status": shift.status,
         "menu": [m.name for m in shift.menu_items.all()],
         "party_id": str(party.id) if party else None,
@@ -89,15 +98,26 @@ def _shift_ref(shift, role=None, offer_id=None):
 
 def _upcoming_shifts(program, shelter_ids=None, today=None):
     today = today or timezone.localdate()
+    # Primary Sundays only; linked shelters ride on the primary.
     qs = (Shift.objects.filter(shelter__program=program, date__gte=today,
-                               date__lte=today + timedelta(days=HORIZON_DAYS))
+                               date__lte=today + timedelta(days=HORIZON_DAYS),
+                               primary_shift__isnull=True)
           .exclude(status=Shift.Status.CANCELLED)
           .select_related("shelter")
-          .prefetch_related("offers", "menu_items", "parties")
+          .prefetch_related("offers", "menu_items", "parties",
+                            "linked_shifts__shelter")
           .order_by("date", "shelter__name"))
     if shelter_ids is not None:
-        qs = qs.filter(shelter_id__in=shelter_ids)
+        qs = qs.filter(Q(shelter_id__in=shelter_ids)
+                       | Q(linked_shifts__shelter_id__in=shelter_ids)) \
+            .distinct()
     return list(qs)
+
+
+def _for_shelter(shifts, shelter):
+    """Primary Sundays serving this shelter (as primary or linked)."""
+    return [s for s in shifts if s.shelter_id == shelter.id or any(
+        g.shelter_id == shelter.id for g in s.linked_shifts.all())]
 
 
 def _next_available(shifts):
@@ -116,7 +136,9 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
           .prefetch_related("join_requests", "menu_items")
           .order_by("date"))
     if shelter_ids is not None:
-        qs = qs.filter(shift__shelter_id__in=shelter_ids)
+        qs = qs.filter(Q(shift__shelter_id__in=shelter_ids)
+                       | Q(shift__linked_shifts__shelter_id__in=
+                           shelter_ids)).distinct()
     if host_family is not None:
         qs = qs.filter(host_family=host_family)
     items, join_pending, need_menu, need_photos = [], 0, 0, 0
@@ -159,14 +181,16 @@ def _lifecycle_items(program, shelter_ids=None):
         waiting_for_pics_checklist,
     )
     qs = (Shift.objects.filter(
-        shelter__program=program,
+        shelter__program=program, primary_shift__isnull=True,
         status__in=[Shift.Status.READY_FOR_POST,
                     Shift.Status.WAITING_FOR_PICS])
         .select_related("shelter")
         .prefetch_related("offers__family", "menu_items", "photos")
         .order_by("date"))
     if shelter_ids is not None:
-        qs = qs.filter(shelter_id__in=shelter_ids)
+        qs = qs.filter(Q(shelter_id__in=shelter_ids)
+                       | Q(linked_shifts__shelter_id__in=shelter_ids)) \
+            .distinct()
     ready, waiting = [], []
     for shift in qs:
         # Past Confirmed derives waiting; stored waiting rows only here,
@@ -187,6 +211,12 @@ def _lifecycle_items(program, shelter_ids=None):
             "host_attendees": shift.host_attendees,
             "host_meal": shift.host_meal,
             "host_meals_count": shift.host_meals_count,
+            "total_meals": shift.meals_needed + sum(
+                g.meals_needed for g in shift.linked_shifts.all()),
+            "linked_shifts": [
+                {"shift_id": str(g.id), "name": g.shelter.name,
+                 "meals_needed": g.meals_needed}
+                for g in shift.linked_shifts.all()],
             "photo_count": shift.photos.count(),
             "caption": (sunday_post_caption(shift)
                         if shift.lifecycle_stage == "ready_for_post"
@@ -200,11 +230,14 @@ def _lifecycle_items(program, shelter_ids=None):
     # Derived waiting: past assigned, not yet submitted/completed.
     derived = (Shift.objects.filter(
         shelter__program=program, status=Shift.Status.ASSIGNED,
+        primary_shift__isnull=True,
         date__lt=timezone.localdate())
         .select_related("shelter")
         .prefetch_related("offers__family", "photos").order_by("date"))
     if shelter_ids is not None:
-        derived = derived.filter(shelter_id__in=shelter_ids)
+        derived = derived.filter(
+            Q(shelter_id__in=shelter_ids)
+            | Q(linked_shifts__shelter_id__in=shelter_ids)).distinct()
     for shift in derived:
         cook = slot_family(shift, "cook")
         checklist = waiting_for_pics_checklist(shift)
@@ -236,6 +269,8 @@ def _volunteer_section(program, family, today):
         family=family, shift__shelter__program=program,
         shift__date__gte=today,
         status__in=[ShiftOffer.Status.ACCEPTED, ShiftOffer.Status.OFFERED])
+        .exclude(shift__primary_shift__isnull=False,
+                 status=ShiftOffer.Status.ACCEPTED)
         .select_related("shift__shelter")
         .prefetch_related("shift__offers", "shift__menu_items", "shift__parties")
         .order_by("shift__date"))
@@ -272,8 +307,16 @@ def _volunteer_section(program, family, today):
                 shelter=shift.shelter,
                 service_date=shift.date).exists():
             pending_shifts.append(shift)
-    pending_meals = sum(s.host_meals_count or s.meals_needed or 0
-                        for s in pending_shifts)
+    # Primary host_meals_count is the group total; linked shifts
+    # then contribute nothing extra (else meals double-count).
+    pending_meals = 0
+    for s in pending_shifts:
+        if s.is_linked:
+            primary = s.primary_sunday
+            if not primary.host_meals_count:
+                pending_meals += s.meals_needed or 0
+        else:
+            pending_meals += s.host_meals_count or s.meals_needed or 0
     pending_last = max((s.date for s in pending_shifts), default=None)
     tier = None
     for row in award_rankings(program=program, today=today):
@@ -372,7 +415,7 @@ def _coordinator_section(program, shelter_ids, today):
     totals["ready_for_post"] = len(ready_items)
     totals["waiting_for_pics"] = len(waiting_items)
     for shelter in shelters:
-        mine = [s for s in upcoming if s.shelter_id == shelter.id]
+        mine = _for_shelter(upcoming, shelter)
         unfilled = [s for s in mine if _open_roles(s)]
         party = _party_pending(program, shelter_ids=[shelter.id], today=today)
         recognition = RecognitionPost.objects.filter(
@@ -446,7 +489,7 @@ def _supervisor_section(program, today):
 
     shelter_rows = []
     for shelter in shelters:
-        mine = [s for s in upcoming if s.shelter_id == shelter.id]
+        mine = _for_shelter(upcoming, shelter)
         unfilled = [s for s in mine if _open_roles(s)]
         coordinators = shelter.coordinator_assignments.filter(
             is_active=True).select_related("user")

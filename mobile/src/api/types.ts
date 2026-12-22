@@ -61,6 +61,7 @@ export interface User {
 
 export interface Shelter {
   id: Id; name: string; slug?: string; address?: string; city?: string; area?: string;
+  latitude?: number | null; longitude?: number | null;
   meals_needed?: number; notes?: string; is_active?: boolean;
   contact_name?: string; contact_phone?: string;
   program?: Id; program_slug?: string; program_name?: string;
@@ -155,6 +156,7 @@ export interface WelcomeBatchState {
 /** Full supervisor opt-in payload (member detail / opt-in record). */
 export interface WhatsAppOptIn {
   status: WhatsAppOptInStatus; basis?: string; source?: string;
+  recorded_by_name?: string | null;
   recorded_by_phone?: string | null; recorded_at?: string | null;
   opted_out_at?: string | null; intro_sent_at?: string | null;
   auto_scheduling_opted_out?: boolean;
@@ -558,6 +560,31 @@ export interface Family {
 }
 export type SundayStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
   | 'ready_for_post' | 'completed' | 'cancelled';
+/** Nearby shelters (within 10 miles) grouped onto ONE primary
+ * Sunday: lifecycle/menu/party/delivery/pics/post live on the
+ * primary, linked shelters keep their own meals. Cook total_meals
+ * in one go, one cooking party, one delivery pickup at the host
+ * family's place (address gated by the API). Lists show the
+ * primary only. */
+export interface LinkedShift {
+  shift_id: string; shelter_id: string; name: string;
+  city?: string; area?: string; meals_needed: number;
+  is_primary?: boolean;
+  basis?: string; distance_miles?: number | null;
+}
+export interface ShiftGroup {
+  id: string;
+  primary_shift_id: string;
+  basis?: 'distance' | 'city_area' | string;
+  shelters: LinkedShift[];
+  linked_shifts: LinkedShift[];
+  total_meals: number;
+  party_id?: string | null;
+  delivery_pickup?: {
+    label: string; host_family?: string;
+    address?: string | null; city?: string; area?: string;
+  } | null;
+}
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
@@ -571,8 +598,53 @@ export interface Shift {
   cook_family?: PublicFamily | null;
   delivery_family?: PublicFamily | null;
   party_id?: string | null;
+  /** Null on the primary (and solo Sundays); linked shifts point
+   * at their primary and never appear as separate list cards. */
+  primary_shift_id?: string | null;
+  is_primary?: boolean; is_linked?: boolean;
+  linked_shifts?: LinkedShift[];
+  total_meals?: number;
+  group_basis?: string;
+  group?: ShiftGroup | null;
   /** Coordinator-only extras on shift detail. */
   pending_applications?: number; open_replacements?: number;
+}
+/** GET shifts/<id>/host-submit/ prefill: attendees include accepted
+ * cook-together guest families; sources label where each value came
+ * from so a guess is never presented as confirmed fact. */
+export interface HostSubmitPrefill {
+  shift_id: string; stage?: string; can_submit?: boolean;
+  attendees: string; attendee_names?: string[];
+  meal: string; meals_count: number | null;
+  family_name?: string; needs_family_name?: boolean;
+  menu_names?: string[]; party_id?: string | null;
+  photo_count?: number; missing?: string[];
+  sources?: { attendees?: string; meal?: string; meals_count?: string };
+}
+/** POST shifts/<id>/unlink/ — host/organizer removes one shelter
+ * (linked, or the primary) from a grouped Sunday; it needs a family
+ * again. Removing the primary promotes the first linked Sunday. */
+export interface UnlinkShiftResult {
+  unlinked_shift_id: string; unlinked_shelter_id: string;
+  unlinked_shelter_name: string; primary_shift_id: string;
+  was_primary?: boolean; promoted_shift_id?: string | null;
+  promoted_shelter_name?: string | null;
+  meals_removed: number; previous_total_meals: number;
+  new_total_meals: number; party_total_meals?: number | null;
+  remaining_linked_shift_ids: string[]; organizers_notified: number;
+  detail?: string; shift: Shift; unlinked_shift: Shift;
+}
+/** One item of GET shifts/queue/ (ready first, then waiting). */
+export interface ShiftQueueItem extends Shift {
+  queue_stage: 'ready_for_post' | 'waiting_for_pics';
+  checklist?: WaitingChecklistItem[]; missing?: string[];
+  family_name?: string | null; needs_family_name?: boolean;
+  last_nudged_at?: string | null;
+  caption?: string | null; photos?: string[];
+}
+export interface ShiftQueue {
+  counts: { ready_for_post: number; waiting_for_pics: number; total: number };
+  items: ShiftQueueItem[];
 }
 export interface Offer {
   id: Id; shift?: Shift; family?: PublicFamily; status?: string; role?: string;
@@ -589,9 +661,18 @@ export interface ShiftApplication {
 }
 export interface Replacement {
   id: Id; shift: Id; shift_date?: string; shelter?: Shelter;
+  /** Grouped Sunday card this folds onto (shift itself may be a
+   * linked shelter, which never lists on its own). */
+  primary_shift_id?: Id;
   meals_needed?: number; offer?: Id;
   requested_by_family?: PublicFamily; claimed_by_family?: PublicFamily | null;
   role?: string; status: string; note?: string; is_mine?: boolean;
+  is_claimed_by_me?: boolean;
+  /** Organizer for this shelter, even if not a volunteer. */
+  can_coordinate_shelter?: boolean;
+  /** Requesting family or that organizer: who may confirm/decline
+   * a claim (mirrors the backend permission exactly). */
+  can_confirm?: boolean;
   claimed_at?: string | null; confirmed_at?: string | null;
   fairness?: Fairness; claimed_by_fairness?: Fairness | null;
 }
@@ -620,6 +701,9 @@ export interface Party {
   id: Id; title?: string;
   host_family?: PublicFamily;
   program?: Id; shift?: Id | null;
+  primary_shift_id?: string | null; total_meals?: number | null;
+  group_shelters?: LinkedShift[];
+  linked_shifts?: LinkedShift[];
   date?: string; start_time?: string; capacity_guests?: number;
   accepted_guest_count?: number; status?: string; my_join_status?: string | null;
   menu_items?: Menu[];

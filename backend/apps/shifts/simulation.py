@@ -825,7 +825,11 @@ def _perform_action(token, action, data, files=None):
                 "Choose a picture and confirm everyone pictured "
                 "consented.", status=400)
         Photo.objects.create(
-            uploaded_by=None, party=token.party, shift=token.shift,
+            uploaded_by=None, party=token.party,
+            shift=(services.primary_of(token.shift)
+                   if token.shift_id else
+                   services.primary_of(token.party.shift)
+                   if token.party_id and token.party.shift_id else None),
             image=image, caption=str(data.get("caption") or "")[:255],
             consent_confirmed=True)
         return {"result": "Picture uploaded. Thank you!"}

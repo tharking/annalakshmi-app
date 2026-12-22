@@ -5,17 +5,18 @@ import type {
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
   FamilyMember, FamilyMergeResult, HistoryImportBatch, Id,
   ImportConfirm, ImportPreview,
-  HomeSummary, NudgeResult, OrphanCleanupResult,
+  HomeSummary, HostSubmitPrefill, NudgeResult, OrphanCleanupResult,
   JoinRequest, Menu, MetaConnectChannel, MetaConnectSelectPayload,
   MetaConnectSelectResult, MetaConnectSession, MetaConnectStart,
   MetaConnectStatus, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Party, Photo,
   Program, ProgramMembership, ProgramSupervisor, Recognition,
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterClosureResult,
-  ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftRole,
+  ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftQueue, ShiftRole,
   SundayExceptionKind, SundayExceptionResult,
   SimulationLink, SimulationLinkCreate,
-  SupervisorFamily, User, VolunteerHistory, WaitlistEntry, WhatsAppOptIn,
+  SupervisorFamily, UnlinkShiftResult, User, VolunteerHistory,
+  WaitlistEntry, WhatsAppOptIn,
   WhatsAppSendBatch,
 } from './types';
 
@@ -416,13 +417,22 @@ export const api = {
   // --- Shifts, offers, applications, replacements
   shifts: (programSlug?: string, query?: {
     shelter?: Id; from?: string; to?: string; status?: string;
+    limit?: number; offset?: number;
   }) => list<Shift>(`shifts/${qs({ program: programSlug, ...query })}`),
   shift: (id: Id) => request<Shift>(`shifts/${id}/`),
   /** Generate upcoming Sundays (all my shelters, or one shelter).
    * Also offers the soonest open Sunday per shelter to the next
    * family, so callers confirm first. */
   generateSundays: (shelterId?: Id, weeks = 12) =>
-    request<{ created_count: number; offers?: unknown[] }>(
+    request<{ created_count: number; offers?: unknown[];
+      offer_reports?: {
+        shelter_name: string; date: string;
+        offered: { family_name: string; mapped_here: boolean;
+          waitlisted: boolean } | null;
+        skipped: { family_name: string; reason_label: string;
+          mapped_here: boolean }[];
+        skipped_counts: Record<string, number>;
+      }[] }>(
       'shifts/generate/', {
         method: 'POST',
         body: { weeks, ...(shelterId ? { shelter_id: shelterId } : {}) },
@@ -435,9 +445,21 @@ export const api = {
   deleteShift: (id: Id, force = false) =>
     request<unknown>(`shifts/${id}/${force ? '?force=true' : ''}`,
       { method: 'DELETE' }),
-  assignShift: (id: Id, familyId: Id, role: ShiftRole) =>
+  /** groupNearby (default): a cook+delivery host also takes
+   * unassigned shelters within 10 miles that Sunday. */
+  assignShift: (id: Id, familyId: Id, role: ShiftRole,
+    groupNearby = true) =>
     request<Shift>(`shifts/${id}/assign/`,
-      { method: 'POST', body: { family_id: familyId, role } }),
+      { method: 'POST',
+        body: { family_id: familyId, role, group_nearby: groupNearby } }),
+  /** Prefill incl. accepted cook-together guest families. */
+  hostSubmitPrefill: (id: Id) =>
+    request<HostSubmitPrefill>(`shifts/${id}/host-submit/`),
+  /** The one Ready/Waiting queue: counts + items, ready first.
+   * No date window, so old waiting Sundays never fall out. */
+  shiftQueue: (programSlug?: string, shelterId?: Id) =>
+    request<ShiftQueue>(`shifts/queue/${qs({
+      program: programSlug, shelter: shelterId })}`),
   hostSubmitSunday: (id: Id, body: {
     attendees: string; meal: string; meals_count: number;
     family_name?: string;
@@ -454,6 +476,12 @@ export const api = {
     }),
   unassignShift: (id: Id, role: ShiftRole) =>
     request<Shift>(`shifts/${id}/unassign/`, { method: 'POST', body: { role } }),
+  /** Host/organizer: remove one shelter (linked, or the primary)
+   * from a grouped Sunday. It needs a family again; organizers are
+   * notified. Removing the primary promotes the first linked one. */
+  unlinkLinkedShift: (linkedShiftId: Id) =>
+    request<UnlinkShiftResult>(`shifts/${linkedShiftId}/unlink/`,
+      { method: 'POST', body: {} }),
   applyForShift: (id: Id, role: ShiftRole, message?: string) =>
     request<ShiftApplication>(`shifts/${id}/apply/`,
       { method: 'POST', body: { role, ...(message ? { message } : {}) } }),

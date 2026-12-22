@@ -153,9 +153,15 @@ class OptInAttestationTests(GuardrailFixture):
             f"/api/v1/programs/{self.program.slug}/members/{family.id}/")
         self.assertEqual(
             detail.data["whatsapp_opt_in"]["status"], "attested")
-        self.assertEqual(
+        # Recorder shown by name + masked phone, never raw number.
+        self.assertNotEqual(
             detail.data["whatsapp_opt_in"]["recorded_by_phone"],
             self.supervisor.phone)
+        self.assertTrue(
+            detail.data["whatsapp_opt_in"]["recorded_by_phone"]
+            .endswith(self.supervisor.phone[-4:]))
+        self.assertIn("recorded_by_name",
+                      detail.data["whatsapp_opt_in"])
 
     def test_opted_out_no_reminder_and_supervisor_cannot_override(self):
         self.upload([{"name": "Opt Out Parent", "phone": "4255554096"}],

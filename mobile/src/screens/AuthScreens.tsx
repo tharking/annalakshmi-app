@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Text } from 'react-native';
 import { api, IS_STAGING } from '../api/client';
-import { Button, Card, IconLabel, LogoHeader, Notice, Screen, TextField } from '../components/ui';
+import { Button, Card, LogoHeader, Notice, Screen, TextField } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { FALLBACK_SHELTERS } from '../data/shelters';
 import type { Program } from '../api/types';
@@ -58,6 +58,25 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
     programSlug: program?.slug ?? (shelterSlug ? first : undefined),
     shelterSlug: resolvedShelter,
   };
+  // One entry for everyone (Kamal, Dec 22): no sign-in/sign-up
+  // choice. Phone + WhatsApp code only; after verify, role/family
+  // profile routes to organizer home, family home, or joining.
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const sendCode = async () => {
+    if (!looksLikePhone(phone)) { setError('Please enter a valid mobile number, including country code.'); return; }
+    setBusy(true); setError(undefined);
+    try {
+      const result = await api.requestOtp(phone.trim(), params.programSlug);
+      navigation.navigate('OtpVerify', {
+        ...params, phone: phone.trim(),
+        devCode: __DEV__ ? result.dev_code
+          : IS_STAGING ? result.staging_demo_code : undefined,
+      });
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
+    finally { setBusy(false); }
+  };
   return (
     <Screen>
       <LogoHeader compact={false} />
@@ -65,19 +84,17 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
       <Text style={typography.body}>
         Home-cooked meals for local shelters, 2–3 Sundays a year.
       </Text>
-      <Card>
-        <Text style={typography.heading}>
-          {shelter ? `Serving ${shelter.name}` : 'Shelters we serve'}
-        </Text>
-        {shelter
-          ? <IconLabel icon="home" label={shelter.name} />
-          : shelters.map((sh) => (
-              <IconLabel key={sh.name} icon="home" label={sh.name} />))}
-      </Card>
-      <Button icon="logo-whatsapp" title="Sign up with WhatsApp"
-        onPress={() => navigation.navigate('SignIn', params)} />
-      <Button title="I already have an account" variant="ghost"
-        onPress={() => navigation.navigate('SignIn', params)} />
+      <Text style={typography.small}>
+        {shelters.map((sh) => sh.name).join(' · ')}
+        {shelter ? ` — you came for ${shelter.name}` : ''}
+      </Text>
+      <TextField label="Mobile number (WhatsApp)" value={phone} onChangeText={setPhone}
+        keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
+        hint="New or returning, same number. We send a one-time code on WhatsApp." />
+      {error ? <Notice message={error} tone="error" /> : null}
+      <Button icon="logo-whatsapp" title="Send WhatsApp code"
+        onPress={sendCode} loading={busy} />
+      <StagingDemoCard />
     </Screen>
   );
 }
@@ -127,7 +144,7 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
   return (
     <Screen>
       <LogoHeader compact />
-      <Text style={typography.title}>Sign in</Text>
+      <Text style={typography.title}>Continue</Text>
       <Text style={typography.body}>
         {IS_STAGING
           ? 'Enter your number and tap Send.'

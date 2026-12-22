@@ -421,14 +421,19 @@ def program_roster(program, date_from=None, date_to=None, shelter_id=None,
     from apps.shifts.models import Shift
     from apps.shifts.serializers import ShiftSerializer
 
-    qs = Shift.objects.filter(shelter__program=program).select_related(
-        "shelter").prefetch_related("offers__family", "parties")
+    qs = Shift.objects.filter(
+        shelter__program=program, primary_shift__isnull=True
+    ).select_related("shelter").prefetch_related(
+        "offers__family", "parties", "linked_shifts__shelter")
     if date_from:
         qs = qs.filter(date__gte=date_from)
     if date_to:
         qs = qs.filter(date__lte=date_to)
     if shelter_id:
-        qs = qs.filter(shelter_id=shelter_id)
+        from django.db.models import Q
+
+        qs = qs.filter(Q(shelter_id=shelter_id)
+                       | Q(linked_shifts__shelter_id=shelter_id)).distinct()
     if status:
         qs = qs.filter(status=status)
     rows = []
@@ -439,6 +444,8 @@ def program_roster(program, date_from=None, date_to=None, shelter_id=None,
             "shift_id": data["id"], "date": data["date"],
             "start_time": data["start_time"], "status": data["status"],
             "meals_needed": data["meals_needed"],
+            "total_meals": data["total_meals"],
+            "linked_shifts": data["linked_shifts"],
             "shelter": {"id": str(shift.shelter_id), "name": shift.shelter.name},
             "cook_family": data["cook_family"],
             "delivery_family": data["delivery_family"],

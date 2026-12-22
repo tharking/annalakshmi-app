@@ -20,6 +20,7 @@ from apps.programs.models import (
     get_default_program,
 )
 from apps.shelters.models import (
+    KNOWN_SHELTER_COORDS,
     STARTING_SHELTERS,
     CoordinatorAssignment,
     Shelter,
@@ -29,7 +30,7 @@ from apps.shifts.models import CookingParty, MenuItem, ServiceRecord
 from apps.shifts.services import fix_non_sunday_shifts, generate_shifts
 
 SHELTER_INFO = {
-    "Porchlight": ("Seattle", "Seattle", 60),
+    "Porchlight": ("Bellevue", "Bellevue", 60),
     "Helen's Place": ("Kirkland", "Eastside", 40),
     "Auburn Shelter": ("Auburn", "South King", 50),
     "Friends of Youth": ("Kirkland", "Eastside", 35),
@@ -61,12 +62,19 @@ class Command(BaseCommand):
         shelters = {}
         for name in STARTING_SHELTERS:
             city, area, meals = SHELTER_INFO[name]
+            lat, lon = KNOWN_SHELTER_COORDS[name.lower()]
             shelter, _ = Shelter.objects.update_or_create(
                 program=program, name=name,
                 defaults={"city": city, "area": area, "meals_needed": meals,
                           "is_active": True,
                           "notes": "Starting shelter (seed). Confirm address "
-                                   "and contact with the shelter."})
+                                   "and contact with the shelter. "
+                                   "Latitude/longitude are approximate and "
+                                   "editable (10-mile grouping)."})
+            if shelter.latitude is None or shelter.longitude is None:
+                # Seed/backfill only; never overwrite an edited value.
+                shelter.latitude, shelter.longitude = lat, lon
+                shelter.save(update_fields=["latitude", "longitude"])
             shelters[name] = shelter
         self.stdout.write(f"Shelters: {', '.join(shelters)}")
 

@@ -157,6 +157,10 @@ class ShiftDetailView(APIView):
                            "party, delivery run and applications, and "
                            "notify the families."}, status=409)
         program = shift.shelter.program
+        # Deleting one grouped shelter detaches it first: linked
+        # shelters survive (promoted primary keeps host/party/run).
+        services.detach_shift(shift)
+        shift.refresh_from_db()
         notified = set()
         for offer in shift.offers.filter(status__in=["offered", "accepted"]):
             if offer.family_id not in notified:
@@ -177,7 +181,7 @@ class ShiftDetailView(APIView):
 
 
 class ShiftAssignView(APIView):
-    """POST shifts/{id}/assign/ {family_id, role} and
+    """POST shifts/{id}/assign/ {family_id, role, group_nearby?} and
     POST shifts/{id}/unassign/ {role} (coordinator/supervisor)."""
 
     serializer_class = ShiftSerializer
@@ -206,8 +210,9 @@ class ShiftAssignView(APIView):
                     return Response(
                         {"detail": "family_id must be an active member "
                                    "family of this program."}, status=400)
-                services.assign_family(shift, family, role,
-                                       actor=request.user)
+                services.assign_family(
+                    shift, family, role, actor=request.user,
+                    group_nearby=services.parse_group_nearby(request.data))
             else:
                 affected = services.unassign_slot(shift, role,
                                                   actor=request.user)
@@ -331,8 +336,10 @@ class ApplicationActionView(APIView):
                 return Response({"detail": "That slot is already filled."},
                                 status=409)
             try:
-                services.assign_family(shift, application.family,
-                                       application.role, actor=request.user)
+                services.assign_family(
+                    shift, application.family, application.role,
+                    actor=request.user,
+                    group_nearby=services.parse_group_nearby(request.data))
             except ValueError as exc:
                 return Response({"detail": str(exc)}, status=409)
             application.status = ShiftApplication.Status.APPROVED
@@ -542,7 +549,8 @@ class PartyDetailView(APIView):
         if program is not None and not can_access_program(request.user, program):
             raise Http404("Party not found.")
         data = CookingPartySerializer(party, context={"request": request}).data
-        meals = party.shift.meals_needed if party.shift_id else None
+        meals = party.total_meals or (
+            party.shift.meals_needed if party.shift_id else None)
         menu = []
         party_menu = list(party.menu_items.all())
         if not party_menu and party.shift_id:
@@ -564,6 +572,9 @@ class PartyDetailView(APIView):
                          "city": party.shift.shelter.city}
                         if party.shift_id else None),
             "host_family": data["host_family"],
+            "shelters": data.get("group_shelters") or [],
+            "linked_shifts": data.get("linked_shifts") or [],
+            "total_meals": party.total_meals,
             "menu": menu, "meals_needed": meals,
             "capacity_guests": party.capacity_guests,
             "accepted_guest_count": party.accepted_guest_count,

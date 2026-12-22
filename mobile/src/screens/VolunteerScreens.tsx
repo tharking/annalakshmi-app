@@ -15,7 +15,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, looksLikePhone } from '../utils/format';
 import {
-  isPlaceholderFamilyName, isPlaceholderPersonName,
+  displayName, isPlaceholderFamilyName, isPlaceholderPersonName,
 } from '../utils/displayName';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -196,7 +196,7 @@ export function PartyDetailScreen(
     `${formatDate(card?.date ?? p.date)}${(card?.start_time ?? p.start_time) ? ` · ${formatTime(card?.start_time ?? p.start_time)}` : ''}`,
     card?.shelter ? `Serving ${card.shelter.name}${card.shelter.city ? `, ${card.shelter.city}` : ''}` : '',
     (card?.area ?? p.area) ? `Area: ${card?.area ?? p.area}` : '',
-    `Host family: ${p.host_family?.name ?? card?.host_family?.name ?? 'host family'}`,
+    `Host family: ${displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}`,
     menu.length
       ? `Menu: ${menu.map((m) => `${m.name ?? 'item'}${m.batches_needed ? ` × ${m.batches_needed} ${plural(m.batches_needed, 'batch', 'batches')}` : ''}`).join(', ')}`
       : '',
@@ -235,7 +235,7 @@ export function PartyDetailScreen(
             onAction={() => void shareInvite()} />
         : joinRequests.map((j) => (
           <Card key={String(j.id)}>
-            <Text style={typography.body}>{j.family?.name ?? 'Family'}</Text>
+            <Text style={typography.body}>{displayName(j.family?.name, 'Guest family')}</Text>
             <Text style={typography.small}>
               {j.guest_count
                 ? `${j.guest_count} ${plural(j.guest_count, 'guest', 'guests')} · ` : ''}
@@ -247,7 +247,7 @@ export function PartyDetailScreen(
                 <Button title="Accept (shares your address)" loading={busy}
                   onPress={async () => {
                     const ok = await confirmAction('Accept this family?',
-                      `Your home address will be shared with ${j.family?.name ?? 'this family'}.`,
+                      `Your home address will be shared with ${displayName(j.family?.name, 'this family')}.`,
                       'Accept and share address');
                     if (ok) void act(async () => {
                       const r = await api.acceptJoinRequest(j.id);
@@ -315,7 +315,7 @@ export function PartyDetailScreen(
                 .filter(Boolean).join(', ')}
             </Text> : null}
         <Text style={typography.body}>
-          Host family: {p.host_family?.name ?? card?.host_family?.name ?? 'host family'}
+          Host family: {displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
           {isHost ? ' (you)' : ''}
         </Text>
         {card?.meals_needed

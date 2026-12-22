@@ -96,12 +96,56 @@ class Shift(TimeStampedUUIDModel):
         on_delete=models.SET_NULL, related_name="sunday_posts_confirmed")
     menu_items = models.ManyToManyField(MenuItem, blank=True, related_name="shifts")
     notes = models.TextField(blank=True)
+    # Nearby-shelter grouping: same-date shelters within 10 miles
+    # share ONE primary Sunday (the host-assigned shift). The primary
+    # carries the lifecycle, menu, cooking party, delivery run, pics
+    # and thank-you post; linked shifts point at it via primary_shift
+    # and keep only their own shelter + meals_needed (per-shelter
+    # meals/service records are preserved). primary_shift is null on
+    # the primary itself (and on solo Sundays). group_basis records
+    # how a linked shift joined ("distance" = haversine on shelter
+    # coordinates, "city_area" = coordinates missing so same
+    # city/area was used, flagged so an organizer adds coordinates).
+    primary_shift = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="linked_shifts")
+    group_basis = models.CharField(
+        max_length=20, blank=True,
+        choices=[("distance", "Within 10 miles"),
+                 ("city_area", "Same city/area (no coordinates)")])
 
     class Meta:
         ordering = ["date", "shelter__name"]
-        constraints = [models.UniqueConstraint(fields=["shelter", "date"],
-                                               name="uniq_shift_per_shelter_date")]
+        constraints = [
+            models.UniqueConstraint(fields=["shelter", "date"],
+                                    name="uniq_shift_per_shelter_date"),
+            models.CheckConstraint(
+                condition=models.Q(primary_shift__isnull=True)
+                | ~models.Q(primary_shift=models.F("id")),
+                name="shift_primary_not_self"),
+        ]
         indexes = [models.Index(fields=["date", "status"])]
+
+    @property
+    def is_linked(self):
+        return bool(self.primary_shift_id) and \
+            self.primary_shift_id != self.pk
+
+    @property
+    def is_primary(self):
+        """Primary (or solo) Sunday: the entity lists/actions use."""
+        return not self.is_linked
+
+    @property
+    def primary_sunday(self):
+        """The primary shift this Sunday belongs to (itself if primary)."""
+        if not self.is_linked:
+            return self
+        cached = self._state.fields_cache.get("primary_shift")
+        if cached is not None:
+            return cached
+        return Shift.objects.select_related(
+            "shelter", "shelter__program").get(pk=self.primary_shift_id)
 
     @property
     def lifecycle_stage(self):
@@ -109,6 +153,11 @@ class Shift(TimeStampedUUIDModel):
         post -> Completed. Past Confirmed Sundays derive Waiting for
         pics on read; imported past Sundays are stored Completed."""
         from django.utils import timezone
+        if self.is_linked:
+            # Linked Sundays derive their stage from the primary
+            # (status is also propagated on every transition, so
+            # DB filters agree; this guards direct primary edits).
+            return self.primary_sunday.lifecycle_stage
         if self.status == self.Status.CANCELLED:
             return self.Stage.CANCELLED
         if self.status == self.Status.COMPLETED:
@@ -233,6 +282,10 @@ class CookingParty(TimeStampedUUIDModel):
                                 related_name="cooking_parties")
     shift = models.ForeignKey(Shift, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name="parties")
+    # Grouped Sundays: the one party hangs off the primary shift;
+    # its address is the single delivery pickup (host family's
+    # place) and total_meals is primary + linked meals combined.
+    total_meals = models.PositiveIntegerField(null=True, blank=True)
     title = models.CharField(max_length=200)
     date = models.DateField(db_index=True)
     start_time = models.TimeField(null=True, blank=True)

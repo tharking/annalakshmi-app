@@ -141,7 +141,7 @@ export function RootNavigator() {
       {!user ? (
         <AuthStack.Navigator screenOptions={headerOptions}>
           <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi' }} />
-          <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Sign in' }} />
+          <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Continue' }} />
           <AuthStack.Screen name="OtpVerify" component={OtpVerifyScreen} options={{ title: 'WhatsApp code' }} />
         </AuthStack.Navigator>
       ) : needsProgramSelection ? (
@@ -192,7 +192,7 @@ export function RootNavigator() {
           <MainStack.Screen name="Coordinators" component={CoordinatorsScreen} options={{ title: 'Organizers' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
           <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Sunday' }} />
-          <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts to approve' }} />
+          <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Ready / waiting queue' }} />
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Annalakshmi settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />

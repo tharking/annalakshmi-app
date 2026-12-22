@@ -209,6 +209,13 @@ class ReadyWaitingQueueTests(UxBatchBase):
                          if i["queue_stage"] == "waiting_for_pics"]
         self.assertEqual(waiting_dates, sorted(waiting_dates))
         self.assertIn("checklist", resp.data["items"][0])
+        # Queue items carry everything the mobile queue renders, so
+        # it does not need home-summary's windowed lifecycle items.
+        ready_item = resp.data["items"][0]
+        for field in ("family_name", "needs_family_name",
+                      "last_nudged_at", "caption", "photos",
+                      "photo_count", "missing"):
+            self.assertIn(field, ready_item)
         # Stage filter narrows items, not counts.
         resp = self.client.get("/api/v1/shifts/queue/?queue=waiting")
         self.assertEqual(len(resp.data["items"]), 2)
@@ -306,3 +313,109 @@ class VolunteerCountsOwnHiddenTests(UxBatchBase):
         self.assertEqual(resp.data["volunteer_count"], 2)
         self.assertEqual(resp.data["member_family_count"], 2)
         self.assertTrue(resp.data["volunteer_count_visible"])
+
+
+class SundaysWindowPaginationTests(UxBatchBase):
+    """Generate creates 12 weeks; the default Sundays window must
+    reach weeks 9-12, and limit/offset page past the 200 cap."""
+
+    def test_default_window_reaches_week_12(self):
+        far = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=84),
+            meals_needed=40)
+        auth(self.client, self.organizer)
+        resp = self.client.get(
+            f"/api/v1/shifts/?program={self.program.slug}")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIn(str(far.id), [str(r["id"]) for r in resp.data])
+
+    def test_limit_offset_pages(self):
+        for i in range(3):
+            Shift.objects.create(
+                shelter=self.shelter,
+                date=self.today + timedelta(days=7 * (i + 1)),
+                meals_needed=40)
+        auth(self.client, self.organizer)
+        page1 = self.client.get(
+            f"/api/v1/shifts/?program={self.program.slug}&limit=2")
+        page2 = self.client.get(
+            f"/api/v1/shifts/?program={self.program.slug}"
+            "&limit=2&offset=2")
+        self.assertEqual(len(page1.data), 2)
+        self.assertEqual(len(page2.data), 1)
+        self.assertNotEqual(page1.data[0]["id"], page2.data[0]["id"])
+        bad = self.client.get("/api/v1/shifts/?limit=abc")
+        self.assertEqual(bad.status_code, 400)
+
+
+class MaskedNameTests(UxBatchBase):
+    def test_masked_family_name_reads_as_placeholder(self):
+        from apps.core.utils import display_name, is_placeholder_family_name
+        from apps.shifts.services import sunday_post_caption
+
+        self.assertTrue(is_placeholder_family_name("•••"))
+        self.assertTrue(is_placeholder_family_name("•••1234"))
+        self.assertEqual(display_name("•••"), "Volunteer family")
+        self.assertEqual(display_name("Sharma, •••"), "Sharma")
+        masked, _ = make_family("•••", area="Bellevue",
+                                phone="+14255550399")
+        shift = Shift.objects.create(
+            shelter=self.shelter, date=self.today - timedelta(days=1),
+            meals_needed=40, host_meal="Rajma and rice")
+        assign_family(shift, masked, "cook_delivery", notify=False)
+        caption = sunday_post_caption(shift)
+        self.assertIn("Thank you, Volunteer family!", caption)
+        self.assertNotIn("•••", caption)
+
+
+class GenerateOfferReportTests(UxBatchBase):
+    def test_mapped_opt_in_unknown_skipped_and_named(self):
+        # Mapped regular with no login/opt-in basis: skipped, named.
+        # Unmapped login family gets the offer, labelled not mapped.
+        regular, _ = make_family("Regular Family", phone="+14255550310")
+        join_program(regular, self.program)
+        ShelterVolunteer.objects.create(
+            shelter=self.shelter, family=regular, eligible=True)
+        auth(self.client, self.organizer)
+        resp = self.client.post(
+            "/api/v1/shifts/generate/",
+            {"shelter_id": str(self.shelter.id), "weeks": 2},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        report = resp.data["offer_reports"][0]
+        self.assertIsNotNone(report["offered"])
+        self.assertFalse(report["offered"]["mapped_here"])
+        skipped = {s["family_name"]: s for s in report["skipped"]}
+        self.assertIn("Regular Family", skipped)
+        self.assertEqual(skipped["Regular Family"]["reason"],
+                         "opt_in_unknown")
+
+    def test_mapped_family_preferred_over_unmapped(self):
+        # Host is mapped here but served twice; fresh is unmapped and
+        # never served. Mapped tier still wins the offer.
+        ShelterVolunteer.objects.create(
+            shelter=self.shelter, family=self.host, eligible=True)
+        shift = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=7),
+            meals_needed=40)
+        from apps.shifts.services import offer_shift_with_report
+
+        offer, report = offer_shift_with_report(shift)
+        self.assertEqual(offer.family, self.host)
+        self.assertTrue(report["offered"]["mapped_here"])
+
+
+class UpcomingExcludesCancelledTests(UxBatchBase):
+    def test_cancelled_sunday_not_upcoming_in_fairness(self):
+        shift = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=7),
+            meals_needed=40)
+        assign_family(shift, self.host, "cook_delivery", notify=False)
+        from apps.shifts.fairness import fairness_for_families
+
+        self.assertTrue(fairness_for_families([self.host])[self.host.id]
+                        ["has_upcoming_accepted_shift"])
+        shift.status = Shift.Status.CANCELLED
+        shift.save(update_fields=["status"])
+        self.assertFalse(fairness_for_families([self.host])[self.host.id]
+                         ["has_upcoming_accepted_shift"])

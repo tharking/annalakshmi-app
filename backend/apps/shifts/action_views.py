@@ -42,7 +42,10 @@ def _invite_context(token):
         shift = party.shift
     program = token.program or (party.program if party else
                                 shift.shelter.program if shift else None)
-    meals = shift.meals_needed if shift else None
+    if shift is not None:
+        shift = services.primary_of(shift)
+    meals = (party.total_meals if party and party.total_meals else
+             services.group_total_meals(shift) if shift else None)
     items = list(party.menu_items.all()) if party else []
     if not items and shift:
         items = list(shift.menu_items.all())
@@ -135,7 +138,11 @@ class PartyActionLinkView(View):
                 return JsonResponse({"detail": detail}, status=400)
             return redirect(f"/party/{raw_token}/?error=photo")
         photo = Photo.objects.create(
-            uploaded_by=None, party=token.party, shift=token.shift,
+            uploaded_by=None, party=token.party,
+            shift=(services.primary_of(token.shift)
+                   if token.shift_id else
+                   services.primary_of(token.party.shift)
+                   if token.party_id and token.party.shift_id else None),
             image=image, caption=request.POST.get("caption", "")[:255],
             consent_confirmed=True)
         record_use(token)

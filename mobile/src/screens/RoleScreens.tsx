@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { displayName } from '../utils/displayName';
 import { Platform, Pressable, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
@@ -363,6 +363,7 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
     [shelterId]);
   const [form, setForm] = useState({
     name: '', city: '', area: '', address: '', meals_needed: '',
+    latitude: '', longitude: '',
     contact_name: '', contact_phone: '', notes: '', is_active: true,
   });
   const [busy, setBusy] = useState(false);
@@ -376,6 +377,8 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
         name: s.name ?? '', city: s.city ?? '', area: s.area ?? '',
         address: s.address ?? '',
         meals_needed: s.meals_needed ? String(s.meals_needed) : '',
+        latitude: s.latitude != null ? String(s.latitude) : '',
+        longitude: s.longitude != null ? String(s.longitude) : '',
         contact_name: s.contact_name ?? '', contact_phone: s.contact_phone ?? '',
         notes: s.notes ?? '', is_active: s.is_active !== false,
       });
@@ -389,10 +392,20 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
     if (meals !== undefined && (!Number.isFinite(meals) || meals < 0)) {
       setError('Meals needed must be a number.'); return;
     }
+    const latitude = form.latitude.trim() ? Number(form.latitude) : null;
+    const longitude = form.longitude.trim() ? Number(form.longitude) : null;
+    if ((latitude !== null && (!Number.isFinite(latitude)
+          || latitude < -90 || latitude > 90))
+        || (longitude !== null && (!Number.isFinite(longitude)
+          || longitude < -180 || longitude > 180))) {
+      setError('Latitude/longitude look wrong. Leave blank if unsure.');
+      return;
+    }
     setBusy(true); setError(undefined); setNotice(undefined);
     const body: Partial<Shelter> = {
       name: form.name.trim(), city: form.city.trim(), area: form.area.trim(),
       address: form.address.trim(), meals_needed: meals,
+      latitude, longitude,
       contact_name: form.contact_name.trim(),
       contact_phone: form.contact_phone.trim(), notes: form.notes.trim(),
       is_active: form.is_active,
@@ -430,6 +443,14 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
         onChangeText={(v) => set({ address: v })} />
       <TextField label="Meals needed each service" value={form.meals_needed}
         onChangeText={(v) => set({ meals_needed: v })} keyboardType="number-pad" />
+      <TextField label="Latitude (approximate, for nearby grouping)"
+        value={form.latitude} onChangeText={(v) => set({ latitude: v })}
+        keyboardType="numbers-and-punctuation"
+        placeholder="e.g. 47.5810 — blank groups by city/area" />
+      <TextField label="Longitude (approximate, for nearby grouping)"
+        value={form.longitude} onChangeText={(v) => set({ longitude: v })}
+        keyboardType="numbers-and-punctuation"
+        placeholder="e.g. -122.1582" />
       <TextField label="Shelter contact name" value={form.contact_name}
         onChangeText={(v) => set({ contact_name: v })} />
       <TextField label="Shelter contact phone" value={form.contact_phone}
@@ -455,6 +476,16 @@ export function VolunteersScreen() {
   const slug = currentProgram?.slug;
   const members = useAsync(
     () => (slug ? api.programMembers(slug) : Promise.resolve([])), [slug]);
+  // Returning from a volunteer detail (soft-remove, rename) must
+  // not show the stale list: refetch on focus after first load.
+  const membersLoaded = useRef(false);
+  useEffect(() => {
+    if (members.data) membersLoaded.current = true;
+  }, [members.data]);
+  useFocusEffect(useCallback(() => {
+    if (membersLoaded.current) void members.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug]));
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -741,8 +772,8 @@ export function VolunteerDetailScreen(
             ) : null}
             <Text style={typography.small}>
               {optIn.source ? `Source: ${optIn.source.replace(/_/g, ' ')}. ` : ''}
-              {optIn.recorded_by_phone
-                ? `Recorded by ${optIn.recorded_by_phone}` : ''}
+              {optIn.recorded_by_name || optIn.recorded_by_phone
+                ? `Recorded by ${optIn.recorded_by_name ?? 'an organizer'}${optIn.recorded_by_phone ? ` (${optIn.recorded_by_phone})` : ''}` : ''}
               {optIn.recorded_at
                 ? ` · ${new Date(optIn.recorded_at).toLocaleString()}` : ''}
               {optIn.opted_out_at

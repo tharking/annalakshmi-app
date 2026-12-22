@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils.text import slugify
 
@@ -8,6 +9,22 @@ from apps.programs.models import default_program_id
 # The five starting shelters (seeded by `manage.py seed_demo`).
 STARTING_SHELTERS = ["Porchlight", "Helen's Place", "Auburn Shelter",
                      "Friends of Youth", "Sophia's Way"]
+
+# Approximate coordinates for the five known shelters, from their
+# public addresses (PorchLight 13668 SE Eastgate Way, Bellevue;
+# Sophia's Way, Bellevue; Helen's Place, Kirkland; Friends of Youth
+# 13116 NE 132nd St, Kirkland; Auburn overnight shelter 2806 Auburn
+# Way N, Auburn). These are editable starting points for the
+# 10-mile Sunday grouping, not surveyed locations: an organizer can
+# correct latitude/longitude on the shelter edit screen / admin,
+# and backfill/seed never overwrite a value already set.
+KNOWN_SHELTER_COORDS = {
+    "porchlight": (47.5810, -122.1582),
+    "sophia's way": (47.6101, -122.2007),
+    "helen's place": (47.6780, -122.1830),
+    "friends of youth": (47.7190, -122.1646),
+    "auburn shelter": (47.3239, -122.2270),
+}
 
 
 class Shelter(TimeStampedUUIDModel):
@@ -26,6 +43,18 @@ class Shelter(TimeStampedUUIDModel):
     area = models.CharField(max_length=80, blank=True, db_index=True,
                             help_text="Neighbourhood/area, used as a distance proxy "
                                       "in fair scheduling (e.g. Bellevue, Auburn).")
+    # For 10-mile Sunday grouping. Blank = grouping falls back to
+    # same city/area (flagged as such). Editable; approximate is fine.
+    latitude = models.FloatField(
+        null=True, blank=True,
+        validators=[MinValueValidator(-90), MaxValueValidator(90)],
+        help_text="Approximate latitude, for grouping nearby shelters "
+                  "onto one host. Editable.")
+    longitude = models.FloatField(
+        null=True, blank=True,
+        validators=[MinValueValidator(-180), MaxValueValidator(180)],
+        help_text="Approximate longitude, for grouping nearby shelters "
+                  "onto one host. Editable.")
     meals_needed = models.PositiveIntegerField(default=50)
     contact_name = models.CharField(max_length=120, blank=True)
     contact_phone = models.CharField(max_length=20, blank=True)

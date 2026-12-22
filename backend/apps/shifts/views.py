@@ -13,6 +13,7 @@ from apps.programs.models import Program, ProgramMembership, get_default_program
 from apps.programs.permissions import (
     can_access_program,
     can_coordinate_program,
+    can_coordinate_shelter,
     is_global_admin,
     roles_for_program,
     user_program_ids,
@@ -25,6 +26,7 @@ from .models import (
     DeliveryRun,
     JoinRequest,
     MenuItem,
+    ReplacementRequest,
     Shift,
     ShiftOffer,
     WaitlistEntry,
@@ -115,15 +117,31 @@ class ShiftListView(APIView):
         stages, err = parse_stage_filter(request)
         if err:
             return err
-        qs = Shift.objects.select_related("shelter", "shelter__program") \
-            .prefetch_related("offers__family__members", "menu_items", "parties")
+        try:
+            limit = min(max(int(request.query_params.get("limit", 200)), 1), 500)
+            offset = max(int(request.query_params.get("offset", 0)), 0)
+        except ValueError:
+            return Response(
+                {"detail": "limit/offset must be whole numbers."}, status=400)
+        # Sundays list shows the primary only; linked shelters ride
+        # on its card (linked_shifts/total_meals), never as duplicates.
+        qs = Shift.objects.filter(primary_shift__isnull=True) \
+            .select_related("shelter", "shelter__program") \
+            .prefetch_related("offers__family__members", "menu_items",
+                              "parties", "linked_shifts__shelter")
         ids = user_program_ids(request.user)
         if ids is not None:
             qs = qs.filter(shelter__program_id__in=ids)
         if request.query_params.get("program"):
             qs = qs.filter(shelter__program__slug=request.query_params["program"])
         if request.query_params.get("shelter"):
-            qs = qs.filter(shelter_id=request.query_params["shelter"])
+            from django.db.models import Q
+
+            shelter_id = request.query_params["shelter"]
+            # Filtering by a linked shelter finds its primary card.
+            qs = qs.filter(Q(shelter_id=shelter_id)
+                           | Q(linked_shifts__shelter_id=shelter_id)) \
+                .distinct()
         for param, lookup in [("from", "date__gte"), ("to", "date__lte")]:
             value = request.query_params.get(param)
             if value:
@@ -131,42 +149,68 @@ class ShiftListView(APIView):
                     qs = qs.filter(**{lookup: date_cls.fromisoformat(value)})
                 except ValueError:
                     return Response({"detail": f"'{param}' must be YYYY-MM-DD."}, status=400)
-        if stages is None and not request.query_params.get("from") \
+        view = request.query_params.get("view")
+        if stages is None and view != "needs_action" \
+                and not request.query_params.get("from") \
                 and not request.query_params.get("to"):
             from datetime import timedelta
 
             today = timezone.localdate()
+            # 14 weeks: Generate Sundays creates 12, so weeks 9-12
+            # must be reachable from the one Sundays list. Needs
+            # action lifts the window (like the stage filter): an
+            # open substitute request must not fall out of view
+            # just because its Sunday is further out.
             qs = qs.filter(date__gte=today - timedelta(days=7),
-                           date__lte=today + timedelta(days=56))
+                           date__lte=today + timedelta(days=98))
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
-        view = request.query_params.get("view")
         today = timezone.localdate()
         if view == "needs_action":
+            # Live substitute requests (open, or claimed awaiting
+            # confirmation) on upcoming Sundays, folded onto the
+            # primary card when opened on a linked shelter. The
+            # shelter filter above already matches linked shelters,
+            # so filtering to that shelter keeps the card.
+            replacement_primaries = {
+                str(primary_id or shift_id)
+                for shift_id, primary_id in ReplacementRequest.objects
+                .filter(status__in=[ReplacementRequest.Status.OPEN,
+                                    ReplacementRequest.Status.CLAIMED],
+                        shift__date__gte=today)
+                .values_list("shift_id", "shift__primary_shift_id")}
             rows = [sh for sh in qs if sh.lifecycle_stage in (
                 "waiting_for_pics", "ready_for_post")
                 or (sh.date >= today and sh.lifecycle_stage in (
                     "unassigned", "confirmed"))]
             order = {"ready_for_post": 0, "waiting_for_pics": 1,
-                      "unassigned": 2, "confirmed": 3}
-            rows.sort(key=lambda sh: (order.get(sh.lifecycle_stage, 9),
-                                      sh.date))
+                      "unassigned": 3, "confirmed": 4}
+
+            def rank(sh):
+                if sh.lifecycle_stage in ("ready_for_post",
+                                          "waiting_for_pics"):
+                    return order[sh.lifecycle_stage]
+                if str(sh.id) in replacement_primaries:
+                    return 2
+                return order.get(sh.lifecycle_stage, 9)
+
+            rows.sort(key=lambda sh: (rank(sh), sh.date))
             return Response(ShiftSerializer(
-                rows[:200], many=True, context={"request": request}).data)
+                rows[offset:offset + limit], many=True, context={"request": request}).data)
         if stages is not None:
             # Lifecycle stage filter (derived for past Confirmed).
             rows = [sh for sh in qs if sh.lifecycle_stage in stages]
             if set(stages) <= set(QUEUE_STAGES):
                 rows = queue_sort(rows)
             return Response(ShiftSerializer(
-                rows[:200], many=True, context={"request": request}).data)
+                rows[offset:offset + limit], many=True, context={"request": request}).data)
         if view != "all":
             # Default: past unassigned/cancelled Sundays are noise,
             # not action items; waiting/ready/completed past stays.
             qs = qs.exclude(date__lt=today, status__in=[
                 Shift.Status.OPEN, Shift.Status.OFFERED,
                 Shift.Status.CANCELLED])
-        return Response(ShiftSerializer(qs[:200], many=True,
+        return Response(ShiftSerializer(qs[offset:offset + limit], many=True,
                                         context={"request": request}).data)
 
 
@@ -191,9 +235,11 @@ class ShiftQueueView(APIView):
         stages = stages or QUEUE_STAGES
         from django.db.models import Q
 
-        qs = (Shift.objects.select_related("shelter", "shelter__program")
+        qs = (Shift.objects.filter(primary_shift__isnull=True)
+              .select_related("shelter", "shelter__program")
               .prefetch_related("offers__family__members", "menu_items",
-                                "parties", "photos")
+                                "parties", "photos",
+                                "linked_shifts__shelter")
               .filter(Q(status__in=[Shift.Status.READY_FOR_POST,
                                     Shift.Status.WAITING_FOR_PICS])
                       | Q(status=Shift.Status.ASSIGNED,
@@ -208,7 +254,10 @@ class ShiftQueueView(APIView):
             from django.core.exceptions import ValidationError
 
             try:
-                qs = qs.filter(shelter_id=request.query_params["shelter"])
+                qs = qs.filter(
+                    Q(shelter_id=request.query_params["shelter"])
+                    | Q(linked_shifts__shelter_id=
+                        request.query_params["shelter"])).distinct()
                 rows = list(qs)
             except ValidationError:
                 return Response({"detail": "shelter must be a shelter id."},
@@ -260,6 +309,21 @@ class ShiftQueueView(APIView):
             data["queue_stage"] = shift.lifecycle_stage
             data["checklist"] = checklist["items"]
             data["missing"] = checklist["missing"]
+            # Same fields the home-summary lifecycle items carry, so
+            # the mobile queue can run on this endpoint alone
+            # (caption, pics, host name, last nudge) instead of
+            # home-summary's windowed items.
+            cook = services.slot_family(shift, "cook")
+            nudged = services.last_nudge_at(shift)
+            data["family_name"] = cook.name if cook else None
+            data["needs_family_name"] = services._placeholder_family(shift)
+            data["last_nudged_at"] = (
+                nudged.isoformat() if nudged else None)
+            data["caption"] = data.get("post_caption")
+            data["photos"] = [
+                ph.image.url if ph.image else ph.image_url
+                for ph in shift.photos.all()
+                if ph.image or ph.image_url]
             items.append(data)
         return Response({"counts": counts, "items": items})
 
@@ -294,20 +358,25 @@ class ShiftGenerateView(APIView):
             if not is_global_admin(request.user):
                 shelters = [sh for sh in shelters
                             if can_coordinate_program(request.user, sh.program)]
-        created, offers = [], []
+        created, offers, offer_reports = [], [], []
         for shelter in shelters:
             created += services.generate_shifts(shelter, weeks=weeks)
             soonest_open = (Shift.objects.filter(shelter=shelter, status=Shift.Status.OPEN,
                                                  date__gte=timezone.localdate())
                             .order_by("date").first())
             if soonest_open and request.data.get("offer_next", True):
-                offer = services.offer_shift_to_next_family(soonest_open)
+                offer, report = services.offer_shift_with_report(
+                    soonest_open)
+                offer_reports.append(report)
                 if offer:
                     offers.append(offer)
         return Response({
             "created_shifts": ShiftSerializer(created, many=True).data,
             "created_count": len(created),
             "offers": ShiftOfferSerializer(offers, many=True).data,
+            # Who was offered, who was skipped (opt-in etc.) and why,
+            # so the organizer notice can say it plainly.
+            "offer_reports": offer_reports,
         }, status=status.HTTP_201_CREATED)
 
 
@@ -320,6 +389,9 @@ class MyOffersView(APIView):
         if err:
             return Response([])  # solo user: no offers, not an error
         offers = (ShiftOffer.objects.filter(family=fam)
+                  .exclude(shift__primary_shift__isnull=False,
+                           status__in=[ShiftOffer.Status.ACCEPTED,
+                                       ShiftOffer.Status.COMPLETED])
                   .select_related("shift", "shift__shelter", "family")
                   .order_by("-offered_at"))
         if request.query_params.get("status"):
@@ -345,7 +417,8 @@ class OfferActionView(APIView):
                                "longer be confirmed."}, status=409)
             if offer.status != ShiftOffer.Status.OFFERED:
                 return Response({"detail": "This offer is no longer open."}, status=400)
-            services.accept_offer(offer)
+            services.accept_offer(
+                offer, group_nearby=services.parse_group_nearby(request.data))
             return Response(ShiftOfferSerializer(offer, context={"request": request}).data)
         if self.action == "decline":
             if offer.status != ShiftOffer.Status.OFFERED:
@@ -376,7 +449,9 @@ class OfferActionView(APIView):
             if new_offer.status != ShiftOffer.Status.OFFERED:
                 new_offer.status = ShiftOffer.Status.OFFERED
                 new_offer.save(update_fields=["status", "updated_at"])
-            services.accept_offer(new_offer)
+            services.accept_offer(
+                new_offer,
+                group_nearby=services.parse_group_nearby(request.data))
             return Response(ShiftOfferSerializer(new_offer,
                                                  context={"request": request}).data)
         if self.action == "replacement":
@@ -566,6 +641,12 @@ class PartyListCreateView(APIView):
                 {"detail": "Join Annalakshmi as a volunteer first to "
                            "host a cooking party."}, status=403)
         party = serializer.save(host_family=fam, program=program)
+        if party.shift_id and party.shift.is_linked:
+            # Parties live on the primary Sunday.
+            party.shift = services.primary_of(party.shift)
+            party.total_meals = services.group_total_meals(party.shift)
+            party.save(update_fields=["shift", "total_meals",
+                                      "updated_at"])
         menu_ids = request.data.get("menu_item_ids") or []
         if menu_ids:
             party.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
@@ -762,7 +843,8 @@ class MyDeliveryRunsView(APIView):
         fam = get_user_family(request.user)
         if fam is None and not is_coordinator(request.user):
             return Response([])
-        qs = DeliveryRun.objects.select_related(
+        qs = DeliveryRun.objects.filter(
+            shift__primary_shift__isnull=True).select_related(
             "shift", "shift__shelter", "shift__shelter__program", "family")
         if not is_coordinator(request.user):
             qs = qs.filter(family=fam)
@@ -826,6 +908,13 @@ class PhotoCreateView(APIView):
         run = serializer.validated_data.get("delivery_run")
         if run is not None and shift is None:
             shift = run.shift
+        if shift is not None:
+            # Pics live on the primary Sunday.
+            shift = services.primary_of(shift)
+            serializer.validated_data["shift"] = shift
+        if party is not None and party.shift_id:
+            serializer.validated_data["shift"] = services.primary_of(
+                party.shift)
         program = (shift.shelter.program if shift else
                    party.program if party else None)
         if program is not None and not can_access_program(request.user, program):
@@ -852,9 +941,16 @@ class PhotoCreateView(APIView):
                 | Q(party__program_id__in=ids)
                 | Q(delivery_run__shift__shelter__program_id__in=ids)
                 | Q(uploaded_by=request.user))
-        for param in ("party", "shift", "delivery_run"):
+        for param in ("party", "delivery_run"):
             if request.query_params.get(param):
                 qs = qs.filter(**{f"{param}_id": request.query_params[param]})
+        if request.query_params.get("shift"):
+            # Any grouped shift id finds the primary's pics.
+            qs = qs.filter(
+                Q(shift_id=request.query_params["shift"])
+                | Q(shift__primary_shift_id=request.query_params["shift"])
+                | Q(shift__linked_shifts__id=
+                    request.query_params["shift"])).distinct()
         qs = qs.filter(Q(consent_confirmed=True)
                        | Q(uploaded_by=request.user))
         return Response(PhotoSerializer(qs[:200], many=True).data)
@@ -878,6 +974,7 @@ class SundayHostSubmitView(APIView):
                               "parties__menu_items",
                               "parties__join_requests__family"),
             pk=shift_id)
+        shift = services.primary_of(shift)
         fam = get_user_family(request.user)
         cook = services.slot_family(shift, "cook")
         is_host = bool(fam and cook and fam.id == cook.id)
@@ -932,6 +1029,7 @@ class SundayPostView(APIView):
         shift = get_object_or_404(
             Shift.objects.select_related("shelter__program")
             .prefetch_related("offers__family", "photos"), pk=shift_id)
+        shift = services.primary_of(shift)
         if not can_coordinate_program(request.user, shift.shelter.program):
             return None, Response({"detail": "Organizer access required."},
                                   status=403)
@@ -974,6 +1072,8 @@ class SundayMenuView(APIView):
             Shift.objects.select_related("shelter__program")
             .prefetch_related("offers__family", "menu_items", "parties"),
             pk=shift_id)
+        # Menu lives on the primary Sunday.
+        shift = services.primary_of(shift)
         fam = get_user_family(request.user)
         cook = services.slot_family(shift, "cook")
         is_host = bool(fam and cook and fam.id == cook.id)
@@ -1026,3 +1126,77 @@ class SundayMenuView(APIView):
         services._sync_party(shift)
         return Response(ShiftSerializer(
             shift, context={"request": request}).data)
+
+
+class ShiftUnlinkView(APIView):
+    """POST shifts/<id>/unlink/ {note?} — host family or organizer
+    removes one shelter from a grouped Sunday (the host cannot cook
+    that much): a linked shelter, or the primary itself. The removed
+    Sunday returns to Needs a family and organizers are notified
+    (the host too, when an organizer removed). Removing the primary
+    promotes the first linked Sunday to primary — it inherits the
+    party, delivery run, menu, pics and host details — and the
+    remaining linked shelters carry on with the smaller total.
+    Solo or already-delivered Sundays: 409. Another program: 404."""
+
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program")
+            .prefetch_related("offers__family"),
+            pk=shift_id)
+        if not can_access_program(request.user, shift.shelter.program):
+            return Response({"detail": "Shift not found."}, status=404)
+        primary = services.primary_of(shift)
+        fam = get_user_family(request.user)
+        cook = services.slot_family(primary, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        # Organizer: coordinator of the removed or primary shelter,
+        # or of the shelter that would be promoted (first linked),
+        # plus supervisors/admins via can_coordinate_shelter.
+        shelters = [shift.shelter, primary.shelter]
+        linked = services.linked_shifts(primary)
+        if linked:
+            shelters.append(linked[0].shelter)
+        is_organizer = any(
+            can_coordinate_shelter(request.user, shelter)
+            for shelter in shelters)
+        if not is_host and not is_organizer:
+            return Response(
+                {"detail": "Only the host family or an organizer can "
+                           "remove a shelter from this grouped Sunday."},
+                status=403)
+        try:
+            summary = services.unlink_linked_shift(
+                shift, actor=request.user,
+                note=str(request.data.get("note") or ""))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=409)
+        # After a primary removal the group's primary is the
+        # promoted Sunday, not the removed one.
+        new_primary = Shift.objects.select_related(
+            "shelter__program").get(pk=summary["primary_shift_id"])
+        shift.refresh_from_db()
+        if summary["was_primary"]:
+            detail = (
+                f"{summary['unlinked_shelter_name']} removed "
+                f"({summary['meals_removed']} meals removed). It now "
+                f"needs a family; {summary['promoted_shelter_name']} "
+                f"is now the main shelter and the new total to cook "
+                f"is {summary['new_total_meals']} meals.")
+        else:
+            detail = (
+                f"{summary['unlinked_shelter_name']} unlinked "
+                f"({summary['meals_removed']} meals removed). It now "
+                f"needs a family; new total to cook is "
+                f"{summary['new_total_meals']} meals.")
+        return Response({
+            **summary,
+            "detail": detail,
+            "shift": ShiftSerializer(
+                new_primary, context={"request": request}).data,
+            "unlinked_shift": ShiftSerializer(
+                shift, context={"request": request}).data,
+        })

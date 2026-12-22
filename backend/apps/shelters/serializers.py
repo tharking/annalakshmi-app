@@ -86,7 +86,8 @@ class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
     class Meta:
         model = Shelter
         fields = ["id", "program", "program_slug", "program_name", "name",
-                  "slug", "address", "city", "area", "meals_needed",
+                  "slug", "address", "city", "area", "latitude", "longitude",
+                  "meals_needed",
                   "contact_name", "contact_phone", "notes", "is_active",
                   "volunteer_count", "volunteer_count_visible",
                   "created_at", "updated_at"]
@@ -104,6 +105,7 @@ class PublicShelterSerializer(VolunteerCountMixin,
     class Meta:
         model = Shelter
         fields = ["id", "program", "name", "slug", "address", "city", "area",
+                  "latitude", "longitude",
                   "meals_needed", "is_active",
                   "volunteer_count", "volunteer_count_visible"]
         read_only_fields = fields

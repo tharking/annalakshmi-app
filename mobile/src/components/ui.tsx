@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch,
   Text, TextInput, View, type TextInputProps,
@@ -33,9 +33,11 @@ export function LogoHeader({ compact = true }: { compact?: boolean }) {
       <Image source={require('../../assets/annalakshmi-logo.png')}
         style={compact ? styles.logoSmall : styles.logo} resizeMode="contain"
         accessibilityLabel="Annalakshmi logo" />
-      <View style={styles.sewaRow}>
+      <View style={styles.sewaRow} accessibilityLabel="Annalakshmi by Sewa Seattle">
+        <Text style={styles.byline}>by</Text>
         <Image source={require('../../assets/sewa-seattle-logo.jpg')} style={styles.sewaLogo}
           resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
+        <Text style={styles.bylineStrong}>Sewa Seattle</Text>
       </View>
     </View>
   );
@@ -238,18 +240,36 @@ export function IconLabel({ icon, label }: {
   );
 }
 
-/** Shelter radio list. `offlineNote` shows when the fallback list is in use. */
+/** Shelter radio list, minimal: search + first five, show-all on
+ * demand, so signup is not a wall of shelters before the form.
+ * The selected shelter always stays visible. */
 export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
   shelters: Shelter[]; selectedId?: Shelter['id'];
   onSelect: (s: Shelter) => void; offlineNote?: boolean;
 }) {
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const q = query.trim().toLowerCase();
+  const matches = shelters.filter((s) => !q
+    || s.name.toLowerCase().includes(q)
+    || (s.city ?? '').toLowerCase().includes(q));
+  const visible = showAll || q ? matches : matches.slice(0, 5);
+  const selected = shelters.find((s) => s.id === selectedId);
+  const rows = selected && !visible.some((s) => s.id === selected.id)
+    ? [selected, ...visible] : visible;
   return (
     <View style={styles.field}>
       <Text style={styles.label}>Shelter</Text>
       {offlineNote ? <Text style={styles.warning}>
         Could not reach the server, so this is the starting shelter list. Your choice is confirmed when you are back online.
       </Text> : null}
-      {shelters.map((s) => (
+      {shelters.length > 5 ? (
+        <TextInput value={query} onChangeText={setQuery}
+          placeholder="Search shelters by name or city"
+          accessibilityLabel="Search shelters"
+          placeholderTextColor={colors.muted} style={styles.input} />
+      ) : null}
+      {rows.map((s) => (
         <Pressable key={String(s.id)} onPress={() => onSelect(s)} accessibilityRole="radio"
           accessibilityLabel={s.city ? `${s.name}, ${s.city}` : s.name}
           accessibilityState={{ selected: s.id === selectedId }}
@@ -258,10 +278,20 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
           {s.city ? <Text style={typography.small}>{s.city}</Text> : null}
         </Pressable>
       ))}
+      {matches.length === 0 ? (
+        <Text style={typography.small}>No shelter matches that search.</Text>
+      ) : null}
+      {!showAll && !q && matches.length > 5 ? (
+        <TextLink title={`Show all ${matches.length} shelters`}
+          onPress={() => setShowAll(true)} />
+      ) : null}
+      {showAll && matches.length > 5 ? (
+        <TextLink title="Show fewer shelters"
+          onPress={() => setShowAll(false)} />
+      ) : null}
     </View>
   );
 }
-
 /** Whole row is the tap target; announced as one switch. */
 export function ToggleRow({ label, description, value, onChange }: {
   label: string; description?: string; value: boolean; onChange: (v: boolean) => void;
@@ -480,7 +510,9 @@ const styles = StyleSheet.create({
   logoWrapCompact: { paddingVertical: spacing.sm },
   logo: { width: 150, height: 150 }, logoSmall: { width: 88, height: 88 },
   sewaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  sewaLogo: { width: 44, height: 44, borderRadius: 0 },
+  sewaLogo: { width: 28, height: 28, borderRadius: 0 },
+  byline: { ...typography.small, color: colors.muted },
+  bylineStrong: { ...typography.small, fontWeight: '700', color: colors.purple },
   sewaText: { fontSize: 13, color: colors.muted },
   button: { borderRadius: radius.md, minHeight: 48, paddingVertical: 14, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
   // The one primary action per screen is gold; purple text on

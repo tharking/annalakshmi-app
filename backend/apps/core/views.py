@@ -15,12 +15,12 @@ from apps.shifts.services import rank_families
 @staff_member_required
 def dashboard(request):
     today = timezone.localdate()
-    upcoming = (Shift.objects.filter(date__gte=today)
+    upcoming = (Shift.objects.filter(date__gte=today, primary_shift__isnull=True)
                 .select_related("shelter").order_by("date")[:10])
     context = {
         "shelter_count": Shelter.objects.filter(is_active=True).count(),
         "family_count": Family.objects.filter(is_active=True).count(),
-        "open_shifts": Shift.objects.filter(status=Shift.Status.OPEN, date__gte=today).count(),
+        "open_shifts": Shift.objects.filter(status=Shift.Status.OPEN, date__gte=today, primary_shift__isnull=True).count(),
         "pending_offers": ShiftOffer.objects.filter(status=ShiftOffer.Status.OFFERED).count(),
         "waitlist_count": WaitlistEntry.objects.filter(
             status=WaitlistEntry.Status.WAITING).count(),
@@ -63,7 +63,7 @@ def shelter_add(request):
 def roster(request):
     """Upcoming roster + fair-scheduling ranking (why each family ranks there)."""
     today = timezone.localdate()
-    shifts = (Shift.objects.filter(date__gte=today).select_related("shelter")
+    shifts = (Shift.objects.filter(date__gte=today, primary_shift__isnull=True).select_related("shelter")
               .prefetch_related("offers__family").order_by("date")[:30])
     return render(request, "core/roster.html",
                   {"shifts": shifts, "ranking": rank_families()[:15]})

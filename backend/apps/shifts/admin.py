@@ -19,7 +19,8 @@ from .models import (
 
 @admin.register(Shift)
 class ShiftAdmin(admin.ModelAdmin):
-    list_display = ["date", "shelter", "status", "meals_needed"]
+    list_display = ["date", "shelter", "status", "meals_needed",
+                    "primary_shift", "group_basis"]
     list_filter = ["status", "shelter"]
     date_hierarchy = "date"
 
@@ -38,7 +39,8 @@ class WaitlistAdmin(admin.ModelAdmin):
 
 @admin.register(CookingParty)
 class CookingPartyAdmin(admin.ModelAdmin):
-    list_display = ["title", "host_family", "date", "status", "capacity_guests"]
+    list_display = ["title", "host_family", "date", "status",
+                    "total_meals", "shift", "capacity_guests"]
     list_filter = ["status"]
 
 

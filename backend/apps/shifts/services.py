@@ -6,6 +6,7 @@ longest ago, who live in the shelter's area (distance proxy), and who are
 not in a post-decline cooldown. The score is explainable: every component
 is returned so a coordinator can see *why* a family ranks where it does.
 """
+import math
 from datetime import timedelta
 
 from django.conf import settings
@@ -73,7 +74,9 @@ def rank_families(shelter=None, today=None, families=None):
         responded_at__gte=cooldown_since).values_list("family_id", flat=True))
     upcoming = set(ShiftOffer.objects.filter(
         family_id__in=[f.id for f in families], status=ShiftOffer.Status.ACCEPTED,
-        shift__date__gte=today).values_list("family_id", flat=True))
+        shift__date__gte=today).exclude(
+        shift__status__in=[Shift.Status.CANCELLED,
+                           Shift.Status.COMPLETED]).values_list("family_id", flat=True))
 
     ranked = []
     for fam in families:
@@ -118,9 +121,12 @@ def rank_families(shelter=None, today=None, families=None):
                 reasons.append(
                     "manual-only (auto-scheduling opt-out): never "
                     "auto-offered, can manually pick shifts")
+        mapping = mappings.get(fam.id) if shelter is not None else None
         ranked.append({"family": fam, "score": round(score, 2), "reasons": reasons,
                        "services_last_12m": services, "last_served": last,
-                       "manual_only": manual_only})
+                       "manual_only": manual_only,
+                       "mapped_here": bool(mapping and mapping.eligible),
+                       "preferred_here": bool(mapping and mapping.preferred)})
     return sorted(ranked, key=lambda r: (-r["score"], r["family"].name))
 
 
@@ -184,25 +190,78 @@ def fix_non_sunday_shifts(shelters, today=None):
 
 
 def offer_shift_to_next_family(shift, exclude_family_ids=()):
-    """Offer an open shift to the best-ranked family (waitlist first)."""
-    waiting = (WaitlistEntry.objects.filter(status=WaitlistEntry.Status.WAITING)
-               .filter(Q(shelter=shift.shelter)
-                       | Q(shelter__isnull=True,
-                           program=shift.shelter.program))
-               .exclude(family_id__in=exclude_family_ids).order_by("created_at"))
-    ranked = rank_families(shelter=shift.shelter)
-    rank_by_id = {r["family"].id: r for r in ranked}
-    # Waitlisted families jump the queue (they asked), ordered by fairness score.
-    candidates = [rank_by_id[w.family_id] for w in waiting if w.family_id in rank_by_id]
-    candidates.sort(key=lambda r: -r["score"])
-    if not candidates:
-        candidates = [r for r in ranked if r["family"].id not in exclude_family_ids]
-    for cand in candidates:
+    offer, _report = offer_shift_with_report(shift, exclude_family_ids)
+    return offer
+
+
+def offer_shift_with_report(shift, exclude_family_ids=()):
+    """Offer an open shift, preferring this shelter's mapped
+    families, and report who was offered / who was skipped and why.
+
+    Order: mapped-here families first (waitlisted first within the
+    tier, then fairness score), then everyone else. Families who
+    cannot receive a WhatsApp offer (opt-in unknown/opted out,
+    manual-only) are skipped, never silently offered an unreachable
+    Sunday; mapped/waitlisted skips are named in the report so the
+    organizer can record a basis instead of wondering.
+    """
+    from apps.communications.optin import can_send_business_message
+    from apps.core.utils import display_name
+
+    waiting_ids = list(WaitlistEntry.objects.filter(
+        status=WaitlistEntry.Status.WAITING)
+        .filter(Q(shelter=shift.shelter)
+                | Q(shelter__isnull=True,
+                    program=shift.shelter.program))
+        .exclude(family_id__in=exclude_family_ids)
+        .order_by("created_at").values_list("family_id", flat=True))
+    waiting_set = set(waiting_ids)
+    ranked = [r for r in rank_families(shelter=shift.shelter)
+              if r["family"].id not in exclude_family_ids]
+    ranked.sort(key=lambda r: (
+        0 if r.get("mapped_here") else 1,
+        0 if r["family"].id in waiting_set else 1,
+        -r["score"], r["family"].name))
+    report = {
+        "shelter_name": shift.shelter.name,
+        "date": shift.date.isoformat(),
+        "offered": None,
+        "skipped": [],
+        "skipped_counts": {},
+    }
+
+    def skip(cand, reason, label):
+        report["skipped_counts"][reason] = \
+            report["skipped_counts"].get(reason, 0) + 1
+        # Name the regulars the organizer expects to hear about;
+        # count the rest so the notice stays readable at 400 families.
+        if cand.get("mapped_here") or cand["family"].id in waiting_set:
+            report["skipped"].append({
+                "family_name": display_name(cand["family"].name),
+                "reason": reason, "reason_label": label,
+                "mapped_here": bool(cand.get("mapped_here")),
+                "waitlisted": cand["family"].id in waiting_set,
+            })
+
+    for cand in ranked:
         fam = cand["family"]
         if cand.get("manual_only"):
-            continue  # auto-scheduling opt-out: never auto-offered
+            skip(cand, "manual_only",
+                 "manual-only (picks Sundays themselves)")
+            continue
+        allowed, reason, _record = can_send_business_message(
+            shift.shelter.program, fam)
+        if not allowed:
+            skip(cand, reason, {
+                "opt_in_unknown": "WhatsApp opt-in not recorded",
+                "opted_out": "opted out of WhatsApp messages",
+                "opt_in_confirmation_required":
+                    "opt-in needs volunteer confirmation",
+            }.get(reason, reason))
+            continue
         if ShiftOffer.objects.filter(shift=shift, family=fam,
                                      status__in=["offered", "accepted"]).exists():
+            skip(cand, "already_offered", "already offered this Sunday")
             continue
         offer = ShiftOffer.objects.create(shift=shift, family=fam)
         shift.status = Shift.Status.OFFERED
@@ -213,14 +272,19 @@ def offer_shift_to_next_family(shift, exclude_family_ids=()):
                        f"Reply YES to accept or NO and we will suggest 3 other Sundays.",
                        reference_id=offer.id, program=shift.shelter.program,
                        template_kind="offer", shift=shift)
-        return offer
-    return None
-
+        report["offered"] = {
+            "family_name": display_name(fam.name),
+            "mapped_here": bool(cand.get("mapped_here")),
+            "waitlisted": fam.id in waiting_set,
+        }
+        return offer, report
+    return None, report
 
 def alternate_shifts(offer, limit=3):
     """Three other open Sundays to offer after a decline (same shelter first)."""
     # Alternates stay inside the same program.
     base = Shift.objects.filter(status=Shift.Status.OPEN, date__gt=timezone.localdate(),
+                                primary_shift__isnull=True,
                                 shelter__program=offer.shift.shelter.program) \
         .exclude(pk=offer.shift_id).select_related("shelter").order_by("date")
     same = list(base.filter(shelter=offer.shift.shelter)[:limit])
@@ -229,16 +293,22 @@ def alternate_shifts(offer, limit=3):
     return same[:limit]
 
 
-def accept_offer(offer):
-    """Family accepts an offer: assign its role slot (cook/delivery/both)."""
-    assign_family(offer.shift, offer.family, offer.role, notify=False)
+def accept_offer(offer, group_nearby=True):
+    """Family accepts an offer: assign its role slot (cook/delivery/both).
+
+    A cook+delivery host also takes nearby unassigned shelters the
+    same Sunday by default (group_nearby=False opts out)."""
+    assign_family(offer.shift, offer.family, offer.role, notify=False,
+                  group_nearby=group_nearby)
     offer.refresh_from_db()
     shift = offer.shift
     WaitlistEntry.objects.filter(family=offer.family, status=WaitlistEntry.Status.WAITING) \
         .update(status=WaitlistEntry.Status.PLACED)
     _notify_family(offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
                    f"Thank you! Your family is confirmed for {shift.shelter.name} "
-                   f"on Sunday {shift.date:%b %d}. Reminders will follow.",
+                   f"on Sunday {shift.date:%b %d}."
+                   + group_summary_text(shift)
+                   + " Reminders will follow.",
                    reference_id=offer.id, program=shift.shelter.program,
                    template_kind="confirmed", shift=shift)
     return offer
@@ -258,31 +328,51 @@ def decline_offer(offer, reason=""):
     return alternate_shifts(offer)
 
 
+@transaction.atomic
 def complete_delivery(run, meals=None):
-    """Mark delivered and record verified service for awards/fairness."""
+    """Mark the primary delivery delivered; record verified service.
+
+    Grouped: one run on the primary, stage propagates to linked,
+    offers complete on every grouped shift, and a service record
+    lands per shelter with that shelter's own meals (per-shelter
+    meals preserved; a solo Sunday uses meals_delivered)."""
+    primary = primary_of(run.shift)
+    if run.shift_id != primary.pk:
+        existing = DeliveryRun.objects.filter(shift=primary).first()
+        if existing is not None and existing.pk != run.pk:
+            run = existing
+        else:
+            run.shift = primary
     run.status = DeliveryRun.Status.DELIVERED
     run.delivered_at = timezone.now()
     if meals is not None:
         run.meals_delivered = meals
-    run.save(update_fields=["status", "delivered_at", "meals_delivered", "updated_at"])
-    shift = run.shift
+    run.save()
+    grouped = grouped_shifts(primary)
     # Lifecycle: delivered Sunday waits for host pics/details, then
     # organizer post, only then Completed.
-    shift.status = Shift.Status.WAITING_FOR_PICS
-    shift.save(update_fields=["status", "updated_at"])
+    primary.status = Shift.Status.WAITING_FOR_PICS
+    primary.save(update_fields=["status", "updated_at"])
+    _propagate_status(primary)
     # Cook and delivery may be different families; both served.
     served = {run.family_id: run.family}
-    cook = slot_family(shift, "cook")
+    cook = slot_family(primary, "cook")
     if cook is not None:
         served[cook.id] = cook
-    ShiftOffer.objects.filter(shift=shift, status=ShiftOffer.Status.ACCEPTED) \
-        .update(status=ShiftOffer.Status.COMPLETED)
-    for family in served.values():
-        ServiceRecord.objects.get_or_create(
-            family=family, shelter=shift.shelter, service_date=shift.date,
-            kind=ServiceRecord.Kind.COOK_DELIVERY,
-            defaults={"shift": shift,
-                      "meals_served": run.meals_delivered or shift.meals_needed})
+    ShiftOffer.objects.filter(
+        shift__in=grouped, status=ShiftOffer.Status.ACCEPTED).update(
+        status=ShiftOffer.Status.COMPLETED)
+    for grouped_shift in grouped:
+        meals_served = (grouped_shift.meals_needed if len(grouped) > 1
+                        else run.meals_delivered
+                        or grouped_shift.meals_needed)
+        for family in served.values():
+            ServiceRecord.objects.get_or_create(
+                family=family, shelter=grouped_shift.shelter,
+                service_date=grouped_shift.date,
+                kind=ServiceRecord.Kind.COOK_DELIVERY,
+                defaults={"shift": grouped_shift,
+                          "meals_served": meals_served})
     return run
 
 
@@ -294,7 +384,8 @@ def send_due_reminders(today=None):
     today = today or timezone.localdate()
     sent = 0
     offers = ShiftOffer.objects.filter(
-        status=ShiftOffer.Status.ACCEPTED, shift__date__gte=today).select_related(
+        status=ShiftOffer.Status.ACCEPTED, shift__date__gte=today,
+        shift__primary_shift__isnull=True).select_related(
         "shift", "shift__shelter", "family")
     for offer in offers:
         days = (offer.shift.date - today).days
@@ -302,8 +393,9 @@ def send_due_reminders(today=None):
             log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1MONTH_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"on Sunday {offer.shift.date:%b %d} (about a month away). "
-                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}. "
-                           f"Need a substitute? Reply and we will help.",
+                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}."
+                           + group_summary_text(offer.shift) + " "
+                           "Need a substitute? Reply and we will help.",
                            reference_id=offer.id,
                            program=offer.shift.shelter.program,
                            template_kind="reminder_1month",
@@ -318,8 +410,9 @@ def send_due_reminders(today=None):
             log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1WEEK_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"this Sunday {offer.shift.date:%b %d}. "
-                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}. "
-                           f"Need a substitute? Reply and we will help.",
+                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}."
+                           + group_summary_text(offer.shift) + " "
+                           "Need a substitute? Reply and we will help.",
                            reference_id=offer.id,
                            program=offer.shift.shelter.program,
                            template_kind="reminder_1week",
@@ -423,12 +516,15 @@ def _notify_family(family, template, body, reference_id="", program=None,
     # link in the WhatsApp message: invite card, photo upload, and
     # join-request approval without the app. Generated at send time;
     # the console provider logs it in dev like any message body.
+    if shift is not None:
+        shift = primary_of(shift)
     if shift is not None or party is not None:
         from .action_links import create_action_link, family_has_login
 
         if not family_has_login(family):
             if party is None and shift is not None:
-                party = shift.parties.order_by("created_at").first()
+                party = primary_of(shift).parties.order_by(
+                    "created_at").first()
                 if party is not None and party.host_family_id != family.id:
                     party = None
             _, _, url = create_action_link(
@@ -478,9 +574,17 @@ def slot_open(shift, role):
 
 
 def _sync_shift_status(shift):
+    if shift.is_linked:
+        # Linked status mirrors the primary exactly.
+        primary = primary_of(shift)
+        if shift.status != primary.status:
+            shift.status = primary.status
+            shift.save(update_fields=["status", "updated_at"])
+        return
     if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED,
                         Shift.Status.WAITING_FOR_PICS,
                         Shift.Status.READY_FOR_POST):
+        _propagate_status(shift)
         return
     if slot_family(shift, "cook") is not None:
         status = Shift.Status.ASSIGNED
@@ -491,9 +595,15 @@ def _sync_shift_status(shift):
     if shift.status != status:
         shift.status = status
         shift.save(update_fields=["status", "updated_at"])
+    _propagate_status(shift)
 
 
 def _sync_delivery_run(shift):
+    if shift.is_linked:
+        # One delivery run, on the primary only.
+        DeliveryRun.objects.filter(
+            shift=shift, status=DeliveryRun.Status.PLANNED).delete()
+        return _sync_delivery_run(primary_of(shift))
     delivery = slot_family(shift, "delivery")
     run = DeliveryRun.objects.filter(shift=shift).first()
     if delivery is None:
@@ -508,10 +618,614 @@ def _sync_delivery_run(shift):
     return run
 
 
+# --- Nearby-shelter grouping: one primary Sunday ---------------------
+# When a host family (cook + delivery) is assigned a Sunday, that
+# shift becomes the PRIMARY. Other unassigned shelters the same date
+# in the same program within 10 miles become LINKED shifts pointing
+# at the primary (Shift.primary_shift): same host, meals cooked in
+# one go, but lifecycle / menu / cooking party / delivery run / pics
+# / thank-you post live on the primary only. Linked shifts keep
+# their shelter and meals_needed, so per-shelter meals and service
+# records survive. Lists show the primary only. Already-assigned
+# shifts are never stolen. group_nearby=False opts out.
+
+GROUP_RADIUS_MILES = 10.0
+
+
+def haversine_miles(lat1, lon1, lat2, lon2):
+    radius = 3958.8  # Earth radius, miles
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = (math.sin(dphi / 2) ** 2
+         + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2)
+    return 2 * radius * math.asin(math.sqrt(a))
+
+
+def shelter_group_basis(shelter, other):
+    """(basis, distance_miles) for grouping `other` with `shelter`.
+
+    basis is "distance" (coordinates on both, within 10 miles),
+    "city_area" (coordinates missing on either side, same city or
+    area - flagged so organizers know to add coordinates), or None
+    (do not group). Known distance over 10 miles never falls back
+    to city/area.
+    """
+    if None not in (shelter.latitude, shelter.longitude,
+                    other.latitude, other.longitude):
+        miles = haversine_miles(shelter.latitude, shelter.longitude,
+                                other.latitude, other.longitude)
+        return ("distance", miles) if miles <= GROUP_RADIUS_MILES \
+            else (None, miles)
+    same_city = bool(shelter.city and other.city
+                     and shelter.city.strip().lower()
+                     == other.city.strip().lower())
+    same_area = bool(shelter.area and other.area
+                     and shelter.area.strip().lower()
+                     == other.area.strip().lower())
+    return ("city_area", None) if (same_city or same_area) else (None, None)
+
+
+def primary_of(shift):
+    """The primary Sunday for any shift (itself when primary/solo)."""
+    if shift is None or not shift.is_linked:
+        return shift
+    return shift.primary_sunday
+
+
+def linked_shifts(shift):
+    """Shifts linked to this shift's primary, shelter-name order."""
+    primary = primary_of(shift)
+    prefetched = getattr(primary, "_prefetched_objects_cache", {}).get(
+        "linked_shifts")
+    if prefetched is not None:
+        return sorted(prefetched, key=lambda g: g.shelter.name)
+    return list(primary.linked_shifts.select_related("shelter")
+                .order_by("shelter__name"))
+
+
+def grouped_shifts(shift):
+    """[primary, *linked] for a grouped Sunday; [shift] when solo."""
+    primary = primary_of(shift)
+    return [primary] + linked_shifts(primary)
+
+
+def is_grouped(shift):
+    return shift.is_linked or shift.linked_shifts.exists()
+
+
+def group_total_meals(shift):
+    return sum(g.meals_needed for g in grouped_shifts(shift))
+
+
+def _group_party_title(grouped):
+    names = ", ".join(g.shelter.name for g in grouped)
+    return f"Cooking for {names}"[:200]
+
+
+def _propagate_status(primary):
+    """Copy the primary's stored status onto every linked shift, so
+    DB status filters and the derived lifecycle stage agree."""
+    if primary.is_linked:
+        primary = primary_of(primary)
+    primary.linked_shifts.exclude(status=primary.status).update(
+        status=primary.status, updated_at=timezone.now())
+
+
+def _primary_party(primary):
+    """The primary's live cooking party (earliest non-cancelled)."""
+    prefetched = getattr(primary, "_prefetched_objects_cache", {}).get(
+        "parties")
+    if prefetched is not None:
+        parties = sorted(prefetched, key=lambda p: p.created_at)
+        live = [p for p in parties
+                if p.status != CookingParty.Status.CANCELLED]
+        return (live or parties or [None])[0]
+    return (primary.parties.exclude(
+        status=CookingParty.Status.CANCELLED)
+        .order_by("created_at").first()
+        or primary.parties.order_by("created_at").first())
+
+
+def _refresh_group(shift):
+    """Keep the primary party's total/title current after link or
+    detach. A primary left with no linked shifts is solo again:
+    party total clears, per-shelter meals stay on each shift."""
+    primary = primary_of(shift)
+    grouped = grouped_shifts(primary)
+    party = _primary_party(primary)
+    if party is not None and party.status != CookingParty.Status.CANCELLED:
+        party.total_meals = (sum(g.meals_needed for g in grouped)
+                             if len(grouped) > 1 else None)
+        party.title = (_group_party_title(grouped) if len(grouped) > 1
+                       else f"Cooking for {primary.shelter.name}")
+        party.date = primary.date
+        party.save()
+    return party
+
+
+def _clear_host_details(shift):
+    shift.host_attendees = ""
+    shift.host_meal = ""
+    shift.host_meals_count = None
+    shift.host_submitted_at = None
+    shift.host_submitted_by = None
+    shift.posted_at = None
+    shift.posted_by = None
+
+
+def detach_shift(shift):
+    """Remove one shift from its group. Returns the group's (possibly
+    newly promoted) primary, or None when no group remains.
+
+    - Linked shift detaches: primary + remaining linked keep host,
+      party, delivery run, menu and pics; totals refresh.
+    - Primary detaches (unassign / reassign / its shelter closes /
+      delete): the first linked shift is promoted to primary and
+      inherits the party, delivery run, menu, pics and host details,
+      so the remaining shelters stay covered by the same host. The
+      detached former primary becomes a solo Sunday; the caller
+      decides its offers/status.
+    """
+    shift = Shift.objects.select_related("shelter").get(pk=shift.pk)
+    if shift.is_linked:
+        primary = primary_of(shift)
+        shift.primary_shift = None
+        shift.group_basis = ""
+        _clear_host_details(shift)
+        shift.save()
+        shift.menu_items.clear()
+        _refresh_group(primary)
+        return primary
+    linked = linked_shifts(shift)
+    if not linked:
+        return None
+    promoted, rest = linked[0], linked[1:]
+    party = _primary_party(shift)
+    run = DeliveryRun.objects.filter(shift=shift).first()
+    menu = list(shift.menu_items.all())
+    promoted.primary_shift = None
+    promoted.group_basis = ""
+    # Host details / lifecycle already propagated; copy the
+    # primary-only fields the promoted Sunday now owns.
+    promoted.host_attendees = shift.host_attendees
+    promoted.host_meal = shift.host_meal
+    promoted.host_meals_count = shift.host_meals_count
+    promoted.host_submitted_at = shift.host_submitted_at
+    promoted.host_submitted_by = shift.host_submitted_by
+    promoted.posted_at = shift.posted_at
+    promoted.posted_by = shift.posted_by
+    promoted.status = shift.status
+    promoted.save()
+    for other in rest:
+        other.primary_shift = promoted
+        other.save(update_fields=["primary_shift", "updated_at"])
+    if menu:
+        promoted.menu_items.set(menu)
+    shift.photos.update(shift=promoted)
+    if party is not None:
+        party.shift = promoted
+        party.save(update_fields=["shift", "updated_at"])
+    if run is not None:
+        run.shift = promoted
+        run.save(update_fields=["shift", "updated_at"])
+    _clear_host_details(shift)
+    shift.save()
+    shift.menu_items.clear()
+    _refresh_group(promoted)
+    _propagate_status(promoted)
+    return promoted
+
+
+def _dissolve_group(primary):
+    """Unlink every linked shift (host cancel / no-show: the whole
+    grouped Sunday ends, each shelter is a solo Sunday again)."""
+    primary = primary_of(primary)
+    linked = linked_shifts(primary)
+    for other in linked:
+        other.primary_shift = None
+        other.group_basis = ""
+        _clear_host_details(other)
+        other.save()
+        other.menu_items.clear()
+    return linked
+
+
+def _notify_organizers_unlinked(primary, unlinked, host, meals_removed,
+                                previous_total, new_total, actor=None,
+                                promoted=None):
+    """Tell the program's organizers a removed shelter needs a family
+    again: program supervisors + coordinators of the removed, primary
+    and (when the primary itself was removed) promoted shelters,
+    deduped, never the actor, suppressed numbers skipped. Best-effort
+    (a failed send never undoes the removal); returns how many
+    organizers were messaged."""
+    from apps.communications.optin import is_suppressed
+    from apps.programs.models import ProgramSupervisor
+    from apps.shelters.models import CoordinatorAssignment
+
+    program = primary.shelter.program
+    recipients = {}
+    for supervision in ProgramSupervisor.objects.filter(
+            program=program, is_active=True).select_related("user"):
+        recipients[supervision.user_id] = supervision.user
+    shelter_ids = {unlinked.shelter_id, primary.shelter_id}
+    if promoted is not None:
+        shelter_ids.add(promoted.shelter_id)
+    for assignment in CoordinatorAssignment.objects.filter(
+            shelter_id__in=shelter_ids,
+            is_active=True).select_related("user"):
+        recipients[assignment.user_id] = assignment.user
+    host_name = host.name if host else "The host family"
+    if promoted is not None:
+        body = (
+            f"Update: {host_name} removed {unlinked.shelter.name} "
+            f"({meals_removed} meals), the main shelter, from the "
+            f"grouped Sunday on {primary.date:%b %d}, so "
+            f"{unlinked.shelter.name} now needs a family. "
+            f"{promoted.shelter.name} is now the main shelter for "
+            f"the remaining grouped Sunday. The grouped total drops "
+            f"from {previous_total} to {new_total} meals; the rest "
+            f"of the Sunday is unchanged.")
+    else:
+        body = (
+            f"Update: {host_name} unlinked {unlinked.shelter.name} "
+            f"({meals_removed} meals) from the grouped Sunday on "
+            f"{primary.date:%b %d} at {primary.shelter.name}, so "
+            f"{unlinked.shelter.name} now needs a family. The grouped "
+            f"total drops from {previous_total} to {new_total} meals; "
+            f"the rest of the Sunday is unchanged.")
+    notified = 0
+    for user in recipients.values():
+        if actor is not None and user.id == actor.id:
+            continue
+        if not user.phone or is_suppressed(user.phone, program):
+            continue
+        try:
+            send_whatsapp(
+                user.phone, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                body=body, user=user, reference_type="shift_unlinked",
+                reference_id=unlinked.id, program=program,
+                template_kind="confirmed")
+            notified += 1
+        except Exception:  # notification must never break the unlink
+            continue
+    return notified
+
+
+@transaction.atomic
+def unlink_linked_shift(shift, actor=None, note=""):
+    """Host (or organizer) removes ONE shelter from a grouped Sunday,
+    e.g. the host cannot cook that much. Returns a summary. The
+    shelter may be a linked one, or the primary itself.
+
+    The removed Sunday returns to Needs a family (unassigned): its
+    host offer (and any separate delivery offer on it) is cancelled,
+    stale replacement requests close, and it keeps only its shelter
+    and meals_needed. When the primary is removed, the first linked
+    Sunday is promoted to primary and inherits the party, delivery
+    run, menu, pics and host details (see detach_shift); the
+    remaining linked shelters are unchanged apart from pointing at
+    the promoted primary. The party total/title refresh to the
+    smaller group (solo again clears the party total).
+    Delivery/service records adjust: a stray run on the removed
+    linked shift is removed, the group run stays with the (possibly
+    promoted) primary (a preset meals_delivered drops by the removed
+    meals), cook-delivery service records for the removed shelter are
+    removed, and cook-together guest/host service meals drop by the
+    removed meals. Organizers are notified; when an organizer (not
+    the host) removes, the host family is told too. Refused for a
+    solo Sunday and once the Sunday is delivered/past the confirmed
+    stage: history (pics, post, service credit) is never rewritten.
+    """
+    shift = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(pk=shift.pk)
+    was_primary = not shift.is_linked
+    if was_primary and not shift.linked_shifts.exists():
+        raise ValueError(
+            "Only a shelter in a grouped Sunday can be removed from "
+            "it. This Sunday is not grouped with another shelter.")
+    primary = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(
+            pk=shift.pk if was_primary else shift.primary_shift_id)
+    if primary.status in (Shift.Status.WAITING_FOR_PICS,
+                          Shift.Status.READY_FOR_POST,
+                          Shift.Status.COMPLETED,
+                          Shift.Status.CANCELLED):
+        raise ValueError(
+            "This grouped Sunday is already delivered or finished, "
+            "so a shelter can no longer be removed from it.")
+    if primary.date < timezone.localdate():
+        raise ValueError(
+            "That Sunday has passed, so a shelter can no longer be "
+            "removed from it. Record a host cancel / no-show instead.")
+    run = DeliveryRun.objects.filter(shift=primary).first()
+    if run is not None and run.status in (
+            DeliveryRun.Status.DELIVERED, DeliveryRun.Status.CONFIRMED):
+        raise ValueError(
+            "Delivery is already recorded for this grouped Sunday, "
+            "so a shelter can no longer be removed from it.")
+    grouped_before = grouped_shifts(primary)
+    previous_total = sum(g.meals_needed for g in grouped_before)
+    meals_removed = shift.meals_needed
+    new_total = previous_total - meals_removed
+    host = slot_family(primary, "cook")
+    delivery = slot_family(primary, "delivery")
+    party = _primary_party(primary)
+    # Removing the primary promotes the first linked Sunday (the
+    # same one detach_shift promotes: shelter-name order).
+    promoted = linked_shifts(primary)[0] if was_primary else None
+
+    # Cancel the unlinked Sunday's live offers: the host offer (and a
+    # separate delivery family's, so it truly needs a family again).
+    # A distinct delivery family is told; the host is told below only
+    # when someone else unlinked.
+    for offer in shift.offers.filter(status__in=[
+            ShiftOffer.Status.OFFERED, ShiftOffer.Status.ACCEPTED]):
+        offer.status = ShiftOffer.Status.CANCELLED
+        offer.responded_at = timezone.now()
+        offer.replacement_requested_at = None
+        offer.save(update_fields=[
+            "status", "responded_at", "replacement_requested_at",
+            "updated_at"])
+        # Host/delivery keep serving the remaining group when the
+        # primary goes (their offers live on the promoted/linked
+        # Sundays too), so only other families are told here; the
+        # host is told below when someone else removed.
+        stays = {f.id for f in (host, delivery) if f is not None}
+        if offer.family_id not in stays or (
+                not was_primary
+                and (host is None or offer.family_id != host.id)):
+            _notify_family(
+                offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                f"Update: {shift.shelter.name} on {shift.date:%b %d} "
+                f"was unlinked from the grouped Sunday and now needs "
+                f"a family, so your family is no longer assigned to "
+                f"it. Thank you for being willing to serve.",
+                reference_id=shift.id, program=primary.shelter.program,
+                template_kind="confirmed", shift=shift,
+                reference_type="shift_unlinked")
+    shift.replacement_requests.filter(status__in=[
+        ReplacementRequest.Status.OPEN,
+        ReplacementRequest.Status.CLAIMED]).update(
+        status=ReplacementRequest.Status.CANCELLED)
+    # Delivery records: no run belongs on the unlinked Sunday; the
+    # primary run carries on for the remaining shelters.
+    if was_primary:
+        if run is not None and promoted is not None:
+            DeliveryRun.objects.filter(shift=promoted).exclude(
+                status__in=[DeliveryRun.Status.DELIVERED,
+                            DeliveryRun.Status.CONFIRMED]).delete()
+    else:
+        DeliveryRun.objects.filter(shift=shift).exclude(
+            status__in=[DeliveryRun.Status.DELIVERED,
+                        DeliveryRun.Status.CONFIRMED]).delete()
+    if run is not None and run.meals_delivered:
+        run.meals_delivered = max(0, run.meals_delivered - meals_removed)
+        run.save(update_fields=["meals_delivered", "updated_at"])
+    # Service records: no cook-delivery credit for a shelter the host
+    # will not serve; cook-together guest/host meals shrink with the
+    # group total.
+    ServiceRecord.objects.filter(
+        shift=shift, kind=ServiceRecord.Kind.COOK_DELIVERY).delete()
+    if party is not None:
+        for record in party.service_records.filter(kind__in=[
+                ServiceRecord.Kind.COOKING_PARTY_JOIN,
+                ServiceRecord.Kind.COOKING_PARTY_HOST]):
+            record.meals_served = max(
+                0, record.meals_served - meals_removed)
+            record.save(update_fields=["meals_served", "updated_at"])
+
+    # detach_shift promotes the first linked Sunday (party, run,
+    # menu, pics, host details move with it) when the primary goes,
+    # and refreshes the party total/title either way.
+    new_primary = detach_shift(shift) or primary
+    new_primary.refresh_from_db()
+    shift.refresh_from_db()
+    shift.status = Shift.Status.OPEN
+    if was_primary:
+        default_note = (
+            f"Removed as the main shelter from the grouped Sunday "
+            f"({meals_removed} meals removed; "
+            f"{new_primary.shelter.name} is now the main shelter, "
+            f"new total {new_total}).")
+    else:
+        default_note = (
+            f"Unlinked from the grouped Sunday at "
+            f"{primary.shelter.name} ({meals_removed} meals "
+            f"removed; new total {new_total}).")
+    _append_note(shift, "unlinked", note or default_note, actor)
+    shift.save(update_fields=["status", "notes", "updated_at"])
+    remaining = linked_shifts(new_primary)
+    party = _primary_party(new_primary)
+
+    organizers_notified = _notify_organizers_unlinked(
+        new_primary, shift, host, meals_removed, previous_total,
+        new_total, actor=actor,
+        promoted=new_primary if was_primary else None)
+    # An organizer unlinking shrinks the host's cook: tell the host.
+    # The host unlinking themselves needs no echo.
+    actor_family = None
+    if actor is not None:
+        from apps.core.permissions import get_user_family
+
+        actor_family = get_user_family(actor)
+    if host is not None and (actor_family is None
+                             or actor_family.id != host.id):
+        if was_primary:
+            host_body = (
+                f"Update: {shift.shelter.name} ({meals_removed} "
+                f"meals), the main shelter, was removed from your "
+                f"grouped Sunday on {primary.date:%b %d}, so you now "
+                f"cook {new_total} meals in total and "
+                f"{new_primary.shelter.name} is now the main shelter. "
+                f"{shift.shelter.name} will be offered to another "
+                f"family. Thank you for serving.")
+        else:
+            host_body = (
+                f"Update: {shift.shelter.name} ({meals_removed} "
+                f"meals) was unlinked from your grouped Sunday on "
+                f"{primary.date:%b %d}, so you now cook {new_total} "
+                f"meals in total. {shift.shelter.name} will be "
+                f"offered to another family. Thank you for serving.")
+        _notify_family(
+            host, settings.WHATSAPP_CONFIRMED_TEMPLATE, host_body,
+            reference_id=new_primary.id,
+            program=primary.shelter.program,
+            template_kind="confirmed", shift=new_primary,
+            reference_type="shift_unlinked")
+    return {
+        "unlinked_shift_id": str(shift.id),
+        "unlinked_shelter_id": str(shift.shelter_id),
+        "unlinked_shelter_name": shift.shelter.name,
+        "removed_shift_id": str(shift.id),
+        "removed_shelter_name": shift.shelter.name,
+        "was_primary": was_primary,
+        "promoted_shift_id": (str(new_primary.id)
+                              if was_primary else None),
+        "promoted_shelter_name": (new_primary.shelter.name
+                                  if was_primary else None),
+        "primary_shift_id": str(new_primary.id),
+        "primary_shelter_name": new_primary.shelter.name,
+        "date": primary.date.isoformat(),
+        "meals_removed": meals_removed,
+        "previous_total_meals": previous_total,
+        "new_total_meals": new_total,
+        "total_meals": new_total,
+        "party_total_meals": party.total_meals if party else None,
+        "remaining_linked_shift_ids": [str(g.id) for g in remaining],
+        "status": shift.status,
+        "lifecycle_stage": shift.lifecycle_stage,
+        "lifecycle_label": shift.lifecycle_label,
+        "host_family_name": host.name if host else None,
+        "delivery_family_name": delivery.name if delivery else None,
+        "organizers_notified": organizers_notified,
+    }
+
+
+def group_summary_text(shift):
+    """One-line group note for host messages ('' when solo)."""
+    grouped = grouped_shifts(shift)
+    if len(grouped) < 2:
+        return ""
+    names = ", ".join(g.shelter.name for g in grouped)
+    return (f" Nearby shelters are grouped with this Sunday ({names}): "
+            f"cook {sum(g.meals_needed for g in grouped)} meals in one "
+            f"go, one cooking party, delivery pickup from your place.")
+
+
+def parse_group_nearby(data, default=True):
+    """group_nearby flag from an assign request body (opt-out)."""
+    if not data or "group_nearby" not in data:
+        return default
+    value = data.get("group_nearby")
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off", "")
+    return bool(value)
+
+
+@transaction.atomic
+def group_nearby_shifts(primary, family, actor=None, notify=True):
+    """Link same-date, same-program, unassigned nearby shifts to the
+    host's primary Sunday. Returns the newly linked shifts."""
+    primary = primary_of(Shift.objects.select_related(
+        "shelter", "shelter__program").get(pk=primary.pk))
+    candidates = (Shift.objects.select_for_update()
+                  .select_related("shelter")
+                  .filter(date=primary.date,
+                          shelter__program=primary.shelter.program,
+                          shelter__is_active=True,
+                          status__in=[Shift.Status.OPEN,
+                                      Shift.Status.OFFERED],
+                          primary_shift__isnull=True,
+                          linked_shifts__isnull=True)
+                  .exclude(pk=primary.pk)
+                  .exclude(offers__status__in=[
+                      ShiftOffer.Status.ACCEPTED,
+                      ShiftOffer.Status.COMPLETED])
+                  .exclude(offers__family=family,
+                           offers__status=ShiftOffer.Status.DECLINED)
+                  .order_by("shelter__name"))
+    nearby, seen = [], set()
+    for candidate in candidates:
+        if candidate.pk in seen:  # offer joins can duplicate rows
+            continue
+        seen.add(candidate.pk)
+        basis, _miles = shelter_group_basis(primary.shelter,
+                                            candidate.shelter)
+        if basis:
+            nearby.append((candidate, basis))
+    if not nearby:
+        return []
+    # One party + one delivery run on the primary, created before
+    # linking so linked shifts join them instead of making their own.
+    _sync_party(primary)
+    _sync_delivery_run(primary)
+    linked = []
+    for candidate, basis in nearby:
+        candidate.primary_shift = primary
+        candidate.group_basis = basis
+        _clear_host_details(candidate)
+        candidate.save()
+        # Menu/pics/party/delivery live on the primary only.
+        candidate.menu_items.clear()
+        candidate.photos.update(shift=primary)
+        for party in candidate.parties.exclude(
+                status=CookingParty.Status.CANCELLED):
+            party.join_requests.filter(
+                status__in=["pending", "accepted"]).update(
+                status=JoinRequest.Status.CANCELLED)
+            party.status = CookingParty.Status.CANCELLED
+            party.save(update_fields=["status", "updated_at"])
+        DeliveryRun.objects.filter(
+            shift=candidate, status=DeliveryRun.Status.PLANNED).delete()
+        # Pending offers to other families close out: the Sunday is
+        # now confirmed with the group host, never stolen later by a
+        # stale accept.
+        for offer in candidate.offers.filter(
+                status=ShiftOffer.Status.OFFERED).exclude(family=family):
+            offer.status = ShiftOffer.Status.CANCELLED
+            offer.responded_at = timezone.now()
+            offer.save(update_fields=["status", "responded_at",
+                                      "updated_at"])
+            if notify:
+                _notify_family(
+                    offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                    f"Update: {candidate.shelter.name} on "
+                    f"{candidate.date:%b %d} is now covered by a nearby "
+                    f"shelter's host family. Thank you for being willing "
+                    f"to serve.",
+                    reference_id=offer.id,
+                    program=primary.shelter.program,
+                    template_kind="confirmed", shift=primary)
+        # Same host offer on the linked shift: per-shelter service
+        # records/meals are preserved, everything else is primary.
+        _assign_family(candidate, family,
+                       ShiftOffer.Role.COOK_DELIVERY,
+                       actor=actor, notify=False)
+        linked.append(candidate)
+    _refresh_group(primary)
+    _propagate_status(primary)
+    if notify:
+        _notify_family(
+            family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+            "Nearby shelters grouped with your Sunday:"
+            + group_summary_text(primary),
+            reference_id=primary.id, program=primary.shelter.program,
+            template_kind="confirmed", shift=primary)
+    return linked
+
+
 def _sync_party(shift):
-    """Ensure a cooking party hosted by the cook family (invite card)."""
-    cook = slot_family(shift, "cook")
-    party = shift.parties.order_by("created_at").first()
+    """Ensure ONE cooking party, on the primary Sunday, hosted by the
+    cook family. Its address is the single delivery pickup (host
+    family's place) and total_meals is primary + linked meals.
+    Guests joining cook for every shelter in the group."""
+    primary = primary_of(shift)
+    cook = slot_family(primary, "cook")
+    party = _primary_party(primary)
+    grouped = grouped_shifts(primary)
+    grouped_flag = len(grouped) > 1
     if cook is None:
         if party is not None and party.status == CookingParty.Status.OPEN:
             party.status = CookingParty.Status.CANCELLED
@@ -519,39 +1233,62 @@ def _sync_party(shift):
             party.join_requests.filter(status="pending").update(
                 status="cancelled")
         return None
-    if party is None:
-        party = CookingParty.objects.create(
-            host_family=cook, program=shift.shelter.program, shift=shift,
-            title=f"Cooking for {shift.shelter.name}",
-            date=shift.date, start_time=shift.start_time,
-            city=cook.city, area=cook.area,
-            notes="Auto-created from the shift assignment; host can edit.")
-        items = list(shift.menu_items.all())
+    if party is None or party.status == CookingParty.Status.CANCELLED:
+        if party is not None and party.host_family_id == cook.id:
+            party.status = CookingParty.Status.OPEN
+            party.save(update_fields=["status", "updated_at"])
+        else:
+            party = CookingParty.objects.create(
+                host_family=cook, program=primary.shelter.program,
+                shift=primary,
+                total_meals=(sum(g.meals_needed for g in grouped)
+                             if grouped_flag else None),
+                title=(_group_party_title(grouped) if grouped_flag
+                       else f"Cooking for {primary.shelter.name}"),
+                date=primary.date, start_time=primary.start_time,
+                address=cook.home_address if grouped_flag else "",
+                city=cook.city, area=cook.area,
+                notes="Auto-created from the shift assignment; host can edit.")
+        items = list(primary.menu_items.all())
         if not items:
             from .models import ShelterMenuSelection
 
             items = [sel.menu_item for sel in ShelterMenuSelection.objects
-                     .filter(shelter=shift.shelter, is_active=True)
+                     .filter(shelter=primary.shelter, is_active=True)
                      .select_related("menu_item")]
         if items:
             party.menu_items.set(items)
-    if party is not None and list(shift.menu_items.all()):
-        # Sunday menu is source of truth; invite card follows it.
-        party.menu_items.set(shift.menu_items.all())
-    if party is not None and party.host_family_id != cook.id:
+    if list(primary.menu_items.all()):
+        # Primary Sunday menu is source of truth; invite card follows.
+        party.menu_items.set(primary.menu_items.all())
+    if party.host_family_id != cook.id:
         # New host: never carry the old host's private address over.
         party.host_family = cook
-        party.address = ""
+        party.address = cook.home_address if grouped_flag else ""
         party.city, party.area = cook.city, cook.area
-        party.date = shift.date
+        party.date = primary.date
         if party.status == CookingParty.Status.CANCELLED:
             party.status = CookingParty.Status.OPEN
-        party.save()
+    party.shift = primary
+    party.total_meals = (sum(g.meals_needed for g in grouped)
+                         if grouped_flag else None)
+    party.title = (_group_party_title(grouped) if grouped_flag
+                   else f"Cooking for {primary.shelter.name}")
+    if grouped_flag:
+        if not party.address:
+            party.address = cook.home_address
+        if not party.city:
+            party.city = cook.city
+        if not party.area:
+            party.area = cook.area
+        if party.status == CookingParty.Status.CANCELLED:
+            party.status = CookingParty.Status.OPEN
+    party.save()
     return party
 
 
 @transaction.atomic
-def assign_family(shift, family, role, actor=None, notify=True):
+def _assign_family(shift, family, role, actor=None, notify=True):
     """Assign/reassign a slot to a family. Returns the accepted offer.
 
     Overlapping accepted offers of other families are cancelled (and
@@ -631,12 +1368,70 @@ def assign_family(shift, family, role, actor=None, notify=True):
     return offer
 
 
+
 @transaction.atomic
-def unassign_slot(shift, role, actor=None, notify=True):
-    """Remove whoever holds the given slot(s). Returns affected offers."""
+def assign_family(shift, family, role, actor=None, notify=True,
+                  group_nearby=True):
+    """Assign a slot, then (host = cook+delivery, by default) link
+    nearby unassigned shelters to this primary Sunday. One funnel
+    for organizer assign, application approval, offer accept and
+    replacement confirmation; group_nearby=False opts out.
+
+    Grouped rules: reassigning the cook of one shelter to a new
+    family detaches that shelter (a detached primary promotes its
+    first linked shift, which keeps host/party/delivery). Assigning
+    delivery alone on a grouped Sunday applies to the whole group
+    (one delivery run on the primary). Assigning the same host via
+    a linked shift acts on the primary."""
+    current = Shift.objects.select_related("shelter").get(pk=shift.pk)
+    if role == ShiftOffer.Role.DELIVERY and is_grouped(current):
+        primary = primary_of(current)
+        offer = None
+        for grouped in grouped_shifts(primary):
+            offer = _assign_family(grouped, family, role, actor=actor,
+                                   notify=notify and grouped.pk == primary.pk)
+        _sync_delivery_run(primary)
+        _refresh_group(primary)
+        return offer
+    if role_covers(role, "cook") and is_grouped(current):
+        cook = slot_family(current, "cook")
+        if cook is not None and cook.id != family.id:
+            detach_shift(current)
+            current.refresh_from_db()
+        elif current.is_linked:
+            current = primary_of(current)
+    offer = _assign_family(current, family, role, actor=actor,
+                           notify=notify)
+    if group_nearby and role == ShiftOffer.Role.COOK_DELIVERY:
+        group_nearby_shifts(current, family, actor=actor, notify=notify)
+    return offer
+
+
+@transaction.atomic
+def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
+    """Remove whoever holds the given slot(s). Returns affected offers.
+
+    Cook (or cook+delivery) unassign detaches that one shelter from
+    its group first: the rest keep their host, party and delivery
+    (detaching the primary promotes a linked shift). Delivery-only
+    unassign on a grouped Sunday removes the delivery family from
+    the whole group and clears the primary delivery run."""
     if role not in ShiftOffer.Role.values:
         raise ValueError(f"role must be one of {ShiftOffer.Role.values}")
-    shift = Shift.objects.select_for_update().get(pk=shift.pk)
+    shift = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(pk=shift.pk)
+    if role == ShiftOffer.Role.DELIVERY and is_grouped(shift) \
+            and not _in_group:
+        primary = primary_of(shift)
+        affected = []
+        for grouped in grouped_shifts(primary):
+            affected += unassign_slot(
+                grouped, role, actor=actor, _in_group=True,
+                notify=notify and grouped.pk == primary.pk)
+        return affected
+    if role_covers(role, "cook") and is_grouped(shift):
+        detach_shift(shift)
+        shift.refresh_from_db()
     affected = []
     for offer in accepted_offers(shift):
         if offer.status == ShiftOffer.Status.COMPLETED:
@@ -725,24 +1520,36 @@ def respond_to_join_request(join, accept):
             shelter=join.party.shift.shelter if join.party.shift else None,
             service_date=join.party.date,
             kind=ServiceRecord.Kind.COOKING_PARTY_JOIN,
-            defaults={"party": join.party, "source": "cooking_party"})
+            defaults={"party": join.party, "source": "cooking_party",
+                      # One party cooks for the whole group: the
+                      # guest's service covers its total meals.
+                      "meals_served": join.party.total_meals or (
+                          group_total_meals(join.party.shift)
+                          if join.party.shift else 0)})
     return join
 
 
 # --- Sunday lifecycle: Waiting for pics -> Ready for post -> Completed ---
 
 def sunday_post_caption(shift):
-    """Copy-paste FB/IG caption from host-submitted details."""
+    """Copy-paste FB/IG caption from host-submitted details.
+    Grouped: one post on the primary, every shelter + its meals."""
+    shift = primary_of(shift)
+    grouped = grouped_shifts(shift)
     cook = slot_family(shift, "cook")
     from apps.core.utils import display_name
     family = display_name(cook.name) if cook else "Our volunteers"
-    meals = shift.host_meals_count or shift.meals_needed
+    meals = shift.host_meals_count or sum(
+        g.meals_needed for g in grouped)
+    places = " and ".join(
+        f"{g.shelter.name} ({g.meals_needed} meals)"
+        if len(grouped) > 1 else g.shelter.name for g in grouped)
     lines = [
         f"Thank you, {family}!",
         "",
         f"On Sunday, {shift.date:%B %d}, they prepared "
         f"{shift.host_meal or 'a fresh meal'} for {meals} people "
-        f"at {shift.shelter.name}.",
+        f"at {places}.",
     ]
     menu = ", ".join(m.name for m in shift.menu_items.all())
     if menu and not shift.host_meal:
@@ -762,6 +1569,7 @@ from apps.core.utils import (  # noqa: E402
 def _apply_family_name(shift, family_name):
     """Organizer/host can fix a placeholder family name inline at
     host-submit/post time; otherwise Ready items are stuck forever."""
+    shift = primary_of(shift)
     name = str(family_name or "").strip()
     if is_placeholder_family_name(name):
         return
@@ -772,7 +1580,7 @@ def _apply_family_name(shift, family_name):
 
 
 def _placeholder_family(shift):
-    cook = slot_family(shift, "cook")
+    cook = slot_family(primary_of(shift), "cook")
     return cook is None or is_placeholder_family_name(cook.name)
 
 
@@ -793,8 +1601,10 @@ def host_submit_prefill(shift):
     """
     from apps.core.utils import display_name
 
+    shift = primary_of(shift)
+    grouped = grouped_shifts(shift)
     cook = slot_family(shift, "cook")
-    party = shift.parties.order_by("created_at").first()
+    party = _primary_party(shift)
 
     attendee_names, attendees_source = [], "none"
     if (shift.host_attendees or "").strip():
@@ -831,8 +1641,11 @@ def host_submit_prefill(shift):
         meals_count, meals_source = shift.host_meals_count, "submitted"
     elif run is not None and run.meals_delivered:
         meals_count, meals_source = run.meals_delivered, "delivery_run"
-    elif shift.meals_needed:
-        meals_count, meals_source = shift.meals_needed, "meals_needed"
+    elif grouped:
+        # Grouped target is the combined total; per-shelter meals
+        # stay on the linked shifts.
+        meals_count = sum(g.meals_needed for g in grouped)
+        meals_source = "meals_needed"
     else:
         meals_count, meals_source = None, "none"
 
@@ -855,6 +1668,12 @@ def host_submit_prefill(shift):
         "needs_family_name": _placeholder_family(shift),
         "menu_names": menu_names,
         "party_id": str(party.id) if party is not None else None,
+        "primary_shift_id": str(shift.id),
+        "linked_shifts": [
+            {"shift_id": str(g.id), "shelter_id": str(g.shelter_id),
+             "name": g.shelter.name, "meals_needed": g.meals_needed}
+            for g in grouped[1:]],
+        "total_meals": sum(g.meals_needed for g in grouped),
         "photo_count": shift.photos.count(),
         "checklist": checklist["items"],
         "missing": checklist["missing"],
@@ -865,8 +1684,11 @@ def host_submit_prefill(shift):
     }
 
 
+@transaction.atomic
 def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=""):
-    """Host confirms pics/attendees/meal/meals -> Ready for post."""
+    """Host confirms pics/attendees/meal/meals on the PRIMARY ->
+    Ready for post, propagated to linked shifts."""
+    shift = primary_of(shift)
     _apply_family_name(shift, family_name)
     if _placeholder_family(shift):
         raise ValueError(
@@ -895,11 +1717,15 @@ def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=
     shift.save(update_fields=[
         "host_attendees", "host_meal", "host_meals_count",
         "host_submitted_at", "host_submitted_by", "status", "updated_at"])
+    _propagate_status(shift)
     return shift
 
 
+@transaction.atomic
 def confirm_sunday_posted(shift, actor, family_name=""):
-    """Organizer copied caption, made FB/IG post -> Completed."""
+    """Organizer copied caption, made FB/IG post -> Completed on the
+    primary, propagated to linked shifts."""
+    shift = primary_of(shift)
     _apply_family_name(shift, family_name)
     if _placeholder_family(shift):
         raise ValueError(
@@ -913,6 +1739,7 @@ def confirm_sunday_posted(shift, actor, family_name=""):
     shift.status = Shift.Status.COMPLETED
     shift.save(update_fields=["posted_at", "posted_by", "status",
                               "updated_at"])
+    _propagate_status(shift)
     return shift
 
 
@@ -926,6 +1753,7 @@ def waiting_for_pics_checklist(shift):
     reverse): consented pics, attendees, meal, meals count, and a
     real (non-placeholder) family name.
     """
+    shift = primary_of(shift)
     cook = slot_family(shift, "cook")
     pics = shift.photos.filter(consent_confirmed=True).count()
     items = [
@@ -958,7 +1786,8 @@ def last_nudge_at(shift):
 
     log = NotificationLog.objects.filter(
         reference_type="waiting_for_pics_nudge",
-        reference_id=str(shift.id)).order_by("-created_at").first()
+        reference_id=str(primary_of(shift).id)).order_by(
+        "-created_at").first()
     return log.created_at if log else None
 
 
@@ -977,6 +1806,7 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
     (force=True overrides) stops accidental double-nudges.
     Returns (notification_log_or_None, checklist).
     """
+    shift = primary_of(shift)
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
         raise ValueError("This Sunday is not waiting for pics.")
     cook = slot_family(shift, "cook")
@@ -998,8 +1828,9 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
             "Nudge again only if the family asked or it is urgent.")
     labels = {i["key"]: i["label"].lower() for i in checklist["items"]}
     missing_text = ", ".join(labels[k] for k in checklist["missing"])
+    places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
     body = (
-        f"Namaste! Thank you for cooking for {shift.shelter.name} on "
+        f"Namaste! Thank you for cooking for {places} on "
         f"Sunday {shift.date:%b %d}. To share the thank-you post we "
         f"still need: {missing_text}. Please open Annalakshmi (or "
         f"your secure link) and add them when you can. Thank you!")
@@ -1077,15 +1908,16 @@ def _cancel_offers(shift, notify_body=None):
 def apply_shift_exception(shift, kind, actor=None, note=""):
     """Record one Sunday exception. Returns a summary dict.
 
-    - host_cancel (future Sunday): free the cook slot (delivery too
-      when the same family held both), cancel the cook-together
-      party, Sunday returns to Needs a family so asks/alternates can
-      fill it. Pending asks stay pending on purpose.
-    - no_show (today/past, not yet served): Sunday cancelled, offers
-      cancelled (never completed), no service record/award credit.
-      Refused once delivery/service is recorded.
-    - shelter_closure (this Sunday): Sunday cancelled, every live
-      offer cancelled + notified, party/delivery cancelled.
+    - host_cancel (future): the host cancels the whole grouped
+      Sunday: group dissolves, every shelter returns to Needs a
+      family, party/delivery cancelled, host notified once. A
+      separate delivery family keeps its job on each shelter.
+    - no_show (today/past, not yet served): whole grouped Sunday
+      cancelled, offers cancelled (never completed), no service
+      credit. Refused once delivery/service is recorded.
+    - shelter_closure: only THIS shelter's Sunday is cancelled; it
+      detaches from the group (detaching the primary promotes a
+      linked shift, host/party/delivery carry on for the rest).
     Completed/ready Sundays refuse all three: history is not rewritten.
     """
     if kind not in EXCEPTION_KINDS:
@@ -1093,44 +1925,55 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
             "kind must be host_cancel, no_show or shelter_closure.")
     shift = Shift.objects.select_for_update().select_related(
         "shelter", "shelter__program").get(pk=shift.pk)
-    if shift.status in (Shift.Status.COMPLETED,
-                        Shift.Status.READY_FOR_POST):
+    primary = primary_of(shift)
+    if primary.status in (Shift.Status.COMPLETED,
+                          Shift.Status.READY_FOR_POST):
         raise ValueError(
             "This Sunday is already ready/completed; its history "
             "cannot be changed by an exception.")
     if shift.status == Shift.Status.CANCELLED:
         raise ValueError("This Sunday is already cancelled.")
     today = timezone.localdate()
-    cook = slot_family(shift, "cook")
+    cook = slot_family(primary, "cook")
     summary = {"kind": kind, "shift_id": str(shift.id),
+               "primary_shift_id": str(primary.id),
                "family_name": cook.name if cook else None}
 
     if kind == "host_cancel":
-        if shift.date < today:
+        if primary.date < today:
             raise ValueError(
                 "That Sunday has passed. Record a no-show instead.")
         if cook is None:
             raise ValueError(
                 "No host family is assigned to cancel. Assign a "
                 "family, or record a shelter closure.")
-        # unassign_slot syncs party (cancelled), delivery run and
-        # status back to Needs a family, and notifies the family.
-        # A family holding both jobs cancels both; a separate
-        # delivery family keeps its job.
-        delivery = slot_family(shift, "delivery")
+        grouped = grouped_shifts(primary)
+        delivery = slot_family(primary, "delivery")
         role = ("cook_delivery" if delivery is not None
                 and delivery.id == cook.id else "cook")
-        unassign_slot(shift, role, actor=actor)
-        shift.refresh_from_db()
-        _append_note(shift, kind, note or f"{cook.name} cancelled.",
-                     actor)
-        shift.save(update_fields=["notes", "updated_at"])
-        summary["status"] = shift.status
-        summary["lifecycle_stage"] = shift.lifecycle_stage
+        _dissolve_group(primary)
+        for grouped_shift in grouped:
+            unassign_slot(grouped_shift, role, actor=actor, notify=False)
+            grouped_shift.refresh_from_db()
+            _append_note(grouped_shift, kind,
+                         note or f"{cook.name} cancelled.", actor)
+            grouped_shift.save(update_fields=["notes", "updated_at"])
+        _notify_family(
+            cook, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+            f"Update: your family is no longer assigned for "
+            f"{', '.join(g.shelter.name for g in grouped)} on "
+            f"{primary.date:%b %d}. Thank you for being willing "
+            f"to serve.",
+            reference_id=primary.id, program=primary.shelter.program,
+            template_kind="confirmed", shift=primary)
+        primary.refresh_from_db()
+        summary["status"] = primary.status
+        summary["lifecycle_stage"] = primary.lifecycle_stage
+        summary["shift_ids"] = [str(g.id) for g in grouped]
         return summary
 
     if kind == "no_show":
-        if shift.date > today:
+        if primary.date > today:
             raise ValueError(
                 "That Sunday is still ahead. Record a host cancel "
                 "instead, so another family can take it.")
@@ -1138,25 +1981,34 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
             raise ValueError(
                 "No host family was assigned, so this is not a "
                 "no-show. Record a shelter closure to cancel it.")
-        if ServiceRecord.objects.filter(shift=shift).exists() or \
+        grouped = grouped_shifts(primary)
+        if ServiceRecord.objects.filter(shift__in=grouped).exists() or \
                 DeliveryRun.objects.filter(
-                    shift=shift,
+                    shift__in=grouped,
                     status__in=[DeliveryRun.Status.DELIVERED,
                                 DeliveryRun.Status.CONFIRMED]).exists():
             raise ValueError(
                 "Delivery/service is already recorded for this "
                 "Sunday, so it cannot be a no-show.")
-        _cancel_offers(shift)  # no message: organizer follows up
-        _cancel_party_and_run(shift)
-        shift.status = Shift.Status.CANCELLED
-        _append_note(shift, kind,
-                     note or f"{cook.name} did not show.", actor)
-        shift.save(update_fields=["status", "notes", "updated_at"])
-        summary.update(status=shift.status,
-                       lifecycle_stage=shift.lifecycle_stage)
+        _cancel_party_and_run(primary)
+        _dissolve_group(primary)
+        for grouped_shift in grouped:
+            _cancel_offers(grouped_shift)  # organizer follows up
+            grouped_shift.status = Shift.Status.CANCELLED
+            _append_note(grouped_shift, kind,
+                         note or f"{cook.name} did not show.", actor)
+            grouped_shift.save(
+                update_fields=["status", "notes", "updated_at"])
+        summary.update(status=Shift.Status.CANCELLED,
+                       lifecycle_stage=Shift.Stage.CANCELLED,
+                       shift_ids=[str(g.id) for g in grouped])
         return summary
 
-    # shelter_closure for this Sunday.
+    # shelter_closure: this shelter only; the group carries on.
+    was_grouped = is_grouped(shift)
+    if was_grouped:
+        detach_shift(shift)
+        shift.refresh_from_db()
     notified = _cancel_offers(
         shift,
         notify_body=(
@@ -1164,7 +2016,8 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
             f"{shift.date:%b %d}, so cooking is cancelled. Thank "
             f"you for being willing to serve; we will offer another "
             f"Sunday soon."))
-    _cancel_party_and_run(shift)
+    if not was_grouped:
+        _cancel_party_and_run(shift)
     shift.applications.filter(status="pending").update(
         status="rejected",
         rejection_reason="Shelter closed that Sunday.")

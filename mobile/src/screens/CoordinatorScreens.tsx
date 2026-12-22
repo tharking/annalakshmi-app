@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { displayName } from '../utils/displayName';
+import { displayName, isUnnamed } from '../utils/displayName';
 import { Image, Share, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
 import type {
-  HomeLifecycleItem, Id, Recognition, ShiftApplication, ShiftRole,
+  HomeLifecycleItem, Id, Recognition, ShiftApplication, ShiftQueueItem,
+  ShiftRole,
   SundayExceptionKind,
 } from '../api/types';
 import {
@@ -36,6 +37,11 @@ export interface PoolFamily {
   lastServed?: string | null;
   upcomingAssignments?: number;
   fairnessLabel: string;
+  /** No real name yet: shown for context, never assignable. */
+  placeholder: boolean;
+  /** City/area, members, joined date, mapped shelters — tells
+   * same-named (or unnamed) families apart without phone/email. */
+  distinguish?: string;
 }
 
 const fairnessLabelFor = (services?: number, lastServed?: string | null,
@@ -79,7 +85,8 @@ export function useVolunteerPool(shelterId: Id) {
       served12m: number; lastServed?: string; upcoming: number;
     }>();
     for (const s of shifts ?? []) {
-      if (s.status === 'cancelled' || !s.date) continue;
+      if (s.status === 'cancelled' || s.lifecycle_stage === 'cancelled'
+        || !s.date) continue;
       const ids = [s.cook_family?.id, s.delivery_family?.id]
         .filter(Boolean).map(String);
       for (const id of new Set(ids)) {
@@ -126,10 +133,21 @@ export function useVolunteerPool(shelterId: Id) {
       const upcomingAssignments = m.upcoming_assignments
         ?? (m.fairness?.has_upcoming_accepted_shift ? 1 : undefined)
         ?? calc?.upcoming ?? 0;
+      const rawName = m.family_name ?? m.family?.name ?? 'Family';
+      const distinguish = [
+        [m.family?.city, m.family?.area].filter(Boolean).join(', '),
+        m.family?.member_count
+          ? `${m.family.member_count} member${m.family.member_count === 1 ? '' : 's'}` : '',
+        m.created_at ? `joined ${formatDate(m.created_at.slice(0, 10))}` : '',
+        mappings.filter((x) => x.is_active).length
+          ? `mapped: ${mappings.filter((x) => x.is_active)
+            .map((x) => x.shelter_name).join(', ')}` : 'not mapped anywhere',
+      ].filter(Boolean).join(' · ');
       return [{
         rank,
         family: {
-          id, name: m.family_name ?? m.family?.name ?? 'Family',
+          id, name: rawName,
+          placeholder: isUnnamed(rawName), distinguish,
           detail, mappedHere: Boolean(here?.is_active),
           servicesLast12m, lastServed, upcomingAssignments,
           fairnessLabel: m.fairness_note
@@ -142,6 +160,7 @@ export function useVolunteerPool(shelterId: Id) {
       }];
     });
     ranked.sort((a, b) => a.rank - b.rank
+      || Number(a.family.placeholder) - Number(b.family.placeholder)
       || (a.family.servicesLast12m ?? 0) - (b.family.servicesLast12m ?? 0)
       || String(a.family.lastServed ?? '').localeCompare(
         String(b.family.lastServed ?? ''))
@@ -456,7 +475,7 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
               message="Next: map program volunteer families below, or families can join this shelter themselves." />
           : (mappings.data ?? []).map((m) => (
             <Card key={String(m.id)}>
-              <Text style={typography.body}>{m.family_name ?? 'Family'}</Text>
+              <Text style={typography.body}>{displayName(m.family_name)}</Text>
               <Text style={typography.small}>
                 {[m.family_area, m.primary_phone].filter(Boolean).join(' · ')}
                 {m.source ? ` · via ${m.source}` : ''}
@@ -499,8 +518,10 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
               </Text>
             : unmapped.map((f) => (
               <Button key={String(f.id)} variant="secondary"
-                title={`Map ${f.name}${f.detail ? ` (${f.detail})` : ''}`}
-                disabled={busyId === String(f.id)}
+                title={f.placeholder
+                  ? `Name not added yet (${f.distinguish}) — add name first`
+                  : `Map ${displayName(f.name)}${f.distinguish ? ` · ${f.distinguish}` : ''}${f.detail ? ` (${f.detail})` : ''}`}
+                disabled={busyId === String(f.id) || f.placeholder}
                 onPress={() => void act(String(f.id),
                   () => api.addShelterVolunteer(shelterId,
                     { family_id: f.id, eligible: true }),
@@ -618,6 +639,7 @@ export function ShiftManageScreen(
   const applications = useAsync(
     () => api.shiftApplications(shiftId), [shiftId]);
   const [role, setRole] = useState<ShiftRole>('cook_delivery');
+  const [groupNearby, setGroupNearby] = useState(true);
   const [familyId, setFamilyId] = useState<Id | undefined>();
   const [poolQuery, setPoolQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -633,6 +655,7 @@ export function ShiftManageScreen(
       setNotice(done);
       await shift.reload();
       await applications.reload();
+      await pool.reload();
     } catch (e) { setError(errText(e, 'That did not go through.')); }
     finally { setBusy(false); }
   };
@@ -652,13 +675,24 @@ export function ShiftManageScreen(
       <Text style={typography.body}>
         {formatDate(s.date)}
         {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-        {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
+        {s.linked_shifts?.length && s.total_meals
+          ? ` · ${s.total_meals} meals total`
+          : s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
         {s.lifecycle_label ? ` · ${s.lifecycle_label}` : ''}
       </Text>
+      {s.linked_shifts?.length ? (
+        <Text style={typography.small}>
+          One grouped Sunday: {s.shelter?.name} ({s.meals_needed})
+          {s.linked_shifts.map((g) => ` + ${g.name} (${g.meals_needed})`).join('')}.
+          Menu, party, delivery, pics and post live on this primary
+          Sunday. Unassigning the cook here detaches this shelter;
+          the linked shelters keep their host.
+        </Text>
+      ) : null}
       <Card>
         <Text style={typography.heading}>Current assignment</Text>
-        <Text style={typography.body}>Cook: {s.cook_family?.name ?? 'open'}</Text>
-        <Text style={typography.body}>Delivery: {s.delivery_family?.name ?? 'open'}</Text>
+        <Text style={typography.body}>Cook: {s.cook_family ? displayName(s.cook_family.name, 'host family') : 'open'}</Text>
+        <Text style={typography.body}>Delivery: {s.delivery_family ? displayName(s.delivery_family.name, 'delivery family') : 'open'}</Text>
         {s.pending_applications !== undefined
           ? <Text style={typography.small}>{s.pending_applications} families asked to serve</Text> : null}
         {s.open_replacements !== undefined
@@ -711,6 +745,11 @@ export function ShiftManageScreen(
               onPress={() => setRole(value)} />
           ))}
         </View>
+        {role === 'cook_delivery' ? (
+          <ToggleRow label="Also assign nearby shelters (within 10 miles)"
+            value={groupNearby} onChange={setGroupNearby}
+            description="Same host cooks all meals in one go, one cooking party, one delivery pickup at the host family's place." />
+        ) : null}
         <Text style={typography.small}>{pool.note}</Text>
         {pool.loading ? <Loading />
           : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
@@ -723,12 +762,16 @@ export function ShiftManageScreen(
               <TextField label="Search families" value={poolQuery}
                 onChangeText={setPoolQuery} placeholder="Type a name" autoCapitalize="none" />
               {(pool.data ?? []).filter((f) => !poolQuery.trim()
-                || f.name.toLowerCase().includes(poolQuery.trim().toLowerCase()))
+                || f.name.toLowerCase().includes(poolQuery.trim().toLowerCase())
+                || (f.distinguish ?? '').toLowerCase()
+                  .includes(poolQuery.trim().toLowerCase()))
                 .slice(0, 30).map((f) => (
               <Chip key={String(f.id)}
-                label={`${displayName(f.name)} · ${f.fairnessLabel}${f.detail ? ` · ${f.detail}` : ''}`}
+                label={f.placeholder
+                  ? `Name not added yet (${f.distinguish}) — add their name in Volunteers before assigning`
+                  : `${displayName(f.name)}${f.distinguish ? ` · ${f.distinguish}` : ''} · ${f.fairnessLabel}${f.detail ? ` · ${f.detail}` : ''}`}
                 selected={String(familyId) === String(f.id)}
-                onPress={() => setFamilyId(f.id)} />
+                onPress={f.placeholder ? undefined : () => setFamilyId(f.id)} />
               ))}
               </>)}
         {familyId ? (() => {
@@ -751,7 +794,7 @@ export function ShiftManageScreen(
         })() : null}
         <Button title={familyId ? "Assign selected family" : "Pick a family above to assign"} loading={busy} disabled={!familyId}
           onPress={() => familyId && void act(
-            () => api.assignShift(shiftId, familyId, role),
+            () => api.assignShift(shiftId, familyId, role, groupNearby),
             'Assignment saved. The family is notified on WhatsApp.',
             ['Assign this family?', 'They will be messaged on WhatsApp about this Sunday.', 'Assign'])} />
       </Card>
@@ -770,6 +813,7 @@ export function ShiftManageScreen(
                 onDone={async () => {
                   await applications.reload();
                   await shift.reload();
+                  await pool.reload();
                 }} />))}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -778,6 +822,7 @@ export function ShiftManageScreen(
         busy={busy}
         onDone={async () => {
           await shift.reload(); await applications.reload();
+          await pool.reload();
         }} />
       <Button title="Delete Sunday" variant="danger" disabled={busy}
         onPress={() => void (async () => {
@@ -801,6 +846,7 @@ function SundayExceptionsCard({ shiftId, date, stage, hasCook, busy,
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const past = date < localTodayISO();
+  const pastOrToday = date <= localTodayISO();
   if (stage === 'completed' || stage === 'ready_for_post'
     || stage === 'cancelled') {
     return (
@@ -847,7 +893,7 @@ function SundayExceptionsCard({ shiftId, date, stage, hasCook, busy,
             'Record cancel',
             'Recorded. This Sunday needs a family again.')} />
       ) : null}
-      {past && hasCook ? (
+      {pastOrToday && hasCook ? (
         <Button title="Host family did not show" variant="secondary"
           loading={acting === 'no_show'} disabled={busy}
           onPress={() => void run('no_show',
@@ -891,9 +937,9 @@ function RecognitionCard({ post, onDone }: {
 
   return (
     <Card>
-      <Text style={typography.body}>{post.title ?? post.family_name ?? 'Thank-you post'}</Text>
+      <Text style={typography.body}>{post.title ?? displayName(post.family_name, 'Thank-you post')}</Text>
       <Text style={typography.small}>
-        {[post.shelter_name, post.family_name, post.award_tier]
+        {[post.shelter_name, post.family_name ? displayName(post.family_name, 'host family') : null, post.award_tier]
           .filter(Boolean).join(' · ')}
       </Text>
       {post.status ? <Chip label={post.status} selected={post.status === 'approved'} /> : null}
@@ -1035,21 +1081,38 @@ export function RecognitionQueueScreen(
 ) {
   const navigation = useNav();
   const shelterId = route.params?.shelterId;
-  const [filter, setFilter] = useState<QueueFilter>('all');
+  // Default to Ready: posting is the queue's main job; Waiting and
+  // thank-you drafts are one tap away, not mixed into first view.
+  const [filter, setFilter] = useState<QueueFilter>('ready');
   const queue = useAsync(
     () => api.recognitionQueue({ shelter: shelterId }),
     [shelterId]);
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
+  // The queue runs on GET shifts/queue/ (counts + items, ready
+  // first, no date window), not home-summary's windowed lifecycle
+  // items, so old waiting Sundays cannot fall out of view.
   const home = useAsync(
-    () => (slug ? api.homeSummary(slug) : Promise.resolve(undefined)),
-    [slug]);
-  const readyItems = (home.data?.coordinator?.ready_for_post_items
-    ?? home.data?.supervisor?.ready_for_post_items ?? [])
-    .filter((i) => !shelterId || i.shelter_id === String(shelterId));
-  const waitingItems = (home.data?.coordinator?.waiting_for_pics_items
-    ?? home.data?.supervisor?.waiting_for_pics_items ?? [])
-    .filter((i) => !shelterId || i.shelter_id === String(shelterId));
+    () => api.shiftQueue(slug, shelterId),
+    [slug, shelterId]);
+  const toItem = (i: ShiftQueueItem): HomeLifecycleItem => ({
+    shift_id: String(i.id), date: String(i.date ?? ''),
+    shelter_name: i.shelter?.name ?? i.shelter_name ?? 'Shelter',
+    shelter_id: String(i.shelter?.id ?? ''),
+    family_name: i.family_name ?? i.cook_family?.name ?? null,
+    needs_family_name: i.needs_family_name,
+    stage: i.queue_stage, checklist: i.checklist, missing: i.missing,
+    last_nudged_at: i.last_nudged_at,
+    host_attendees: i.host_attendees, host_meal: i.host_meal,
+    host_meals_count: i.host_meals_count,
+    photo_count: i.photo_count ?? 0,
+    caption: i.caption ?? i.post_caption ?? null,
+    photos: i.photos ?? [],
+  });
+  const queueItems = (home.data?.items ?? []).map(toItem);
+  const readyItems = queueItems.filter((i) => i.stage === 'ready_for_post');
+  const waitingItems = queueItems.filter(
+    (i) => i.stage === 'waiting_for_pics');
   const [readyBusy, setReadyBusy] = useState<string | undefined>();
   const [readyNotice, setReadyNotice] = useState<string | undefined>();
   const [readyNames, setReadyNames] = useState<Record<string, string>>({});
@@ -1102,7 +1165,7 @@ export function RecognitionQueueScreen(
         Ready · {item.shelter_name} · {formatDate(item.date)}
       </Text>
       <Text style={typography.small}>
-        Host: {item.family_name ?? 'host family'} ·{' '}
+        Host: {displayName(item.family_name, 'host family')} ·{' '}
         {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
       </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -1121,6 +1184,8 @@ export function RecognitionQueueScreen(
           placeholder="e.g. Sharma family" />
       </>) : null}
       <Text selectable style={typography.body}>{item.caption ?? ''}</Text>
+      <TextLink title="Copy / share caption first"
+        onPress={() => void Share.share({ message: item.caption ?? '' })} />
       <Button title="Posted — mark completed"
         loading={readyBusy === item.shift_id}
         onPress={() => void (async () => {
@@ -1133,8 +1198,6 @@ export function RecognitionQueueScreen(
             setReadyNotice(errText(e, 'Could not mark posted.'));
           } finally { setReadyBusy(undefined); }
         })()} />
-      <TextLink title="Copy / share caption first"
-        onPress={() => void Share.share({ message: item.caption ?? '' })} />
     </Card>
   );
 
@@ -1160,18 +1223,58 @@ export function RecognitionQueueScreen(
         : error ? <ErrorState message={error}
             onRetry={() => { void queue.reload(); void home.reload(); }} />
         : visible.length === 0
-          ? <EmptyState title="Queue is clear"
-              message="Nothing ready, waiting, or to approve here. Next: check Sundays that need a family."
-              actionTitle="See Sundays that need action"
-              onAction={() => navigation.navigate('Tabs',
-                { screen: 'Shifts', params: { filter: 'needs' } })} />
-          : visible.map((entry) => entry.kind === 'ready'
-            ? readyCard(entry.item)
-            : entry.kind === 'waiting'
-              ? <WaitingForPicsCard key={entry.key} item={entry.item}
-                  onDone={async () => { await home.reload(); }} />
-              : <RecognitionCard key={entry.key} post={entry.post}
-                  onDone={queue.reload} />)}
+          ? <EmptyState
+              title={filter === 'ready' ? 'Nothing ready to post'
+                : filter === 'waiting' ? 'Nobody waiting for pics'
+                : filter === 'approve' ? 'No drafts to approve'
+                : filter === 'approved' ? 'No approved posts yet'
+                : 'Queue is clear'}
+              message={counts.waiting || counts.approve
+                ? `${counts.waiting} waiting for pics · ${counts.approve} draft(s) to approve — switch tabs above.`
+                : 'Nothing ready, waiting, or to approve here. Next: check Sundays that need a family.'}
+              actionTitle={counts.waiting ? 'See waiting for pics'
+                : counts.approve ? 'See drafts to approve'
+                : 'See Sundays that need action'}
+              onAction={() => (counts.waiting ? setFilter('waiting')
+                : counts.approve ? setFilter('approve')
+                : navigation.navigate('Tabs',
+                  { screen: 'Shifts', params: { filter: 'needs' } }))} />
+          : (<>
+              {([
+                ['ready', `Ready to post (${counts.ready})`],
+                ['waiting', `Waiting for pics (${counts.waiting})`],
+                ['approve', `Thank-you drafts to approve (${counts.approve})`],
+                ['approved', `Approved (${counts.approved})`],
+                ['all', 'Other posts'],
+              ] as [QueueFilter, string][]).map(([section, label]) => {
+                const rows = visible.filter((entry) => section === 'ready'
+                  ? entry.kind === 'ready'
+                  : section === 'waiting' ? entry.kind === 'waiting'
+                  : section === 'approve' ? entry.kind === 'post'
+                    && (entry.post.status === 'draft'
+                      || entry.post.status === 'rejected')
+                  : section === 'approved' ? entry.kind === 'post'
+                    && entry.post.status === 'approved'
+                  : entry.kind === 'post'
+                    && !['draft', 'rejected', 'approved']
+                      .includes(entry.post.status ?? ''));
+                if (!rows.length) return null;
+                return (
+                  <View key={section} style={{ gap: 12 }}>
+                    {filter === 'all'
+                      ? <Text style={typography.heading}>{label}</Text>
+                      : null}
+                    {rows.map((entry) => entry.kind === 'ready'
+                      ? readyCard(entry.item)
+                      : entry.kind === 'waiting'
+                        ? <WaitingForPicsCard key={entry.key} item={entry.item}
+                            onDone={async () => { await home.reload(); }} />
+                        : <RecognitionCard key={entry.key} post={entry.post}
+                            onDone={queue.reload} />)}
+                  </View>
+                );
+              })}
+            </>)}
       <TextLink title="Refresh queue"
         onPress={() => { void queue.reload(); void home.reload(); }} />
     </Screen>

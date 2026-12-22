@@ -30,7 +30,7 @@ basis and is audit-logged, and can never override an opt-out.
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.core.utils import normalize_phone
+from apps.core.utils import mask_phone, normalize_phone
 
 from .models import (
     WhatsAppOptIn,
@@ -276,6 +276,7 @@ def opt_in_payload(program, family):
     if record is None:
         status = ("confirmed" if family_has_login(family) else "unknown")
         return {"status": status, "basis": "", "source": "",
+                "recorded_by_name": None,
                 "recorded_by_phone": None, "recorded_at": None,
                 "opted_out_at": None, "intro_sent_at": None,
                 "auto_scheduling_opted_out": False,
@@ -285,7 +286,11 @@ def opt_in_payload(program, family):
     return {
         "status": record.status, "basis": record.basis,
         "source": record.source,
-        "recorded_by_phone": (record.recorded_by.phone
+        # Who recorded it, without handing every organizer the
+        # recorder's raw phone number.
+        "recorded_by_name": (record.recorded_by.name
+                             if record.recorded_by_id else None),
+        "recorded_by_phone": (mask_phone(record.recorded_by.phone)
                               if record.recorded_by_id else None),
         "recorded_at": record.recorded_at.isoformat()
         if record.recorded_at else None,

@@ -5,7 +5,8 @@ from .models import CoordinatorAssignment, Shelter, ShelterVolunteer
 
 @admin.register(Shelter)
 class ShelterAdmin(admin.ModelAdmin):
-    list_display = ["name", "program", "city", "area", "meals_needed", "is_active"]
+    list_display = ["name", "program", "city", "area", "latitude",
+                    "longitude", "meals_needed", "is_active"]
     list_filter = ["is_active", "program", "area"]
     search_fields = ["name", "city", "area"]
     prepopulated_fields = {"slug": ["name"]}

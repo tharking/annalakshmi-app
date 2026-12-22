@@ -100,7 +100,8 @@ def fairness_for_families(families, shelter=None, today=None):
         stats = {r["family_id"]: r for r in rows}
         upcoming = set(ShiftOffer.objects.filter(
             family_id__in=ids, status=ShiftOffer.Status.ACCEPTED,
-            shift__date__gte=today).values_list("family_id", flat=True))
+            shift__date__gte=today).exclude(
+            shift__status__in=["cancelled", "completed"]).values_list("family_id", flat=True))
     out = {}
     for fam in families:
         row = stats.get(fam.id, {})
