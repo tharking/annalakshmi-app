@@ -1130,7 +1130,10 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
     host's primary Sunday. Returns the newly linked shifts."""
     primary = primary_of(Shift.objects.select_related(
         "shelter", "shelter__program").get(pk=primary.pk))
-    candidates = (Shift.objects.select_for_update()
+    # of=("self",): the offers/linked filters outer-join, and
+    # Postgres rejects FOR UPDATE on the nullable side of an outer
+    # join (SQLite ignores it, so tests alone miss this 500).
+    candidates = (Shift.objects.select_for_update(of=("self",))
                   .select_related("shelter")
                   .filter(date=primary.date,
                           shelter__program=primary.shelter.program,

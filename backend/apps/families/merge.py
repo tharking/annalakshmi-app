@@ -52,6 +52,7 @@ def _merge_member_into(existing, absorbed):
     return existing
 
 
+@transaction.atomic
 def merge_families(surviving, absorbed, actor=None):
     """Merge `absorbed` family into `surviving`; delete absorbed.
 
