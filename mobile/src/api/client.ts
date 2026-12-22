@@ -420,13 +420,18 @@ export const api = {
       { method: 'POST', body: { family_id: familyId, role } }),
   hostSubmitSunday: (id: Id, body: {
     attendees: string; meal: string; meals_count: number;
+    family_name?: string;
   }) => request<Shift>(`shifts/${id}/host-submit/`,
     { method: 'POST', body }),
   sundayPost: (id: Id) => request<{
     shift: Shift; caption: string; photos: Photo[];
+    needs_family_name?: boolean;
   }>(`shifts/${id}/post/`),
-  confirmSundayPosted: (id: Id) =>
-    request<Shift>(`shifts/${id}/post/`, { method: 'POST', body: {} }),
+  confirmSundayPosted: (id: Id, familyName?: string) =>
+    request<Shift>(`shifts/${id}/post/`, {
+      method: 'POST',
+      body: familyName?.trim() ? { family_name: familyName.trim() } : {},
+    }),
   unassignShift: (id: Id, role: ShiftRole) =>
     request<Shift>(`shifts/${id}/unassign/`, { method: 'POST', body: { role } }),
   applyForShift: (id: Id, role: ShiftRole, message?: string) =>

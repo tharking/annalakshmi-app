@@ -724,6 +724,7 @@ export function RecognitionQueueScreen(
     .filter((i) => !shelterId || i.shelter_id === String(shelterId));
   const [readyBusy, setReadyBusy] = useState<string | undefined>();
   const [readyNotice, setReadyNotice] = useState<string | undefined>();
+  const [readyNames, setReadyNames] = useState<Record<string, string>>({});
   return (
     <Screen>
       <Text style={typography.title}>Thank-you posts to approve</Text>
@@ -753,6 +754,14 @@ export function RecognitionQueueScreen(
                   accessibilityLabel="Service photo" />
               ))}
             </View>
+            {item.needs_family_name ? (<>
+              <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
+              <TextField label="Host family name"
+                value={readyNames[item.shift_id] ?? ''}
+                onChangeText={(v) => setReadyNames(
+                  (m) => ({ ...m, [item.shift_id]: v }))}
+                placeholder="e.g. Sharma family" />
+            </>) : null}
             <Text selectable style={typography.body}>{item.caption ?? ''}</Text>
             <Button title="Copy / share caption" variant="secondary"
               onPress={() => void Share.share(
@@ -762,7 +771,7 @@ export function RecognitionQueueScreen(
               onPress={() => void (async () => {
                 setReadyBusy(item.shift_id);
                 try {
-                  await api.confirmSundayPosted(item.shift_id);
+                  await api.confirmSundayPosted(item.shift_id, readyNames[item.shift_id]);
                   setReadyNotice('Marked completed. Thank you!');
                   await home.reload();
                 } catch (e) {
@@ -773,8 +782,9 @@ export function RecognitionQueueScreen(
         ))}
       </>) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {[undefined, 'draft', 'approved', 'rejected'].map(s => (
-          <Chip key={s ?? 'all'} label={s ?? 'All'} selected={status === s}
+        {([[undefined, 'All'], ['draft', 'To approve'],
+          ['approved', 'Approved'], ['rejected', 'Not posting']] as const).map(([s, label]) => (
+          <Chip key={s ?? 'all'} label={label} selected={status === s}
             onPress={() => setStatus(s)} />
         ))}
       </View>

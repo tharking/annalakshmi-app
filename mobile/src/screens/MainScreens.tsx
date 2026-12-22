@@ -21,7 +21,7 @@ const useNav = () => useNavigation<Nav>();
 
 /** Plain-language labels (audit §5); raw API values never shown. */
 const STATUS_LABELS: Record<string, string> = {
-  open: 'Unassigned', unassigned: 'Unassigned', assigned: 'Confirmed', confirmed: 'Confirmed',
+  open: 'Needs a family', unassigned: 'Needs a family', assigned: 'Confirmed', confirmed: 'Confirmed',
   waiting_for_pics: 'Waiting for pics', ready_for_post: 'Ready for post',
   offered: 'Waiting for your reply', accepted: 'Confirmed',
   declined: 'Declined', pending: 'Waiting', approved: 'Confirmed',
@@ -54,7 +54,7 @@ export { HomeScreen } from './HomeScreens';
 
 
 const STAGES: [string, string][] = [
-  ['unassigned', 'Unassigned'], ['confirmed', 'Confirmed'],
+  ['unassigned', 'Needs a family'], ['confirmed', 'Confirmed'],
   ['waiting_for_pics', 'Waiting for pics'],
   ['ready_for_post', 'Ready for post'], ['completed', 'Completed'],
   ['cancelled', 'Cancelled'],
@@ -100,9 +100,11 @@ function SundayCard({ s, canManage, isHost, onDone }: {
         {s.delivery_family?.name ?? 'needs a family'}
       </Text>
       <Chip label={s.lifecycle_label ?? statusLabel(stage)} selected />
-      <Text style={typography.small}>
-        Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'not chosen yet'}
-      </Text>
+      {s.cook_family ? (
+        <Text style={typography.small}>
+          Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'host to choose'}
+        </Text>
+      ) : null}
       {(isHost || canManage) && s.cook_family && !isPast
         && stage !== 'completed' && stage !== 'cancelled' ? (
         <Button title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
@@ -119,15 +121,10 @@ function SundayCard({ s, canManage, isHost, onDone }: {
           <Button title={`Upload pics${s.photo_count ? ` (${s.photo_count} added)` : ''}`}
             variant="secondary"
             onPress={() => navigation.navigate('PhotoUpload', { shiftId: s.id })} />
-          {placeholderFamily && isHost ? (<>
-            <Notice message="Add your real family name first, so the thank-you post does not say 'My family'." tone="error" />
-            <TextField label="Your family name" value={familyName}
+          {placeholderFamily ? (<>
+            <Notice message="Add the host family's real name, so the thank-you post does not say 'My family'." tone="error" />
+            <TextField label="Host family name" value={familyName}
               onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
-            <Button title="Save family name" variant="secondary" loading={busy}
-              onPress={() => void act(async () => {
-                if (!familyName.trim()) throw new Error('Enter your family name.');
-                await api.updateMyFamily({ name: familyName.trim() });
-              })} />
           </>) : null}
           <TextField label="Who attended" value={attendees}
             onChangeText={setAttendees} placeholder="Names of everyone who cooked" />
@@ -139,6 +136,7 @@ function SundayCard({ s, canManage, isHost, onDone }: {
             onPress={() => void act(() => api.hostSubmitSunday(s.id, {
               attendees: attendees.trim(), meal: meal.trim(),
               meals_count: Number(meals),
+              ...(familyName.trim() ? { family_name: familyName.trim() } : {}),
             }))} />
         </>
       ) : null}
@@ -148,17 +146,19 @@ function SundayCard({ s, canManage, isHost, onDone }: {
             Copy this caption for Facebook / Instagram, add the pics
             ({s.photo_count ?? 0} uploaded), make the post, then confirm.
           </Text>
-          {placeholderFamily ? (
+          {placeholderFamily ? (<>
             <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
-          ) : null}
+            <TextField label="Host family name" value={familyName}
+              onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
+          </>) : null}
           <Text selectable style={typography.body}>{s.post_caption ?? ''}</Text>
           <Button title="Copy / share caption" variant="secondary"
             onPress={() => void Share.share({ message: s.post_caption ?? '' })} />
           <Button title="Posted — mark completed" loading={busy}
-            onPress={() => void act(() => api.confirmSundayPosted(s.id))} />
+            onPress={() => void act(() => api.confirmSundayPosted(s.id, familyName))} />
         </>
       ) : null}
-      {canManage ? (
+      {canManage && stage !== 'waiting_for_pics' && stage !== 'ready_for_post' ? (
         <Button title="Assign a family / manage this Sunday" variant="secondary"
           onPress={() => navigation.navigate('ShiftManage', { shiftId: s.id })} />
       ) : null}
@@ -185,12 +185,23 @@ export function ShiftsScreen() {
   const today = localTodayISO();
   const sorted = [...(data ?? [])].sort(
     (a, b) => String(a.date).localeCompare(String(b.date)));
-  const needsAction = sorted.filter((s) => {
+  const isOrganizer = isSupervisor || isCoordinator;
+  const mine = (s: Shift) => Boolean(user?.family_id && (
+    String(user.family_id) === String(s.cook_family?.id ?? '')
+    || String(user.family_id) === String(s.delivery_family?.id ?? '')));
+  const allNeeds = sorted.filter((s) => {
     const stage = stageOf(s);
     return stage === 'ready_for_post' || stage === 'waiting_for_pics'
       || (String(s.date) >= today
         && (stage === 'unassigned' || stage === 'confirmed'));
-  }).sort((a, b) => {
+  });
+  // Volunteers: own Sundays + nearest 6 open Sundays only. The full
+  // unassigned list is organizer workload, not volunteer action.
+  const needsAction = (isOrganizer ? allNeeds : [
+    ...allNeeds.filter(mine),
+    ...allNeeds.filter((s) => !mine(s) && stageOf(s) === 'unassigned'
+      && String(s.date) >= today).slice(0, 6),
+  ]).sort((a, b) => {
     const order: Record<string, number> = {
       ready_for_post: 0, waiting_for_pics: 1, unassigned: 2, confirmed: 3 };
     return (order[stageOf(a)] ?? 9) - (order[stageOf(b)] ?? 9)
@@ -207,12 +218,13 @@ export function ShiftsScreen() {
         {currentProgram?.brand_name ?? currentProgram?.name} · {organizerLabel(currentProgram)}.
         Fair turns: every family is offered 2 to 3 Sundays a year.
       </Text>
-      {isVolunteer ? (
-        <Button title="Open Sundays — we can serve" variant="secondary"
-          onPress={() => navigation.navigate('OpenShifts')} />
+      {isVolunteer && !isOrganizer ? (
+        <Text style={typography.small}>
+          Your Sundays first, then the nearest open Sundays.
+        </Text>
       ) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label={`Needs action (${needsAction.length})`}
+        <Chip label={`${isOrganizer ? 'Needs action' : 'Mine & open'} (${needsAction.length})`}
           selected={filter === 'needs'} onPress={() => setFilter('needs')} />
         <Chip label={`Upcoming (${upcoming.length})`}
           selected={filter === 'upcoming'} onPress={() => setFilter('upcoming')} />
@@ -221,9 +233,9 @@ export function ShiftsScreen() {
       </View>
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : visible.length === 0
-          ? <EmptyState title={filter === 'needs' ? 'Nothing needs action' : 'No Sundays yet'}
+          ? <EmptyState title={filter === 'needs' ? 'Nothing for you right now' : 'No Sundays yet'}
               message={filter === 'needs'
-                ? 'Ready-to-post, waiting-for-pics and upcoming Sundays needing a family will appear here.'
+                ? 'Your Sundays and the nearest open Sundays will appear here.'
                 : 'Sundays will appear here once they are added.'} />
           : STAGES.map(([stage, label]) => {
               const rows = visible.filter((x) => stageOf(x) === stage);

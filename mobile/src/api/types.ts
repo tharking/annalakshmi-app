@@ -685,7 +685,8 @@ export interface HomeSupervisorShelter extends HomeShelterQueue {
 }
 export interface HomeLifecycleItem {
   shift_id: string; date: string; shelter_name: string;
-  shelter_id: string; family_name?: string | null; stage: string;
+  shelter_id: string; family_name?: string | null;
+  needs_family_name?: boolean; stage: string;
   photo_count: number; caption?: string | null; photos: string[];
 }
 export interface HomeSummary {

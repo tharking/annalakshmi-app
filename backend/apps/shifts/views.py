@@ -649,7 +649,8 @@ class SundayHostSubmitView(APIView):
                 shift, request.user,
                 attendees=request.data.get("attendees", ""),
                 meal=request.data.get("meal", ""),
-                meals_count=request.data.get("meals_count"))
+                meals_count=request.data.get("meals_count"),
+                family_name=request.data.get("family_name", ""))
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         return Response(ShiftSerializer(
@@ -678,6 +679,7 @@ class SundayPostView(APIView):
         return Response({
             "shift": ShiftSerializer(shift, context={"request": request}).data,
             "caption": services.sunday_post_caption(shift),
+            "needs_family_name": services._placeholder_family(shift),
             "photos": PhotoSerializer(shift.photos.all(), many=True).data,
         })
 
@@ -686,7 +688,9 @@ class SundayPostView(APIView):
         if err:
             return err
         try:
-            services.confirm_sunday_posted(shift, request.user)
+            services.confirm_sunday_posted(
+                shift, request.user,
+                family_name=request.data.get("family_name", ""))
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         return Response(ShiftSerializer(

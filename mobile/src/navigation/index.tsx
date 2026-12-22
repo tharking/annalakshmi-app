@@ -1,5 +1,6 @@
 import React from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Platform, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer, type LinkingOptions } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -73,6 +74,7 @@ const linking: LinkingOptions<AuthStackParamList> = {
  * route names keep their internal names.
  */
 function MainTabs() {
+  const insets = useSafeAreaInsets();
   const { currentProgram, isSupervisor, isCoordinator, isVolunteer } = useAuth();
   const showManage = isSupervisor || isCoordinator;
   return (
@@ -81,8 +83,13 @@ function MainTabs() {
       tabBarActiveTintColor: colors.purple,
       // Muted purple passes AA on white; the default inactive gray did not.
       tabBarInactiveTintColor: colors.muted,
-      tabBarStyle: { height: 72, paddingBottom: 12, paddingTop: 8 },
-      tabBarLabelStyle: { fontSize: 12, fontWeight: '600', marginBottom: 2 },
+      // Safe-area aware: fixed height clipped labels at viewport bottom.
+      tabBarStyle: {
+        height: 60 + Math.max(insets.bottom, Platform.OS === 'web' ? 10 : 8),
+        paddingBottom: Math.max(insets.bottom, Platform.OS === 'web' ? 10 : 8),
+        paddingTop: 6,
+      },
+      tabBarLabelStyle: { fontSize: 12, fontWeight: '600', lineHeight: 15 },
       tabBarIcon: ({ color, size }) => {
         const icons = {
           Home: 'home', Shifts: 'calendar', Parties: 'people',

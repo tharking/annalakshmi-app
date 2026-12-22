@@ -114,11 +114,12 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       } else {
         await api.joinProgram(programSlug, shelterSlug.trim() || undefined);
       }
-      await refreshSession();
       setJoined(true);
-      setNotice('You have joined. Taking you home…');
+      // Navigate now; session refresh runs in background (finishOnboarding
+      // also refreshes). Waiting on refresh left users on this screen.
       if (onFinish) onFinish();
       else if (navigation.canGoBack()) navigation.goBack();
+      void refreshSession();
     } catch (e) { setError(errText(e, 'Could not join this program.')); }
     finally { setBusy(false); }
   };
@@ -126,14 +127,13 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   return (
     <Screen>
       <LogoHeader compact />
-      <Text style={typography.title}>Join a program</Text>
+      <Text style={typography.title}>Join Annalakshmi</Text>
       <Text style={typography.body}>
         {user?.phone
           ? `Signed in as •••${user.phone.slice(-4)}. ` : ''}
-        Volunteering is per program: your family joins a program, then
-        picks shelters inside it. If an organizer added you by phone
-        before, signing in with that number claims your existing
-        volunteer record and history.
+        Pick a shelter to serve. If an organizer added you by phone
+        before, signing in with that number brings back your past
+        Sundays.
       </Text>
       <Card>
         <Text style={typography.heading}>Join as a volunteer family</Text>
@@ -168,8 +168,8 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
         <Button title={joined ? 'Joined ✓'
             : hasFamily ? 'Join this program' : 'Register family and join'}
           onPress={join} loading={busy} disabled={joined} />
-        {canRegisterFlow ? (
-          <Button title="Register with members and pick a shelter" variant="secondary"
+        {canRegisterFlow && !hasFamily ? (
+          <Button title="Add family members now instead" variant="ghost"
             onPress={() => (navigation as Nav).navigate(
               'FamilyRegistration' as never)} />
         ) : null}

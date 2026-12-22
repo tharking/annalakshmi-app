@@ -746,17 +746,30 @@ def sunday_post_caption(shift):
 PLACEHOLDER_FAMILY_NAMES = {"my family", "family", "unknown", ""}
 
 
+def _apply_family_name(shift, family_name):
+    """Organizer/host can fix a placeholder family name inline at
+    host-submit/post time; otherwise Ready items are stuck forever."""
+    name = str(family_name or "").strip()
+    if not name or name.lower() in PLACEHOLDER_FAMILY_NAMES:
+        return
+    cook = slot_family(shift, "cook")
+    if cook is not None and cook.name.strip().lower() in PLACEHOLDER_FAMILY_NAMES:
+        cook.name = name
+        cook.save(update_fields=["name", "updated_at"])
+
+
 def _placeholder_family(shift):
     cook = slot_family(shift, "cook")
     return cook is None or cook.name.strip().lower() in PLACEHOLDER_FAMILY_NAMES
 
 
-def submit_host_details(shift, actor, attendees, meal, meals_count):
+def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=""):
     """Host confirms pics/attendees/meal/meals -> Ready for post."""
+    _apply_family_name(shift, family_name)
     if _placeholder_family(shift):
         raise ValueError(
-            "Add your real family name first, so the thank-you post "
-            "does not say 'My family'.")
+            "Add your real family name first (family_name), so "
+            "the thank-you post does not say 'My family'.")
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
         raise ValueError("This Sunday is not waiting for pics.")
     if not str(attendees or "").strip():
@@ -783,12 +796,14 @@ def submit_host_details(shift, actor, attendees, meal, meals_count):
     return shift
 
 
-def confirm_sunday_posted(shift, actor):
+def confirm_sunday_posted(shift, actor, family_name=""):
     """Organizer copied caption, made FB/IG post -> Completed."""
+    _apply_family_name(shift, family_name)
     if _placeholder_family(shift):
         raise ValueError(
-            "Add the host family's real name before posting, so the "
-            "thank-you post does not say 'My family'.")
+            "Add the host family's real name before posting "
+            "(family_name), so the thank-you post does not say "
+            "'My family'.")
     if shift.lifecycle_stage != Shift.Stage.READY_FOR_POST:
         raise ValueError("This Sunday is not ready for post.")
     shift.posted_at = timezone.now()

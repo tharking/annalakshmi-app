@@ -137,3 +137,42 @@ class E2EFixesTests(AnnalakshmiAPITestCase):
         self.assertEqual(item["shift_id"], str(shift.id))
         self.assertIn("Fix Host Family", item["caption"])
         self.assertEqual(item["photo_count"], 1)
+
+
+class PlaceholderFamilyFixTests(AnnalakshmiAPITestCase):
+    def test_organizer_family_name_unblocks_post(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from apps.programs.models import ProgramSupervisor, get_default_program
+        from apps.shelters.models import Shelter
+        from apps.shifts.models import Photo, Shift
+        from apps.shifts.services import assign_family
+        program = get_default_program()
+        shelter = Shelter.objects.create(name="Fix Shelter", program=program)
+        org = User.objects.create_user(phone="+14255550901", name="Org")
+        ProgramSupervisor.objects.create(program=program, user=org)
+        host, _ = make_family("My family", phone="+14255550902")
+        join_program(host, program)
+        shift = Shift.objects.create(
+            shelter=shelter, date=timezone.localdate() - timedelta(days=1))
+        assign_family(shift, host, "cook_delivery", notify=False)
+        Photo.objects.create(shift=shift, consent_confirmed=True,
+                             image_url="https://example.com/x.jpg")
+        auth(self.client, org)
+        # Waiting queue flags placeholder so UI shows rename field.
+        resp = self.client.get(
+            f"/api/v1/programs/{program.slug}/home-summary/")
+        waiting = resp.data["supervisor"]["waiting_for_pics_items"]
+        self.assertTrue(waiting[0]["needs_family_name"])
+        shift.refresh_from_db()
+        self.assertEqual(shift.lifecycle_label, "Waiting for pics")
+        resp = self.client.post(f"/api/v1/shifts/{shift.id}/host-submit/", {
+            "attendees": "A", "meal": "Dal", "meals_count": 10,
+            "family_name": "Sharma family"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["lifecycle_stage"], "ready_for_post")
+        resp = self.client.post(f"/api/v1/shifts/{shift.id}/post/", {},
+                                format="json")
+        self.assertEqual(resp.data["lifecycle_stage"], "completed")

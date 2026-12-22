@@ -130,9 +130,7 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
       <Text style={typography.title}>Sign in</Text>
       <Text style={typography.body}>
         {IS_STAGING
-          ? 'Staging only: enter your number and tap Send. Your code ' +
-            'appears on the next screen, already filled in, because ' +
-            'WhatsApp is not connected yet.'
+          ? 'Enter your number and tap Send.'
           : 'We will send a one-time code to your WhatsApp. There is ' +
             'no password, and we never send SMS codes.'}
       </Text>
@@ -190,12 +188,11 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>
         {IS_STAGING
-          ? `Staging only — code for ${phone} shown because WhatsApp ` +
-            'is not connected yet. It is already filled in below.'
-          : `We sent a one-time code to ${phone} on WhatsApp.`}
+          ? `Code for •••${phone.slice(-4)} is filled in below (staging).`
+          : `We sent a one-time code to •••${phone.slice(-4)} on WhatsApp.`}
       </Text>
       {showDemoCode && devCode ? (
-        <Notice message={`${IS_STAGING ? 'Staging' : 'Demo'} code (not sent on WhatsApp): ${devCode}`} />
+        <Notice message="Staging code filled in below." />
       ) : null}
       <TextField label="One-time code" value={code} onChangeText={setCode}
         keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456" />

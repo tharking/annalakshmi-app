@@ -59,8 +59,8 @@ class Shift(TimeStampedUUIDModel):
     class Status(models.TextChoices):
         # Stored values keep open/offered/assigned for compatibility;
         # lifecycle_stage presents Unassigned/Confirmed/etc.
-        OPEN = "open", "Unassigned"
-        OFFERED = "offered", "Unassigned (family asked)"
+        OPEN = "open", "Needs a family"
+        OFFERED = "offered", "Needs a family (family asked)"
         ASSIGNED = "assigned", "Confirmed"
         WAITING_FOR_PICS = "waiting_for_pics", "Waiting for pics"
         READY_FOR_POST = "ready_for_post", "Ready for post"
@@ -68,7 +68,7 @@ class Shift(TimeStampedUUIDModel):
         CANCELLED = "cancelled", "Cancelled"
 
     class Stage(models.TextChoices):
-        UNASSIGNED = "unassigned", "Unassigned"
+        UNASSIGNED = "unassigned", "Needs a family"
         CONFIRMED = "confirmed", "Confirmed"
         WAITING_FOR_PICS = "waiting_for_pics", "Waiting for pics"
         READY_FOR_POST = "ready_for_post", "Ready for post"

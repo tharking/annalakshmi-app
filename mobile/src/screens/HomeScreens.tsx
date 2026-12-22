@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -16,6 +16,7 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, radius, spacing, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
+import { storage } from '../utils/storage';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -470,6 +471,14 @@ export function HomeScreen() {
   // Onboarding resume: AuthContext exposes no setup state, so derive
   // it from family + shelter membership. Dismissal is local only.
   const [setupDismissed, setSetupDismissed] = useState(false);
+  const setupKey = `setup-dismissed:${user?.phone ?? 'anon'}`;
+  useEffect(() => {
+    let live = true;
+    void storage.getItemAsync(setupKey).then((v) => {
+      if (live && v === '1') setSetupDismissed(true);
+    });
+    return () => { live = false; };
+  }, [setupKey]);
   const mappings = useAsync(
     () => (slug && isVolunteer
       ? api.myShelterMappings(slug) : Promise.resolve([])),
@@ -619,7 +628,10 @@ export function HomeScreen() {
               <Card>
                 <Text style={typography.heading}>Finish setting up</Text>
                 <Text style={typography.body}>
-                  Welcome back — your past service is already here. To finish: {setupSteps.join(', then ')}. Skip any of it for now if you like.
+                  {user?.profile_setup_needed
+                    ? 'Welcome back — your past service is already here. '
+                    : 'Welcome to Annalakshmi. '}
+                  To finish: {setupSteps.join(', then ')}. Skip any of it for now if you like.
                 </Text>
                 {!hasFamily || (family.data && !(family.data.members?.length)) ? (
                   <Button title="Add your family"
@@ -635,7 +647,10 @@ export function HomeScreen() {
                     onPress={() => navigation.navigate('MyShelters')} />
                 ) : null}
                 <Button title="Not now" variant="ghost"
-                  onPress={() => setSetupDismissed(true)} />
+                  onPress={() => {
+                    setSetupDismissed(true);
+                    void storage.setItemAsync(setupKey, '1');
+                  }} />
               </Card>
             ) : null}
             {vol ? <VolunteerSection vol={vol} reload={summary.reload} /> : null}
@@ -662,8 +677,6 @@ export function HomeScreen() {
                   ? 'Join a shelter to start being offered Sundays.'
                   : 'Add your family to volunteer, or ask an organizer about organizing a shelter.'} />
             ) : null}
-            <Button title="Thank-you posts and levels" variant="secondary"
-              onPress={() => navigation.navigate('Recognition')} />
             <Button title="Refresh" variant="ghost" onPress={summary.reload} />
           </>
         )}

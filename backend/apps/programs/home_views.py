@@ -151,7 +151,7 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
 
 def _lifecycle_items(program, shelter_ids=None):
     """Ready-for-post + waiting-for-pics Sundays (organizer queue)."""
-    from apps.shifts.services import slot_family, sunday_post_caption
+    from apps.shifts.services import _placeholder_family, slot_family, sunday_post_caption
     qs = (Shift.objects.filter(
         shelter__program=program,
         status__in=[Shift.Status.READY_FOR_POST,
@@ -171,6 +171,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "shelter_name": shift.shelter.name,
             "shelter_id": str(shift.shelter_id),
             "family_name": cook.name if cook else None,
+            "needs_family_name": _placeholder_family(shift),
             "stage": shift.lifecycle_stage,
             "photo_count": shift.photos.count(),
             "caption": (sunday_post_caption(shift)
@@ -197,6 +198,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "shelter_name": shift.shelter.name,
             "shelter_id": str(shift.shelter_id),
             "family_name": cook.name if cook else None,
+            "needs_family_name": _placeholder_family(shift),
             "stage": "waiting_for_pics",
             "photo_count": shift.photos.count(),
             "caption": None, "photos": []})
