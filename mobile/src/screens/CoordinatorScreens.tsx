@@ -428,7 +428,8 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
                 <Button title="Save override" variant="secondary"
                   disabled={busyId === String(s.id)}
                   onPress={() => void act(String(s.id), () => {
-                    const raw = (overrides[String(s.id)] ?? '').trim();
+                    const raw = (overrides[String(s.id)] ?? (s.serves_override ? String(s.serves_override) : '')).trim();
+                    if (raw && (!Number.isFinite(Number(raw)) || Number(raw) <= 0)) throw new Error('Serves override must be a positive number, or blank.');
                     return api.updateShelterMenu(shelterId, s.id, {
                       serves_override: raw ? Number(raw) : null,
                     });
@@ -524,6 +525,12 @@ export function ShiftManageScreen(
           ? <Text style={typography.small}>{s.pending_applications} families asked to serve</Text> : null}
         {s.open_replacements !== undefined
           ? <Text style={typography.small}>{s.open_replacements} open substitutes</Text> : null}
+        <Text style={typography.body}>
+          Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'not chosen yet'}
+        </Text>
+        <Button title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
+          variant="secondary"
+          onPress={() => navigation.navigate('MenuPartyCard', { shiftId })} />
         {s.party_id ? (
           <Button title="View cook-together Sunday / invite card" variant="secondary"
             onPress={() => navigation.navigate('PartyDetail',

@@ -38,6 +38,8 @@ class ShiftSerializer(serializers.ModelSerializer):
     lifecycle_label = serializers.ReadOnlyField()
     photo_count = serializers.SerializerMethodField()
     post_caption = serializers.SerializerMethodField()
+    menu_items_detail = MenuItemSerializer(source="menu_items", many=True, read_only=True)
+    menu_names = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -46,7 +48,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "host_attendees", "host_meal", "host_meals_count",
                   "host_submitted_at", "posted_at", "photo_count",
                   "post_caption",
-                  "menu_items", "notes", "assigned_family",
+                  "menu_items", "menu_items_detail", "menu_names", "notes", "assigned_family",
                   "cook_family", "delivery_family", "party_id",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "host_attendees", "host_meal",
@@ -76,6 +78,9 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_delivery_family(self, obj) -> dict | None:
         return self._slot(obj, "delivery")
+
+    def get_menu_names(self, obj) -> list:
+        return [m.name for m in obj.menu_items.all()]
 
     def get_photo_count(self, obj) -> int:
         return obj.photos.count()

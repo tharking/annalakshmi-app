@@ -117,6 +117,7 @@ from apps.shifts.views import (
     ShiftGenerateView,
     ShiftListView,
     SundayHostSubmitView,
+    SundayMenuView,
     SundayPostView,
     WaitlistView,
 )
@@ -274,6 +275,8 @@ api = [
          ShiftAssignView.as_view(action="unassign"), name="shift-unassign"),
     path("shifts/<uuid:shift_id>/apply/",
          ShiftApplyView.as_view(), name="shift-apply"),
+    path("shifts/<uuid:shift_id>/menu/",
+         SundayMenuView.as_view(), name="sunday-menu"),
     path("shifts/<uuid:shift_id>/host-submit/",
          SundayHostSubmitView.as_view(), name="sunday-host-submit"),
     path("shifts/<uuid:shift_id>/post/",

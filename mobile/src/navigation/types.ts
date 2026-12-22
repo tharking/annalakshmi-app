@@ -27,7 +27,7 @@ export type MainStackParamList = {
   Waitlist: undefined;
   CookingParties: undefined;
   PartyDetail: { partyId: Id };
-  MenuPartyCard: undefined;
+  MenuPartyCard: { shiftId?: Id } | undefined;
   DeliveryRun: undefined;
   Recognition: undefined;
   AddMembers: undefined;

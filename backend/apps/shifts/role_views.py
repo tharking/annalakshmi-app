@@ -473,7 +473,10 @@ class PartyDetailView(APIView):
         data = CookingPartySerializer(party, context={"request": request}).data
         meals = party.shift.meals_needed if party.shift_id else None
         menu = []
-        for item in party.menu_items.all():
+        party_menu = list(party.menu_items.all())
+        if not party_menu and party.shift_id:
+            party_menu = list(party.shift.menu_items.all())
+        for item in party_menu:
             entry = MenuItemSerializer(item).data
             entry["batches_needed"] = (
                 math.ceil(meals / item.serves) if meals and item.serves else None)

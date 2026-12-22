@@ -493,6 +493,8 @@ export const api = {
   revokeActionLink: (id: Id) =>
     request<unknown>(`action-links/${id}/revoke/`, { method: 'POST', body: {} }),
   menus: () => list<Menu>('menus/'),
+  setSundayMenu: (id: Id, body: { menu_item_ids: Id[]; custom_menu?: string }) =>
+    request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body }),
   myDeliveryRuns: () => list<DeliveryRun>('delivery-runs/mine/'),
   updateDeliveryStatus: (id: Id, status: string) =>
     request<DeliveryRun>(`delivery-runs/${id}/status/`, { method: 'PATCH', body: { status } }),

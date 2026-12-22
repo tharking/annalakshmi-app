@@ -43,8 +43,9 @@ def _invite_context(token):
     program = token.program or (party.program if party else
                                 shift.shelter.program if shift else None)
     meals = shift.meals_needed if shift else None
-    items = list(party.menu_items.all()) if party else (
-        list(shift.menu_items.all()) if shift else [])
+    items = list(party.menu_items.all()) if party else []
+    if not items and shift:
+        items = list(shift.menu_items.all())
     menu = [{"name": item.name, "description": item.description,
              "serves": item.serves, "recipe_notes": item.recipe_notes,
              "batches_needed": math.ceil(meals / item.serves)

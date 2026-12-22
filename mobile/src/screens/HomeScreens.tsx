@@ -99,7 +99,7 @@ function ShiftLine({ shift }: { shift: HomeShiftRef }) {
       </Text>
       {shift.menu?.length
         ? <Text style={typography.small}>Menu: {shift.menu.join(', ')}</Text>
-        : <Text style={typography.small}>Menu to be chosen with your organizer.</Text>}
+        : <Text style={typography.small}>Menu not chosen yet — tap Menu below to choose.</Text>}
       {shift.open_roles?.length
         ? <Chip label={openLabel(shift.open_roles)} /> : null}
     </>
@@ -145,7 +145,7 @@ function VolunteerSection({ vol, reload }: {
                 { partyId: next.party_id! })} />
           ) : null}
           <Button title="Menu for your Sunday" variant="secondary"
-            onPress={() => navigation.navigate('MenuPartyCard')} />
+            onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
           {next.role?.includes('delivery') ? (
             <Button title="Delivery" variant="secondary"
               onPress={() => navigation.navigate('DeliveryRun')} />
@@ -251,6 +251,8 @@ function VolunteerSection({ vol, reload }: {
           onPress={() => navigation.navigate('OpenShifts')} />
         <Button title="Cook together" variant="secondary"
           onPress={() => navigation.navigate('CookingParties')} />
+        <Button title="Join a shelter waitlist" variant="ghost"
+          onPress={() => navigation.navigate('Waitlist')} />
       </Card>
       <SectionTitle>Offer to host / cook together</SectionTitle>
       <Card>

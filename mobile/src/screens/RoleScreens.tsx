@@ -178,9 +178,9 @@ export function ManageHubScreen() {
   const waiting = useAsync(async () => {
     if (!slug || !isSupervisor) return {};
     const [posts, dupes, claims] = await Promise.allSettled([
-      api.recognitionQueue({ status: 'pending' }),
+      api.recognitionQueue({ status: 'draft' }),
       api.duplicateReviews(slug, 'open'),
-      api.claimEvents(slug, 'pending'),
+      api.claimEvents(slug, 'flagged'),
     ]);
     const count = (r: PromiseSettledResult<unknown[]>) =>
       (r.status === 'fulfilled' ? r.value.length : 0);

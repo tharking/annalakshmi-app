@@ -153,6 +153,8 @@ export function OpenShiftsScreen() {
         onPress={() => navigation.navigate('MyApplications')} />
       <Button title="Sundays needing a substitute" variant="secondary"
         onPress={() => navigation.navigate('Replacements')} />
+      <Button title="Join a shelter waitlist" variant="ghost"
+        onPress={() => navigation.navigate('Waitlist')} />
       {!isVolunteer ? (
         <Notice message="You are not a volunteer family here yet, so you cannot ask for a Sunday. Add your family first." tone="error" />
       ) : null}
@@ -641,8 +643,10 @@ export function PartyDetailScreen(
       ) : null}
       <Text style={typography.heading}>Menu and quantities</Text>
       {menu.length === 0
-        ? <EmptyState title="Menu to be confirmed"
-            message="The organizer adds the menu before the Sunday." />
+        ? <EmptyState title="Menu not chosen yet"
+            message={isHost
+              ? 'Choose the menu for this Sunday; it will appear here and on the invite.'
+              : 'The host family will choose the menu before the Sunday.'} />
         : menu.map((m) => (
           <Card key={String(m.id)}>
             <Text style={typography.body}>{m.name ?? 'Menu item'}</Text>
@@ -657,6 +661,12 @@ export function PartyDetailScreen(
             {m.recipe_notes ? <Text style={typography.small}>{m.recipe_notes}</Text> : null}
             {m.allergens ? <Text style={typography.small}>Allergens: {m.allergens}</Text> : null}
           </Card>))}
+      {isHost && p.shift ? (
+        <Button title={menu.length ? 'Change menu' : 'Choose menu'}
+          variant="secondary"
+          onPress={() => navigation.navigate('MenuPartyCard',
+            { shiftId: p.shift! })} />
+      ) : null}
       {!isHost ? joinAsks : null}
       <Button title="Upload cook-together photos" variant="secondary"
         onPress={() => navigation.navigate('PhotoUpload',

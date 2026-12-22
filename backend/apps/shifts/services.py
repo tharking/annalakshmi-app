@@ -302,7 +302,8 @@ def send_due_reminders(today=None):
             log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1MONTH_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"on Sunday {offer.shift.date:%b %d} (about a month away). "
-                           f"Need a replacement? Reply and we will help.",
+                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}. "
+                           f"Need a substitute? Reply and we will help.",
                            reference_id=offer.id,
                            program=offer.shift.shelter.program,
                            template_kind="reminder_1month",
@@ -317,7 +318,8 @@ def send_due_reminders(today=None):
             log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1WEEK_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"this Sunday {offer.shift.date:%b %d}. "
-                           f"Need a replacement? Reply and we will help.",
+                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}. "
+                           f"Need a substitute? Reply and we will help.",
                            reference_id=offer.id,
                            program=offer.shift.shelter.program,
                            template_kind="reminder_1week",
@@ -531,7 +533,10 @@ def _sync_party(shift):
                      .select_related("menu_item")]
         if items:
             party.menu_items.set(items)
-    elif party.host_family_id != cook.id:
+    if party is not None and list(shift.menu_items.all()):
+        # Sunday menu is source of truth; invite card follows it.
+        party.menu_items.set(shift.menu_items.all())
+    if party is not None and party.host_family_id != cook.id:
         # New host: never carry the old host's private address over.
         party.host_family = cook
         party.address = ""
@@ -728,6 +733,9 @@ def sunday_post_caption(shift):
         f"{shift.host_meal or 'a fresh meal'} for {meals} people "
         f"at {shift.shelter.name}.",
     ]
+    menu = ", ".join(m.name for m in shift.menu_items.all())
+    if menu and not shift.host_meal:
+        lines += ["", f"Menu: {menu}"]
     if shift.host_attendees:
         lines += ["", f"Cooking together: {shift.host_attendees}"]
     lines += ["", "Together We Serve Better.",

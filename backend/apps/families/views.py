@@ -101,6 +101,14 @@ class FamilyCreateView(APIView):
                 return Response(data, status=200)
             return Response({"detail": "Your family is already registered. "
                                        "You can update it from your family profile."}, status=400)
+        if request.data.get("program_slug"):
+            from apps.programs.models import Program as _Program
+            if not _Program.objects.filter(
+                    slug=request.data["program_slug"], is_active=True).exists():
+                return Response(
+                    {"detail": "We could not find the Annalakshmi group in "
+                               "that signup link. Check the link and try again.",
+                     "code": "unknown_program"}, status=400)
         data = {k: v for k, v in request.data.items() if k != "program_slug"}
         serializer = FamilySerializer(data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)

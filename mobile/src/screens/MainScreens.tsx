@@ -95,6 +95,14 @@ function SundayCard({ s, canManage, isHost, onDone }: {
         {s.delivery_family?.name ?? 'needs a family'}
       </Text>
       <Chip label={s.lifecycle_label ?? statusLabel(stage)} selected />
+      <Text style={typography.small}>
+        Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'not chosen yet'}
+      </Text>
+      {(isHost || canManage) && stage !== 'completed' && stage !== 'cancelled' ? (
+        <Button title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
+          variant="secondary"
+          onPress={() => navigation.navigate('MenuPartyCard', { shiftId: s.id })} />
+      ) : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {stage === 'waiting_for_pics' && (isHost || canManage) ? (
         <>
@@ -390,16 +398,65 @@ export function CookingPartiesScreen() {
   );
 }
 
-export function MenuPartyCardScreen() {
-  const { data, error, loading, reload } = useAsync(() => api.menus());
+export function MenuPartyCardScreen(
+  { route }: { route: { params?: { shiftId?: string | number } } },
+) {
+  const shiftId = route.params?.shiftId;
+  const menus = useAsync(() => api.menus());
+  const shift = useAsync(
+    () => (shiftId ? api.shift(shiftId) : Promise.resolve(undefined)),
+    [shiftId]);
+  const [selected, setSelected] = useState<string[] | undefined>();
+  const [custom, setCustom] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const current = selected ?? (shift.data?.menu_items ?? []).map(String);
+  const toggle = (id: string) => setSelected(
+    current.includes(id) ? current.filter((x) => x !== id) : [...current, id]);
+  const save = async () => {
+    if (!shiftId) { setError('Open this from your Sunday to choose its menu.'); return; }
+    if (!current.length && !custom.trim()) {
+      setError('Pick at least one menu item, or write your own menu.'); return;
+    }
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const saved = await api.setSundayMenu(shiftId, {
+        menu_item_ids: current, custom_menu: custom.trim() || undefined,
+      });
+      setSelected((saved.menu_items ?? []).map(String));
+      setCustom('');
+      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Sunday and invite card.`);
+      await shift.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the menu.');
+    } finally { setBusy(false); }
+  };
   return (
     <Screen>
       <Text style={typography.title}>Menu for your Sunday</Text>
-      {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
-        : (data ?? []).length === 0
-          ? <EmptyState title="No menu yet"
-              message="Your organizer adds the menu here before your Sunday." />
-          : (data ?? []).map((m) => (
+      {shift.data ? (
+        <Text style={typography.body}>
+          {formatDate(shift.data.date)} · {shift.data.shelter?.name ?? 'Sunday service'}
+          {shift.data.meals_needed ? ` · ${shift.data.meals_needed} meals` : ''}
+        </Text>
+      ) : null}
+      {shift.data?.menu_names?.length ? (
+        <Notice message={`Current menu: ${shift.data.menu_names.join(', ')}`} tone="success" />
+      ) : (
+        <Text style={typography.small}>
+          No menu chosen yet. Pick items below, or write your own
+          (including a restaurant order), then save.
+        </Text>
+      )}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      {menus.loading || shift.loading ? <Loading />
+        : menus.error ? <ErrorState message={menus.error} onRetry={menus.reload} />
+        : (menus.data ?? []).length === 0
+          ? <EmptyState title="Menu library is empty"
+              message="Write your own menu below and save it for this Sunday." />
+          : (menus.data ?? []).map((m) => (
               <Card key={String(m.id)}>
                 <Text style={typography.heading}>{m.name ?? 'Menu'}</Text>
                 <Text style={typography.small}>
@@ -408,7 +465,21 @@ export function MenuPartyCardScreen() {
                 {m.description ? <Text style={typography.body}>{m.description}</Text> : null}
                 {m.recipe_notes ? <Text style={typography.small}>{m.recipe_notes}</Text> : null}
                 {m.allergens ? <Text style={typography.small}>Allergens: {m.allergens}</Text> : null}
+                <Button
+                  title={current.includes(String(m.id)) ? 'Selected — tap to remove' : 'Select for this Sunday'}
+                  variant={current.includes(String(m.id)) ? 'primary' : 'secondary'}
+                  onPress={() => toggle(String(m.id))} />
               </Card>))}
+      <TextField label="Or write your own menu / restaurant order"
+        value={custom} onChangeText={setCustom}
+        placeholder="e.g. Pizza and salad from a restaurant" />
+      <Button title="Save menu for this Sunday" loading={busy}
+        onPress={() => void save()} />
+      {shift.data?.party_id ? (
+        <Text style={typography.small}>
+          Saved menu appears on your cook-together invite card too.
+        </Text>
+      ) : null}
     </Screen>
   );
 }
@@ -448,10 +519,18 @@ export function DeliveryRunScreen() {
                 {run.shift?.shelter?.address ? <Text style={typography.body}>{run.shift.shelter.address}</Text> : null}
                 {run.notes ? <Text style={typography.small}>{run.notes}</Text> : null}
                 {run.status ? <Chip label={statusLabel(run.status)} /> : null}
+                {run.family?.name ? <Text style={typography.small}>Family: {run.family.name}</Text> : null}
+                {run.status !== 'delivered' ? (<>
                 <Button title="On our way" variant="secondary" loading={busyId === String(run.id)}
+                  disabled={run.status === 'en_route'}
                   onPress={() => setStatus(run.id, 'en_route')} />
                 <Button title="Delivered" loading={busyId === String(run.id)}
-                  onPress={() => setStatus(run.id, 'delivered')} />
+                  onPress={async () => {
+                    const ok = await confirmAction('Mark delivered?',
+                      'This records the Sunday as served.', 'Delivered');
+                    if (ok) void setStatus(run.id, 'delivered');
+                  }} />
+                </>) : <Chip label="Delivered" selected />}
               </Card>))}
     </Screen>
   );
@@ -483,7 +562,7 @@ export function RecognitionScreen() {
               <Card key={String(a.family_id ?? i)}>
                 <Text style={typography.body}>{a.family_name ?? 'Family'}</Text>
                 <Chip label={a.tier && a.tier !== 'none'
-                  ? a.tier.replace(/^./, (c) => c.toUpperCase()) : 'Silver'} />
+                  ? a.tier.replace(/^./, (c) => c.toUpperCase()) : 'No level yet'} />
                 {a.services_last_12m !== undefined
                   ? <Text style={typography.small}>{a.services_last_12m} {plural(a.services_last_12m, 'Sunday', 'Sundays')} served in the last 12 months</Text> : null}
               </Card>))}

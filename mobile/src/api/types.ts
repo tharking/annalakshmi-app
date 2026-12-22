@@ -537,7 +537,7 @@ export interface Shift {
   host_meals_count?: number | null; host_submitted_at?: string | null;
   posted_at?: string | null; photo_count?: number;
   post_caption?: string | null;
-  menu_items?: Id[];
+  menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
   assigned_family?: PublicFamily | null;
   cook_family?: PublicFamily | null;
   delivery_family?: PublicFamily | null;

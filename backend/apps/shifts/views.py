@@ -445,6 +445,11 @@ class DeliveryRunStatusView(APIView):
         if new_status not in DeliveryRun.Status.values:
             return Response({"detail": f"status must be one of {DeliveryRun.Status.values}."},
                             status=400)
+        if run.status == DeliveryRun.Status.DELIVERED and \
+                new_status != DeliveryRun.Status.DELIVERED:
+            return Response(
+                {"detail": "This delivery is already marked delivered."},
+                status=400)
         if new_status == DeliveryRun.Status.DELIVERED:
             services.complete_delivery(run, meals=request.data.get("meals_delivered"))
         else:
@@ -584,5 +589,54 @@ class SundayPostView(APIView):
             services.confirm_sunday_posted(shift, request.user)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
+        return Response(ShiftSerializer(
+            shift, context={"request": request}).data)
+
+
+class SundayMenuView(APIView):
+    """POST shifts/<id>/menu/ {menu_item_ids:[], custom_menu?:str}
+    Host family or organizer selects Sunday menu; invite card syncs.
+    Custom/restaurant text creates/reuses a library item."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program")
+            .prefetch_related("offers__family", "menu_items", "parties"),
+            pk=shift_id)
+        fam = get_user_family(request.user)
+        cook = services.slot_family(shift, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        if not is_host and not can_coordinate_program(
+                request.user, shift.shelter.program):
+            return Response(
+                {"detail": "Only the host family or an organizer can "
+                           "choose the menu for this Sunday."}, status=403)
+        if shift.lifecycle_stage in ("completed", "cancelled"):
+            return Response({"detail": "This Sunday is already completed."},
+                            status=400)
+        ids = request.data.get("menu_item_ids") or []
+        if not isinstance(ids, list):
+            return Response({"detail": "menu_item_ids must be a list."},
+                            status=400)
+        items = list(MenuItem.objects.filter(pk__in=ids, is_active=True))
+        if len(items) != len(set(str(i) for i in ids)):
+            return Response({"detail": "One menu item was not found."},
+                            status=400)
+        custom = str(request.data.get("custom_menu") or "").strip()
+        if custom:
+            item, _ = MenuItem.objects.get_or_create(
+                name=custom[:160],
+                defaults={"category": MenuItem.Category.MAIN,
+                          "description": "Host-chosen menu / restaurant order."})
+            if item not in items:
+                items.append(item)
+        if not items:
+            return Response(
+                {"detail": "Pick at least one menu item, or write your own menu."},
+                status=400)
+        shift.menu_items.set(items)
+        services._sync_party(shift)
         return Response(ShiftSerializer(
             shift, context={"request": request}).data)
