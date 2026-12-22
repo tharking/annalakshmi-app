@@ -358,6 +358,14 @@ def supervisor_family_payload(family, program):
         or family.members.order_by("created_at").first()
     membership = family.program_memberships.filter(program=program).first()
     from apps.communications.optin import opt_in_payload
+    from apps.shifts.fairness import fairness_for_family
+
+    # Distance vs the family's preferred shelter when one is set
+    # (and in this program); the assign pool endpoint takes an
+    # explicit ?shelter= for the Sunday being assigned.
+    preferred = family.preferred_shelter
+    if preferred is not None and preferred.program_id != program.id:
+        preferred = None
 
     return {
         "family_id": str(family.id), "name": family.name,
@@ -374,6 +382,7 @@ def supervisor_family_payload(family, program):
         # WhatsApp opt-in status/basis/attester: opted-out and
         # unknown volunteers receive no shift messages (see optin.py).
         "whatsapp_opt_in": opt_in_payload(program, family),
+        "fairness": fairness_for_family(family, shelter=preferred),
     }
 
 

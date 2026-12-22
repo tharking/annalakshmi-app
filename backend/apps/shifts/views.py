@@ -50,13 +50,71 @@ def _require_family(request):
     return fam, None
 
 
+QUEUE_STAGES = ("ready_for_post", "waiting_for_pics")
+_QUEUE_ALIASES = {
+    "ready_waiting": QUEUE_STAGES,
+    "ready": ("ready_for_post",),
+    "waiting": ("waiting_for_pics",),
+    "ready_for_post": ("ready_for_post",),
+    "waiting_for_pics": ("waiting_for_pics",),
+}
+
+
+def parse_stage_filter(request, queue_only=False):
+    """(stages_tuple_or_None, error_response).
+
+    Unified lifecycle filter: ?stage=ready_for_post,waiting_for_pics
+    (comma list, single value still works) or the queue shorthand
+    ?queue=ready_waiting|ready|waiting. Both together intersect.
+    Unknown values are a 400, never a silently empty list."""
+    stages = None
+    raw_stage = request.query_params.get("stage")
+    if raw_stage:
+        parsed = tuple(v.strip() for v in raw_stage.split(",") if v.strip())
+        unknown = [v for v in parsed if v not in Shift.Stage.values]
+        if unknown or not parsed:
+            return None, Response(
+                {"detail": "stage must be one or more of "
+                           f"{Shift.Stage.values} (comma-separated)."},
+                status=400)
+        if queue_only and any(v not in QUEUE_STAGES for v in parsed):
+            return None, Response(
+                {"detail": "This queue only holds ready_for_post and "
+                           "waiting_for_pics Sundays."}, status=400)
+        stages = parsed
+    raw_queue = request.query_params.get("queue")
+    if raw_queue:
+        queue_stages = _QUEUE_ALIASES.get(raw_queue.strip())
+        if queue_stages is None:
+            return None, Response(
+                {"detail": "queue must be ready_waiting, ready or waiting."},
+                status=400)
+        stages = tuple(v for v in queue_stages
+                       if stages is None or v in stages)
+    return stages, None
+
+
+def queue_sort(rows):
+    """Ready first (post it), then waiting (chase it), oldest first."""
+    order = {"ready_for_post": 0, "waiting_for_pics": 1}
+    return sorted(rows, key=lambda sh: (
+        order.get(sh.lifecycle_stage, 9), sh.date, sh.shelter.name))
+
+
 class ShiftListView(APIView):
     serializer_class = ShiftSerializer  # for OpenAPI schema
-    """GET shifts/?shelter={id}&from=YYYY-MM-DD&to=YYYY-MM-DD"""
+    """GET shifts/?shelter={id}&from=YYYY-MM-DD&to=YYYY-MM-DD
+    Unified lifecycle filter: ?stage=ready_for_post,waiting_for_pics
+    or ?queue=ready_waiting (ready first, then waiting, oldest
+    first). An explicit stage/queue filter lifts the default
+    date window, so old waiting Sundays never fall out of view."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        stages, err = parse_stage_filter(request)
+        if err:
+            return err
         qs = Shift.objects.select_related("shelter", "shelter__program") \
             .prefetch_related("offers__family__members", "menu_items", "parties")
         ids = user_program_ids(request.user)
@@ -73,10 +131,10 @@ class ShiftListView(APIView):
                     qs = qs.filter(**{lookup: date_cls.fromisoformat(value)})
                 except ValueError:
                     return Response({"detail": f"'{param}' must be YYYY-MM-DD."}, status=400)
-        if not request.query_params.get("from") and not request.query_params.get("to"):
+        if stages is None and not request.query_params.get("from") \
+                and not request.query_params.get("to"):
             from datetime import timedelta
 
-            from django.utils import timezone
             today = timezone.localdate()
             qs = qs.filter(date__gte=today - timedelta(days=7),
                            date__lte=today + timedelta(days=56))
@@ -95,20 +153,116 @@ class ShiftListView(APIView):
                                       sh.date))
             return Response(ShiftSerializer(
                 rows[:200], many=True, context={"request": request}).data)
+        if stages is not None:
+            # Lifecycle stage filter (derived for past Confirmed).
+            rows = [sh for sh in qs if sh.lifecycle_stage in stages]
+            if set(stages) <= set(QUEUE_STAGES):
+                rows = queue_sort(rows)
+            return Response(ShiftSerializer(
+                rows[:200], many=True, context={"request": request}).data)
         if view != "all":
             # Default: past unassigned/cancelled Sundays are noise,
             # not action items; waiting/ready/completed past stays.
             qs = qs.exclude(date__lt=today, status__in=[
                 Shift.Status.OPEN, Shift.Status.OFFERED,
                 Shift.Status.CANCELLED])
-        stage = request.query_params.get("stage")
-        if stage:
-            # Lifecycle stage filter (derived for past Confirmed).
-            rows = [sh for sh in qs if sh.lifecycle_stage == stage]
-            return Response(ShiftSerializer(
-                rows[:200], many=True, context={"request": request}).data)
         return Response(ShiftSerializer(qs[:200], many=True,
                                         context={"request": request}).data)
+
+
+class ShiftQueueView(APIView):
+    """GET shifts/queue/?program={slug}&shelter={id}
+    &stage=ready_for_post,waiting_for_pics (or ?queue=ready|waiting)
+
+    The unified Ready/Waiting queue: one list, ready first then
+    waiting, oldest first, with counts for both stages (counts
+    ignore the stage filter so tabs/badges stay truthful).
+    Organizers see their scope (coordinator: own shelters;
+    supervisor/admin: program/all); a volunteer sees only Sundays
+    their own family hosts. Derived waiting (past Confirmed) is
+    included; no date window hides old items."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        stages, err = parse_stage_filter(request, queue_only=True)
+        if err:
+            return err
+        stages = stages or QUEUE_STAGES
+        from django.db.models import Q
+
+        qs = (Shift.objects.select_related("shelter", "shelter__program")
+              .prefetch_related("offers__family__members", "menu_items",
+                                "parties", "photos")
+              .filter(Q(status__in=[Shift.Status.READY_FOR_POST,
+                                    Shift.Status.WAITING_FOR_PICS])
+                      | Q(status=Shift.Status.ASSIGNED,
+                          date__lt=timezone.localdate())))
+        ids = user_program_ids(request.user)
+        if ids is not None:
+            qs = qs.filter(shelter__program_id__in=ids)
+        if request.query_params.get("program"):
+            qs = qs.filter(
+                shelter__program__slug=request.query_params["program"])
+        if request.query_params.get("shelter"):
+            from django.core.exceptions import ValidationError
+
+            try:
+                qs = qs.filter(shelter_id=request.query_params["shelter"])
+                rows = list(qs)
+            except ValidationError:
+                return Response({"detail": "shelter must be a shelter id."},
+                                status=400)
+        else:
+            rows = list(qs)
+        rows = [sh for sh in rows if sh.lifecycle_stage in QUEUE_STAGES]
+
+        from apps.programs.permissions import (
+            coordinator_shelter_ids,
+            is_global_admin,
+            supervised_program_ids,
+        )
+
+        user = request.user
+        admin = is_global_admin(user)
+        supervised = supervised_program_ids(user)
+        coordinated = set(coordinator_shelter_ids(user))
+        fam = get_user_family(user)
+
+        def visible(shift):
+            if admin or shift.shelter.program_id in supervised \
+                    or str(shift.shelter_id) in coordinated:
+                return True
+            if fam is None:
+                return False
+            # Prefetched offers: own-host check without a query/row.
+            return any(
+                offer.family_id == fam.id
+                and offer.status in ("accepted", "completed")
+                and offer.role in ("cook", "cook_delivery")
+                for offer in shift.offers.all())
+
+        rows = queue_sort([sh for sh in rows if visible(sh)])
+        counts = {
+            "ready_for_post": sum(
+                1 for sh in rows if sh.lifecycle_stage == "ready_for_post"),
+            "waiting_for_pics": sum(
+                1 for sh in rows
+                if sh.lifecycle_stage == "waiting_for_pics"),
+        }
+        counts["total"] = counts["ready_for_post"] + counts["waiting_for_pics"]
+        items = []
+        for shift in [sh for sh in rows
+                      if sh.lifecycle_stage in stages][:200]:
+            data = ShiftSerializer(
+                shift, context={"request": request}).data
+            checklist = services.waiting_for_pics_checklist(shift)
+            data["queue_stage"] = shift.lifecycle_stage
+            data["checklist"] = checklist["items"]
+            data["missing"] = checklist["missing"]
+            items.append(data)
+        return Response({"counts": counts, "items": items})
+
 
 
 class ShiftGenerateView(APIView):
@@ -270,9 +424,16 @@ class WaitlistView(APIView):
             qs = WaitlistEntry.objects.filter(family=fam)
         else:
             qs = WaitlistEntry.objects.none()
+        rows = list(qs.select_related("family", "shelter", "program"))
+        from .fairness import fairness_for_families
+
+        context = {"request": request, "fairness_by_family":
+                   fairness_for_families(
+                       [r.family for r in rows],
+                       shelter={r.family_id: r.shelter for r in rows
+                                if r.shelter_id})}
         return Response(WaitlistEntrySerializer(
-            qs.select_related("family", "shelter", "program"),
-            many=True, context={"request": request}).data)
+            rows, many=True, context=context).data)
 
     def post(self, request):
         fam, err = _require_family(request)
@@ -700,24 +861,42 @@ class PhotoCreateView(APIView):
 
 
 class SundayHostSubmitView(APIView):
-    """POST shifts/<id>/host-submit/ — host family (or organizer)
-    confirms pics already uploaded + attendees/meal/meals.
-    Waiting for pics -> Ready for post."""
+    """GET shifts/<id>/host-submit/ — prefill for the form
+    (attendees from the cook-together party, meal from the menu,
+    meals from delivery/target; see services.host_submit_prefill).
+    POST — host family (or organizer) confirms pics already
+    uploaded + attendees/meal/meals. Waiting -> Ready for post.
+    Same permission for both: host family or program organizer."""
     serializer_class = ShiftSerializer
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
-    def post(self, request, shift_id):
+    def _shift_or_error(self, request, shift_id):
         shift = get_object_or_404(
             Shift.objects.select_related("shelter__program")
-            .prefetch_related("offers__family", "photos"), pk=shift_id)
+            .prefetch_related("offers__family", "photos", "menu_items",
+                              "parties__menu_items",
+                              "parties__join_requests__family"),
+            pk=shift_id)
         fam = get_user_family(request.user)
         cook = services.slot_family(shift, "cook")
         is_host = bool(fam and cook and fam.id == cook.id)
         if not is_host and not can_coordinate_program(
                 request.user, shift.shelter.program):
-            return Response({"detail": "Only the host family can do this."},
-                            status=403)
+            return None, Response(
+                {"detail": "Only the host family can do this."}, status=403)
+        return shift, None
+
+    def get(self, request, shift_id):
+        shift, err = self._shift_or_error(request, shift_id)
+        if err:
+            return err
+        return Response(services.host_submit_prefill(shift))
+
+    def post(self, request, shift_id):
+        shift, err = self._shift_or_error(request, shift_id)
+        if err:
+            return err
         # Optional pics in same request (multipart image files).
         from .models import Photo
         consent = str(request.data.get("consent_confirmed", "")).lower() in (

@@ -48,7 +48,20 @@ class ShelterListCreateView(APIView):
                 shelters = shelters.filter(program_id__in=ids)
         serializer = (ShelterSerializer if is_coordinator(request.user)
                       else PublicShelterSerializer)
-        return Response(serializer(shelters, many=True).data)
+        rows = list(shelters)
+        # Bulk volunteer counts; serializer hides (null) every
+        # shelter that is not the caller's own (see
+        # VolunteerCountMixin own/hidden rule).
+        from django.db.models import Count, Q
+
+        counts = {row["id"]: row["n"] for row in Shelter.objects.filter(
+            id__in=[r.id for r in rows]).annotate(n=Count(
+                "volunteer_mappings",
+                filter=Q(volunteer_mappings__is_active=True,
+                         volunteer_mappings__eligible=True))).values("id", "n")}
+        return Response(serializer(
+            rows, many=True,
+            context={"request": request, "volunteer_counts": counts}).data)
 
     def post(self, request):
         data = dict(request.data)
@@ -69,7 +82,8 @@ class ShelterListCreateView(APIView):
                 {"detail": "Only an organizer with setup access can add a "
                            "shelter to this program."},
                 status=403)
-        serializer = ShelterSerializer(data=data)
+        serializer = ShelterSerializer(
+            data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -94,7 +108,8 @@ class ShelterDetailView(APIView):
         serializer = (ShelterSerializer
                       if is_coordinator(request.user, shelter=shelter)
                       else PublicShelterSerializer)
-        return Response(serializer(shelter).data)
+        return Response(serializer(
+            shelter, context={"request": request}).data)
 
 
     def patch(self, request, shelter_id):
@@ -109,7 +124,9 @@ class ShelterDetailView(APIView):
                 status=403)
         data = {k: v for k, v in request.data.items()
                 if k not in ("program", "program_slug", "slug")}
-        serializer = ShelterSerializer(shelter, data=data, partial=True)
+        serializer = ShelterSerializer(
+            shelter, data=data, partial=True,
+            context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)

@@ -70,14 +70,39 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading,
       accessibilityLabel={title}
       accessibilityState={{ disabled: Boolean(busy), busy: Boolean(loading) }}
       style={({ pressed }) => [styles.button, styles[variant], pressed && styles.pressed, busy && styles.disabled]}>
-      {loading ? <ActivityIndicator color={variant === 'primary' ? '#fff' : colors.purple} />
+      {loading ? <ActivityIndicator color={variant === 'danger' ? colors.danger : colors.purple} />
         : <View style={styles.buttonInner}>
             {icon ? <AppIcon name={icon} size={20}
-              color={variant === 'primary' ? '#fff' : variant === 'danger' ? colors.danger : colors.purple} /> : null}
-            <Text style={[styles.buttonText, variant !== 'primary' && styles.buttonTextAlt,
+              color={variant === 'danger' ? colors.danger : colors.purple} /> : null}
+            <Text style={[styles.buttonText,
+              variant !== 'primary' && styles.buttonTextLink,
               variant === 'danger' && { color: colors.danger }]}>{title}</Text>
           </View>}
     </Pressable>
+  );
+}
+
+/** Secondary action: a plain text link. Screens get ONE primary
+ * (gold) Button; everything else is a TextLink (or Button
+ * variant secondary/ghost/danger, which render the same way). */
+export function TextLink({ title, onPress, disabled, danger }: {
+  title: string; onPress: () => void; disabled?: boolean; danger?: boolean;
+}) {
+  return <Button title={title} variant={danger ? 'danger' : 'ghost'}
+    disabled={disabled} onPress={onPress} />;
+}
+
+/** One row of filter chips (state / role / section filters). */
+export function FilterRow<T extends string>({ options, value, onChange }: {
+  options: [T, string][]; value: T; onChange: (v: T) => void;
+}) {
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {options.map(([key, label]) => (
+        <Chip key={key} label={label} selected={value === key}
+          onPress={() => onChange(key)} />
+      ))}
+    </View>
   );
 }
 
@@ -286,9 +311,17 @@ export function CheckboxRow({ label, description, value, onChange, disabled }: {
 
 /** Shared loading / empty / error states so every screen behaves the same. */
 export function Loading() { return <View style={styles.state}><ActivityIndicator color={colors.purple} size="large" /></View>; }
-export function EmptyState({ title, message }: { title: string; message?: string }) {
+/** Empty state always names the next action: pass actionTitle +
+ * onAction for the one gold next step (or a message that says
+ * exactly what to do next when the action is already on screen). */
+export function EmptyState({ title, message, actionTitle, onAction }: {
+  title: string; message?: string;
+  actionTitle?: string; onAction?: () => void;
+}) {
   return <Card><Text style={typography.heading}>{title}</Text>
-    {message ? <Text style={typography.small}>{message}</Text> : null}</Card>;
+    {message ? <Text style={typography.small}>{message}</Text> : null}
+    {actionTitle && onAction
+      ? <Button title={actionTitle} onPress={onAction} /> : null}</Card>;
 }
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
@@ -450,14 +483,16 @@ const styles = StyleSheet.create({
   sewaLogo: { width: 44, height: 44, borderRadius: 0 },
   sewaText: { fontSize: 13, color: colors.muted },
   button: { borderRadius: radius.md, minHeight: 48, paddingVertical: 14, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
-  primary: { backgroundColor: colors.purple },
-  secondary: { backgroundColor: colors.goldLight },
-  danger: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.danger },
-  ghost: { backgroundColor: 'transparent' },
+  // The one primary action per screen is gold; purple text on
+  // goldLight passes AA. Secondary/danger/ghost are text links.
+  primary: { backgroundColor: colors.goldLight, borderWidth: 1, borderColor: colors.gold },
+  secondary: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10, paddingHorizontal: 4, alignItems: 'flex-start' },
+  danger: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10, paddingHorizontal: 4, alignItems: 'flex-start' },
+  ghost: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10, paddingHorizontal: 4, alignItems: 'flex-start' },
   pressed: { opacity: 0.8 }, disabled: { opacity: 0.5 },
   buttonInner: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  buttonTextAlt: { color: colors.purple },
+  buttonText: { color: colors.purple, fontSize: 16, fontWeight: '700' },
+  buttonTextLink: { color: colors.purple, fontWeight: '600', textDecorationLine: 'underline' },
   field: { gap: spacing.sm },
   label: { fontSize: 15, fontWeight: '600', color: colors.purple },
   input: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,

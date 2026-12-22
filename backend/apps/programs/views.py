@@ -250,7 +250,36 @@ class ProgramMembersView(APIView):
             "family", "program").prefetch_related(
             "family__members", "family__shelter_mappings__shelter",
             "family__whatsapp_opt_ins")
-        return Response(ProgramMembershipSerializer(qs, many=True).data)
+        rows = list(qs)
+        # Assign pool fairness (bulk). ?shelter=<id> (a shelter in
+        # this program) adds the area/city distance proxy vs that
+        # shelter; without it distance is null.
+        shelter = None
+        shelter_id = request.query_params.get("shelter")
+        if shelter_id:
+            from django.core.exceptions import ValidationError
+
+            from apps.shelters.models import Shelter
+
+            try:
+                shelter = Shelter.objects.filter(
+                    pk=shelter_id, program=program).first()
+            except ValidationError:
+                shelter = None
+            if shelter is None:
+                return Response(
+                    {"detail": "shelter must be a shelter in this program."},
+                    status=400)
+        from apps.shifts.fairness import fairness_for_families
+
+        context = {
+            "request": request,
+            "fairness_shelter": shelter,
+            "fairness_by_family": fairness_for_families(
+                [r.family for r in rows], shelter=shelter),
+        }
+        return Response(ProgramMembershipSerializer(
+            rows, many=True, context=context).data)
 
     def post(self, request, slug):
         """Add an existing family by primary phone (or family_id), or

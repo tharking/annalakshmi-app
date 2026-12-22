@@ -236,7 +236,14 @@ class ShiftApplyView(APIView):
         qs = shift.applications.select_related("family", "shift__shelter")
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
-        return Response(ShiftApplicationSerializer(qs, many=True).data)
+        rows = list(qs)
+        from .fairness import fairness_for_families
+
+        context = {"request": request, "fairness_by_family":
+                   fairness_for_families([r.family for r in rows],
+                                         shelter=shift.shelter)}
+        return Response(ShiftApplicationSerializer(
+            rows, many=True, context=context).data)
 
     def post(self, request, shift_id):
         shift = shift_or_404(request, shift_id)
@@ -280,7 +287,16 @@ class MyApplicationsView(APIView):
         if family is None:
             return Response([])
         qs = family.shift_applications.select_related("shift__shelter")
-        return Response(ShiftApplicationSerializer(qs, many=True).data)
+        rows = list(qs)
+        from .fairness import fairness_for_families
+
+        # Own fairness; distance is per-Sunday shelter, so the bulk
+        # map (one shelter) is not reused across shelters — the
+        # serializer recomputes when the shelter differs.
+        context = {"request": request, "fairness_by_family":
+                   fairness_for_families([family])}
+        return Response(ShiftApplicationSerializer(
+            rows, many=True, context=context).data)
 
 
 class ApplicationActionView(APIView):
@@ -400,8 +416,18 @@ class ReplacementListView(APIView):
             qs = qs.filter(
                 shift__shelter__program__slug=request.query_params["program"])
         qs = qs.filter(status=request.query_params.get("status", "open"))
+        rows = list(qs)
+        from .fairness import fairness_for_families
+
+        claimed = [r.claimed_by_family for r in rows
+                   if r.claimed_by_family_id]
+        context = {"request": request, "fairness_by_family":
+                   fairness_for_families(
+                       claimed,
+                       shelter={r.claimed_by_family_id: r.shift.shelter
+                                for r in rows if r.claimed_by_family_id})}
         return Response(ReplacementRequestSerializer(
-            qs, many=True, context={"request": request}).data)
+            rows, many=True, context=context).data)
 
 
 class ReplacementActionView(APIView):

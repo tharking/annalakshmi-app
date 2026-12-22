@@ -184,7 +184,7 @@ export function HistoryImportScreen() {
           + "2026-11-01,Sophia's Way,Sharma family,+14255550123,50"} />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Preview (imports nothing)" loading={busy}
+      <Button title="Preview (imports nothing)" variant="secondary" loading={busy}
         onPress={() => void runPreview()} />
       {preview ? (
         <>
@@ -228,7 +228,7 @@ export function HistoryImportScreen() {
           ? <ErrorState message={recent.error} onRetry={recent.reload} />
           : (recent.data ?? []).length === 0
             ? <EmptyState title="No history imports yet"
-                message="Previewed and confirmed imports will appear here." />
+                message="Next: preview a history file above. Previewed and confirmed imports will appear here." />
             : (recent.data ?? []).map((b) => (
               <Card key={String(b.id)}>
                 <Text style={typography.body}>
@@ -364,7 +364,9 @@ export function FamilyCleanupScreen() {
                 onRetry={members.reload} />
             : families.length === 0
               ? <EmptyState title="No families match"
-                  message="Try a different search." />
+                  message="Try a different search, or clear it to see every family."
+                  actionTitle="Clear search"
+                  onAction={() => setQuery('')} />
               : (<>
                 {picker('Keep this family', survivingId,
                   setSurvivingId, absorbedId)}

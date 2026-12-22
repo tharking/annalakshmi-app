@@ -4,6 +4,7 @@ from apps.core.permissions import get_user_family, is_coordinator
 from apps.families.serializers import PublicFamilySerializer
 from apps.shelters.serializers import PublicShelterSerializer
 
+from .fairness import fairness_from_context
 from .models import (
     CookingParty,
     DeliveryRun,
@@ -139,16 +140,24 @@ class WaitlistEntrySerializer(serializers.ModelSerializer):
     position = serializers.SerializerMethodField()
     shelter_name = serializers.SerializerMethodField()
     is_mine = serializers.SerializerMethodField()
+    # Assign-time fairness (last served / 12m / distance to the
+    # shelter waited for; distance null for "any shelter").
+    fairness = serializers.SerializerMethodField()
 
     class Meta:
         model = WaitlistEntry
         fields = ["id", "family", "program", "shelter", "shelter_name",
                   "status", "preferred_from", "source", "notes",
-                  "position", "is_mine", "created_at", "updated_at"]
+                  "position", "is_mine", "fairness",
+                  "created_at", "updated_at"]
         read_only_fields = ["id", "family", "program", "status", "position",
-                            "shelter_name", "is_mine",
+                            "shelter_name", "is_mine", "fairness",
                             "created_at", "updated_at"]
         extra_kwargs = {"shelter": {"required": False, "allow_null": True}}
+
+    def get_fairness(self, obj) -> dict:
+        return fairness_from_context(
+            self, obj.family, obj.shelter if obj.shelter_id else None)
 
     def get_shelter_name(self, obj) -> str:
         return obj.shelter.name if obj.shelter_id else "Any shelter"
@@ -278,13 +287,20 @@ class ShiftApplicationSerializer(serializers.ModelSerializer):
     shift_date = serializers.DateField(source="shift.date", read_only=True)
     shelter_name = serializers.CharField(
         source="shift.shelter.name", read_only=True)
+    # Fairness vs this Sunday's shelter, for the approve decision.
+    fairness = serializers.SerializerMethodField()
 
     class Meta:
         model = ShiftApplication
         fields = ["id", "shift", "shift_date", "shelter_name", "family",
-                  "role", "status", "message", "reviewed_by", "reviewed_at",
+                  "role", "status", "message", "fairness",
+                  "reviewed_by", "reviewed_at",
                   "rejection_reason", "created_at", "updated_at"]
         read_only_fields = fields
+
+
+    def get_fairness(self, obj) -> dict:
+        return fairness_from_context(self, obj.family, obj.shift.shelter)
 
 
 class ReplacementRequestSerializer(serializers.ModelSerializer):
@@ -295,11 +311,15 @@ class ReplacementRequestSerializer(serializers.ModelSerializer):
     meals_needed = serializers.IntegerField(
         source="shift.meals_needed", read_only=True)
     is_mine = serializers.SerializerMethodField()
+    # Fairness of the claiming family vs this shelter (confirm
+    # decision); null until someone claims.
+    claimed_by_fairness = serializers.SerializerMethodField()
 
     class Meta:
         model = ReplacementRequest
         fields = ["id", "shift", "shift_date", "shelter", "meals_needed",
                   "offer", "requested_by_family", "claimed_by_family",
+                  "claimed_by_fairness",
                   "role", "status", "note", "is_mine", "claimed_at",
                   "confirmed_at", "created_at", "updated_at"]
         read_only_fields = fields
@@ -311,3 +331,21 @@ class ReplacementRequestSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         fam = get_user_family(getattr(request, "user", None))
         return bool(fam and fam.id == obj.requested_by_family_id)
+
+    def get_claimed_by_fairness(self, obj) -> dict | None:
+        if not obj.claimed_by_family_id:
+            return None
+        # The replacement list is program-visible (volunteers claim
+        # from it); a claimant's service history is only for the
+        # family deciding the swap and organizers.
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        fam = get_user_family(user)
+        if not (fam and fam.id in (obj.requested_by_family_id,
+                                    obj.claimed_by_family_id)):
+            from apps.programs.permissions import can_coordinate_shelter
+
+            if not can_coordinate_shelter(user, obj.shift.shelter):
+                return None
+        return fairness_from_context(
+            self, obj.claimed_by_family, obj.shift.shelter)

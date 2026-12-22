@@ -776,6 +776,95 @@ def _placeholder_family(shift):
     return cook is None or is_placeholder_family_name(cook.name)
 
 
+def host_submit_prefill(shift):
+    """Prefill for the host-submit form (attendees / meal / meals).
+
+    Already-submitted values win. Otherwise:
+    - attendees: host family + accepted cook-together party guest
+      families (family names only — this text lands in the public
+      thank-you caption, so no member/minor names are prefilled);
+      without a party, just the host family.
+    - meal: the Sunday menu, else the party menu.
+    - meals_count: delivery run's meals_delivered when recorded,
+      else the Sunday's meals_needed target.
+    `sources` says where each value came from so the client can
+    label prefilled fields ("from your menu") and never present a
+    guess as confirmed fact. Nothing here is saved.
+    """
+    from apps.core.utils import display_name
+
+    cook = slot_family(shift, "cook")
+    party = shift.parties.order_by("created_at").first()
+
+    attendee_names, attendees_source = [], "none"
+    if (shift.host_attendees or "").strip():
+        attendees, attendees_source = shift.host_attendees, "submitted"
+        attendee_names = [n.strip() for n in attendees.split(",")
+                          if n.strip()]
+    else:
+        if cook is not None and not is_placeholder_family_name(cook.name):
+            attendee_names.append(display_name(cook.name))
+        if party is not None:
+            accepted = (party.join_requests
+                        .filter(status=JoinRequest.Status.ACCEPTED)
+                        .select_related("family").order_by("created_at"))
+            for join in accepted:
+                name = display_name(join.family.name)
+                if name and name not in attendee_names:
+                    attendee_names.append(name)
+        attendees = ", ".join(attendee_names)
+        attendees_source = "party" if len(attendee_names) > 1 else (
+            "host_family" if attendee_names else "none")
+
+    menu_names = [m.name for m in shift.menu_items.all()]
+    meal_source = "menu" if menu_names else "none"
+    if not menu_names and party is not None:
+        menu_names = [m.name for m in party.menu_items.all()]
+        meal_source = "party_menu" if menu_names else "none"
+    if (shift.host_meal or "").strip():
+        meal, meal_source = shift.host_meal, "submitted"
+    else:
+        meal = ", ".join(menu_names)
+
+    run = DeliveryRun.objects.filter(shift=shift).first()
+    if shift.host_meals_count:
+        meals_count, meals_source = shift.host_meals_count, "submitted"
+    elif run is not None and run.meals_delivered:
+        meals_count, meals_source = run.meals_delivered, "delivery_run"
+    elif shift.meals_needed:
+        meals_count, meals_source = shift.meals_needed, "meals_needed"
+    else:
+        meals_count, meals_source = None, "none"
+
+    checklist = waiting_for_pics_checklist(shift)
+    return {
+        "shift_id": str(shift.id),
+        "stage": shift.lifecycle_stage,
+        "lifecycle_stage": shift.lifecycle_stage,
+        "lifecycle_label": shift.lifecycle_label,
+        "can_submit": shift.lifecycle_stage == Shift.Stage.WAITING_FOR_PICS,
+        # Flat fields named exactly like the POST body.
+        "attendees": attendees,
+        "attendee_names": attendee_names,
+        "meal": meal,
+        "meals_count": meals_count,
+        "family_name": (display_name(cook.name)
+                        if cook is not None
+                        and not is_placeholder_family_name(cook.name)
+                        else ""),
+        "needs_family_name": _placeholder_family(shift),
+        "menu_names": menu_names,
+        "party_id": str(party.id) if party is not None else None,
+        "photo_count": shift.photos.count(),
+        "checklist": checklist["items"],
+        "missing": checklist["missing"],
+        "sources": {"attendees": attendees_source, "meal": meal_source,
+                    "meals_count": meals_source},
+        "prefill": {"attendees": attendees, "meal": meal,
+                    "meals_count": meals_count},
+    }
+
+
 def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=""):
     """Host confirms pics/attendees/meal/meals -> Ready for post."""
     _apply_family_name(shift, family_name)

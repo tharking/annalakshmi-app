@@ -64,7 +64,14 @@ class ShelterVolunteersView(APIView):
             "family__members")
         if request.query_params.get("active", "true") != "false":
             qs = qs.filter(is_active=True)
-        return Response(ShelterVolunteerSerializer(qs, many=True).data)
+        rows = list(qs)
+        from apps.shifts.fairness import fairness_for_families
+
+        context = {"request": request, "fairness_by_family":
+                   fairness_for_families([r.family for r in rows],
+                                         shelter=shelter)}
+        return Response(ShelterVolunteerSerializer(
+            rows, many=True, context=context).data)
 
     def post(self, request, shelter_id):
         """Coordinator/supervisor maps a program family to the shelter."""
@@ -354,4 +361,14 @@ class MyShelterMappingsView(APIView):
         if program_slug:
             qs = qs.filter(shelter__program__slug=program_slug)
         qs = qs.order_by("shelter__program__name", "shelter__name")
-        return Response(MyShelterMappingSerializer(qs, many=True).data)
+        rows = list(qs)
+        from django.db.models import Count, Q
+
+        counts = {row["id"]: row["n"] for row in Shelter.objects.filter(
+            id__in=[r.shelter_id for r in rows]).annotate(n=Count(
+                "volunteer_mappings",
+                filter=Q(volunteer_mappings__is_active=True,
+                         volunteer_mappings__eligible=True))).values("id", "n")}
+        return Response(MyShelterMappingSerializer(
+            rows, many=True,
+            context={"request": request, "volunteer_counts": counts}).data)

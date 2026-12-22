@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { MainStackParamList } from '../navigation/types';
 import { Text, View } from 'react-native';
 import { api, ApiError } from '../api/client';
 import type {
@@ -17,6 +20,7 @@ import { useAsync } from '../hooks/useAsync';
 import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 
+type Nav = NativeStackNavigationProp<MainStackParamList>;
 const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
 
@@ -283,6 +287,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
  * upload, then sending pauses for review (observation window when
  * the API reports one); the next chunk never auto-sends. */
 export function WhatsAppTrialBatchesScreen() {
+  const navigation = useNavigation<Nav>();
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   const batchesAsync = useAsync(
@@ -295,7 +300,10 @@ export function WhatsAppTrialBatchesScreen() {
   }, [batchesAsync.data]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected" /></Screen>;
+    return <Screen><EmptyState title="No program selected"
+      message="Choose where you serve first, then this queue appears here."
+      actionTitle="Choose where you serve"
+      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
   const replace = (updated: WhatsAppSendBatch) => setBatches(
     (all) => all.map((b) => (b.id === updated.id ? updated : b)));
@@ -316,7 +324,9 @@ export function WhatsAppTrialBatchesScreen() {
               onRetry={batchesAsync.reload} />
           : batches.length === 0
             ? <EmptyState title="No welcome message groups yet"
-                message="Upload volunteers with a WhatsApp agreed to WhatsApp messages confirmation they agreed and the first welcome message group will appear here." />
+                message="Upload volunteers who agreed to WhatsApp messages and the first welcome message group will appear here."
+                actionTitle="Upload volunteers"
+                onAction={() => navigation.navigate('VolunteerImport')} />
             : batches.map((batch) => (
               <BatchCard key={batch.id} slug={currentProgram.slug}
                 batch={batch} members={membersAsync.data ?? []}
@@ -437,6 +447,7 @@ function DuplicateCard({ slug, review, onResolved }: {
 
 /** Organizer: duplicate-phone uploads queued for merge review. */
 export function DuplicateReviewsScreen() {
+  const navigation = useNavigation<Nav>();
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   const [filter, setFilter] = useState<'open' | 'all'>('open');
@@ -450,7 +461,10 @@ export function DuplicateReviewsScreen() {
   }, [reviewsAsync.data]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected" /></Screen>;
+    return <Screen><EmptyState title="No program selected"
+      message="Choose where you serve first, then this queue appears here."
+      actionTitle="Choose where you serve"
+      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
   const onResolved = (updated: DuplicatePhoneReview) => setReviews(
     (all) => (filter === 'open'
@@ -479,7 +493,9 @@ export function DuplicateReviewsScreen() {
             ? <EmptyState
                 title={filter === 'open'
                   ? 'No open duplicate reviews' : 'No duplicate reviews'}
-                message="Duplicate-phone upload rows will appear here for your decision." />
+                message="Duplicate-phone upload rows will appear here for your decision. Next: upload volunteers or check the volunteer list."
+                actionTitle="See volunteers"
+                onAction={() => navigation.navigate('Volunteers')} />
             : reviews.map((review) => (
               <DuplicateCard key={review.id} slug={currentProgram.slug}
                 review={review} onResolved={onResolved} />
@@ -589,6 +605,7 @@ function ClaimCard({ slug, event, onUpdated }: {
 /** Organizer: phone-only records claimed via OTP. Normal claims
  * need no action; mismatch/sensitive-history flags are reviewable. */
 export function ClaimEventsScreen() {
+  const navigation = useNavigation<Nav>();
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   const eventsAsync = useAsync(
@@ -600,7 +617,10 @@ export function ClaimEventsScreen() {
   }, [eventsAsync.data]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected" /></Screen>;
+    return <Screen><EmptyState title="No program selected"
+      message="Choose where you serve first, then this queue appears here."
+      actionTitle="Choose where you serve"
+      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
   const visible = events.filter((e) => {
     if (filter === 'all') return true;
@@ -635,7 +655,9 @@ export function ClaimEventsScreen() {
               onRetry={eventsAsync.reload} />
           : visible.length === 0
             ? <EmptyState title="No claims here"
-                message="Matched volunteer records will appear here when a phone-only volunteer signs in." />
+                message="Matched volunteer records will appear here when a phone-only volunteer signs in. Next: check volunteers."
+                actionTitle="See volunteers"
+                onAction={() => navigation.navigate('Volunteers')} />
             : visible.map((event) => (
               <ClaimCard key={event.id} slug={currentProgram.slug}
                 event={event}

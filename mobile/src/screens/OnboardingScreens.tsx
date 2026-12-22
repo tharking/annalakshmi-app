@@ -538,7 +538,7 @@ export function ShelterPickScreen({ onFinish }: { onFinish: () => void }) {
             : sundays.error ? <ErrorState message={sundays.error} onRetry={sundays.reload} />
             : openSundays.length === 0
               ? <EmptyState title="No open Sundays shown"
-                  message="Join the waitlist and we will message your family when a Sunday opens, with other Sundays to choose from." />
+                  message="Next: join the waitlist below and we will message your family when a Sunday opens, with other Sundays to choose from." />
               : openSundays.slice(0, 5).map((s) => (
                   <Card key={String(s.id)}>
                     <Text style={typography.body}>{formatDate(s.date)}</Text>

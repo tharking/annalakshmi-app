@@ -20,6 +20,8 @@ class ProgramSerializer(serializers.ModelSerializer):
     signup_url = serializers.SerializerMethodField()
     shelter_count = serializers.SerializerMethodField()
     member_family_count = serializers.SerializerMethodField()
+    volunteer_count = serializers.SerializerMethodField()
+    volunteer_count_visible = serializers.SerializerMethodField()
     my_role = serializers.SerializerMethodField()
     roles = serializers.SerializerMethodField()
     coordinator_shelter_ids = serializers.SerializerMethodField()
@@ -36,13 +38,15 @@ class ProgramSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "slug", "description", "city", "region",
                   "brand_name", "tagline", "logo_url", "is_active",
                   "is_default", "signup_url", "shelter_count",
-                  "member_family_count", "my_role", "roles",
+                  "member_family_count", "volunteer_count",
+                  "volunteer_count_visible", "my_role", "roles",
                   "coordinator_shelter_ids", "display_role",
                   "display_role_label", "is_organizer",
                   "can_manage_setup", "organizer_shelter_ids",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "is_default", "signup_url", "shelter_count",
-                            "member_family_count", "my_role", "roles",
+                            "member_family_count", "volunteer_count",
+                            "volunteer_count_visible", "my_role", "roles",
                             "coordinator_shelter_ids", "display_role",
                             "display_role_label", "is_organizer",
                             "can_manage_setup", "organizer_shelter_ids",
@@ -54,9 +58,21 @@ class ProgramSerializer(serializers.ModelSerializer):
     def get_shelter_count(self, obj) -> int:
         return obj.shelters.filter(is_active=True).count()
 
-    def get_member_family_count(self, obj) -> int:
+    def get_volunteer_count_visible(self, obj) -> bool:
+        # Own/hidden: volunteer roster size is shown only to people
+        # with a role in THIS program (organizer or volunteer).
+        # Anonymous signup / other programs: hidden (null count).
+        return bool(self._role_info(obj)["roles"])
+
+    def get_member_family_count(self, obj) -> int | None:
+        if not self.get_volunteer_count_visible(obj):
+            return None
         return obj.memberships.filter(
             status=ProgramMembership.Status.ACTIVE).count()
+
+    def get_volunteer_count(self, obj) -> int | None:
+        """Alias of member_family_count (active volunteer families)."""
+        return self.get_member_family_count(obj)
 
     def _role_info(self, obj):
         # Cached per program: eight role fields read this per row.
@@ -142,6 +158,10 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     program_slug = serializers.CharField(source="program.slug", read_only=True)
     membership_status = serializers.CharField(source="status", read_only=True)
     shelter_mappings = serializers.SerializerMethodField()
+    # Assign-time fairness: last served / services 12m / distance.
+    # Distance is vs ?shelter=<id> on the members list when given,
+    # else null (program-wide pool has no single shelter).
+    fairness = serializers.SerializerMethodField()
     whatsapp_opt_in_status = serializers.SerializerMethodField()
     whatsapp_scheduling_mode = serializers.SerializerMethodField()
 
@@ -149,10 +169,16 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         model = ProgramMembership
         fields = ["id", "program", "program_slug", "family", "family_id",
                   "family_name", "role", "status", "membership_status",
-                  "shelter_mappings", "whatsapp_opt_in_status",
+                  "shelter_mappings", "fairness", "whatsapp_opt_in_status",
                   "whatsapp_scheduling_mode",
                   "joined_via", "created_at", "updated_at"]
         read_only_fields = fields
+
+    def get_fairness(self, obj) -> dict:
+        from apps.shifts.fairness import fairness_from_context
+
+        return fairness_from_context(
+            self, obj.family, self.context.get("fairness_shelter"))
 
     def _opt_in_record(self, obj):
         # Prefetched in list views; avoids 2 payload builds (each with

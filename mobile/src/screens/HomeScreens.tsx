@@ -8,8 +8,8 @@ import type {
   HomeSupervisorShelter, HomeVolunteer,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow, Loading,
-  Notice, Screen,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, IconLabel, Loading,
+  Notice, Screen, TextLink,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -21,6 +21,10 @@ import { isPlaceholderFamilyName } from '../utils/displayName';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
+/** Every Sunday-shaped link lands in the one Sundays list, preset. */
+const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
+  role?: 'cook' | 'delivery' | 'together') => navigation.navigate('Tabs',
+  { screen: 'Shifts', params: { filter, role } });
 
 /** Role-first Home (Kamal, Dec 20 2026).
  *
@@ -164,8 +168,8 @@ function VolunteerSection({ vol, reload }: {
           <Button title="Menu for your Sunday" variant="secondary"
             onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
           {next.role?.includes('delivery') ? (
-            <Button title="Delivery" variant="secondary"
-              onPress={() => navigation.navigate('DeliveryRun')} />
+            <Button title="Delivery details in Sundays" variant="secondary"
+              onPress={() => sundays(navigation, 'mine', 'delivery')} />
           ) : null}
           {!next.replacement_requested ? (
             <Button title="Can't make it? Find a substitute"
@@ -175,7 +179,9 @@ function VolunteerSection({ vol, reload }: {
         </Card>
       ) : (
         <EmptyState title="No Sunday assigned yet"
-          message="When a Sunday is offered to your family it appears here and on WhatsApp. You can also ask for an open Sunday below, or cook together with another family." />
+          message="When a Sunday is offered to your family it appears here and on WhatsApp. Ask for an open Sunday, or cook together with another family."
+          actionTitle="See open Sundays"
+          onAction={() => sundays(navigation, 'open')} />
       )}
       {vol.pending_offers_count ? (
         <Card>
@@ -187,8 +193,8 @@ function VolunteerSection({ vol, reload }: {
               {formatDate(o.date)} · {o.shelter.name} · {roleLabel(o.role)}
             </Text>
           ))}
-          <Button title="See the Sunday for your family"
-            onPress={() => navigation.navigate('ShiftOffer')} />
+          <Button title="Reply in Sundays"
+            onPress={() => sundays(navigation, 'needs')} />
         </Card>
       ) : null}
       {vol.party_actions.join_requests_pending ? (
@@ -250,7 +256,7 @@ function VolunteerSection({ vol, reload }: {
               .filter((s) => stillOpenToAsk(s.date, s.start_time))
               .map((s) => (
                 <Pressable key={s.shift_id} accessibilityRole="button"
-                  onPress={() => navigation.navigate('OpenShifts')}
+                  onPress={() => sundays(navigation, 'open')}
                   style={styles.rowBetween}>
                   <Text style={[typography.body, styles.flex]}>
                     {formatDate(s.date)} · {s.shelter.name}
@@ -266,11 +272,12 @@ function VolunteerSection({ vol, reload }: {
             together with another family to stay in the rotation.
           </Text>
         )}
-        <Button title="Open Sundays — we can serve"
-          onPress={() => navigation.navigate('OpenShifts')} />
-        <Button title="Cook together" variant="secondary"
-          onPress={() => navigation.navigate('CookingParties')} />
-        <Button title="Join a shelter waitlist" variant="ghost"
+        <Button title="See Sundays — open, mine, cook together"
+          variant={vol.pending_offers_count || !vol.next_shift ? 'secondary' : 'primary'}
+          onPress={() => sundays(navigation, 'open')} />
+        <TextLink title="Cook together Sundays"
+          onPress={() => sundays(navigation, 'cook', 'together')} />
+        <TextLink title="Join a shelter waitlist"
           onPress={() => navigation.navigate('Waitlist')} />
         <Text style={typography.small}>
           Hosting starts from a Sunday your family is cooking for:
@@ -429,7 +436,9 @@ function LeadOrganizerSection({ sup }: {
       <SectionTitle>Shelters</SectionTitle>
       {sup.shelters.length === 0
         ? <EmptyState title="No shelters yet"
-            message="Add your first shelter to start scheduling Sundays." />
+            message="Add your first shelter to start scheduling Sundays."
+            actionTitle="Add a shelter"
+            onAction={() => navigation.navigate('ShelterEdit', {})} />
         : sup.shelters.map((row) => (
             <LeadOrganizerShelterCard key={row.shelter.id} row={row} />))}
       <SectionTitle>Accounts</SectionTitle>
@@ -549,7 +558,9 @@ export function HomeScreen() {
           ? <ErrorState message={summary.error} onRetry={summary.reload} />
         : !data ? (
           <EmptyState title="Join Annalakshmi"
-            message="Choose your group, or join Annalakshmi, to see your home." />
+            message="Choose your group, or join Annalakshmi, to see your home."
+            actionTitle="Join Annalakshmi"
+            onAction={() => navigation.navigate('JoinProgram')} />
         ) : (
           <>
             {sup ? (
@@ -577,50 +588,35 @@ export function HomeScreen() {
                   Needs your attention ({attentionCount})
                 </Text>
                 {coord?.totals.applications_pending ? (
-                  <AttentionLine onPress={() => navigation.navigate('ManageProgram')}>
+                  <AttentionLine onPress={() => navigation.navigate('Tabs', { screen: 'Manage' })}>
                     {coord.totals.applications_pending}{' '}
                     {plural(coord.totals.applications_pending, 'family', 'families')}{' '}
                     asked to serve and{' '}
                     {plural(coord.totals.applications_pending, 'is', 'are')} waiting.
                   </AttentionLine>
                 ) : null}
-                {(coord?.totals.ready_for_post ?? sup?.pending.ready_for_post) ? (
-                  <Pressable accessibilityRole="button"
-                    onPress={() => navigation.navigate('RecognitionQueue')}>
-                    <Text style={[typography.body, { fontWeight: '700' }]}>
-                      {coord?.totals.ready_for_post
-                        ?? sup?.pending.ready_for_post} Sunday
-                      {(coord?.totals.ready_for_post
-                        ?? sup?.pending.ready_for_post) === 1 ? '' : 's'} ready
-                      for post — tap for caption, pics and copy ›
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {(coord?.totals.waiting_for_pics
-                  ?? sup?.pending.waiting_for_pics) ? (
+                {((coord?.totals.ready_for_post ?? sup?.pending.ready_for_post ?? 0)
+                  + (coord?.totals.waiting_for_pics ?? sup?.pending.waiting_for_pics ?? 0)
+                  + (coord?.totals.recognition_pending ?? 0)) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate('RecognitionQueue')}>
+                    Ready / waiting queue: {coord?.totals.ready_for_post
+                      ?? sup?.pending.ready_for_post ?? 0} ready for post ·{' '}
                     {coord?.totals.waiting_for_pics
-                      ?? sup?.pending.waiting_for_pics} Sunday
-                    {(coord?.totals.waiting_for_pics
-                      ?? sup?.pending.waiting_for_pics) === 1 ? '' : 's'}{' '}
-                    waiting for pics — tap for checklist and nudge.
-                  </AttentionLine>
-                ) : null}
-                {coord?.totals.recognition_pending ? (
-                  <AttentionLine onPress={() => navigation.navigate('RecognitionQueue')}>
-                    {coord.totals.recognition_pending} thank-you{' '}
-                    {plural(coord.totals.recognition_pending, 'post', 'posts')} to approve.
+                      ?? sup?.pending.waiting_for_pics ?? 0} waiting for pics
+                    {coord?.totals.recognition_pending
+                      ? ` · ${coord.totals.recognition_pending} thank-you ${plural(coord.totals.recognition_pending, 'post', 'posts')} to approve`
+                      : ''} — tap to work the queue.
                   </AttentionLine>
                 ) : null}
                 {(coord?.totals.party_join_pending ?? 0) > 0 ? (
-                  <AttentionLine onPress={() => navigation.navigate('CookingParties')}>
+                  <AttentionLine onPress={() => sundays(navigation, 'cook', 'together')}>
                     {coord?.totals.party_join_pending}{' '}
                     {plural(coord?.totals.party_join_pending ?? 0,
                     'family', 'families')} waiting for a host family to reply.
                   </AttentionLine>
                 ) : null}
                 {sup && !coord && sup.pending.pending_actions ? (
-                  <AttentionLine onPress={() => navigation.navigate('ManageProgram')}>
+                  <AttentionLine onPress={() => navigation.navigate('Tabs', { screen: 'Manage' })}>
                     {sup.pending.recognition_drafts} thank-you{' '}
                     {plural(sup.pending.recognition_drafts, 'post', 'posts')} to approve ·{' '}
                     {sup.pending.applications_pending}{' '}
@@ -681,7 +677,9 @@ export function HomeScreen() {
                 {coord ? (
                   coord.shelters.length === 0
                     ? <EmptyState title="No shelter yet"
-                        message="An organizer will add your shelter here." />
+                        message="Ask an organizer to add your shelter, then Sundays you organize appear here."
+                        actionTitle="See Sundays"
+                        onAction={() => sundays(navigation, 'needs')} />
                     : coord.shelters.map((row) => (
                         <ShelterOrganizerCard key={row.shelter.id} row={row} />))
                 ) : null}
@@ -692,7 +690,10 @@ export function HomeScreen() {
               <EmptyState title="Welcome"
                 message={hasFamily
                   ? 'Join a shelter to start being offered Sundays.'
-                  : 'Add your family to volunteer, or ask an organizer about organizing a shelter.'} />
+                  : 'Add your family to volunteer, or ask an organizer about organizing a shelter.'}
+                actionTitle={hasFamily ? 'Pick a shelter' : 'Add your family'}
+                onAction={() => navigation.navigate(
+                  hasFamily ? 'MyShelters' : 'FamilyProfile')} />
             ) : null}
             <Button title="Refresh" variant="ghost" onPress={summary.reload} />
           </>

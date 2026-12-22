@@ -22,7 +22,7 @@ import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
-import { formatDate, formatTime, looksLikePhone } from '../utils/format';
+import { formatDate, looksLikePhone } from '../utils/format';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -254,10 +254,12 @@ export function ManageHubScreen() {
     return { posts: count(posts) + ready, dupes: count(dupes),
       claims: count(claims), waitingPics };
   }, [slug, isSupervisor]);
-  const badge = (n?: number) => (n ? ` (${n} waiting)` : '');
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected" /></Screen>;
+    return <Screen><EmptyState title="No program selected"
+      message="Choose where you serve first, then Manage appears here."
+      actionTitle="Choose where you serve"
+      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
   return (
     <Screen>
@@ -271,31 +273,24 @@ export function ManageHubScreen() {
           onPress={() => navigation.navigate('SimulationLinks')} />
       ) : null}
       {isSupervisor ? (<>
-        <ListRow icon="calendar" title="All Sundays"
-          onPress={() => navigation.navigate('Roster')} />
+        <ListRow icon="calendar" title="Sundays"
+          subtitle="One list — needs action, open, cook together"
+          onPress={() => navigation.navigate('Tabs',
+            { screen: 'Shifts', params: { filter: 'needs' } })} />
         <ListRow icon="people" title="Volunteers"
           onPress={() => navigation.navigate('Volunteers')} />
-        <ListRow icon="heart" title="Thank-you posts"
-          badgeCount={waiting.data?.posts}
+        <ListRow icon="heart" title="Ready / waiting queue"
+          subtitle="Ready for post, waiting for pics, thank-you drafts"
+          badgeCount={(waiting.data?.posts ?? 0) + (waiting.data?.waitingPics ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
-        <ListRow icon="camera" title="Waiting for pics"
-          subtitle="Checklist and nudge for host families"
-          badgeCount={waiting.data?.waitingPics}
-          onPress={() => navigation.navigate('RecognitionQueue')} />
-        <ListRow icon="cloud-upload" title="Import past meals"
-          subtitle="History, thank-you levels"
-          onPress={() => navigation.navigate('HistoryImport')} />
-        <ListRow icon="people" title="Family cleanup"
-          subtitle="Merge duplicates, remove name-only records"
-          onPress={() => navigation.navigate('FamilyCleanup')} />
         <ListRow icon="settings" title="Setup"
           badgeCount={(waiting.data?.dupes ?? 0) + (waiting.data?.claims ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
         <GenerateSundaysButton onDone={() => shelters.reload()} />
       </>) : null}
       {!isSupervisor && isCoordinator ? (
-        <ListRow icon="camera" title="Waiting for pics"
-          subtitle="Checklist and nudge for your shelter's host families"
+        <ListRow icon="camera" title="Ready / waiting queue"
+          subtitle="Ready, waiting for pics, and drafts for your shelters"
           onPress={() => navigation.navigate('RecognitionQueue')} />
       ) : null}
       <Text style={typography.heading}>
@@ -314,7 +309,12 @@ export function ManageHubScreen() {
           ? <EmptyState title="No shelters to manage"
               message={isSupervisor
                 ? 'Add the first shelter for this program.'
-                : 'No shelter is assigned to you in this program yet. Ask an organizer.'} />
+                : 'No shelter is assigned to you in this program yet. Ask an organizer, then check Sundays.'}
+              actionTitle={isSupervisor ? 'Add a shelter' : 'See Sundays'}
+              onAction={() => (isSupervisor
+                ? navigation.navigate('ShelterEdit', {})
+                : navigation.navigate('Tabs',
+                  { screen: 'Shifts', params: { filter: 'needs' } }))} />
           : myShelters.map(s => (
             <ListRow icon="home" key={String(s.id)} title={s.name}
               subtitle={[s.city, s.area].filter(Boolean).join(' · ')
@@ -448,72 +448,6 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
   );
 }
 
-/** Organizer: every Sunday in the program, cook + delivery who. */
-export function RosterScreen() {
-  const navigation = useNav();
-  const { currentProgram } = useAuth();
-  const slug = currentProgram?.slug;
-  const shelters = useAsync(
-    () => (slug ? api.shelters(slug) : Promise.resolve([])), [slug]);
-  const [shelterId, setShelterId] = useState<Id | undefined>();
-  const [status, setStatus] = useState<string | undefined>();
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [applied, setApplied] = useState<{ from?: string; to?: string }>({});
-  const roster = useAsync(
-    () => (slug
-      ? api.programRoster(slug, { shelter: shelterId, status, ...applied })
-      : Promise.resolve([])),
-    [slug, shelterId, status, applied]);
-
-  return (
-    <Screen>
-      <Text style={typography.title}>All Sundays</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label="All shelters" selected={!shelterId}
-          onPress={() => setShelterId(undefined)} />
-        {(shelters.data ?? []).map(s => (
-          <Chip key={String(s.id)} label={s.name}
-            selected={String(shelterId) === String(s.id)}
-            onPress={() => setShelterId(s.id)} />
-        ))}
-      </View>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {[undefined, 'open', 'assigned', 'completed', 'cancelled'].map(s => (
-          <Chip key={s ?? 'any'} label={s ?? 'Any status'}
-            selected={status === s} onPress={() => setStatus(s)} />
-        ))}
-      </View>
-      <TextField label="From date (YYYY-MM-DD, optional)" value={from}
-        onChangeText={setFrom} autoCapitalize="none" placeholder="2026-12-21" />
-      <TextField label="To date (YYYY-MM-DD, optional)" value={to}
-        onChangeText={setTo} autoCapitalize="none" placeholder="2027-01-31" />
-      <Button title="Apply dates" variant="secondary"
-        onPress={() => setApplied({
-          from: from.trim() || undefined, to: to.trim() || undefined,
-        })} />
-      {roster.loading ? <Loading />
-        : roster.error ? <ErrorState message={roster.error} onRetry={roster.reload} />
-        : (roster.data ?? []).length === 0
-          ? <EmptyState title="No Sundays match"
-              message="Try a wider date range, or add Sundays from a shelter's Manage screen." />
-          : (roster.data ?? []).slice(0, 50).map((row) => (
-            <ListRow key={String(row.shift_id)}
-              icon={row.status === 'completed' ? 'checkmark-circle'
-                : row.cook_family && row.delivery_family ? 'restaurant' : 'alert-circle'}
-              title={`${row.shelter.name} · ${formatDate(row.date)}`}
-              subtitle={`Cook: ${displayName(row.cook_family?.name, 'open')} · Drive: ${displayName(row.delivery_family?.name, 'open')}${row.meals_needed ? ` · ${row.meals_needed} meals` : ''}`}
-              onPress={() => navigation.navigate('ShiftManage',
-                { shiftId: row.shift_id })} />))}
-      {(roster.data ?? []).length > 50 ? (
-        <Text style={typography.small}>
-          Showing first 50 of {(roster.data ?? []).length}. Narrow by shelter, status, or dates.
-        </Text>) : null}
-      <Button title="Refresh" variant="ghost" onPress={roster.reload} />
-    </Screen>
-  );
-}
-
 /** Organizer: volunteer list, add phone-only volunteer, CSV entry. */
 export function VolunteersScreen() {
   const navigation = useNav();
@@ -577,7 +511,9 @@ export function VolunteersScreen() {
         : members.error ? <ErrorState message={members.error} onRetry={members.reload} />
         : (members.data ?? []).length === 0
           ? <EmptyState title="No volunteer families yet"
-              message="Share the program signup link, add one below, or upload a CSV." />
+              message="Share the program signup link, add one below, or upload a CSV."
+              actionTitle="Upload volunteers"
+              onAction={() => navigation.navigate('VolunteerImport')} />
           : (members.data ?? []).filter((m) => !query.trim() || (m.family_name ?? m.family?.name ?? '').toLowerCase().includes(query.trim().toLowerCase())).slice(0, showAll ? undefined : 50).map((m) => (
             <Pressable key={String(m.id)}
               onPress={() => (m.family_id ?? m.family?.id) && navigation.navigate(
@@ -860,7 +796,8 @@ export function VolunteerDetailScreen(
           placeholder="e.g. Existing volunteer agreed to WhatsApp coordination; confirmed at the shelter on Sunday" />
         {optInNotice ? <Notice message={optInNotice} tone="success" /> : null}
         {optInError ? <Notice message={optInError} tone="error" /> : null}
-        <Button title="Record agreed to WhatsApp messages choice" loading={optInBusy}
+        <Button title="Record agreed to WhatsApp messages choice"
+          variant="secondary" loading={optInBusy}
           onPress={() => void recordOptIn()} />
       </Card>
       <Card>
@@ -1101,7 +1038,8 @@ export function VolunteerImportScreen() {
       </Card>
       {notice ? <Notice message={notice} /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Preview (writes nothing)" onPress={runPreview} loading={busy} />
+      <Button title="Preview (writes nothing)" variant="secondary"
+        onPress={runPreview} loading={busy} />
       {preview ? (
         <Card>
           <Text style={typography.heading}>Preview</Text>
@@ -1158,7 +1096,7 @@ export function VolunteerImportScreen() {
 /** Organizers list. Appoint/remove is global-admin only. */
 export function SupervisorsScreen() {
   const navigation = useNav();
-  const { currentProgram, isAdmin, isSupervisor } = useAuth();
+  const { currentProgram, isAdmin } = useAuth();
   const shelters = useAsync(
     () => (currentProgram?.slug
       ? api.shelters(currentProgram.slug) : Promise.resolve([])),
@@ -1205,7 +1143,8 @@ export function SupervisorsScreen() {
       {supervisors.loading ? <Loading />
         : supervisors.error ? <ErrorState message={supervisors.error} onRetry={supervisors.reload} />
         : (supervisors.data ?? []).length === 0
-          ? <EmptyState title="No organizers listed" />
+          ? <EmptyState title="No organizers listed"
+              message="Next: appoint an organizer below by phone." />
           : (supervisors.data ?? []).filter(s => !query.trim() || (s.user_name ?? '').toLowerCase().includes(query.trim().toLowerCase())).map(s => (
             <Card key={String(s.id)}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

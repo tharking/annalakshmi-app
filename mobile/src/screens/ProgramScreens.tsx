@@ -68,6 +68,7 @@ export function isSupervisorOfCurrent(
 
 /** Organizer: edit program name/branding/city shown on signup links. */
 export function ProgramSettingsScreen() {
+  const navigation = useNavigation<Nav>();
   const { currentProgram, refreshPrograms } = useAuth();
   const [form, setForm] = useState({ name: '', brand_name: '', tagline: '',
     city: '', region: '', description: '', logo_url: '' });
@@ -91,7 +92,9 @@ export function ProgramSettingsScreen() {
 
   if (!currentProgram) {
     return <Screen><EmptyState title="Nothing selected yet"
-      message="Join Annalakshmi first, then settings appear here." /></Screen>;
+      message="Join Annalakshmi first, then settings appear here."
+      actionTitle="Join Annalakshmi"
+      onAction={() => navigation.navigate('JoinProgram')} /></Screen>;
   }
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const save = async () => {
@@ -231,6 +234,7 @@ function pageLabel(page: MetaPage): string {
  * configured status + masked last 4, and blank means "leave unchanged".
  */
 export function ChannelSettingsScreen() {
+  const navigation = useNavigation<Nav>();
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   const { data, error, loading, reload } = useAsync(
@@ -317,7 +321,9 @@ export function ChannelSettingsScreen() {
 
   if (!currentProgram) {
     return <Screen><EmptyState title="No program selected"
-      message="Account settings belong to a program." /></Screen>;
+      message="Account settings belong to a program. Choose where you serve first."
+      actionTitle="Choose where you serve"
+      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
   if (loading) return <Screen><Loading /></Screen>;
   if (error) {
@@ -677,14 +683,14 @@ export function ChannelSettingsScreen() {
         {metaStatus && !metaStatus.configured.facebook ? (
           <Notice message={`Facebook / Instagram: ${META_NOT_CONFIGURED_NOTE}`} />
         ) : null}
-        <Button
+        <Button variant="secondary"
           title={metaStatus?.whatsapp.connected
             ? 'Reconnect WhatsApp' : 'Connect WhatsApp'}
           loading={metaBusy === 'whatsapp'}
           disabled={metaBusy !== undefined || metaLoading
             || metaStatus?.configured.whatsapp === false}
           onPress={() => void connectMeta('whatsapp')} />
-        <Button
+        <Button variant="secondary"
           title={metaStatus?.facebook.connected
             ? 'Reconnect Facebook & Instagram'
             : 'Connect Facebook & Instagram'}
@@ -736,7 +742,7 @@ export function ChannelSettingsScreen() {
                 onChange={setConnectInstagram}
                 description="Uses the Instagram business account linked to this Page. Posting still stays off/test mode until you enable it below." />
             ) : null}
-            <Button
+            <Button variant="secondary"
               title={pendingSession.channel === 'whatsapp'
                 ? 'Use selected number' : 'Use selected Page'}
               loading={metaBusy === 'select'}

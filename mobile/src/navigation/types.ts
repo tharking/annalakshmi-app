@@ -1,4 +1,6 @@
+import type { NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { SundayFilter, SundayRoleFilter } from '../screens/MainScreens';
 import type { Id } from '../api/types';
 
 export type SignupParams = {
@@ -21,29 +23,21 @@ export type OnboardingStackParamList = {
 };
 /** Detail screens reachable from the tabs. */
 export type MainStackParamList = {
-  Tabs: undefined;
+  Tabs: NavigatorScreenParams<TabParamList> | undefined;
   ProgramSelect: undefined;
-  ShiftOffer: undefined;
   Waitlist: undefined;
-  CookingParties: undefined;
   PartyDetail: { partyId: Id };
   MenuPartyCard: { shiftId?: Id } | undefined;
-  DeliveryRun: undefined;
-  Recognition: undefined;
   AddMembers: undefined;
   FamilyProfile: undefined;
   MyHistory: undefined;
   PhoneChange: undefined;
   JoinProgram: undefined;
   // Volunteer
-  OpenShifts: undefined;
-  MyApplications: undefined;
-  Replacements: undefined;
   MyShelters: undefined;
   PhotoUpload: { partyId?: Id; shiftId?: Id };
   // Supervisor / coordinator
   ShelterEdit: { shelterId?: Id } | undefined;
-  Roster: undefined;
   Volunteers: undefined;
   VolunteerDetail: { familyId: Id };
   VolunteerImport: undefined;
@@ -60,12 +54,14 @@ export type MainStackParamList = {
   RecognitionQueue: { shelterId?: Id; shelterName?: string } | undefined;
   ProgramSettings: undefined;
   ChannelSettings: undefined;
-  ManageProgram: undefined;
   SetupHub: undefined;
   SimulationLinks: undefined;
 };
 export type TabParamList = {
-  Home: undefined; Shifts: undefined; Parties: undefined;
+  Home: undefined;
+  /** The one Sundays list, preset by state/role/shelter filter. */
+  Shifts: { filter?: SundayFilter; role?: SundayRoleFilter;
+    shelterId?: string } | undefined;
   Manage: undefined; Profile: undefined;
 };
 

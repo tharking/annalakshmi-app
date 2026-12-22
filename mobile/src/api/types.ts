@@ -79,6 +79,23 @@ export interface ProgramMemberShelterMapping {
   is_active: boolean; source?: string;
 }
 
+/** Assign-time fairness, one shape on pool / asks / shelter
+ * volunteers / waitlist / claimed replacements. Distance is an
+ * area/city proxy (no coordinates exist; distance_km is null). */
+export interface Fairness {
+  last_served?: string | null;
+  services_last_12m?: number; services_12m?: number;
+  days_since_last_served?: number | null;
+  never_served?: boolean;
+  target_services_per_year?: number;
+  has_upcoming_accepted_shift?: boolean;
+  distance?: {
+    basis?: string | null; label?: string;
+    same_area?: boolean | null; same_city?: boolean | null;
+    prefers_this_shelter?: boolean; distance_km?: number | null;
+  } | null;
+}
+
 /** Privacy-safe program volunteer row from GET programs/<slug>/members/
  * (supervisor/admin, or a coordinator of any shelter in the program,
  * read-only). No phone/email/DOB/social/address: a coordinator needing
@@ -95,6 +112,13 @@ export interface ProgramMembership {
   /** Present only if the API sends the full payload on a list row. */
   whatsapp_opt_in?: WhatsAppOptIn;
   joined_via?: string; created_at?: string; updated_at?: string;
+  /** Assign-time fairness (nested object from the API); flat
+   * fields kept defensive. Absent both: computed from awards +
+   * Sundays in useVolunteerPool. */
+  fairness?: Fairness;
+  services_last_12m?: number; total_services?: number;
+  last_served?: string | null; next_assigned?: string | null;
+  upcoming_assignments?: number; fairness_note?: string;
 }
 
 /** Supervisor view of one volunteer family (privacy-safe contact fields). */
@@ -341,7 +365,7 @@ export interface ShelterVolunteer {
   id: Id; shelter: Id; shelter_name?: string; family: Id;
   family_name?: string; family_area?: string; primary_phone?: string;
   eligible: boolean; preferred: boolean; is_active: boolean;
-  source?: string; notes?: string;
+  source?: string; notes?: string; fairness?: Fairness;
 }
 export interface ShelterMenuSelection {
   id: Id; shelter: Id; menu_item: Id; menu_item_detail?: Menu;
@@ -558,6 +582,10 @@ export interface ShiftApplication {
   id: Id; shift: Id; shift_date?: string; shelter_name?: string;
   family?: PublicFamily; role: ShiftRole; status: string; message?: string;
   rejection_reason?: string; created_at?: string;
+  /** Assign-time fairness on ask rows (nested; flat defensive). */
+  fairness?: Fairness;
+  services_last_12m?: number; last_served?: string | null;
+  fairness_note?: string;
 }
 export interface Replacement {
   id: Id; shift: Id; shift_date?: string; shelter?: Shelter;
@@ -565,10 +593,12 @@ export interface Replacement {
   requested_by_family?: PublicFamily; claimed_by_family?: PublicFamily | null;
   role?: string; status: string; note?: string; is_mine?: boolean;
   claimed_at?: string | null; confirmed_at?: string | null;
+  fairness?: Fairness; claimed_by_fairness?: Fairness | null;
 }
 export interface WaitlistEntry {
   id: Id; shelter?: Id; shelter_name?: string; is_mine?: boolean;
   status?: string; position?: number | null; created_at?: string;
+  fairness?: Fairness;
 }
 
 export interface InviteMenuItem extends Menu {

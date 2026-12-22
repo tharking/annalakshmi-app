@@ -1,4 +1,7 @@
 import React, { useState } from 'react';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { MainStackParamList } from '../navigation/types';
 import { Share, Text, View } from 'react-native';
 import { api, IS_SIMULATION_ENV } from '../api/client';
 import type {
@@ -56,6 +59,7 @@ const errText = (e: unknown, fallback: string) =>
  * hidden in production builds and the backend refuses there too.
  */
 export function SimulationLinksScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   const [kind, setKind] = useState<SimulationKind>('offer');
@@ -92,12 +96,17 @@ export function SimulationLinksScreen() {
     return (
       <Screen>
         <EmptyState title="Simulation links are staging-only"
-          message="They stand in for WhatsApp while templates are in review and are disabled in production." />
+          message="They stand in for WhatsApp while templates are in review and are disabled in production. Next: back to Manage."
+          actionTitle="Back to Manage"
+          onAction={() => navigation.navigate('Tabs', { screen: 'Manage' })} />
       </Screen>
     );
   }
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected" /></Screen>;
+    return <Screen><EmptyState title="No program selected"
+      message="Choose where you serve first."
+      actionTitle="Choose where you serve"
+      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
 
   const familyOptions = (context.data?.members ?? []).flatMap((m) => {
@@ -263,7 +272,7 @@ export function SimulationLinksScreen() {
           ? <ErrorState message={links.error} onRetry={links.reload} />
           : !(links.data ?? []).length
             ? <EmptyState title="No simulation links yet"
-                message="Generated links appear here so you can revoke them." />
+                message="Next: create a link above. Generated links appear here so you can revoke them." />
             : (links.data ?? []).map((link) => (
               <Card key={String(link.id)}>
                 <Text style={typography.body}>

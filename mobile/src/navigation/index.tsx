@@ -9,14 +9,13 @@ import { useAuth } from '../context/AuthContext';
 import { OtpVerifyScreen, PublicSignupScreen, SignInScreen } from '../screens/AuthScreens';
 import { AddMembersScreen, FamilyRegistrationScreen, ShelterPickScreen } from '../screens/OnboardingScreens';
 import {
-  CookingPartiesScreen, DeliveryRunScreen, HomeScreen, MenuPartyCardScreen,
-  ProfilePrivacyScreen, RecognitionScreen, ShiftOfferScreen, ShiftsScreen,
+  HomeScreen, MenuPartyCardScreen, ProfilePrivacyScreen, ShiftsScreen,
   WaitlistScreen,
 } from '../screens/MainScreens';
 import { ChannelSettingsScreen, ProgramSettingsScreen } from '../screens/ProgramScreens';
 import {
   CoordinatorsScreen, JoinProgramScreen, ManageHubScreen, SetupHubScreen, ProgramSelectScreen,
-  RosterScreen, ShelterEditScreen, SupervisorsScreen, VolunteerDetailScreen,
+  ShelterEditScreen, SupervisorsScreen, VolunteerDetailScreen,
   VolunteerImportScreen, VolunteersScreen,
 } from '../screens/RoleScreens';
 import {
@@ -30,9 +29,8 @@ import {
   FamilyCleanupScreen, HistoryImportScreen,
 } from '../screens/OrganizerToolsScreens';
 import {
-  FamilyProfileScreen, MyApplicationsScreen, MyHistoryScreen, MySheltersScreen,
-  OpenShiftsScreen, PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
-  ReplacementsScreen,
+  FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
+  PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import { colors } from '../theme';
 import type {
@@ -70,16 +68,15 @@ const linking: LinkingOptions<AuthStackParamList> = {
 };
 
 /**
- * Tabs follow the role(s) where the user serves: Cook together is a
- * volunteer capability, Manage is for organizers (organizer or lead
- * organizer). An organizer who is not a volunteer does not see
- * volunteer tabs, and vice versa. Tab labels are short and plain
- * (Home / Sundays / Cook together / Manage / Profile, audit §5/§7);
- * route names keep their internal names.
+ * Tabs follow the role(s) where the user serves: Manage is for
+ * organizers. There is ONE Sundays list — cook-together, open,
+ * mine, substitutes and delivery are filters/detail inside it,
+ * not separate tabs or lists. Tab labels: Home / Sundays /
+ * Manage / Profile.
  */
 function MainTabs() {
   const insets = useSafeAreaInsets();
-  const { currentProgram, isSupervisor, isCoordinator, isVolunteer } = useAuth();
+  const { currentProgram, isSupervisor, isCoordinator } = useAuth();
   const showManage = isSupervisor || isCoordinator;
   return (
     <Tabs.Navigator screenOptions={({ route }) => ({
@@ -96,7 +93,7 @@ function MainTabs() {
       tabBarLabelStyle: { fontSize: 12, fontWeight: '600', lineHeight: 15 },
       tabBarIcon: ({ color, size }) => {
         const icons = {
-          Home: 'home', Shifts: 'calendar', Parties: 'people',
+          Home: 'home', Shifts: 'calendar',
           Manage: 'grid', Profile: 'person-circle',
         } as const;
         return <AppIcon name={icons[route.name]} size={size} color={color} />;
@@ -111,10 +108,6 @@ function MainTabs() {
       <Tabs.Screen name="Shifts" component={ShiftsScreen} options={{
         tabBarLabel: 'Sundays', title: 'Sundays',
       }} />
-      {isVolunteer ? (
-        <Tabs.Screen name="Parties" component={CookingPartiesScreen}
-          options={{ tabBarLabel: 'Cook', title: 'Cook together' }} />
-      ) : null}
       {showManage ? (
         <Tabs.Screen name="Manage" component={ManageHubScreen} options={{
           tabBarLabel: 'Manage', title: 'Manage',
@@ -174,13 +167,9 @@ export function RootNavigator() {
         <MainStack.Navigator screenOptions={headerOptions}>
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
-          <MainStack.Screen name="ShiftOffer" component={ShiftOfferScreen} options={{ title: 'A Sunday for your family' }} />
           <MainStack.Screen name="Waitlist" component={WaitlistScreen} options={{ title: 'Waitlist' }} />
-          <MainStack.Screen name="CookingParties" component={CookingPartiesScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu and invite card' }} />
-          <MainStack.Screen name="DeliveryRun" component={DeliveryRunScreen} options={{ title: 'Delivery' }} />
-          <MainStack.Screen name="Recognition" component={RecognitionScreen} options={{ title: 'Thank-you posts' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>
@@ -188,13 +177,9 @@ export function RootNavigator() {
           <MainStack.Screen name="MyHistory" component={MyHistoryScreen} options={{ title: 'My service history' }} />
           <MainStack.Screen name="PhoneChange" component={PhoneChangeScreen} options={{ title: 'Change phone number' }} />
           <MainStack.Screen name="JoinProgram" component={JoinProgramScreen} options={{ title: 'Join Annalakshmi' }} />
-          <MainStack.Screen name="OpenShifts" component={OpenShiftsScreen} options={{ title: 'Open Sundays' }} />
-          <MainStack.Screen name="MyApplications" component={MyApplicationsScreen} options={{ title: 'Sundays we asked for' }} />
-          <MainStack.Screen name="Replacements" component={ReplacementsScreen} options={{ title: 'Find a substitute' }} />
           <MainStack.Screen name="MyShelters" component={MySheltersScreen} options={{ title: 'My shelters' }} />
           <MainStack.Screen name="PhotoUpload" component={PhotoUploadScreen} options={{ title: 'Upload photos' }} />
           <MainStack.Screen name="ShelterEdit" component={ShelterEditScreen} options={{ title: 'Shelter' }} />
-          <MainStack.Screen name="Roster" component={RosterScreen} options={{ title: 'All Sundays' }} />
           <MainStack.Screen name="Volunteers" component={VolunteersScreen} options={{ title: 'Volunteers' }} />
           <MainStack.Screen name="VolunteerDetail" component={VolunteerDetailScreen} options={{ title: 'Volunteer' }} />
           <MainStack.Screen name="VolunteerImport" component={VolunteerImportScreen} options={{ title: 'Upload volunteers' }} />
@@ -211,7 +196,6 @@ export function RootNavigator() {
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Annalakshmi settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
-          <MainStack.Screen name="ManageProgram" component={ManageHubScreen} options={{ title: 'Manage' }} />
           <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp simulation (staging)' }} />
         </MainStack.Navigator>
       )}
