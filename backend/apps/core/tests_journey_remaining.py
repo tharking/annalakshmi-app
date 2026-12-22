@@ -336,6 +336,17 @@ class RemainingJourneyTests(AnnalakshmiAPITestCase):
         resp = self.client.patch(
             "/api/v1/auth/me/", {"name": "Me"}, format="json")
         self.assertEqual(resp.status_code, 400)
+        # Create-family with a placeholder must not join the program
+        # under "My family" (signup-link path, Dec 22 rerun).
+        for bad in ("My family", "Me", "Unknown"):
+            resp = self.client.post("/api/v1/families/", {
+                "name": bad, "primary_name": "Me",
+                "program_slug": self.program.slug}, format="json")
+            self.assertEqual(resp.status_code, 400, (bad, resp.data))
+        resp = self.client.post("/api/v1/families/", {
+            "name": "Sharma family", "primary_name": "Me",
+            "program_slug": self.program.slug}, format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
         # Onboarding create-family renames the auto-created family.
         resp = self.client.post("/api/v1/families/", {
             "name": "Sharma family", "primary_name": "Priya Sharma",

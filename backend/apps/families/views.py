@@ -135,6 +135,25 @@ class FamilyCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        # Placeholder names are refused everywhere they can be typed,
+        # including here: without this, an auto-created "My family"
+        # following a signup link joined the program under the
+        # placeholder instead of being prompted for the real name
+        # (the mobile guard alone is not the enforcement).
+        if "name" in request.data and is_placeholder_family_name(
+                request.data.get("name")):
+            return Response(
+                {"name": ["Please enter your real family name (for "
+                          "example \"Sharma family\"), so thank-you "
+                          "posts do not say \"My family\"."]},
+                status=400)
+        primary_name = str(
+            request.data.get("primary_name") or "").strip()
+        if primary_name and is_placeholder_person_name(primary_name):
+            return Response(
+                {"primary_name": ["Please enter your real name, so "
+                                  "thank-you posts can name you."]},
+                status=400)
         existing = get_user_family(request.user)
         if existing is not None and is_placeholder_family_name(
                 existing.name) and not is_placeholder_family_name(

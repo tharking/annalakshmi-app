@@ -67,8 +67,13 @@ class Program(TimeStampedUUIDModel):
         return f"/signup/{self.slug}"
 
     def signup_url(self, shelter_slug=None):
-        base = settings.PUBLIC_BASE_URL.rstrip("/")
-        path = f"{base}/signup/{self.slug}"
+        # PUBLIC_SIGNUP_URL is the web/deep-link origin for signup
+        # (defaults to PUBLIC_BASE_URL + /signup). Honour it so
+        # split-host deploys (web and API on different domains, as
+        # on Railway staging) generate links that resolve to the
+        # web app instead of a 404 on the API host.
+        base = settings.PUBLIC_SIGNUP_URL.rstrip("/")
+        path = f"{base}/{self.slug}"
         return f"{path}/{shelter_slug}" if shelter_slug else path
 
     def __str__(self):

@@ -294,7 +294,9 @@ their program through the shelter.
 | `POST /api/v1/programs/<slug>/channel-config/test-facebook/` / `test-instagram/` | supervisor/admin | Dry-run simulates; live requires `{confirm:true}` (public post), else `409 requires_confirmation` |
 
 Signup links carry the program:
-`{PUBLIC_BASE_URL}/signup/<program-slug>/<shelter-slug>` and mobile
+`{PUBLIC_SIGNUP_URL}/<program-slug>/<shelter-slug>` (defaults to
+`{PUBLIC_BASE_URL}/signup/...`; set it to the web origin on
+split-host deploys) and mobile
 deep link `annalakshmi://signup/<program>/<shelter>`. Family
 registration accepts `program_slug` and creates the membership;
 picking a shelter joins its program. OTP requests accept

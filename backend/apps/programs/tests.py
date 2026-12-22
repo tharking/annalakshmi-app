@@ -429,3 +429,17 @@ class SameCityProgramsTests(AnnalakshmiAPITestCase):
                           resp.data["signup_url"])
             self.assertEqual([s["id"] for s in resp.data["shelters"]],
                              [str(shelter.id)])
+
+    @override_settings(
+        PUBLIC_BASE_URL="https://api.example.net",
+        PUBLIC_SIGNUP_URL="https://join.example.net/signup")
+    def test_signup_url_honours_public_signup_url(self):
+        # Split-host deploy: signup links go to the web origin,
+        # not the API host (where /signup/... 404s).
+        self.assertEqual(
+            self.prog_a.signup_url(),
+            f"https://join.example.net/signup/{self.prog_a.slug}")
+        self.assertEqual(
+            self.prog_a.signup_url("porchlight"),
+            f"https://join.example.net/signup/{self.prog_a.slug}"
+            "/porchlight")
