@@ -177,3 +177,34 @@ curl -s -X POST https://backend-staging-62aabd55.up.railway.app/api/v1/admin/cle
   -F file=@phone-name-resolution.csv -F mode=dry-run
 # then mode=run
 ```
+
+## Same-name merge + same-Sunday parties
+
+Same full name usually means the same person (Kamal, Dec 20,
+2026), and several people mapped to one Sunday likely cooked
+together and served several shelters. The idempotent
+`merge_duplicates` command (dry-run first) merges exact
+normalized full-name families — single first names, generic
+names and phone-as-name records are never merged; multiple
+phones are all kept as contact numbers and flagged in family
+notes for Core review — then links each past Sunday's cooks into
+one completed cooking party (Organizer family hosts when present,
+others are accepted guests; existing service records link to the
+party, shelters/meals unchanged, no history duplicated).
+
+```bash
+python manage.py merge_duplicates --dry-run
+python manage.py merge_duplicates
+# --skip-parties / --skip-merge run one half only
+```
+
+On Railway staging (no shell), staff token:
+
+```bash
+curl -s -X POST https://backend-staging-62aabd55.up.railway.app/api/v1/admin/merge-duplicates/ \
+  -H "Authorization: Token <STAFF_TOKEN>" -F mode=dry-run
+# then mode=run
+```
+
+Counts only are printed/returned. Production refuses without
+`confirm_production=true`.
