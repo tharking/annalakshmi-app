@@ -110,9 +110,9 @@ export function StagingDemoCard() {
   if (!IS_STAGING) return null;
   return (
     <Card>
-      <Text style={typography.heading}>Staging only — not the live app</Text>
+      <Text style={typography.heading}>Preview only — not the live app</Text>
       <Text style={typography.body}>
-        Staging only — code shown because WhatsApp is not connected
+        Preview only — code shown because WhatsApp is not connected
         yet. Enter your own number: after you tap Send, your code
         appears on the next screen, already filled in. Anyone with
         this link can sign in as any number on staging, so do not
@@ -189,11 +189,11 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
         : IS_STAGING ? result.staging_demo_code : undefined;
       if (demo) {
         setDevCode(demo); setCode(demo);
-        setNotice('A new staging code is shown below.');
+        setNotice('A new code is shown below.');
       } else {
         if (showDemoCode) setDevCode(undefined); // clear stale shown code
         setNotice(IS_STAGING
-          ? 'No staging code came back. Try Resend again.'
+          ? 'No code came back. Try Resend again.'
           : 'A new code was sent on WhatsApp.');
       }
     }
@@ -205,11 +205,11 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>
         {IS_STAGING
-          ? `Code for •••${phone.slice(-4)} is filled in below (staging).`
+          ? `Code for •••${phone.slice(-4)} is filled in below.`
           : `We sent a one-time code to •••${phone.slice(-4)} on WhatsApp.`}
       </Text>
       {showDemoCode && devCode ? (
-        <Notice message="Staging code filled in below." />
+        <Notice message="Code filled in below." />
       ) : null}
       <TextField label="One-time code" value={code} onChangeText={setCode}
         keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456" />

@@ -268,8 +268,8 @@ export function ManageHubScreen() {
         {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
       </Text>
       {IS_SIMULATION_ENV ? (
-        <ListRow icon="logo-whatsapp" title="WhatsApp simulation links"
-          subtitle="Staging only — simulate WhatsApp replies"
+        <ListRow icon="logo-whatsapp" title="WhatsApp preview links"
+          subtitle="Preview WhatsApp replies"
           onPress={() => navigation.navigate('SimulationLinks')} />
       ) : null}
       {isSupervisor ? (<>
@@ -338,8 +338,8 @@ export function SetupHubScreen() {
       <ListRow icon="people" title="Family cleanup" onPress={() => navigation.navigate('FamilyCleanup')} />
       <ListRow icon="logo-whatsapp" title="Welcome messages" onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
       {IS_SIMULATION_ENV ? (
-        <ListRow icon="flask" title="WhatsApp simulation links"
-          subtitle="Staging only"
+        <ListRow icon="flask" title="WhatsApp preview links"
+          subtitle="Preview only"
           onPress={() => navigation.navigate('SimulationLinks')} />
       ) : null}
       <ListRow icon="copy" title="Duplicate phones" onPress={() => navigation.navigate('DuplicateReviews')} />

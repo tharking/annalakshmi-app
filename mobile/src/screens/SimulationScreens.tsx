@@ -24,7 +24,7 @@ const KINDS: { kind: SimulationKind; label: string; help: string }[] = [
   { kind: 'family_invite', label: 'Family invite', help: 'The invited member confirms their number. Paste the member ID (from the family record).' },
   { kind: 'party_decision', label: 'Party decision', help: 'Host accepts/declines join requests, or a guest family views its decision. Pick the party; leave family empty for the host view.' },
   { kind: 'upload_pics', label: 'Upload pics', help: 'Upload a picture with consent. Pick the party (or a Sunday) and optionally the family.' },
-  { kind: 'otp', label: 'Sign-in code', help: 'Request and verify a sign-in code. The staging code is shown on the simulation page only.' },
+  { kind: 'otp', label: 'Sign-in code', help: 'Request and verify a sign-in code. The code is shown on the preview page only.' },
 ];
 
 function Picker({ label, options, selected, onSelect }: {
@@ -53,7 +53,7 @@ const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
 
 /**
- * Organizer: mint staging WhatsApp simulation links. While Meta
+ * Organizer: mint staging WhatsApp preview links. While Meta
  * templates are in review, each link stands in for one WhatsApp
  * message/reply on a clearly labelled simulation page. Entry is
  * hidden in production builds and the backend refuses there too.
@@ -95,7 +95,7 @@ export function SimulationLinksScreen() {
   if (!IS_SIMULATION_ENV) {
     return (
       <Screen>
-        <EmptyState title="Simulation links are staging-only"
+        <EmptyState title="Preview links are not available here"
           message="They stand in for WhatsApp while templates are in review and are disabled in production. Next: back to Manage."
           actionTitle="Back to Manage"
           onAction={() => navigation.navigate('Tabs', { screen: 'Manage' })} />
@@ -155,10 +155,10 @@ export function SimulationLinksScreen() {
     try {
       const link = await api.createSimulationLink(body);
       setCreated(link);
-      setNotice('Simulation link created. Copy it now — the URL is shown only once.');
+      setNotice('Preview link created. Copy it now — the URL is shown only once.');
       links.reload();
     } catch (e) {
-      setError(errText(e, 'Could not create the simulation link.'));
+      setError(errText(e, 'Could not create the preview link.'));
     } finally { setBusy(false); }
   };
 
@@ -169,11 +169,11 @@ export function SimulationLinksScreen() {
     try {
       if (nav?.clipboard?.writeText) {
         await nav.clipboard.writeText(url);
-        setNotice('Simulation link copied.');
+        setNotice('Preview link copied.');
         return;
       }
     } catch { /* fall through to share sheet */ }
-    await Share.share({ message: `Staging simulation link: ${url}` });
+    await Share.share({ message: `WhatsApp preview link: ${url}` });
   };
 
   const revoke = async (link: SimulationLink) => {
@@ -181,7 +181,7 @@ export function SimulationLinksScreen() {
     try {
       await api.revokeSimulationLink(link.id);
       if (created?.id === link.id) setCreated(undefined);
-      setNotice('Simulation link revoked.');
+      setNotice('Preview link revoked.');
       links.reload();
     } catch (e) {
       setError(errText(e, 'Could not revoke that link.'));
@@ -191,17 +191,14 @@ export function SimulationLinksScreen() {
   const active = KINDS.find((k) => k.kind === kind);
   return (
     <Screen>
-      <Text style={typography.title}>WhatsApp simulation links</Text>
+      <Text style={typography.title}>WhatsApp preview links</Text>
       <Text style={typography.body}>
-        Staging only. Each link stands in for one WhatsApp message and reply
-        while templates are in review — the page is clearly labelled a
-        simulation and changes staging data only. Links expire and can be
-        revoked below.
+        Each link opens the WhatsApp message and reply choices for one family. Links expire and can be revoked below.
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       <Card>
-        <Text style={typography.heading}>1. What are we simulating?</Text>
+        <Text style={typography.heading}>1. Which WhatsApp message?</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {KINDS.map((k) => (
             <Chip key={k.kind} label={k.label} selected={kind === k.kind}
@@ -247,7 +244,7 @@ export function SimulationLinksScreen() {
         <TextField label="Expires in (hours)" value={expiresHours}
           onChangeText={setExpiresHours} keyboardType="numeric"
           hint="Default 72 hours, maximum 14 days." />
-        <Button title="Generate simulation link" onPress={generate}
+        <Button title="Generate preview link" onPress={generate}
           loading={busy} />
       </Card>
 
@@ -266,12 +263,12 @@ export function SimulationLinksScreen() {
         </Card>
       ) : null}
 
-      <Text style={typography.heading}>Recent simulation links</Text>
+      <Text style={typography.heading}>Recent preview links</Text>
       {links.loading ? <Loading />
         : links.error
           ? <ErrorState message={links.error} onRetry={links.reload} />
           : !(links.data ?? []).length
-            ? <EmptyState title="No simulation links yet"
+            ? <EmptyState title="No preview links yet"
                 message="Next: create a link above. Generated links appear here so you can revoke them." />
             : (links.data ?? []).map((link) => (
               <Card key={String(link.id)}>

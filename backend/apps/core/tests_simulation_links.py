@@ -113,8 +113,8 @@ class SimulationLinkTests(AnnalakshmiAPITestCase):
         page = self.public_get(raw)
         self.assertEqual(page.status_code, 200)
         body = page.content.decode()
-        self.assertIn("Staging simulation", body)
-        self.assertIn("not WhatsApp", body)
+        self.assertIn("WhatsApp preview", body)
+        self.assertIn("WhatsApp preview", body)
         self.assertIn("Accept (YES)", body)
         self.assertNotIn("+14255552099", body)  # phone masked
         # A reply from another journey is refused.
@@ -317,7 +317,7 @@ class SimulationLinkTests(AnnalakshmiAPITestCase):
         data, raw = self.mint(
             {"kind": "otp", "family_id": str(family.id)})
         page = self.public_get(raw)
-        self.assertIn("Show my staging code", page.content.decode())
+        self.assertIn("Show my code", page.content.decode())
         resp = self.public_post(
             raw, {"action": "request_code"}, HTTP_ACCEPT="application/json")
         self.assertEqual(resp.status_code, 200)
@@ -447,4 +447,4 @@ class SimulationLinkTests(AnnalakshmiAPITestCase):
             {"kind": "welcome", "family_id": str(self.family_a.id)})
         page = self.public_get(raw)
         self.assertEqual(page.status_code, 200)
-        self.assertIn("Local simulation", page.content.decode())
+        self.assertIn("WhatsApp preview", page.content.decode())

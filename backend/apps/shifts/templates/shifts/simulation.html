@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{{ environment_label }} simulation — {{ brand }}</title>
+<title>WhatsApp preview — {{ brand }}</title>
 <style>
   body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#fdf6ec;color:#333}
   .wrap{max-width:560px;margin:0 auto;padding:16px}
@@ -31,10 +31,8 @@
   <div class="brand">{{ brand }}</div>
   <div class="muted">{{ tagline }}</div>
   <div class="banner" role="note">
-    <strong>{{ environment_label }} simulation</strong> — this page stands in
-    for a WhatsApp message while templates are in review. It is not WhatsApp,
-    no real WhatsApp message is sent, and replies here change {{ environment_label|lower }} data only.
-    Simulation: {{ kind_label }}.
+    <strong>WhatsApp preview</strong> — {{ kind_label }}.
+    Reply below as you would on WhatsApp.
   </div>
   {% if error %}<div class="error">{{ error }}</div>{% endif %}
   {% if result %}<div class="notice"><strong>Result:</strong> {{ result }}</div>{% endif %}
@@ -47,7 +45,7 @@
     <div class="bubble">{{ message }}</div>
     {% if state %}<p><strong>{{ state }}</strong></p>{% endif %}
     {% if otp_code %}
-    <p class="muted" style="text-align:center">{{ environment_label }} code (shown only in staging/local simulation):</p>
+    <p class="muted" style="text-align:center">Your code:</p>
     <div class="code">{{ otp_code }}</div>
     {% endif %}
 
@@ -117,7 +115,7 @@
     </form>
     {% endif %}
   </div>
-  <p class="muted">This simulation link is just for this test, expires
+  <p class="muted">This preview link expires
   {{ token.expires_at|date:"M j, Y" }}, and can be revoked by an organizer.
   No account or app needed.</p>
 </div>

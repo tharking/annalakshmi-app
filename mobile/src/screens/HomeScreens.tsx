@@ -452,7 +452,7 @@ function LeadOrganizerSection({ sup }: {
             ? sup.channels.facebook_handle || 'on' : 'not connected'}
           {' · '}Instagram: {sup.channels.instagram_enabled
             ? sup.channels.instagram_handle || 'on' : 'not connected'}
-          {' · '}Posting: {sup.channels.posting_mode === 'live' ? 'live' : 'test mode'}
+          {' · '}Posting: {sup.channels.posting_mode === 'live' ? 'live' : 'preview mode'}
         </Text>
         <Text style={typography.small}>
           Agreed to WhatsApp messages: {opt.confirmed ?? 0} agreed ·{' '}

@@ -196,7 +196,7 @@ export function RootNavigator() {
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Annalakshmi settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
-          <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp simulation (staging)' }} />
+          <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp preview' }} />
         </MainStack.Navigator>
       )}
     </NavigationContainer>

@@ -970,7 +970,7 @@ function RecognitionCard({ post, onDone }: {
         <Button title="Publish approved post" loading={busy}
           onPress={() => void act(async () => {
             const ok = await confirmAction('Publish this thank-you post?',
-              'If Facebook/Instagram is connected and live, this posts publicly. In test mode nothing is posted.',
+              'If Facebook/Instagram is connected and live, this posts publicly. In preview mode nothing is posted.',
               'Publish');
             if (!ok) return 'Not published.';
             const result = await api.publishRecognition(id);
@@ -978,7 +978,7 @@ function RecognitionCard({ post, onDone }: {
               .map((r) => `${r.channel}: ${r.status}${r.error ? ` (${r.error})` : ''}`)
               .join(' · ');
             return `Publish result — ${summary || result.post.status || 'done'}. `
-              + 'Test mode accounts log only and post nothing.';
+              + 'Preview mode accounts log only and post nothing.';
           })} />
       ) : null}
       {!editing && post.status !== 'published' && post.status !== 'rejected' ? (
@@ -1209,7 +1209,7 @@ export function RecognitionQueueScreen(
         One queue: copy ready captions and mark posted, nudge
         waiting-for-pics hosts, approve thank-you drafts. Posts
         publish only after approval, and then only when the account
-        is enabled, live, and credentialed. Test mode logs only.
+        is enabled, live, and credentialed. Preview mode logs only.
       </Text>
       <FilterRow value={filter} onChange={setFilter} options={[
         ['all', `All (${items.length})`],

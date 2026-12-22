@@ -356,7 +356,7 @@ def resolve_scope(data, user):
         if member is not None:
             if member.is_minor:
                 raise SimulationError(
-                    "That member is a minor; simulation links go to "
+                    "That member is a minor; preview links go to "
                     "an adult contact.")
             if not member.phone:
                 raise SimulationError("That member has no phone number.")
@@ -625,11 +625,11 @@ def simulation_context(token):
         ctx["title"] = "Sign-in code"
         ctx["message"] = (
             f"Your {brand} sign-in code is sent on WhatsApp to "
-            f"{ctx['phone_masked'] or 'your number'}. In this staging "
-            f"simulation the code is shown here instead.")
+            f"{ctx['phone_masked'] or 'your number'}. In this preview "
+            f"the code is shown here instead.")
         ctx["otp"] = True
         ctx["actions"] = [
-            {"value": "request_code", "label": "Show my staging code"}]
+            {"value": "request_code", "label": "Show my code"}]
     return ctx
 
 
@@ -659,7 +659,7 @@ def _perform_action(token, action, data, files=None):
     files = files or {}
     if action not in ALLOWED_ACTIONS.get(token.kind, set()):
         raise SimulationActionError(
-            "That reply is not part of this simulation.", status=400)
+            "That reply is not available here.", status=400)
     kind, family = token.kind, token.family
 
     if kind == Kind.OFFER:
@@ -851,7 +851,7 @@ def _perform_action(token, action, data, files=None):
                 # Staging/local only: resolve_simulation_token already
                 # refused production, so showing the code here can
                 # never happen there. It is not stored on the link.
-                return {"result": "Staging code shown below. It expires "
+                return {"result": "Code shown below. It expires "
                                   "soon and works once.",
                         "otp_code": code}
             code = str(data.get("code") or "").strip()
@@ -869,4 +869,4 @@ def _perform_action(token, action, data, files=None):
         return {"result": " ".join(bits)}
 
     raise SimulationActionError(  # pragma: no cover - kinds are closed
-        "That reply is not part of this simulation.", status=400)
+        "That reply is not available here.", status=400)

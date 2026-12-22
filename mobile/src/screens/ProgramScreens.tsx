@@ -440,7 +440,7 @@ export function ChannelSettingsScreen() {
       setSetupNotes(result.setup?.notes ?? []);
       setMetaNoticeTone('success');
       setMetaNotice(
-        'Connected. Account stays off/test mode until you enable it below.');
+        'Connected. Account stays off/preview mode until you enable it below.');
       await refreshMetaStatus();
       await reload();
     } catch (e) {
@@ -456,7 +456,7 @@ export function ChannelSettingsScreen() {
     if (session.status === 'completed') {
       setMetaNoticeTone('success');
       setMetaNotice(
-        'Connected. Account stays off/test mode until you enable it below.');
+        'Connected. Account stays off/preview mode until you enable it below.');
       await refreshMetaStatus();
       await reload();
       return;
@@ -632,14 +632,14 @@ export function ChannelSettingsScreen() {
       <Text style={typography.body}>
         These accounts belong to {currentProgram.brand_name ?? currentProgram.name}
         {' '}only. Tokens are stored encrypted and never shown again.
-        Posting stays in test mode until you switch it to live.
+        Posting stays in preview mode until you switch it to live.
       </Text>
       <Card>
         <Text style={typography.heading}>Connect accounts</Text>
         <Text style={typography.small}>
           One-tap connect signs you in with Meta and stores the account
           for this program. Connecting does not turn anything on: the
-          account stays off/test mode until you enable it below.
+          account stays off/preview mode until you enable it below.
         </Text>
         <Text style={typography.body}>
           {metaStatusLine('WhatsApp', metaStatus?.whatsapp,
@@ -740,7 +740,7 @@ export function ChannelSettingsScreen() {
                   selectedPage.instagram.username ?? 'linked account'}`}
                 value={connectInstagram}
                 onChange={setConnectInstagram}
-                description="Uses the Instagram business account linked to this Page. Posting still stays off/test mode until you enable it below." />
+                description="Uses the Instagram business account linked to this Page. Posting still stays off/preview mode until you enable it below." />
             ) : null}
             <Button variant="secondary"
               title={pendingSession.channel === 'whatsapp'
@@ -868,7 +868,7 @@ export function ChannelSettingsScreen() {
         <TextField label="Instagram handle" value={text('instagram_handle')}
           onChangeText={(v) => set('instagram_handle', v)} autoCapitalize="none"
           placeholder="@sewa.seattle" />
-        <ToggleRow label="Live posting (off = test mode, log only)"
+        <ToggleRow label="Live posting (off = preview mode, log only)"
           value={form.posting_mode === 'live'}
           onChange={(v) => set('posting_mode', v ? 'live' : 'dry_run')}
           description="Thank-you posts publish only when this is on and the account is enabled." />
@@ -895,7 +895,7 @@ export function ChannelSettingsScreen() {
         <Text style={typography.small}>
           Mode: {String(form.posting_mode ?? data?.posting_mode ?? 'dry_run') === 'live'
             ? 'live (real sends/posts, with confirmation)'
-            : 'test mode (simulated, nothing sent or posted)'}.
+            : 'preview mode (nothing sent or posted)'}.
           WhatsApp tests go to your own phone only. Save settings first
           if you changed the mode or toggles.
         </Text>

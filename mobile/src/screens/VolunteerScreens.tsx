@@ -605,7 +605,7 @@ export function PhoneChangeScreen() {
       const shownCode = result.staging_demo_code ?? result.dev_code;
       if (shownCode) setCode(shownCode);
       setNotice(shownCode
-        ? 'Staging only: no WhatsApp message was sent. The code is filled in below — tap Verify to confirm the change.'
+        ? 'Preview only: no WhatsApp message was sent. The code is filled in below — tap Verify to confirm the change.'
         : (result.detail
           ?? `A WhatsApp code was sent to ${newPhone.trim()}. Enter it to confirm the change.`));
     } catch (e) { setError(errText(e, 'Could not send the code.')); }
