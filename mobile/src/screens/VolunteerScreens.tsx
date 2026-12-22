@@ -14,6 +14,9 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO, looksLikePhone } from '../utils/format';
+import {
+  isPlaceholderFamilyName, isPlaceholderPersonName,
+} from '../utils/displayName';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -981,6 +984,7 @@ export function FamilyProfileScreen() {
   const [form, setForm] = useState({
     name: '', city: '', area: '', contact_email: '', home_address: '',
   });
+  const [yourName, setYourName] = useState('');
   const [memberEdits, setMemberEdits] = useState<Record<string, {
     whatsapp_id: string;
   }>>({});
@@ -999,9 +1003,13 @@ export function FamilyProfileScreen() {
     const f = family.data;
     if (f) {
       setForm({
-        name: f.name ?? '', city: f.city ?? '', area: f.area ?? '',
+        // Never prefill the placeholder: prompt for the real name.
+        name: isPlaceholderFamilyName(f.name) ? '' : (f.name ?? ''),
+        city: f.city ?? '', area: f.area ?? '',
         contact_email: f.contact_email ?? '', home_address: f.home_address ?? '',
       });
+      setYourName(isPlaceholderPersonName(user?.name)
+        ? '' : (user?.name ?? ''));
       const edits: typeof memberEdits = {};
       for (const m of f.members ?? []) {
         if (m.id) {
@@ -1073,7 +1081,10 @@ export function FamilyProfileScreen() {
         {sectionNotice('register')}
         <Button title="Add our family" loading={busy}
           onPress={() => void act(async () => {
-            if (!form.name.trim()) throw new Error('Enter your family name.');
+            if (isPlaceholderFamilyName(form.name)) {
+              throw new Error('Enter your real family name, so '
+                + 'thank-you posts do not say My family.');
+            }
             await api.createFamily({
               name: form.name.trim(), program_slug: currentProgram?.slug,
             });
@@ -1088,8 +1099,17 @@ export function FamilyProfileScreen() {
       <Text style={typography.title}>Family profile</Text>
       <Card>
         <Text style={typography.heading}>Family</Text>
+        {family.data.needs_family_name
+          || isPlaceholderFamilyName(family.data.name) ? (
+            <Notice tone="error"
+              message="Add your real family name (for example Sharma family) so thank-you posts do not say My family." />
+          ) : null}
         <TextField label="Family name" value={form.name}
+          placeholder="e.g. Sharma family"
           onChangeText={(v) => setForm((f) => ({ ...f, name: v }))} />
+        <TextField label="Your name" value={yourName}
+          placeholder="e.g. Priya Sharma"
+          onChangeText={setYourName} />
         <TextField label="City" value={form.city}
           onChangeText={(v) => setForm((f) => ({ ...f, city: v }))} />
         <TextField label="Area" value={form.area}
@@ -1102,6 +1122,18 @@ export function FamilyProfileScreen() {
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
         <Button title="Save family profile" loading={busy}
           onPress={() => void act(async () => {
+            if (isPlaceholderFamilyName(form.name)) {
+              throw new Error('Enter your real family name, so '
+                + 'thank-you posts do not say My family.');
+            }
+            if (yourName.trim()
+              && !isPlaceholderPersonName(yourName)) {
+              await api.updateMe({ name: yourName.trim() });
+              if (ownMemberId) {
+                await api.updateMember(ownMemberId,
+                  { name: yourName.trim() });
+              }
+            }
             await api.updateMyFamily({
               name: form.name.trim(), city: form.city.trim(),
               area: form.area.trim(), contact_email: form.contact_email.trim(),

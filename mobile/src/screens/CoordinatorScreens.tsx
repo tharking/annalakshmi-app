@@ -4,7 +4,10 @@ import { Image, Pressable, Share, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
-import type { Id, Recognition, ShiftApplication, ShiftRole } from '../api/types';
+import type {
+  HomeLifecycleItem, Id, Recognition, ShiftApplication, ShiftRole,
+  SundayExceptionKind,
+} from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, ListRow, Loading,
   Notice, Screen, TextField, ToggleRow,
@@ -105,7 +108,7 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
   }
 }
 
-type Section = 'Sundays' | 'asks to serve' | 'volunteers' | 'menus';
+type Section = 'Sundays' | 'asks to serve' | 'volunteers' | 'menus' | 'closure';
 
 /** Organizer (own shelter) / organizer shelter management. */
 export function ShelterManageScreen(
@@ -117,6 +120,7 @@ export function ShelterManageScreen(
   const sections: [Section, string][] = [
     ['Sundays', 'Sundays'], ['asks to serve', 'Asks to serve'],
     ['volunteers', 'Volunteers'], ['menus', 'Menus'],
+    ['closure', 'Closure'],
   ];
   return (
     <Screen>
@@ -139,7 +143,59 @@ export function ShelterManageScreen(
       {section === 'volunteers'
         ? <VolunteersSection shelterId={shelterId} /> : null}
       {section === 'menus' ? <MenusSection shelterId={shelterId} /> : null}
+      {section === 'closure'
+        ? <ShelterClosureSection shelterId={shelterId}
+            shelterName={shelterName} /> : null}
     </Screen>
+  );
+}
+
+/** Shelter closed / renovation: cancel upcoming Sundays (families
+ * notified) and deactivate until reopened in Edit shelter. */
+function ShelterClosureSection({ shelterId, shelterName }: {
+  shelterId: Id; shelterName?: string;
+}) {
+  const navigation = useNav();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const close = async () => {
+    const ok = await confirmAction(
+      `Close ${shelterName ?? 'this shelter'}?`,
+      'Upcoming Sundays here will be cancelled and assigned families '
+      + 'notified. The shelter becomes inactive (hidden from signup '
+      + 'and scheduling) until an organizer reopens it in Edit '
+      + 'shelter. Past Sundays and history stay.',
+      'Close shelter');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.shelterClosure(shelterId, note);
+      setNotice(
+        `${result.shelter_name} closed. `
+        + `${result.cancelled_count} upcoming Sunday(s) cancelled.`);
+    } catch (e) {
+      setError(errText(e, 'Could not close the shelter.'));
+    } finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <Text style={typography.heading}>Shelter closure</Text>
+      <Text style={typography.body}>
+        Use this when the shelter closes or renovates. For one Sunday
+        only, open that Sunday and use Shelter closed that Sunday.
+      </Text>
+      <TextField label="Reason (optional, kept in shelter notes)"
+        value={note} onChangeText={setNote}
+        placeholder="e.g. Renovation until March" />
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      <Button title="Close shelter and cancel upcoming Sundays"
+        variant="danger" loading={busy} onPress={() => void close()} />
+      <Button title="Reopen / edit shelter" variant="ghost"
+        onPress={() => navigation.navigate('ShelterEdit', { shelterId })} />
+    </Card>
   );
 }
 
@@ -615,6 +671,12 @@ export function ShiftManageScreen(
                 }} />))}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      <SundayExceptionsCard shiftId={shiftId} date={String(s.date)}
+        stage={s.lifecycle_stage} hasCook={Boolean(s.cook_family)}
+        busy={busy}
+        onDone={async () => {
+          await shift.reload(); await applications.reload();
+        }} />
       <Button title="Delete Sunday" variant="danger" disabled={busy}
         onPress={() => void (async () => {
           setError(undefined);
@@ -623,6 +685,86 @@ export function ShiftManageScreen(
           } catch (e) { setError(errText(e, 'Could not delete that Sunday.')); }
         })()} />
     </Screen>
+  );
+}
+
+/** Host cancel / no-show / shelter closure for one Sunday. */
+function SundayExceptionsCard({ shiftId, date, stage, hasCook, busy,
+  onDone }: {
+  shiftId: Id; date: string; stage?: string; hasCook: boolean;
+  busy: boolean; onDone: () => Promise<void>;
+}) {
+  const [note, setNote] = useState('');
+  const [acting, setActing] = useState<SundayExceptionKind | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const past = date < localTodayISO();
+  if (stage === 'completed' || stage === 'ready_for_post'
+    || stage === 'cancelled') {
+    return (
+      <Card>
+        <Text style={typography.heading}>Exceptions</Text>
+        <Text style={typography.body}>
+          {stage === 'cancelled'
+            ? 'This Sunday is cancelled.'
+            : 'This Sunday is already ready/completed, so host '
+              + 'cancel, no-show and closure no longer apply.'}
+        </Text>
+      </Card>
+    );
+  }
+  const run = async (kind: SundayExceptionKind, title: string,
+    message: string, confirmLabel: string, done: string) => {
+    const ok = await confirmAction(title, message, confirmLabel);
+    if (!ok) return;
+    setActing(kind); setError(undefined); setNotice(undefined);
+    try {
+      await api.shiftException(shiftId, kind, note);
+      setNotice(done);
+      await onDone();
+    } catch (e) {
+      setError(errText(e, 'That did not go through.'));
+    } finally { setActing(undefined); }
+  };
+  return (
+    <Card>
+      <Text style={typography.heading}>Exceptions</Text>
+      <TextField label="Note (optional, kept on this Sunday)"
+        value={note} onChangeText={setNote}
+        placeholder="e.g. Family emergency / shelter renovation" />
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      {!past && hasCook ? (
+        <Button title="Host family cancelled" variant="secondary"
+          loading={acting === 'host_cancel'} disabled={busy}
+          onPress={() => void run('host_cancel',
+            'Host family cancelled?',
+            'The cook job frees up and this Sunday goes back to '
+            + 'Needs a family, so asks and alternates can fill it. '
+            + 'The family is notified.',
+            'Record cancel',
+            'Recorded. This Sunday needs a family again.')} />
+      ) : null}
+      {past && hasCook ? (
+        <Button title="Host family did not show" variant="secondary"
+          loading={acting === 'no_show'} disabled={busy}
+          onPress={() => void run('no_show',
+            'Record a no-show?',
+            'This Sunday is cancelled with no service credit. '
+            + 'Follow up with the family directly.',
+            'Record no-show',
+            'No-show recorded. No service credit was given.')} />
+      ) : null}
+      <Button title="Shelter closed that Sunday" variant="danger"
+        loading={acting === 'shelter_closure'} disabled={busy}
+        onPress={() => void run('shelter_closure',
+          'Shelter closed that Sunday?',
+          'This Sunday is cancelled and assigned families are '
+          + 'notified. For a longer closure, use Manage shelter '
+          + 'Closure.',
+          'Cancel Sunday',
+          'Sunday cancelled and families notified.')} />
+    </Card>
   );
 }
 
@@ -708,6 +850,70 @@ function RecognitionCard({ post, onDone }: {
   );
 }
 
+/** O4 chase card: exactly what is missing + nudge the host family. */
+function WaitingForPicsCard({ item, onDone }: {
+  item: HomeLifecycleItem; onDone: () => Promise<void>;
+}) {
+  const navigation = useNav();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const [forceNext, setForceNext] = useState(false);
+  const checklist = item.checklist ?? [];
+  const nudge = async () => {
+    const missingLabels = checklist.filter((c) => !c.done)
+      .map((c) => c.label.toLowerCase()).join(', ');
+    const ok = await confirmAction(
+      'Nudge the host family?',
+      `They will be messaged what is still missing: ${missingLabels}.`
+      + (forceNext
+        ? ' They were nudged recently; send again anyway?' : ''),
+      'Send nudge');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.nudgeWaitingForPics(item.shift_id, forceNext);
+      setForceNext(false);
+      setNotice(result.notification.status === 'blocked'
+        ? `Nudge blocked by WhatsApp policy (${result.notification.blocked_reason ?? 'not sent'}). `
+          + 'Check their WhatsApp permission, or contact them directly.'
+        : result.detail);
+      await onDone();
+    } catch (e) {
+      const message = errText(e, 'Could not send the nudge.');
+      if (/already nudged/i.test(message)) setForceNext(true);
+      setError(message);
+    } finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <Text style={typography.heading}>
+        {item.shelter_name} · {formatDate(item.date)}
+      </Text>
+      <Text style={typography.small}>
+        Host: {displayName(item.family_name, 'host family')} ·{' '}
+        {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
+        {item.last_nudged_at
+          ? ` · last nudged ${formatDate(item.last_nudged_at.slice(0, 10))}`
+          : ' · not nudged yet'}
+      </Text>
+      {checklist.map((c) => (
+        <Text key={c.key} style={typography.body}>
+          {c.done ? '✓' : '○'} {c.label}
+          {c.done ? '' : ` — missing (${c.detail})`}
+        </Text>
+      ))}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      <Button title={forceNext ? 'Nudge again anyway' : 'Nudge host family'}
+        loading={busy} onPress={() => void nudge()} />
+      <Button title="Open Sunday" variant="ghost"
+        onPress={() => navigation.navigate('ShiftManage',
+          { shiftId: item.shift_id })} />
+    </Card>
+  );
+}
+
 /** Thank-you posts to approve: organizer own shelter, organizer program. */
 export function RecognitionQueueScreen(
   { route }: { route: { params?: { shelterId?: Id; shelterName?: string } } },
@@ -725,17 +931,31 @@ export function RecognitionQueueScreen(
   const readyItems = (home.data?.coordinator?.ready_for_post_items
     ?? home.data?.supervisor?.ready_for_post_items ?? [])
     .filter((i) => !shelterId || i.shelter_id === String(shelterId));
+  const waitingItems = (home.data?.coordinator?.waiting_for_pics_items
+    ?? home.data?.supervisor?.waiting_for_pics_items ?? [])
+    .filter((i) => !shelterId || i.shelter_id === String(shelterId));
   const [readyBusy, setReadyBusy] = useState<string | undefined>();
   const [readyNotice, setReadyNotice] = useState<string | undefined>();
   const [readyNames, setReadyNames] = useState<Record<string, string>>({});
   return (
     <Screen>
-      <Text style={typography.title}>Thank-you posts to approve</Text>
+      <Text style={typography.title}>Thank-you posts</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
-        Posts publish only after approval, and then only when the
-        account is enabled, live, and credentialed. Test mode logs only.
+        Chase waiting-for-pics Sundays, copy ready captions, and
+        approve drafts. Posts publish only after approval, and then
+        only when the account is enabled, live, and credentialed.
+        Test mode logs only.
       </Text>
+      {waitingItems.length ? (<>
+        <Text style={typography.heading}>
+          Waiting for pics ({waitingItems.length})
+        </Text>
+        {waitingItems.map((item) => (
+          <WaitingForPicsCard key={item.shift_id} item={item}
+            onDone={async () => { await home.reload(); }} />
+        ))}
+      </>) : null}
       {readyItems.length ? (<>
         <Text style={typography.heading}>
           Ready for post ({readyItems.length})

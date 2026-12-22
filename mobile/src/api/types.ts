@@ -524,10 +524,12 @@ export interface ConfirmDetailsResult extends FamilyMember {
   confirmed_fields?: string[];
 }
 export interface Family {
-  id?: Id; name?: string; home_address?: string; contact_email?: string;
+  id?: Id; name?: string; needs_family_name?: boolean;
+  home_address?: string; contact_email?: string;
   city?: string; area?: string;
   preferred_shelter?: Id | null; target_services_per_year?: number;
   program_slug?: string; shelter_slug?: string;
+  primary_name?: string;
   members?: FamilyMember[];
 }
 export type SundayStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
@@ -714,11 +716,69 @@ export interface HomeSupervisorShelter extends HomeShelterQueue {
   filled_upcoming_count: number; meals_all_time: number;
   last_service_date?: string | null; attention: string[];
 }
+export interface WaitingChecklistItem {
+  key: 'pics' | 'attendees' | 'meal' | 'meals' | 'family_name';
+  label: string; done: boolean; detail: string;
+}
 export interface HomeLifecycleItem {
   shift_id: string; date: string; shelter_name: string;
   shelter_id: string; family_name?: string | null;
   needs_family_name?: boolean; stage: string;
+  checklist?: WaitingChecklistItem[]; missing?: string[];
+  last_nudged_at?: string | null;
+  host_attendees?: string; host_meal?: string;
+  host_meals_count?: number | null;
   photo_count: number; caption?: string | null; photos: string[];
+}
+export interface NudgeResult {
+  shift_id: string; missing: string[];
+  checklist: { items: WaitingChecklistItem[]; missing: string[];
+    ready: boolean; photo_count: number };
+  notification: { id: string; status: string; template: string;
+    simulation: boolean; environment: string;
+    blocked_reason?: string | null; created_at: string };
+  detail: string;
+}
+export type SundayExceptionKind =
+  | 'host_cancel' | 'no_show' | 'shelter_closure';
+export interface SundayExceptionResult {
+  kind: SundayExceptionKind; shift_id: string;
+  family_name?: string | null; status?: string;
+  lifecycle_stage?: string; families_notified?: number;
+  shift?: Shift;
+}
+export interface ShelterClosureResult {
+  shelter_id: string; shelter_name: string; is_active: boolean;
+  cancelled_shift_ids: string[]; cancelled_count: number;
+}
+export interface HistoryImportRecord {
+  id: Id; row_number: number; service_date?: string | null;
+  shelter_name: string; family_name: string; status: string;
+  message?: string;
+}
+export interface HistoryImportBatch {
+  id: Id; filename?: string; status: string; total_rows: number;
+  matched_rows: number; duplicate_rows: number; conflict_rows: number;
+  imported_rows: number; created_at?: string;
+  records?: HistoryImportRecord[];
+}
+export interface FamilyMergePreview {
+  family_id: string; family_name: string; members: number;
+  service_records: number; shift_offers: number;
+  has_phone: boolean; has_login: boolean;
+}
+export interface FamilyMergeResult {
+  mode: 'preview' | 'merged';
+  surviving: FamilyMergePreview; absorbed: FamilyMergePreview;
+  result?: { merged: boolean; members_moved: number;
+    rows_moved: number; duplicate_rows_dropped: number };
+  surviving_after?: FamilyMergePreview; detail?: string;
+}
+export interface OrphanCleanupResult {
+  mode: 'dry-run' | 'run'; environment: string;
+  counts: { orphan_families: number; members_removed: number;
+    service_records_removed: number; families_removed: number };
+  family_names: string[];
 }
 export interface HomeSummary {
   program: { slug: string; name: string; brand_name?: string };

@@ -21,6 +21,7 @@ from apps.core.admin_views import (
     ImportRealDataView,
     MergeDuplicatesView,
 )
+from apps.families.organizer_views import FamilyMergeView, OrphanCleanupView
 from apps.families.views import (
     FamilyCreateView,
     FamilyMemberDetailView,
@@ -91,6 +92,11 @@ from apps.shifts.action_views import (
     ActionLinkRevokeView,
     PartyActionLinksView,
     PartyActionLinkView,
+)
+from apps.shifts.exception_views import (
+    ShelterClosureView,
+    ShiftExceptionView,
+    WaitingForPicsNudgeView,
 )
 from apps.shifts.role_views import (
     ApplicationActionView,
@@ -182,6 +188,10 @@ api = [
     path("programs/<slug:slug>/duplicate-reviews/<uuid:review_id>/resolve/",
          DuplicateReviewResolveView.as_view(),
          name="program-duplicate-review-resolve"),
+    path("programs/<slug:slug>/families/merge/",
+         FamilyMergeView.as_view(), name="program-family-merge"),
+    path("programs/<slug:slug>/families/orphan-cleanup/",
+         OrphanCleanupView.as_view(), name="program-orphan-cleanup"),
     path("programs/<slug:slug>/members/<uuid:family_id>/whatsapp-opt-in/",
          MemberWhatsAppOptInView.as_view(), name="program-member-opt-in"),
     path("programs/<slug:slug>/whatsapp-send-batches/",
@@ -259,6 +269,8 @@ api = [
          ShelterVolunteersView.as_view(), name="shelter-volunteers"),
     path("shelters/<uuid:shelter_id>/volunteers/<uuid:family_id>/",
          ShelterVolunteerDetailView.as_view(), name="shelter-volunteer-detail"),
+    path("shelters/<uuid:shelter_id>/closure/",
+         ShelterClosureView.as_view(), name="shelter-closure"),
     path("shelters/<uuid:shelter_id>/join/",
          ShelterJoinLeaveView.as_view(action="join"), name="shelter-join"),
     path("shelters/<uuid:shelter_id>/leave/",
@@ -284,6 +296,10 @@ api = [
          ShiftApplyView.as_view(), name="shift-apply"),
     path("shifts/<uuid:shift_id>/menu/",
          SundayMenuView.as_view(), name="sunday-menu"),
+    path("shifts/<uuid:shift_id>/nudge/",
+         WaitingForPicsNudgeView.as_view(), name="shift-nudge"),
+    path("shifts/<uuid:shift_id>/exception/",
+         ShiftExceptionView.as_view(), name="shift-exception"),
     path("shifts/<uuid:shift_id>/host-submit/",
          SundayHostSubmitView.as_view(), name="sunday-host-submit"),
     path("shifts/<uuid:shift_id>/post/",

@@ -368,7 +368,18 @@ def verify_otp_detailed(raw_phone, code, purpose="login", program=None,
             or CoordinatorAssignment.objects.filter(user=user).exists())
         from apps.families.models import FamilyMember as _FM
         if not organizer_only and not _FM.objects.filter(phone=phone).exists():
+            from apps.core.utils import is_placeholder_person_name
             from apps.families.models import Family, FamilyMember
+
+            # A real signup name names the one-person family; with
+            # none, the placeholder stays ONLY as a prompt marker
+            # (profile_setup_reasons family_name/name) until
+            # onboarding saves the real family name.
+            real_name = "" if is_placeholder_person_name(signup_name) \
+                else str(signup_name or "").strip()
+            if real_name and is_placeholder_person_name(user.name):
+                user.name = real_name[:120]
+                user.save(update_fields=["name", "updated_at"])
             family = Family.objects.create(
                 name=user.name or "My family", created_by=user)
             FamilyMember.objects.create(

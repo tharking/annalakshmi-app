@@ -128,7 +128,14 @@ class MeView(APIView):
     def patch(self, request):
         name = request.data.get("name")
         if name is not None:
-            request.user.name = str(name)[:120]
+            from apps.core.utils import is_placeholder_person_name
+
+            if is_placeholder_person_name(name):
+                return Response(
+                    {"detail": "Please enter your real name, so "
+                               "thank-you posts can name you."},
+                    status=400)
+            request.user.name = str(name).strip()[:120]
             request.user.save(update_fields=["name", "updated_at"])
         return Response(UserSerializer(request.user).data)
 

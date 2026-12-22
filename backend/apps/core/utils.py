@@ -16,6 +16,20 @@ def mask_phone(phone):
 
 _PHONE_LIKE = re.compile(r"^\+?[\d\s().-]{7,}$")
 
+# Auto-created one-person families (OTP signup) and imported rows can
+# carry these instead of a real name. They must never reach a
+# thank-you post, and onboarding must prompt for the real name.
+PLACEHOLDER_FAMILY_NAMES = {"my family", "family", "unknown", "me", ""}
+PLACEHOLDER_PERSON_NAMES = {"me", "myself", "primary member", "unknown", ""}
+
+
+def is_placeholder_family_name(name):
+    return str(name or "").strip().lower() in PLACEHOLDER_FAMILY_NAMES
+
+
+def is_placeholder_person_name(name):
+    return str(name or "").strip().lower() in PLACEHOLDER_PERSON_NAMES
+
 
 def display_name(raw, fallback="Volunteer family"):
     """Safe public display name for imported records.
@@ -24,8 +38,7 @@ def display_name(raw, fallback="Volunteer family"):
     names lose the tilde, comma multi-person names join with &.
     """
     name = str(raw or "").strip()
-    if not name or name.lower() in ("my family", "family", "unknown") \
-            or _PHONE_LIKE.match(name):
+    if is_placeholder_family_name(name) or _PHONE_LIKE.match(name):
         return fallback
     parts = []
     for part in name.split(","):

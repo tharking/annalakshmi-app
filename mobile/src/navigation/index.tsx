@@ -27,6 +27,9 @@ import {
 } from '../screens/GuardrailScreens';
 import { SimulationLinksScreen } from '../screens/SimulationScreens';
 import {
+  FamilyCleanupScreen, HistoryImportScreen,
+} from '../screens/OrganizerToolsScreens';
+import {
   FamilyProfileScreen, MyApplicationsScreen, MyHistoryScreen, MySheltersScreen,
   OpenShiftsScreen, PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
   ReplacementsScreen,
@@ -195,6 +198,8 @@ export function RootNavigator() {
           <MainStack.Screen name="Volunteers" component={VolunteersScreen} options={{ title: 'Volunteers' }} />
           <MainStack.Screen name="VolunteerDetail" component={VolunteerDetailScreen} options={{ title: 'Volunteer' }} />
           <MainStack.Screen name="VolunteerImport" component={VolunteerImportScreen} options={{ title: 'Upload volunteers' }} />
+          <MainStack.Screen name="HistoryImport" component={HistoryImportScreen} options={{ title: 'Import past meals' }} />
+          <MainStack.Screen name="FamilyCleanup" component={FamilyCleanupScreen} options={{ title: 'Family cleanup' }} />
           <MainStack.Screen name="WhatsAppTrialBatches" component={WhatsAppTrialBatchesScreen} options={{ title: 'Welcome messages' }} />
           <MainStack.Screen name="DuplicateReviews" component={DuplicateReviewsScreen} options={{ title: 'Same phone number twice' }} />
           <MainStack.Screen name="ClaimEvents" component={ClaimEventsScreen} options={{ title: 'Matched records' }} />

@@ -88,6 +88,9 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
     pendingSignup.programSlug ?? currentProgram?.slug ?? '');
   const [shelterSlug, setShelterSlug] = useState(pendingSignup.shelterSlug ?? '');
   const [familyName, setFamilyName] = useState('');
+  const [yourName, setYourName] = useState('');
+  const needsFamilyName = Boolean(
+    user?.profile_setup_reasons?.includes('family_name'));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -117,14 +120,18 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
     if (!programSlug) { setError('Enter the code from your signup link.'); return; }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      if (!hasFamily) {
-        if (!familyName.trim()) {
-          setError('Enter your family name to register as a volunteer family.');
+      if (!hasFamily || needsFamilyName) {
+        if (!familyName.trim()
+          || ['my family', 'family', 'unknown', 'me']
+            .includes(familyName.trim().toLowerCase())) {
+          setError('Enter your real family name (for example Sharma '
+            + 'family), so thank-you posts do not say My family.');
           setBusy(false);
           return;
         }
         await api.createFamily({
           name: familyName.trim(), program_slug: programSlug,
+          ...(yourName.trim() ? { primary_name: yourName.trim() } : {}),
           ...(shelterSlug.trim() ? { shelter_slug: shelterSlug.trim() } : {}),
         });
       } else {
@@ -176,15 +183,20 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
             ))}
           </View>
         ) : null}
-        {!hasFamily ? (
-          <TextField label="Family name" value={familyName}
-            onChangeText={setFamilyName} placeholder="e.g. Sharma family"
-            hint="Your family serves as one unit. Members can be added later." />
+        {!hasFamily || needsFamilyName ? (
+          <>
+            <TextField label="Family name" value={familyName}
+              onChangeText={setFamilyName} placeholder="e.g. Sharma family"
+              hint="Your real family name, for thank-you posts. Your family serves as one unit; members can be added later." />
+            <TextField label="Your name" value={yourName}
+              onChangeText={setYourName} placeholder="e.g. Priya Sharma" />
+          </>
         ) : null}
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
         <Button title={joined ? 'Joined ✓'
-            : hasFamily ? 'Join Annalakshmi' : 'Register family and join'}
+            : hasFamily && !needsFamilyName ? 'Join Annalakshmi'
+            : 'Register family and join'}
           onPress={join} loading={busy} disabled={joined} />
         {joined ? (
           <Button title="Go to home" variant="secondary" onPress={goHome} />
@@ -236,8 +248,11 @@ export function ManageHubScreen() {
     const ready = home.status === 'fulfilled'
       ? (home.value.coordinator?.totals.ready_for_post
         ?? home.value.supervisor?.pending.ready_for_post ?? 0) : 0;
+    const waitingPics = home.status === 'fulfilled'
+      ? (home.value.coordinator?.totals.waiting_for_pics
+        ?? home.value.supervisor?.pending.waiting_for_pics ?? 0) : 0;
     return { posts: count(posts) + ready, dupes: count(dupes),
-      claims: count(claims) };
+      claims: count(claims), waitingPics };
   }, [slug, isSupervisor]);
   const badge = (n?: number) => (n ? ` (${n} waiting)` : '');
 
@@ -263,11 +278,26 @@ export function ManageHubScreen() {
         <ListRow icon="heart" title="Thank-you posts"
           badgeCount={waiting.data?.posts}
           onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow icon="camera" title="Waiting for pics"
+          subtitle="Checklist and nudge for host families"
+          badgeCount={waiting.data?.waitingPics}
+          onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow icon="cloud-upload" title="Import past meals"
+          subtitle="History, thank-you levels"
+          onPress={() => navigation.navigate('HistoryImport')} />
+        <ListRow icon="people" title="Family cleanup"
+          subtitle="Merge duplicates, remove name-only records"
+          onPress={() => navigation.navigate('FamilyCleanup')} />
         <ListRow icon="settings" title="Setup"
           badgeCount={(waiting.data?.dupes ?? 0) + (waiting.data?.claims ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
         <GenerateSundaysButton onDone={() => shelters.reload()} />
       </>) : null}
+      {!isSupervisor && isCoordinator ? (
+        <ListRow icon="camera" title="Waiting for pics"
+          subtitle="Checklist and nudge for your shelter's host families"
+          onPress={() => navigation.navigate('RecognitionQueue')} />
+      ) : null}
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}
       </Text>
@@ -304,6 +334,8 @@ export function SetupHubScreen() {
     <Screen>
       <Text style={typography.title}>Setup</Text>
       <ListRow icon="cloud-upload" title="Upload volunteers" onPress={() => navigation.navigate('VolunteerImport')} />
+      <ListRow icon="cloud-upload" title="Import past meals" onPress={() => navigation.navigate('HistoryImport')} />
+      <ListRow icon="people" title="Family cleanup" onPress={() => navigation.navigate('FamilyCleanup')} />
       <ListRow icon="logo-whatsapp" title="Welcome messages" onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
       {IS_SIMULATION_ENV ? (
         <ListRow icon="flask" title="WhatsApp simulation links"

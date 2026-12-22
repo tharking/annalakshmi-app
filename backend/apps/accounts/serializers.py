@@ -67,8 +67,20 @@ class UserSerializer(serializers.ModelSerializer):
         def phone_like(value):
             return bool(value) and bool(
                 re.fullmatch(r"[+()\d\s.-]{7,}", value.strip()))
-        if phone_like(fam.name) or (member and phone_like(member.name)) \
-                or not (obj.name or "").strip():
+        from apps.core.utils import (
+            is_placeholder_family_name,
+            is_placeholder_person_name,
+        )
+
+        # Auto-created one-person family ("My family" / "Me") or a
+        # phone-as-name import: prompt for the real names. This is
+        # the placeholder-onboarding gate; Home keeps showing it
+        # until a real family name is saved.
+        if is_placeholder_family_name(fam.name) or phone_like(fam.name):
+            reasons.append("family_name")
+        if (member and (phone_like(member.name)
+                        or is_placeholder_person_name(member.name))) \
+                or is_placeholder_person_name(obj.name):
             reasons.append("name")
         if member is not None and not member.consents.exists():
             reasons.append("consents")

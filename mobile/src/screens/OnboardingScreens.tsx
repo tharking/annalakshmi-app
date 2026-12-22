@@ -73,11 +73,14 @@ function sundayStatusLabel(status?: string): string | undefined {
 
 export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'FamilyRegistration'>) {
   const {
-    pendingSignup, currentProgram, onboardingResume, hasFamily,
+    pendingSignup, currentProgram, onboardingResume, hasFamily, user,
     recordOnboardingProgress,
   } = useAuth();
+  const needsFamilyName = Boolean(
+    user?.profile_setup_reasons?.includes('family_name'));
   const { shelters, offline, loading } = useShelters();
   const [name, setName] = useState('');
+  const [yourName, setYourName] = useState('');
   const [picked, setPicked] = useState<Shelter | undefined>();
   const [changingShelter, setChangingShelter] = useState(false);
   const [consent, setConsent] = useState({
@@ -114,8 +117,11 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
 
   const save = async () => {
     if (saved) { navigation.navigate('AddMembers'); return; }
-    if (!name.trim()) {
-      setFields({ name: 'Please enter your family name.' });
+    if (!name.trim()
+      || ['my family', 'family', 'unknown', 'me']
+        .includes(name.trim().toLowerCase())) {
+      setFields({ name: 'Please enter your real family name, so '
+        + 'thank-you posts do not say My family.' });
       return;
     }
     setBusy(true); setError(undefined); setFields({});
@@ -124,6 +130,7 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
       // the family confirms the real shelter on the last step.
       const family = await api.createFamily({
         name: name.trim(),
+        ...(yourName.trim() ? { primary_name: yourName.trim() } : {}),
         // Signup links carry where they are joining: registering joins it.
         ...((pendingSignup.programSlug ?? currentProgram?.slug)
           ? { program_slug: pendingSignup.programSlug ?? currentProgram?.slug }
@@ -158,7 +165,7 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
     } finally { setBusy(false); }
   };
 
-  if (hasFamily && !saved) {
+  if (hasFamily && !needsFamilyName && !saved) {
     return (
       <Screen>
         <LogoHeader compact />
@@ -187,6 +194,8 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
       </Text>
       <TextField label="Family name" value={name} onChangeText={setName}
         placeholder="e.g. Sharma family" hint={fields.name} />
+      <TextField label="Your name" value={yourName}
+        onChangeText={setYourName} placeholder="e.g. Priya Sharma" />
       {loading ? <Loading /> : shelter && !changingShelter ? (
         <Card>
           <Text style={typography.heading}>Your shelter: {shelter.name}</Text>
@@ -229,10 +238,16 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title={saved ? 'Continue to family members'
         : 'Save and add family members'} onPress={save} loading={busy} />
-      <Button title="Skip for now" variant="ghost" onPress={() => {
-        recordOnboardingProgress('shelter', { shelterSlug: shelter?.slug });
-        navigation.navigate('ShelterPick');
-      }} />
+      {!needsFamilyName ? (
+        <Button title="Skip for now" variant="ghost" onPress={() => {
+          recordOnboardingProgress('shelter', { shelterSlug: shelter?.slug });
+          navigation.navigate('ShelterPick');
+        }} />
+      ) : (
+        <Text style={typography.small}>
+          Add your family name to continue. Everything else can wait.
+        </Text>
+      )}
     </Screen>
   );
 }

@@ -7,7 +7,11 @@ from rest_framework.views import APIView
 
 from apps.communications.providers import send_whatsapp
 from apps.core.permissions import get_user_family
-from apps.core.utils import normalize_phone
+from apps.core.utils import (
+    is_placeholder_family_name,
+    is_placeholder_person_name,
+    normalize_phone,
+)
 
 from .models import Consent, FamilyMember
 from .serializers import ConsentSerializer, FamilyMemberSerializer, FamilySerializer
@@ -132,6 +136,34 @@ class FamilyCreateView(APIView):
 
     def post(self, request):
         existing = get_user_family(request.user)
+        if existing is not None and is_placeholder_family_name(
+                existing.name) and not is_placeholder_family_name(
+                request.data.get("name")):
+            # OTP signup auto-created a one-person "My family";
+            # onboarding now supplies the real name. Rename that
+            # family (and the placeholder primary member) instead
+            # of erroring/duplicating, then fall through to the
+            # program-join handling below.
+            existing.name = str(request.data["name"]).strip()[:160]
+            existing.save(update_fields=["name", "updated_at"])
+            primary_name = str(
+                request.data.get("primary_name") or "").strip()
+            member = getattr(request.user, "family_member", None)
+            if primary_name and not is_placeholder_person_name(
+                    primary_name):
+                if member is not None and is_placeholder_person_name(
+                        member.name):
+                    member.name = primary_name[:120]
+                    member.save(update_fields=["name", "updated_at"])
+                if is_placeholder_person_name(request.user.name):
+                    request.user.name = primary_name[:120]
+                    request.user.save(
+                        update_fields=["name", "updated_at"])
+            if not request.data.get("program_slug"):
+                return Response(
+                    FamilySerializer(
+                        existing, context={"request": request}).data,
+                    status=200)
         if existing is not None:
             # Claimed/existing family following another program's
             # signup link: join that program with the SAME family
@@ -221,9 +253,13 @@ class FamilyCreateView(APIView):
             volunteer_action=bool(
                 request.data.get("whatsapp_opt_in_consent")))
         # The creator becomes the primary member, phone already OTP-verified.
+        primary_name = str(request.data.get("primary_name") or "").strip()
+        if is_placeholder_person_name(primary_name):
+            primary_name = "" if is_placeholder_person_name(
+                request.user.name) else request.user.name
         FamilyMember.objects.create(
             family=family, user=request.user,
-            name=request.data.get("primary_name") or request.user.name or "Primary member",
+            name=primary_name or family.name,
             relationship=FamilyMember.Relationship.SELF, phone=request.user.phone,
             phone_verified=True, is_primary=True)
         return Response(FamilySerializer(family, context={"request": request}).data,

@@ -12,6 +12,17 @@ class ImportRecordSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ImportBatchListSerializer(serializers.ModelSerializer):
+    """Recent-imports list row: counts only, no per-row records."""
+
+    class Meta:
+        model = ImportBatch
+        fields = ["id", "filename", "status", "total_rows",
+                  "matched_rows", "duplicate_rows", "conflict_rows",
+                  "imported_rows", "created_at"]
+        read_only_fields = fields
+
+
 class ImportBatchSerializer(serializers.ModelSerializer):
     records = ImportRecordSerializer(many=True, read_only=True)
 

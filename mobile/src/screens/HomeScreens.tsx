@@ -17,6 +17,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { colors, radius, spacing, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { storage } from '../utils/storage';
+import { isPlaceholderFamilyName } from '../utils/displayName';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -271,33 +272,11 @@ function VolunteerSection({ vol, reload }: {
           onPress={() => navigation.navigate('CookingParties')} />
         <Button title="Join a shelter waitlist" variant="ghost"
           onPress={() => navigation.navigate('Waitlist')} />
-      </Card>
-      <SectionTitle>Offer to host / cook together</SectionTitle>
-      <Card>
-        {next?.party_id ? (
-          <>
-            <Text style={typography.body}>
-              Your family is hosting the cooking for {formatDate(next.date)}.
-              Invite other families to cook together at your home.
-            </Text>
-            <Button title="Open your cook-together invite"
-              onPress={() => navigation.navigate('PartyDetail',
-                { partyId: next.party_id! })} />
-          </>
-        ) : (
-          <>
-            <Text style={typography.body}>
-              Hosting starts from a Sunday your family is cooking for: once
-              a Sunday is yours, you can invite other families to cook
-              together at your home. Pick an open Sunday, or join another
-              family who is already hosting.
-            </Text>
-            <Button title="See open Sundays"
-              onPress={() => navigation.navigate('OpenShifts')} />
-            <Button title="Cook together with a host family" variant="secondary"
-              onPress={() => navigation.navigate('CookingParties')} />
-          </>
-        )}
+        <Text style={typography.small}>
+          Hosting starts from a Sunday your family is cooking for:
+          once it is yours, invite other families to cook together
+          from Your next service above.
+        </Text>
       </Card>
     </>
   );
@@ -400,11 +379,6 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
       <Button title={`Manage ${row.shelter.name}`} variant="secondary"
         onPress={() => navigation.navigate('ShelterManage',
           { shelterId: row.shelter.id, shelterName: row.shelter.name })} />
-      {row.next_available_slot ? (
-        <Button title="Assign a family to the next open Sunday" variant="secondary"
-          onPress={() => navigation.navigate('ShiftManage',
-            { shiftId: row.next_available_slot!.shift_id })} />
-      ) : null}
     </Card>
   );
 }
@@ -525,8 +499,14 @@ export function HomeScreen() {
     [hasFamily]);
   const joinedShelters = (mappings.data ?? [])
     .filter((m) => m.joined ?? m.is_active).length;
+  const needsFamilyName = Boolean(
+    user?.profile_setup_reasons?.includes('family_name')
+    || family.data?.needs_family_name
+    || (family.data && isPlaceholderFamilyName(family.data.name)));
   const setupSteps: string[] = [];
-  if (!hasFamily && (isVolunteer || (!isSupervisor && !isCoordinator))) {
+  if (needsFamilyName) {
+    setupSteps.push('add your real family name');
+  } else if (!hasFamily && (isVolunteer || (!isSupervisor && !isCoordinator))) {
     setupSteps.push('add your family');
   }
   if (hasFamily && family.data && !(family.data.members?.length)) {
@@ -545,9 +525,9 @@ export function HomeScreen() {
   const sup = data?.supervisor;
   const coord = data?.coordinator;
   const vol = data?.volunteer;
+  // Organizer attention only: volunteer offers / party joins have
+  // their own cards below, so they are not repeated here.
   const attentionCount = (coord?.totals.pending_actions ?? 0)
-    + (vol?.pending_offers_count ?? 0)
-    + (vol?.party_actions.join_requests_pending ?? 0)
     + (sup && !coord ? sup.pending.pending_actions : 0);
   return (
     <Screen>
@@ -596,13 +576,6 @@ export function HomeScreen() {
                 <Text style={typography.heading}>
                   Needs your attention ({attentionCount})
                 </Text>
-                {vol?.pending_offers_count ? (
-                  <AttentionLine onPress={() => navigation.navigate('ShiftOffer')}>
-                    {vol.pending_offers_count}{' '}
-                    {plural(vol.pending_offers_count, 'Sunday', 'Sundays')} for
-                    your family, waiting for your reply.
-                  </AttentionLine>
-                ) : null}
                 {coord?.totals.applications_pending ? (
                   <AttentionLine onPress={() => navigation.navigate('ManageProgram')}>
                     {coord.totals.applications_pending}{' '}
@@ -625,12 +598,12 @@ export function HomeScreen() {
                 ) : null}
                 {(coord?.totals.waiting_for_pics
                   ?? sup?.pending.waiting_for_pics) ? (
-                  <AttentionLine onPress={() => navigation.navigate('Roster')}>
+                  <AttentionLine onPress={() => navigation.navigate('RecognitionQueue')}>
                     {coord?.totals.waiting_for_pics
                       ?? sup?.pending.waiting_for_pics} Sunday
                     {(coord?.totals.waiting_for_pics
                       ?? sup?.pending.waiting_for_pics) === 1 ? '' : 's'}{' '}
-                    waiting for pics from the host family.
+                    waiting for pics — tap for checklist and nudge.
                   </AttentionLine>
                 ) : null}
                 {coord?.totals.recognition_pending ? (
@@ -639,13 +612,10 @@ export function HomeScreen() {
                     {plural(coord.totals.recognition_pending, 'post', 'posts')} to approve.
                   </AttentionLine>
                 ) : null}
-                {(coord?.totals.party_join_pending ?? 0)
-                  + (vol?.party_actions.join_requests_pending ?? 0) > 0 ? (
+                {(coord?.totals.party_join_pending ?? 0) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate('CookingParties')}>
-                    {(coord?.totals.party_join_pending ?? 0)
-                      + (vol?.party_actions.join_requests_pending ?? 0)}{' '}
-                    {plural((coord?.totals.party_join_pending ?? 0)
-                      + (vol?.party_actions.join_requests_pending ?? 0),
+                    {coord?.totals.party_join_pending}{' '}
+                    {plural(coord?.totals.party_join_pending ?? 0,
                     'family', 'families')} waiting for a host family to reply.
                   </AttentionLine>
                 ) : null}
@@ -661,16 +631,24 @@ export function HomeScreen() {
                 ) : null}
               </Card>
             ) : null}
-            {!setupDismissed && setupSteps.length ? (
+            {(!setupDismissed || needsFamilyName) && setupSteps.length ? (
               <Card>
                 <Text style={typography.heading}>Finish setting up</Text>
                 <Text style={typography.body}>
-                  {user?.profile_setup_needed
-                    ? 'Welcome back — your past service is already here. '
-                    : 'Welcome to Annalakshmi. '}
-                  To finish: {setupSteps.join(', then ')}. Skip any of it for now if you like.
+                  {needsFamilyName
+                    ? 'Welcome to Annalakshmi. Add your real family '
+                      + 'name (for example Sharma family) so thank-you '
+                      + 'posts do not say My family. '
+                    : user?.profile_setup_needed
+                      ? 'Welcome back — your past service is already here. '
+                      : 'Welcome to Annalakshmi. '}
+                  To finish: {setupSteps.join(', then ')}.
+                  {needsFamilyName ? '' : ' Skip any of it for now if you like.'}
                 </Text>
-                {!hasFamily || (family.data && !(family.data.members?.length)) ? (
+                {needsFamilyName ? (
+                  <Button title="Add your real family name"
+                    onPress={() => navigation.navigate('FamilyProfile')} />
+                ) : !hasFamily || (family.data && !(family.data.members?.length)) ? (
                   <Button title="Add your family"
                     onPress={() => navigation.navigate('FamilyProfile')} />
                 ) : null}
@@ -683,11 +661,13 @@ export function HomeScreen() {
                   <Button title="Pick a shelter" variant="secondary"
                     onPress={() => navigation.navigate('MyShelters')} />
                 ) : null}
-                <Button title="Not now" variant="ghost"
-                  onPress={() => {
-                    setSetupDismissed(true);
-                    void storage.setItemAsync(setupKey, '1');
-                  }} />
+                {!needsFamilyName ? (
+                  <Button title="Not now" variant="ghost"
+                    onPress={() => {
+                      setSetupDismissed(true);
+                      void storage.setItemAsync(setupKey, '1');
+                    }} />
+                ) : null}
               </Card>
             ) : null}
             {vol ? <VolunteerSection vol={vol} reload={summary.reload} /> : null}

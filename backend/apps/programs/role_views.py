@@ -121,6 +121,13 @@ class ProgramMemberDetailView(APIView):
                 {"detail": f"Fields not editable here: "
                            f"{sorted(unknown)}. Allowed: "
                            f"{sorted(EDITABLE_FIELDS)}."}, status=400)
+        if "name" in request.data:
+            from apps.core.utils import is_placeholder_family_name
+
+            if is_placeholder_family_name(request.data["name"]):
+                return Response(
+                    {"detail": "Enter the family's real name, not "
+                               "a placeholder."}, status=400)
         for field in ("name", "city", "area", "contact_email"):
             if field in request.data:
                 setattr(family, field, str(request.data[field]).strip())

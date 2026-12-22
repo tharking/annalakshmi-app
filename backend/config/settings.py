@@ -247,6 +247,9 @@ WHATSAPP_FAMILY_INVITE_TEMPLATE = os.environ.get(
 # program, why they are receiving messages, and STOP to opt out.
 WHATSAPP_INTRO_TEMPLATE = os.environ.get(
     "WHATSAPP_INTRO_TEMPLATE", "program_intro")
+# Waiting-for-pics chase (organizer nudge after the Sunday).
+WHATSAPP_SERVICE_COMPLETED_TEMPLATE = os.environ.get(
+    "WHATSAPP_SERVICE_COMPLETED_TEMPLATE", "service_completed")
 
 # Per-program channel secrets (WhatsApp/FB/IG tokens entered by a
 # Program Supervisor in the app) are Fernet-encrypted at rest with

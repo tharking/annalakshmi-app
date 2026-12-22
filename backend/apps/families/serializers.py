@@ -96,6 +96,15 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
                 "Child, Parent, or Other.")
         return mapped
 
+    def validate_name(self, value):
+        from apps.core.utils import is_placeholder_person_name
+
+        name = str(value or "").strip()
+        if is_placeholder_person_name(name):
+            raise serializers.ValidationError(
+                "Please enter their real name (not \"Me\").")
+        return name
+
     def validate_phone(self, value):
         from apps.core.utils import normalize_phone
         return normalize_phone(value) if str(value or "").strip() else ""
@@ -173,6 +182,7 @@ class FamilySerializer(serializers.ModelSerializer):
     """Own-family view. Address is included only for the family/organizer."""
 
     members = FamilyMemberSerializer(many=True, read_only=True)
+    needs_family_name = serializers.SerializerMethodField()
     name = serializers.CharField(
         max_length=160,
         error_messages={"required": "Please enter your family name.",
@@ -182,16 +192,34 @@ class FamilySerializer(serializers.ModelSerializer):
         error_messages={"invalid": "That email address does not look "
                                    "right. Check it, or leave it blank."})
 
+    def get_needs_family_name(self, obj) -> bool:
+        from apps.core.utils import is_placeholder_family_name
+
+        return is_placeholder_family_name(obj.name)
+
+    def validate_name(self, value):
+        from apps.core.utils import is_placeholder_family_name
+
+        name = str(value or "").strip()
+        if is_placeholder_family_name(name):
+            raise serializers.ValidationError(
+                "Please enter your real family name (for example "
+                "\"Sharma family\"), so thank-you posts do not say "
+                "\"My family\".")
+        return name
+
     def validate_contact_email(self, value):
         return str(value or "").strip()
 
     class Meta:
         model = Family
-        fields = ["id", "name", "home_address", "contact_email", "city", "area",
+        fields = ["id", "name", "needs_family_name", "home_address",
+                  "contact_email", "city", "area",
                   "preferred_shelter",
                   "target_services_per_year", "is_demo", "is_active", "members",
                   "created_at", "updated_at"]
-        read_only_fields = ["id", "is_demo", "created_at", "updated_at"]
+        read_only_fields = ["id", "needs_family_name", "is_demo",
+                            "created_at", "updated_at"]
         extra_kwargs = {"preferred_shelter": {"required": False, "allow_null": True}}
 
     def to_representation(self, instance):

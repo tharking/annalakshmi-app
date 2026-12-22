@@ -347,19 +347,20 @@ def request_replacement(offer, note=""):
 
 
 def _blocked_log(family, template, body, phone, reason, reference_id,
-                 program):
+                 program, reference_type="shift_offer"):
     from apps.communications.models import NotificationLog
 
     return NotificationLog.objects.create(
         program=program, phone=phone or "", template=template, body=body,
         payload={"blocked_reason": reason, "family_id": str(family.id)},
         status=NotificationLog.Status.BLOCKED, error=reason,
-        reference_type="shift_offer",
+        reference_type=reference_type,
         reference_id=str(reference_id or ""))
 
 
 def _notify_family(family, template, body, reference_id="", program=None,
-                   template_kind=None, shift=None, party=None):
+                   template_kind=None, shift=None, party=None,
+                   reference_type="shift_offer"):
     """Business-initiated shift message, policy-checked.
 
     Opt-in enforcement (communications/optin.py): opted-out always
@@ -392,19 +393,20 @@ def _notify_family(family, template, body, reference_id="", program=None,
         if minor_only is not None:
             return _blocked_log(family, template, body, minor_only.phone,
                                 "minor_no_adult_contact", reference_id,
-                                program)
+                                program, reference_type=reference_type)
         return None
     # Auto-scheduling opt-out (manual-only): no offer messages, but
     # confirmations/reminders for shifts they chose still go out.
     if template_kind == "offer" and is_manual_only(program, family):
         return _blocked_log(family, template, body, member.phone,
                             "auto_scheduling_opt_out", reference_id,
-                            program)
+                            program, reference_type=reference_type)
     allowed, reason, record = can_send_business_message(
         program, family, phone=member.phone)
     if not allowed:
         return _blocked_log(family, template, body, member.phone, reason,
-                            reference_id, program)
+                            reference_id, program,
+                            reference_type=reference_type)
     # First business message to a non-user volunteer: introduction
     # first (once, tracked on the opt-in record).
     if record is not None and record.intro_sent_at is None and \
@@ -437,7 +439,7 @@ def _notify_family(family, template, body, reference_id="", program=None,
     # Sends from the shift program's own WhatsApp account when
     # configured; env account is the fallback (resolution.py).
     return send_whatsapp(member.phone, template, body=body,
-                         user=member.user, reference_type="shift_offer",
+                         user=member.user, reference_type=reference_type,
                          reference_id=reference_id, program=program,
                          template_kind=template_kind)
 
@@ -752,24 +754,26 @@ def sunday_post_caption(shift):
     return "\n".join(lines)
 
 
-PLACEHOLDER_FAMILY_NAMES = {"my family", "family", "unknown", ""}
+from apps.core.utils import (  # noqa: E402
+    is_placeholder_family_name,
+)
 
 
 def _apply_family_name(shift, family_name):
     """Organizer/host can fix a placeholder family name inline at
     host-submit/post time; otherwise Ready items are stuck forever."""
     name = str(family_name or "").strip()
-    if not name or name.lower() in PLACEHOLDER_FAMILY_NAMES:
+    if is_placeholder_family_name(name):
         return
     cook = slot_family(shift, "cook")
-    if cook is not None and cook.name.strip().lower() in PLACEHOLDER_FAMILY_NAMES:
+    if cook is not None and is_placeholder_family_name(cook.name):
         cook.name = name
         cook.save(update_fields=["name", "updated_at"])
 
 
 def _placeholder_family(shift):
     cook = slot_family(shift, "cook")
-    return cook is None or cook.name.strip().lower() in PLACEHOLDER_FAMILY_NAMES
+    return cook is None or is_placeholder_family_name(cook.name)
 
 
 def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=""):
@@ -821,3 +825,297 @@ def confirm_sunday_posted(shift, actor, family_name=""):
     shift.save(update_fields=["posted_at", "posted_by", "status",
                               "updated_at"])
     return shift
+
+
+# --- Waiting-for-pics chase (O4) ------------------------------------
+
+def waiting_for_pics_checklist(shift):
+    """What the organizer still needs from the host family.
+
+    Mirrors submit_host_details' requirements exactly, so the
+    checklist never says ready when submit would refuse (or the
+    reverse): consented pics, attendees, meal, meals count, and a
+    real (non-placeholder) family name.
+    """
+    cook = slot_family(shift, "cook")
+    pics = shift.photos.filter(consent_confirmed=True).count()
+    items = [
+        {"key": "pics", "label": "Pictures (with consent)",
+         "done": pics > 0,
+         "detail": f"{pics} picture(s) uploaded" if pics
+         else "No consented pictures yet"},
+        {"key": "attendees", "label": "Who attended",
+         "done": bool((shift.host_attendees or "").strip()),
+         "detail": shift.host_attendees or "Not confirmed yet"},
+        {"key": "meal", "label": "Meal prepared",
+         "done": bool((shift.host_meal or "").strip()),
+         "detail": shift.host_meal or "Not confirmed yet"},
+        {"key": "meals", "label": "Number of meals",
+         "done": bool(shift.host_meals_count),
+         "detail": (f"{shift.host_meals_count} meals"
+                    if shift.host_meals_count else "Not confirmed yet")},
+        {"key": "family_name", "label": "Real family name",
+         "done": not _placeholder_family(shift),
+         "detail": (cook.name if cook and not _placeholder_family(shift)
+                    else "Still a placeholder name")},
+    ]
+    missing = [i["key"] for i in items if not i["done"]]
+    return {"items": items, "missing": missing, "ready": not missing,
+            "photo_count": shift.photos.count()}
+
+
+def last_nudge_at(shift):
+    from apps.communications.models import NotificationLog
+
+    log = NotificationLog.objects.filter(
+        reference_type="waiting_for_pics_nudge",
+        reference_id=str(shift.id)).order_by("-created_at").first()
+    return log.created_at if log else None
+
+
+NUDGE_COOLDOWN_HOURS = 12
+
+
+def nudge_waiting_for_pics(shift, actor=None, force=False):
+    """Organizer chase: message the host family what is missing.
+
+    Goes through the same policy-checked _notify_family path as every
+    shift message (opt-out/unknown/minor blocked + logged, adult
+    contact, secure upload link for phone-only families). On
+    staging/local the send is forced to the console provider, so the
+    nudge is a simulation/console notification and no real WhatsApp
+    can leave while templates are in review. A 12-hour cooldown
+    (force=True overrides) stops accidental double-nudges.
+    Returns (notification_log_or_None, checklist).
+    """
+    if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
+        raise ValueError("This Sunday is not waiting for pics.")
+    cook = slot_family(shift, "cook")
+    if cook is None:
+        raise ValueError(
+            "No host family is assigned, so there is nobody to nudge. "
+            "Record a host cancel / no-show instead.")
+    checklist = waiting_for_pics_checklist(shift)
+    if checklist["ready"]:
+        raise ValueError(
+            "Nothing is missing: pics, attendees, meal, meals and "
+            "family name are all in. Confirm it ready for post.")
+    previous = last_nudge_at(shift)
+    if previous is not None and not force and (
+            timezone.now() - previous).total_seconds() < \
+            NUDGE_COOLDOWN_HOURS * 3600:
+        raise ValueError(
+            f"Already nudged at {previous:%b %d, %I:%M %p}. "
+            "Nudge again only if the family asked or it is urgent.")
+    labels = {i["key"]: i["label"].lower() for i in checklist["items"]}
+    missing_text = ", ".join(labels[k] for k in checklist["missing"])
+    body = (
+        f"Namaste! Thank you for cooking for {shift.shelter.name} on "
+        f"Sunday {shift.date:%b %d}. To share the thank-you post we "
+        f"still need: {missing_text}. Please open Annalakshmi (or "
+        f"your secure link) and add them when you can. Thank you!")
+    from apps.communications.providers import force_console_whatsapp
+
+    def _send():
+        return _notify_family(
+            cook, settings.WHATSAPP_SERVICE_COMPLETED_TEMPLATE, body,
+            reference_id=shift.id, program=shift.shelter.program,
+            template_kind="service_completed", shift=shift,
+            reference_type="waiting_for_pics_nudge")
+
+    if getattr(settings, "APP_ENVIRONMENT", "") in ("staging", "local"):
+        with force_console_whatsapp():
+            log = _send()
+    else:
+        log = _send()
+    if log is None:
+        raise ValueError(
+            "The host family has no adult phone number on file, so "
+            "no nudge could be sent. Add a number or contact them "
+            "directly.")
+    return log, checklist
+
+
+# --- Sunday exceptions (O11b): host cancel / no-show / closure -----
+
+EXCEPTION_KINDS = ("host_cancel", "no_show", "shelter_closure")
+
+
+def _append_note(obj, kind, note, actor):
+    stamp = timezone.localdate().isoformat()
+    who = f" by {actor.phone}" if actor is not None else ""
+    line = f"[{stamp} {kind}{who}] {str(note or '').strip()}".strip()
+    obj.notes = (obj.notes + "\n" + line).strip() if obj.notes else line
+
+
+def _cancel_party_and_run(shift):
+    for party in shift.parties.all():
+        if party.status != CookingParty.Status.CANCELLED:
+            party.join_requests.filter(
+                status__in=["pending", "accepted"]).update(
+                status=JoinRequest.Status.CANCELLED)
+            party.status = CookingParty.Status.CANCELLED
+            party.save(update_fields=["status", "updated_at"])
+    run = DeliveryRun.objects.filter(shift=shift).first()
+    if run is not None and run.status not in (
+            DeliveryRun.Status.DELIVERED, DeliveryRun.Status.CONFIRMED,
+            DeliveryRun.Status.CANCELLED):
+        run.status = DeliveryRun.Status.CANCELLED
+        run.save(update_fields=["status", "updated_at"])
+
+
+def _cancel_offers(shift, notify_body=None):
+    """Cancel live offers; returns notified family ids."""
+    notified = set()
+    for offer in shift.offers.filter(
+            status__in=[ShiftOffer.Status.OFFERED,
+                        ShiftOffer.Status.ACCEPTED]):
+        offer.status = ShiftOffer.Status.CANCELLED
+        offer.responded_at = timezone.now()
+        offer.save(update_fields=["status", "responded_at", "updated_at"])
+        if notify_body and offer.family_id not in notified:
+            _notify_family(
+                offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                notify_body, reference_id=shift.id,
+                program=shift.shelter.program,
+                template_kind="confirmed", shift=shift,
+                reference_type="sunday_exception")
+            notified.add(offer.family_id)
+    return notified
+
+
+@transaction.atomic
+def apply_shift_exception(shift, kind, actor=None, note=""):
+    """Record one Sunday exception. Returns a summary dict.
+
+    - host_cancel (future Sunday): free the cook slot (delivery too
+      when the same family held both), cancel the cook-together
+      party, Sunday returns to Needs a family so asks/alternates can
+      fill it. Pending asks stay pending on purpose.
+    - no_show (today/past, not yet served): Sunday cancelled, offers
+      cancelled (never completed), no service record/award credit.
+      Refused once delivery/service is recorded.
+    - shelter_closure (this Sunday): Sunday cancelled, every live
+      offer cancelled + notified, party/delivery cancelled.
+    Completed/ready Sundays refuse all three: history is not rewritten.
+    """
+    if kind not in EXCEPTION_KINDS:
+        raise ValueError(
+            "kind must be host_cancel, no_show or shelter_closure.")
+    shift = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(pk=shift.pk)
+    if shift.status in (Shift.Status.COMPLETED,
+                        Shift.Status.READY_FOR_POST):
+        raise ValueError(
+            "This Sunday is already ready/completed; its history "
+            "cannot be changed by an exception.")
+    if shift.status == Shift.Status.CANCELLED:
+        raise ValueError("This Sunday is already cancelled.")
+    today = timezone.localdate()
+    cook = slot_family(shift, "cook")
+    summary = {"kind": kind, "shift_id": str(shift.id),
+               "family_name": cook.name if cook else None}
+
+    if kind == "host_cancel":
+        if shift.date < today:
+            raise ValueError(
+                "That Sunday has passed. Record a no-show instead.")
+        if cook is None:
+            raise ValueError(
+                "No host family is assigned to cancel. Assign a "
+                "family, or record a shelter closure.")
+        # unassign_slot syncs party (cancelled), delivery run and
+        # status back to Needs a family, and notifies the family.
+        # A family holding both jobs cancels both; a separate
+        # delivery family keeps its job.
+        delivery = slot_family(shift, "delivery")
+        role = ("cook_delivery" if delivery is not None
+                and delivery.id == cook.id else "cook")
+        unassign_slot(shift, role, actor=actor)
+        shift.refresh_from_db()
+        _append_note(shift, kind, note or f"{cook.name} cancelled.",
+                     actor)
+        shift.save(update_fields=["notes", "updated_at"])
+        summary["status"] = shift.status
+        summary["lifecycle_stage"] = shift.lifecycle_stage
+        return summary
+
+    if kind == "no_show":
+        if shift.date > today:
+            raise ValueError(
+                "That Sunday is still ahead. Record a host cancel "
+                "instead, so another family can take it.")
+        if cook is None:
+            raise ValueError(
+                "No host family was assigned, so this is not a "
+                "no-show. Record a shelter closure to cancel it.")
+        if ServiceRecord.objects.filter(shift=shift).exists() or \
+                DeliveryRun.objects.filter(
+                    shift=shift,
+                    status__in=[DeliveryRun.Status.DELIVERED,
+                                DeliveryRun.Status.CONFIRMED]).exists():
+            raise ValueError(
+                "Delivery/service is already recorded for this "
+                "Sunday, so it cannot be a no-show.")
+        _cancel_offers(shift)  # no message: organizer follows up
+        _cancel_party_and_run(shift)
+        shift.status = Shift.Status.CANCELLED
+        _append_note(shift, kind,
+                     note or f"{cook.name} did not show.", actor)
+        shift.save(update_fields=["status", "notes", "updated_at"])
+        summary.update(status=shift.status,
+                       lifecycle_stage=shift.lifecycle_stage)
+        return summary
+
+    # shelter_closure for this Sunday.
+    notified = _cancel_offers(
+        shift,
+        notify_body=(
+            f"{shift.shelter.name} is closed on Sunday "
+            f"{shift.date:%b %d}, so cooking is cancelled. Thank "
+            f"you for being willing to serve; we will offer another "
+            f"Sunday soon."))
+    _cancel_party_and_run(shift)
+    shift.applications.filter(status="pending").update(
+        status="rejected",
+        rejection_reason="Shelter closed that Sunday.")
+    shift.status = Shift.Status.CANCELLED
+    _append_note(shift, kind,
+                 note or f"{shift.shelter.name} closed.", actor)
+    shift.save(update_fields=["status", "notes", "updated_at"])
+    summary.update(status=shift.status,
+                   lifecycle_stage=shift.lifecycle_stage,
+                   families_notified=len(notified))
+    return summary
+
+
+@transaction.atomic
+def close_shelter(shelter, actor=None, note="", cancel_upcoming=True,
+                  deactivate=True):
+    """Shelter closure/renovation: cancel upcoming unserved Sundays
+    (families notified), optionally deactivate the shelter so it
+    disappears from signup/scheduling until reopened in Edit shelter.
+    Past/completed Sundays and history are untouched."""
+    from apps.shelters.models import Shelter
+
+    shelter = Shelter.objects.select_for_update().select_related(
+        "program").get(pk=shelter.pk)
+    cancelled = []
+    if cancel_upcoming:
+        upcoming = Shift.objects.filter(
+            shelter=shelter, date__gte=timezone.localdate()).exclude(
+            status__in=[Shift.Status.CANCELLED, Shift.Status.COMPLETED,
+                        Shift.Status.READY_FOR_POST]).order_by("date")
+        for shift in upcoming:
+            apply_shift_exception(shift, "shelter_closure",
+                                  actor=actor, note=note)
+            cancelled.append(str(shift.id))
+    if deactivate and shelter.is_active:
+        shelter.is_active = False
+    _append_note(shelter, "shelter_closure",
+                 note or "Shelter closed.", actor)
+    shelter.save(update_fields=["is_active", "notes", "updated_at"])
+    return {"shelter_id": str(shelter.id), "shelter_name": shelter.name,
+            "is_active": shelter.is_active,
+            "cancelled_shift_ids": cancelled,
+            "cancelled_count": len(cancelled)}

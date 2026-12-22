@@ -3,14 +3,17 @@ import type {
   ActionLink, Award, ChannelConfig, ChannelTestResult, ClaimEvent,
   ClaimEventAction, ConfirmDetailsResult, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
-  FamilyMember, Id, ImportConfirm, ImportPreview,
-  HomeSummary,
+  FamilyMember, FamilyMergeResult, HistoryImportBatch, Id,
+  ImportConfirm, ImportPreview,
+  HomeSummary, NudgeResult, OrphanCleanupResult,
   JoinRequest, Menu, MetaConnectChannel, MetaConnectSelectPayload,
   MetaConnectSelectResult, MetaConnectSession, MetaConnectStart,
   MetaConnectStatus, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Party, Photo,
   Program, ProgramMembership, ProgramSupervisor, Recognition,
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
+  ShelterClosureResult,
   ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftRole,
+  SundayExceptionKind, SundayExceptionResult,
   SimulationLink, SimulationLinkCreate,
   SupervisorFamily, User, VolunteerHistory, WaitlistEntry, WhatsAppOptIn,
   WhatsAppSendBatch,
@@ -559,9 +562,57 @@ export const api = {
   publishRecognition: (id: Id) =>
     request<RecognitionPublishResult>(`recognition/${id}/publish/`,
       { method: 'POST', body: {} }),
-  awards: async (shelterId?: Id): Promise<Award[]> => {
+  awards: async (shelterId?: Id, programSlug?: string): Promise<Award[]> => {
     const data = await request<{ awards?: Award[] } | Award[]>(
-      `awards/${qs({ shelter: shelterId })}`);
+      `awards/${qs({ shelter: shelterId, program: programSlug })}`);
     return Array.isArray(data) ? data : (data.awards ?? []);
   },
+  generateRecognition: (programSlug?: string) =>
+    request<Recognition[]>('recognition/generate/', {
+      method: 'POST',
+      body: programSlug ? { program_slug: programSlug } : {},
+    }),
+
+  // --- Waiting-for-pics chase + Sunday exceptions (organizer)
+  nudgeWaitingForPics: (shiftId: Id, force = false) =>
+    request<NudgeResult>(`shifts/${shiftId}/nudge/`, {
+      method: 'POST', body: force ? { force: true } : {},
+    }),
+  shiftException: (shiftId: Id, kind: SundayExceptionKind, note?: string) =>
+    request<SundayExceptionResult>(`shifts/${shiftId}/exception/`, {
+      method: 'POST', body: { kind, ...(note?.trim() ? { note: note.trim() } : {}) },
+    }),
+  shelterClosure: (shelterId: Id, note?: string) =>
+    request<ShelterClosureResult>(`shelters/${shelterId}/closure/`, {
+      method: 'POST',
+      body: { cancel_upcoming: true, deactivate: true,
+        ...(note?.trim() ? { note: note.trim() } : {}) },
+    }),
+
+  // --- History (past meals) import: preview -> confirm
+  historyImports: (programSlug?: string) =>
+    list<HistoryImportBatch>(`imports/${qs({ program_slug: programSlug })}`),
+  historyImportPreview: (csv: string, programSlug?: string,
+    filename?: string) =>
+    request<HistoryImportBatch>('imports/', {
+      method: 'POST',
+      body: { csv, ...(programSlug ? { program_slug: programSlug } : {}),
+        ...(filename ? { filename } : {}) },
+    }),
+  historyImportConfirm: (batchId: Id) =>
+    request<HistoryImportBatch>(`imports/${batchId}/approve/`,
+      { method: 'POST', body: {} }),
+
+  // --- Family cleanup (supervisor): merge + orphan cleanup
+  familyMerge: (slug: string, survivingFamilyId: Id,
+    absorbedFamilyId: Id, confirm = false) =>
+    request<FamilyMergeResult>(`programs/${slug}/families/merge/`, {
+      method: 'POST',
+      body: { surviving_family_id: survivingFamilyId,
+        absorbed_family_id: absorbedFamilyId, confirm },
+    }),
+  orphanCleanup: (slug: string, mode: 'dry-run' | 'run') =>
+    request<OrphanCleanupResult>(
+      `programs/${slug}/families/orphan-cleanup/`,
+      { method: 'POST', body: { mode } }),
 };

@@ -47,6 +47,8 @@ export type MainStackParamList = {
   Volunteers: undefined;
   VolunteerDetail: { familyId: Id };
   VolunteerImport: undefined;
+  HistoryImport: undefined;
+  FamilyCleanup: undefined;
   // WhatsApp guardrails (supervisor)
   WhatsAppTrialBatches: undefined;
   DuplicateReviews: undefined;

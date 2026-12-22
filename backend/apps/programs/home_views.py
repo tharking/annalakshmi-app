@@ -151,7 +151,13 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
 
 def _lifecycle_items(program, shelter_ids=None):
     """Ready-for-post + waiting-for-pics Sundays (organizer queue)."""
-    from apps.shifts.services import _placeholder_family, slot_family, sunday_post_caption
+    from apps.shifts.services import (
+        _placeholder_family,
+        last_nudge_at,
+        slot_family,
+        sunday_post_caption,
+        waiting_for_pics_checklist,
+    )
     qs = (Shift.objects.filter(
         shelter__program=program,
         status__in=[Shift.Status.READY_FOR_POST,
@@ -166,6 +172,8 @@ def _lifecycle_items(program, shelter_ids=None):
         # Past Confirmed derives waiting; stored waiting rows only here,
         # derived ones added below via status assigned + past date.
         cook = slot_family(shift, "cook")
+        checklist = waiting_for_pics_checklist(shift)
+        nudged = last_nudge_at(shift)
         item = {
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
@@ -173,6 +181,12 @@ def _lifecycle_items(program, shelter_ids=None):
             "family_name": cook.name if cook else None,
             "needs_family_name": _placeholder_family(shift),
             "stage": shift.lifecycle_stage,
+            "checklist": checklist["items"],
+            "missing": checklist["missing"],
+            "last_nudged_at": nudged.isoformat() if nudged else None,
+            "host_attendees": shift.host_attendees,
+            "host_meal": shift.host_meal,
+            "host_meals_count": shift.host_meals_count,
             "photo_count": shift.photos.count(),
             "caption": (sunday_post_caption(shift)
                         if shift.lifecycle_stage == "ready_for_post"
@@ -193,6 +207,8 @@ def _lifecycle_items(program, shelter_ids=None):
         derived = derived.filter(shelter_id__in=shelter_ids)
     for shift in derived:
         cook = slot_family(shift, "cook")
+        checklist = waiting_for_pics_checklist(shift)
+        nudged = last_nudge_at(shift)
         waiting.append({
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
@@ -200,8 +216,17 @@ def _lifecycle_items(program, shelter_ids=None):
             "family_name": cook.name if cook else None,
             "needs_family_name": _placeholder_family(shift),
             "stage": "waiting_for_pics",
+            "checklist": checklist["items"],
+            "missing": checklist["missing"],
+            "last_nudged_at": nudged.isoformat() if nudged else None,
+            "host_attendees": shift.host_attendees,
+            "host_meal": shift.host_meal,
+            "host_meals_count": shift.host_meals_count,
             "photo_count": shift.photos.count(),
-            "caption": None, "photos": []})
+            "caption": None,
+            "photos": [ph.image.url if ph.image else ph.image_url
+                       for ph in shift.photos.all()
+                       if ph.image or ph.image_url]})
     waiting.sort(key=lambda i: i["date"])
     return ready, waiting
 

@@ -10,16 +10,31 @@ from apps.programs.permissions import can_coordinate_program, user_program_ids
 
 from . import services
 from .models import ImportBatch
-from .serializers import ImportBatchSerializer
+from .serializers import ImportBatchListSerializer, ImportBatchSerializer
 
 
 class ImportCreateView(APIView):
     serializer_class = ImportBatchSerializer  # for OpenAPI schema
-    """POST imports/ — multipart CSV file field `file`, or JSON {rows: [...]}.
-    Coordinator only. Returns the preview (matched/duplicate/conflict)."""
+    """POST imports/ — multipart CSV file field `file`, JSON
+    {csv: "..."} (paste / file read as text, like volunteer upload),
+    or JSON {rows: [...]}. Coordinator only. Returns the preview
+    (matched/duplicate/conflict); nothing is imported until approve.
+    GET imports/?program_slug= — recent batches for the organizer."""
 
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request):
+        if not is_coordinator(request.user):
+            return Response({"detail": "Organizer access required."}, status=403)
+        program = get_default_program()
+        if request.query_params.get("program_slug"):
+            program = get_object_or_404(
+                Program, slug=request.query_params["program_slug"])
+        if not can_coordinate_program(request.user, program):
+            return Response({"detail": "Not your program."}, status=403)
+        batches = ImportBatch.objects.filter(program=program)[:20]
+        return Response(ImportBatchListSerializer(batches, many=True).data)
 
     def post(self, request):
         if not is_coordinator(request.user):
@@ -28,12 +43,27 @@ class ImportCreateView(APIView):
         if upload:
             rows = services.parse_rows(file_obj=upload)
             filename = upload.name
+        elif isinstance(request.data.get("csv"), str) and \
+                request.data["csv"].strip():
+            import io
+
+            rows = services.parse_rows(
+                file_obj=io.StringIO(request.data["csv"]))
+            filename = request.data.get("filename", "pasted-history.csv")
         elif isinstance(request.data.get("rows"), list):
             rows = services.parse_rows(rows=request.data["rows"])
             filename = request.data.get("filename", "pasted-rows.json")
         else:
-            return Response({"detail": "Upload a CSV as `file` or send JSON {rows: [...]}."},
-                            status=400)
+            return Response(
+                {"detail": "Upload a CSV as `file`, or send JSON "
+                           "{csv: \"...\"} / {rows: [...]}."},
+                status=400)
+        if not rows:
+            return Response(
+                {"detail": "That CSV has no data rows. Expected "
+                           "columns: date, shelter, family, "
+                           "phone (optional), meals (optional)."},
+                status=400)
         program = get_default_program()
         if request.data.get("program_slug"):
             program = get_object_or_404(Program, slug=request.data["program_slug"])
