@@ -250,3 +250,65 @@ class CleanupNamesView(APIView):
                     request.user.pk, mode, counts)
         return Response({"mode": mode, "environment": environment,
                          "counts": counts})
+
+
+class MergeDuplicatesView(APIView):
+    """Run merge_duplicates. Counts only out.
+
+    Multipart/form fields: ``mode`` = dry-run|run (default
+    dry-run), ``program`` slug, ``confirm_production`` bool,
+    optional ``skip_parties`` / ``skip_merge`` bools.
+    """
+
+    permission_classes = [IsAuthenticated, IsStaffOrSuperuser]
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        request=inline_serializer("MergeDuplicatesRequest", fields={
+            "mode": serializers.ChoiceField(
+                choices=["dry-run", "run"], required=False),
+            "program": serializers.CharField(required=False),
+            "confirm_production": serializers.BooleanField(required=False),
+            "skip_parties": serializers.BooleanField(required=False),
+            "skip_merge": serializers.BooleanField(required=False),
+        }),
+        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        mode = str(request.data.get("mode") or "dry-run").strip().lower()
+        if mode not in ("dry-run", "run"):
+            return Response(
+                {"detail": "mode must be 'dry-run' or 'run'."}, status=400)
+        flags = {}
+        for field in ("confirm_production", "skip_parties", "skip_merge"):
+            flags[field] = _parse_bool(request.data.get(field), field)
+            if flags[field] is None:
+                return Response(
+                    {"detail": f"{field} must be true or false."},
+                    status=400)
+        environment = getattr(settings, "APP_ENVIRONMENT", "") or "local"
+        if environment == "production" and not flags["confirm_production"]:
+            return Response(
+                {"detail": "Refusing merge in production without "
+                           "confirm_production=true. Dry-run first."},
+                status=403)
+        kwargs = {"dry_run": mode == "dry-run", **flags}
+        program = str(request.data.get("program") or "").strip()
+        if program:
+            kwargs["program"] = program
+        out = io.StringIO()
+        try:
+            call_command("merge_duplicates", stdout=out, **kwargs)
+        except CommandError:
+            logger.warning("merge_duplicates_api failed user=%s mode=%s",
+                           request.user.pk, mode)
+            return Response(
+                {"detail": "Merge failed; nothing was written.",
+                 "mode": mode}, status=400)
+        counts = {key: int(value)
+                  for key, value in _COUNT_LINE.findall(out.getvalue())}
+        logger.info("merge_duplicates_api user=%s mode=%s counts=%s",
+                    request.user.pk, mode, counts)
+        return Response({"mode": mode, "environment": environment,
+                         "counts": counts})
