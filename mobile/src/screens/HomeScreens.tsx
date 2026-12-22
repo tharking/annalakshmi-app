@@ -29,31 +29,15 @@ const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
 /** Role-first Home (Kamal, Dec 20 2026).
  *
  * One scrolling home, sections ordered by what needs the person:
- * lead-organizer totals first, then a
- * "Needs your attention" strip when anything is pending, then the
- * volunteer's next service / history / Sundays ahead, then the
- * unified Organizer section (shelter scope, then lead scope). A person with
+ * "Needs your attention" first when anything is pending, then the
+ * volunteer's next service and Sundays ahead, then the unified
+ * Organizer section (shelter scope, then lead scope). Numbers
+ * (totals, history) are one compact line each, below the work
+ * they describe, and setup sits below Organizer so it never
+ * competes with serving or organizing. A person with
  * several roles sees each of their sections; nobody sees a section
  * for a role they do not hold in this program. No role tabs: the
  * pending-first order already puts the urgent role on top. */
-
-function Stat({ value, label, sub }: {
-  value: string | number; label: string; sub?: string;
-}) {
-  return (
-    <View style={styles.stat}>
-      <Text style={[styles.statValue, String(value).length > 10
-        ? { fontSize: 14 } : String(value).length > 6 && { fontSize: 17 }]} numberOfLines={2}
-        adjustsFontSizeToFit minimumFontScale={0.6}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-      {sub ? <Text style={styles.statSub}>{sub}</Text> : null}
-    </View>
-  );
-}
-
-function StatRow({ children }: { children: React.ReactNode }) {
-  return <View style={styles.statRow}>{children}</View>;
-}
 
 function SectionTitle({ children }: { children: string }) {
   return <Text style={[typography.heading, styles.sectionTitle]}>{children}</Text>;
@@ -214,23 +198,6 @@ function VolunteerSection({ vol, reload }: {
         </Card>
       ) : null}
 
-      <SectionTitle>Your history</SectionTitle>
-      <Card>
-        <StatRow>
-          <Stat value={vol.history.total_services} label="Services"
-            sub={vol.history.pending_post_services
-              ? `incl. ${vol.history.pending_post_services} ready/waiting to post`
-              : `${vol.history.services_last_12m} in last 12 months`} />
-          <Stat value={vol.history.meals_served} label="Meals served" />
-          <Stat value={tierLabel(vol.history.award_tier)} label="Thank-you level"
-            sub={vol.history.last_served
-              ? `Last served ${formatDate(vol.history.last_served)}`
-              : 'First service ahead'} />
-        </StatRow>
-        <Button title="My service history" variant="secondary"
-          onPress={() => navigation.navigate('MyHistory')} />
-      </Card>
-
       <SectionTitle>Sundays ahead</SectionTitle>
       <Card>
         {vol.future_signups.applications.length ? (
@@ -285,6 +252,27 @@ function VolunteerSection({ vol, reload }: {
           from Your next service above.
         </Text>
       </Card>
+      <SectionTitle>Your history</SectionTitle>
+      <Card>
+        <Text style={typography.body}>
+          {vol.history.total_services}{' '}
+          {plural(vol.history.total_services, 'service', 'services')} ·{' '}
+          {vol.history.meals_served} meals served
+          {vol.history.award_tier && vol.history.award_tier !== 'none'
+            ? ` · ${tierLabel(vol.history.award_tier)} thank-you level`
+            : ' · no thank-you level yet'}
+        </Text>
+        <Text style={typography.small}>
+          {vol.history.pending_post_services
+            ? `Includes ${vol.history.pending_post_services} ready/waiting to post · `
+            : `${vol.history.services_last_12m} in the last 12 months · `}
+          {vol.history.last_served
+            ? `last served ${formatDate(vol.history.last_served)}`
+            : 'first service ahead'}
+        </Text>
+        <Button title="My service history" variant="secondary"
+          onPress={() => navigation.navigate('MyHistory')} />
+      </Card>
     </>
   );
 }
@@ -306,14 +294,13 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
   return (
     <Card>
       <Text style={typography.heading}>{row.shelter.name}</Text>
-      <StatRow>
-        <Stat value={row.served.families_served_last_12m}
-          label="Families served" sub="last 12 months" />
-        <Stat value={row.queue.queued_volunteers} label="Families in rotation"
-          sub={`${row.queue.mapped_volunteers} regulars · ${row.queue.waitlist_waiting} on waitlist`} />
-        <Stat value={row.served.meals_last_12m} label="Meals"
-          sub="last 12 months" />
-      </StatRow>
+      <Text style={typography.small}>
+        {row.served.families_served_last_12m} families served ·{' '}
+        {row.served.meals_last_12m} meals (last 12 months) ·{' '}
+        {row.queue.queued_volunteers} families in rotation
+        ({row.queue.mapped_volunteers} regulars ·{' '}
+        {row.queue.waitlist_waiting} on waitlist)
+      </Text>
       {row.next_available_slot ? (
         <Pressable accessibilityRole="button"
           onPress={() => navigation.navigate('ShiftManage',
@@ -564,25 +551,6 @@ export function HomeScreen() {
             onAction={() => navigation.navigate('JoinProgram')} />
         ) : (
           <>
-            {sup ? (
-              <View style={styles.totalsCard}>
-                <Text style={styles.totalsTitle}>Annalakshmi at a glance</Text>
-                <StatRow>
-                  <Stat value={sup.totals.engaged_volunteers}
-                    label="Families serving"
-                    sub={`of ${sup.totals.active_volunteers} families`} />
-                  <Stat value={sup.totals.meals_served_last_12m}
-                    label="Meals served" sub="last 12 months" />
-                  <Stat value={sup.totals.services_last_12m}
-                    label="Services" sub="last 12 months" />
-                </StatRow>
-                <Text style={styles.totalsSub}>
-                  {sup.totals.meals_served_all_time} meals ·{' '}
-                  {sup.totals.services_all_time} services all time ·{' '}
-                  {sup.totals.shelters} shelters.
-                </Text>
-              </View>
-            ) : null}
             {attentionCount > 0 ? (
               <Card>
                 <Text style={typography.heading}>
@@ -629,7 +597,42 @@ export function HomeScreen() {
               </Card>
             ) : null}
             {vol ? <VolunteerSection vol={vol} reload={summary.reload} /> : null}
-            {/* Below next service: setup never competes with it. */}
+            {coord || sup ? (
+              <>
+                <SectionTitle>Organizer</SectionTitle>
+                <Text style={typography.small}>
+                  {sup ? 'Organizer — all shelters.'
+                    : 'Organizer — your shelters.'}
+                </Text>
+                {coord ? (
+                  coord.shelters.length === 0
+                    ? <EmptyState title="No shelter yet"
+                        message="Ask an organizer to add your shelter, then Sundays you organize appear here."
+                        actionTitle="See Sundays"
+                        onAction={() => sundays(navigation, 'needs')} />
+                    : coord.shelters.map((row) => (
+                        <ShelterOrganizerCard key={row.shelter.id} row={row} />))
+                ) : null}
+                {sup ? <LeadOrganizerSection sup={sup} /> : null}
+              </>
+            ) : null}
+            {sup ? (
+              <Card>
+                <Text style={typography.heading}>Annalakshmi at a glance</Text>
+                <Text style={typography.body}>
+                  {sup.totals.engaged_volunteers} of{' '}
+                  {sup.totals.active_volunteers} families serving ·{' '}
+                  {sup.totals.meals_served_last_12m} meals ·{' '}
+                  {sup.totals.services_last_12m} services (last 12 months)
+                </Text>
+                <Text style={typography.small}>
+                  {sup.totals.meals_served_all_time} meals ·{' '}
+                  {sup.totals.services_all_time} services all time ·{' '}
+                  {sup.totals.shelters} shelters.
+                </Text>
+              </Card>
+            ) : null}
+            {/* Setup below Organizer: it never competes with the work above. */}
             {(setupDismissed === false || needsFamilyName) && setupSteps.length ? (
               <Card>
                 <Text style={typography.heading}>Finish setting up</Text>
@@ -669,25 +672,6 @@ export function HomeScreen() {
                 ) : null}
               </Card>
             ) : null}
-            {coord || sup ? (
-              <>
-                <SectionTitle>Organizer</SectionTitle>
-                <Text style={typography.small}>
-                  {sup ? 'Organizer — all shelters.'
-                    : 'Organizer — your shelters.'}
-                </Text>
-                {coord ? (
-                  coord.shelters.length === 0
-                    ? <EmptyState title="No shelter yet"
-                        message="Ask an organizer to add your shelter, then Sundays you organize appear here."
-                        actionTitle="See Sundays"
-                        onAction={() => sundays(navigation, 'needs')} />
-                    : coord.shelters.map((row) => (
-                        <ShelterOrganizerCard key={row.shelter.id} row={row} />))
-                ) : null}
-                {sup ? <LeadOrganizerSection sup={sup} /> : null}
-              </>
-            ) : null}
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
                 message={hasFamily
@@ -710,21 +694,6 @@ const styles = StyleSheet.create({
     fontSize: 14, fontWeight: '700', color: colors.maroon,
     textTransform: 'uppercase', letterSpacing: 0.5,
   },
-  statRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
-  stat: {
-    flex: 1, minWidth: 96, backgroundColor: colors.cream,
-    borderRadius: radius.md, padding: spacing.sm + 4,
-    borderWidth: 1, borderColor: colors.border, gap: 2,
-  },
-  statValue: { fontSize: 26, fontWeight: '800', color: colors.purple },
-  statLabel: { fontSize: 13, fontWeight: '700', color: colors.maroon },
-  statSub: { fontSize: 12, color: colors.muted },
-  totalsCard: {
-    backgroundColor: colors.purple, borderRadius: radius.lg,
-    padding: spacing.md, gap: spacing.sm,
-  },
-  totalsTitle: { fontSize: 20, fontWeight: '800', color: colors.goldLight },
-  totalsSub: { fontSize: 13, color: '#EDE3F5' },
   rowBetween: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },

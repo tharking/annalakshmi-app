@@ -669,6 +669,100 @@ export function ShiftManageScreen(
   const roleOptions: [ShiftRole, string][] = [
     ['cook', 'Cook'], ['delivery', 'Delivery'], ['cook_delivery', 'Cook + delivery'],
   ];
+  // Nearby-group preview (shift detail): what grouping would add
+  // on top of this shelter alone, so the toggle and the confirm
+  // dialog can name the shelters and meals before anyone commits.
+  const preview = s.nearby_group_preview ?? undefined;
+  const soloMeals = s.meals_needed ?? 0;
+  const previewShelters = preview?.shelters ?? [];
+  const isThisShelter = (g: (typeof previewShelters)[number]) =>
+    String(g.shift_id) === String(s.id)
+    || (s.shelter?.id !== undefined
+      && String(g.shelter_id) === String(s.shelter.id));
+  const addedShelters = previewShelters.filter((g) => !isThisShelter(g));
+  const addedMeals = preview?.added_meals
+    ?? addedShelters.reduce((sum, g) => sum + (g.meals_needed ?? 0), 0);
+  const groupedMeals = preview?.total_meals ?? (soloMeals + addedMeals);
+  // Never fewer than this shelter plus the added ones, whichever
+  // way the preview counts its shelters.
+  const groupedCount = Math.max(preview?.shelter_count ?? 0,
+    addedShelters.length + 1);
+  const groupingAdds = addedShelters.length > 0 && addedMeals > 0;
+  const shelterName = s.shelter?.name ?? 'this shelter';
+  const basisLabel = (basis?: string | null) => (
+    basis === 'distance' ? 'nearby'
+      : basis === 'city_area' ? 'same city/area'
+      : basis ? basis.replace(/_/g, ' ') : '');
+  const previewLine = (g: (typeof previewShelters)[number]) => [
+    `${g.name} (${g.meals_needed} meals`,
+    [g.area, g.city].filter(Boolean).join(', '),
+    g.distance_miles !== undefined && g.distance_miles !== null
+      ? `${g.distance_miles} miles away` : '',
+    basisLabel(g.basis),
+  ].filter(Boolean).join(' · ') + ')';
+  const toggleDescription = groupingAdds
+    ? `On: this family also takes ${addedShelters.map((g) => g.name).join(' + ')}`
+      + ` — ${groupedMeals} meals across ${groupedCount} shelters, cooked in one go`
+      + ` with one delivery pickup. Off: ${shelterName} alone, ${soloMeals} meals.`
+    : preview
+      ? `No nearby unassigned shelter can join this Sunday, so this`
+        + ` stays ${shelterName} alone (${soloMeals} meals) either way.`
+      : `On: nearby unassigned shelters that Sunday join this family`
+        + ` — one cooking, one delivery pickup, more meals than`
+        + ` ${shelterName} alone (${soloMeals} meals). The exact`
+        + ` shelters and total are shown before you confirm.`;
+  const selectedFamily = familyId
+    ? (pool.data ?? []).find((f) => String(f.id) === String(familyId))
+    : undefined;
+  const assignConfirm = (): [string, string, string] => {
+    const who = selectedFamily
+      ? displayName(selectedFamily.name) : 'This family';
+    const when = formatDate(s.date);
+    if (role !== 'cook_delivery') {
+      return [
+        `Assign ${who} to ${role === 'cook' ? 'cook' : 'deliver'}?`,
+        `${who} will ${role === 'cook' ? 'cook' : 'deliver'} for `
+        + `${shelterName} on ${when} (${soloMeals} meals). Nearby `
+        + 'shelters are only grouped on a cook + delivery '
+        + 'assignment, so no other shelter is added. They will be '
+        + 'messaged on WhatsApp about this Sunday.',
+        'Assign',
+      ];
+    }
+    if (groupNearby && groupingAdds) {
+      return [
+        `Assign ${who} — ${groupedMeals} meals, ${groupedCount} shelters?`,
+        `${who} will cook and deliver on ${when} for all of these `
+        + `shelters together:\n`
+        + `• ${shelterName} (${soloMeals} meals)\n`
+        + addedShelters.map((g) => `• ${previewLine(g)}`).join('\n')
+        + `\nTotal: ${groupedMeals} meals across ${groupedCount} `
+        + `shelters, instead of ${soloMeals} meals for `
+        + `${shelterName} alone (+${addedMeals} meals added). `
+        + 'One cooking, one cook-together Sunday, one delivery '
+        + 'pickup at their place. They will be messaged on '
+        + 'WhatsApp about this Sunday.',
+        `Assign ${groupedMeals} meals`,
+      ];
+    }
+    return [
+      `Assign ${who} — ${soloMeals} meals, ${shelterName} only?`,
+      `${who} will cook and deliver on ${when} for ${shelterName} `
+      + `alone: ${soloMeals} meals total. `
+      + (groupNearby
+        ? 'No nearby shelter is being added to this Sunday. '
+        : groupingAdds
+          ? `Nearby shelters are not included: grouping would add `
+            + `${addedShelters.map((g) => g.name).join(' + ')} for `
+            + `${groupedMeals} meals across ${groupedCount} shelters. `
+            + 'Turn the nearby-shelters switch on if you want that. '
+          : 'No nearby shelter is being added to this Sunday. ')
+      + 'They will be messaged on WhatsApp about this Sunday.',
+      `Assign ${soloMeals} meals`,
+    ];
+  };
+  const sameFamilyBothJobs = Boolean(s.cook_family && s.delivery_family
+    && String(s.cook_family.id) === String(s.delivery_family.id));
   return (
     <Screen>
       <Text style={typography.title}>{s.shelter?.name ?? 'Sunday'}</Text>
@@ -684,7 +778,7 @@ export function ShiftManageScreen(
         <Text style={typography.small}>
           One grouped Sunday: {s.shelter?.name} ({s.meals_needed})
           {s.linked_shifts.map((g) => ` + ${g.name} (${g.meals_needed})`).join('')}.
-          Menu, party, delivery, pics and post live on this primary
+          Menu, cook-together, delivery, pics and post live on this primary
           Sunday. Unassigning the cook here detaches this shelter;
           the linked shelters keep their host.
         </Text>
@@ -716,15 +810,39 @@ export function ShiftManageScreen(
             onPress={() => navigation.navigate('PartyDetail',
               { partyId: s.party_id! })} />
         ) : null}
-        <Button title="Unassign cook" variant="ghost" disabled={busy || !s.cook_family}
-          onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
-            'Cook job freed.',
-            ['Free the cook job?', 'The family will no longer be assigned to cook this Sunday.', 'Free job'])} />
-        <Button title="Unassign delivery" variant="ghost"
-          disabled={busy || !s.delivery_family}
-          onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
-            'Delivery job freed.',
-            ['Free the delivery job?', 'The family will no longer be assigned to deliver this Sunday.', 'Free job'])} />
+        {s.cook_family && s.delivery_family ? (<>
+          <Button title="Unassign cook + delivery" variant="secondary"
+            disabled={busy}
+            onPress={() => void act(
+              () => api.unassignShift(shiftId, 'cook_delivery'),
+              'Cook and delivery jobs freed.',
+              ['Unassign cook + delivery?',
+                sameFamilyBothJobs
+                  ? `${displayName(s.cook_family!.name, 'The host family')} will no longer cook or deliver this Sunday. Both jobs are freed together, and this Sunday needs a family again.`
+                  : `${displayName(s.cook_family!.name, 'The cook family')} will no longer cook and ${displayName(s.delivery_family!.name, 'the delivery family')} will no longer deliver this Sunday. Both jobs are freed together, and this Sunday needs a family again.`,
+                'Unassign both'])} />
+          <TextLink title="Unassign cook only" disabled={busy}
+            onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
+              'Cook job freed. Delivery stays assigned.',
+              ['Free the cook job only?', 'The family will no longer be assigned to cook this Sunday. Delivery stays as it is.', 'Free cook job'])} />
+          <TextLink title="Unassign delivery only" disabled={busy}
+            onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
+              'Delivery job freed. Cook stays assigned.',
+              ['Free the delivery job only?', 'The family will no longer be assigned to deliver this Sunday. The cook stays as it is.', 'Free delivery job'])} />
+        </>) : (<>
+          {s.cook_family ? (
+            <Button title="Unassign cook" variant="ghost" disabled={busy}
+              onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
+                'Cook job freed.',
+                ['Free the cook job?', 'The family will no longer be assigned to cook this Sunday.', 'Free job'])} />
+          ) : null}
+          {s.delivery_family ? (
+            <Button title="Unassign delivery" variant="ghost" disabled={busy}
+              onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
+                'Delivery job freed.',
+                ['Free the delivery job?', 'The family will no longer be assigned to deliver this Sunday.', 'Free job'])} />
+          ) : null}
+        </>)}
       </Card>
       {String(s.date) < localTodayISO() ? (
         <Card><Text style={typography.body}>
@@ -745,11 +863,25 @@ export function ShiftManageScreen(
               onPress={() => setRole(value)} />
           ))}
         </View>
-        {role === 'cook_delivery' ? (
+        {role === 'cook_delivery' ? (<>
           <ToggleRow label="Also assign nearby shelters (within 10 miles)"
             value={groupNearby} onChange={setGroupNearby}
-            description="Same host cooks all meals in one go, one cooking party, one delivery pickup at the host family's place." />
-        ) : null}
+            description={toggleDescription} />
+          {groupingAdds ? (
+            <Text style={typography.small}>
+              {groupNearby ? 'Grouped: ' : 'If turned on: '}
+              {shelterName} ({soloMeals} meals)
+              {addedShelters.map((g) => ` + ${previewLine(g)}`).join('')}
+              {' '}= {groupedMeals} meals across {groupedCount} shelters.
+            </Text>
+          ) : null}
+        </>) : (
+          <Text style={typography.small}>
+            Nearby shelters group onto one family only on a cook +
+            delivery assignment. This assigns {shelterName} alone
+            ({soloMeals} meals).
+          </Text>
+        )}
         <Text style={typography.small}>{pool.note}</Text>
         {pool.loading ? <Loading />
           : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
@@ -794,9 +926,12 @@ export function ShiftManageScreen(
         })() : null}
         <Button title={familyId ? "Assign selected family" : "Pick a family above to assign"} loading={busy} disabled={!familyId}
           onPress={() => familyId && void act(
-            () => api.assignShift(shiftId, familyId, role, groupNearby),
-            'Assignment saved. The family is notified on WhatsApp.',
-            ['Assign this family?', 'They will be messaged on WhatsApp about this Sunday.', 'Assign'])} />
+            () => api.assignShift(shiftId, familyId, role,
+              role === 'cook_delivery' && groupNearby),
+            role === 'cook_delivery' && groupNearby && groupingAdds
+              ? `Assignment saved: ${groupedMeals} meals across ${groupedCount} shelters. The family is notified on WhatsApp.`
+              : 'Assignment saved. The family is notified on WhatsApp.',
+            assignConfirm())} />
       </Card>
       )}
       <Text style={typography.heading}>Asks to serve</Text>
@@ -1062,28 +1197,24 @@ function WaitingForPicsCard({ item, onDone }: {
   );
 }
 
-type QueueFilter = 'all' | 'ready' | 'waiting' | 'approve' | 'approved';
-type QueueItem =
-  | { kind: 'ready'; key: string; item: HomeLifecycleItem }
-  | { kind: 'waiting'; key: string; item: HomeLifecycleItem }
-  | { kind: 'post'; key: string; post: Recognition };
+type QueueTab = 'ready' | 'waiting' | 'approve';
 
 /**
- * The one Ready / Waiting queue: ready-for-post Sundays,
- * waiting-for-pics Sundays and thank-you drafts in a single list
- * with a state filter, instead of three stacked sections reached
- * from three different rows. Each item has one gold action
- * (Posted / Nudge / Approve / Publish); copy, edit, reject and
- * open-Sunday are text links.
+ * Thank-you queue in three tabs: Ready (post it), Waiting (nudge
+ * for pics) and Approve (thank-you drafts, with already-approved
+ * posts in a secondary section below them, ready to publish).
+ * Opens on the first tab that has work, so an empty Ready tab
+ * never hides waiting or approve work behind it.
  */
 export function RecognitionQueueScreen(
   { route }: { route: { params?: { shelterId?: Id; shelterName?: string } } },
 ) {
   const navigation = useNav();
   const shelterId = route.params?.shelterId;
-  // Default to Ready: posting is the queue's main job; Waiting and
-  // thank-you drafts are one tap away, not mixed into first view.
-  const [filter, setFilter] = useState<QueueFilter>('ready');
+  // Null until the organizer picks a tab: until then the screen
+  // opens on the first tab with work (Ready, then Waiting, then
+  // Approve). Once picked, their tab stays put across reloads.
+  const [chosenTab, setChosenTab] = useState<QueueTab | null>(null);
   const queue = useAsync(
     () => api.recognitionQueue({ shelter: shelterId }),
     [shelterId]);
@@ -1133,29 +1264,33 @@ export function RecognitionQueueScreen(
   }, [readyItems.map((i) => i.shift_id).join('|')]);
 
   const posts = queue.data ?? [];
-  const items: QueueItem[] = [
-    ...readyItems.map((item) => ({ kind: 'ready' as const, key: `ready-${item.shift_id}`, item })),
-    ...waitingItems.map((item) => ({ kind: 'waiting' as const, key: `waiting-${item.shift_id}`, item })),
-    ...posts.filter((p) => p.status === 'draft' || p.status === 'rejected')
-      .map((post) => ({ kind: 'post' as const, key: `post-${post.id}`, post })),
-    ...posts.filter((p) => p.status === 'approved')
-      .map((post) => ({ kind: 'post' as const, key: `post-${post.id}`, post })),
-    ...posts.filter((p) => !['draft', 'rejected', 'approved'].includes(p.status ?? ''))
-      .map((post) => ({ kind: 'post' as const, key: `post-${post.id}`, post })),
-  ];
-  const visible = items.filter((entry) => {
-    if (filter === 'all') return true;
-    if (filter === 'ready') return entry.kind === 'ready';
-    if (filter === 'waiting') return entry.kind === 'waiting';
-    if (filter === 'approve') return entry.kind === 'post'
-      && (entry.post.status === 'draft' || entry.post.status === 'rejected');
-    return entry.kind === 'post' && entry.post.status === 'approved';
-  });
+  const draftPosts = posts.filter(
+    (post) => post.status === 'draft' || post.status === 'rejected');
+  const approvedPosts = posts.filter((post) => post.status === 'approved');
+  const otherPosts = posts.filter(
+    (post) => !['draft', 'rejected', 'approved'].includes(post.status ?? ''));
   const counts = {
-    ready: readyItems.length, waiting: waitingItems.length,
-    approve: posts.filter((p) => p.status === 'draft' || p.status === 'rejected').length,
-    approved: posts.filter((p) => p.status === 'approved').length,
+    ready: readyItems.length,
+    waiting: waitingItems.length,
+    approve: draftPosts.length,
+    approved: approvedPosts.length,
+    other: otherPosts.length,
   };
+  // Approved/other posts live in the Approve tab too, so that tab
+  // counts as having work even with no drafts left to approve.
+  const tabHasWork: Record<QueueTab, boolean> = {
+    ready: counts.ready > 0,
+    waiting: counts.waiting > 0,
+    approve: counts.approve + counts.approved + counts.other > 0,
+  };
+  const firstTabWithWork = (['ready', 'waiting', 'approve'] as QueueTab[])
+    .find((tab) => tabHasWork[tab]);
+  const tab = chosenTab ?? firstTabWithWork ?? 'ready';
+  const tabCount = tab === 'ready' ? counts.ready
+    : tab === 'waiting' ? counts.waiting
+    : counts.approve + counts.approved + counts.other;
+  const elsewhere = (['ready', 'waiting', 'approve'] as QueueTab[])
+    .filter((other) => other !== tab && tabHasWork[other]);
   const loading = queue.loading || home.loading;
   const error = queue.error ?? home.error;
 
@@ -1201,80 +1336,62 @@ export function RecognitionQueueScreen(
     </Card>
   );
 
+  const postSection = (label: string, rows: Recognition[]) => (
+    rows.length ? (
+      <View key={label} style={{ gap: 12 }}>
+        <Text style={typography.heading}>{label} ({rows.length})</Text>
+        {rows.map((post) => (
+          <RecognitionCard key={String(post.id)} post={post}
+            onDone={queue.reload} />))}
+      </View>
+    ) : null
+  );
+
   return (
     <Screen>
       <Text style={typography.title}>Ready / waiting queue</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
-        One queue: copy ready captions and mark posted, nudge
-        waiting-for-pics hosts, approve thank-you drafts. Posts
-        publish only after approval, and then only when the account
-        is enabled, live, and credentialed. Preview mode logs only.
+        Post ready Sundays, nudge hosts waiting for pics, approve
+        thank-you posts.
       </Text>
-      <FilterRow value={filter} onChange={setFilter} options={[
-        ['all', `All (${items.length})`],
+      <FilterRow value={tab} onChange={setChosenTab} options={[
         ['ready', `Ready (${counts.ready})`],
         ['waiting', `Waiting (${counts.waiting})`],
-        ['approve', `To approve (${counts.approve})`],
-        ['approved', `Approved (${counts.approved})`],
+        ['approve', `Approve (${counts.approve + counts.approved + counts.other})`],
       ]} />
       {readyNotice ? <Notice message={readyNotice} tone="success" /> : null}
       {loading ? <Loading />
         : error ? <ErrorState message={error}
             onRetry={() => { void queue.reload(); void home.reload(); }} />
-        : visible.length === 0
+        : tabCount === 0
           ? <EmptyState
-              title={filter === 'ready' ? 'Nothing ready to post'
-                : filter === 'waiting' ? 'Nobody waiting for pics'
-                : filter === 'approve' ? 'No drafts to approve'
-                : filter === 'approved' ? 'No approved posts yet'
-                : 'Queue is clear'}
-              message={counts.waiting || counts.approve
-                ? `${counts.waiting} waiting for pics · ${counts.approve} draft(s) to approve — switch tabs above.`
+              title={tab === 'ready' ? 'Nothing ready to post'
+                : tab === 'waiting' ? 'Nobody waiting for pics'
+                : 'No thank-you posts to approve'}
+              message={elsewhere.length
+                ? `${counts.ready} ready · ${counts.waiting} waiting for pics · ${counts.approve} to approve — switch tabs above.`
                 : 'Nothing ready, waiting, or to approve here. Next: check Sundays that need a family.'}
-              actionTitle={counts.waiting ? 'See waiting for pics'
-                : counts.approve ? 'See drafts to approve'
+              actionTitle={elsewhere.length
+                ? elsewhere[0] === 'ready' ? 'See ready to post'
+                  : elsewhere[0] === 'waiting' ? 'See waiting for pics'
+                  : 'See posts to approve'
                 : 'See Sundays that need action'}
-              onAction={() => (counts.waiting ? setFilter('waiting')
-                : counts.approve ? setFilter('approve')
+              onAction={() => (elsewhere.length
+                ? setChosenTab(elsewhere[0])
                 : navigation.navigate('Tabs',
                   { screen: 'Shifts', params: { filter: 'needs' } }))} />
-          : (<>
-              {([
-                ['ready', `Ready to post (${counts.ready})`],
-                ['waiting', `Waiting for pics (${counts.waiting})`],
-                ['approve', `Thank-you drafts to approve (${counts.approve})`],
-                ['approved', `Approved (${counts.approved})`],
-                ['all', 'Other posts'],
-              ] as [QueueFilter, string][]).map(([section, label]) => {
-                const rows = visible.filter((entry) => section === 'ready'
-                  ? entry.kind === 'ready'
-                  : section === 'waiting' ? entry.kind === 'waiting'
-                  : section === 'approve' ? entry.kind === 'post'
-                    && (entry.post.status === 'draft'
-                      || entry.post.status === 'rejected')
-                  : section === 'approved' ? entry.kind === 'post'
-                    && entry.post.status === 'approved'
-                  : entry.kind === 'post'
-                    && !['draft', 'rejected', 'approved']
-                      .includes(entry.post.status ?? ''));
-                if (!rows.length) return null;
-                return (
-                  <View key={section} style={{ gap: 12 }}>
-                    {filter === 'all'
-                      ? <Text style={typography.heading}>{label}</Text>
-                      : null}
-                    {rows.map((entry) => entry.kind === 'ready'
-                      ? readyCard(entry.item)
-                      : entry.kind === 'waiting'
-                        ? <WaitingForPicsCard key={entry.key} item={entry.item}
-                            onDone={async () => { await home.reload(); }} />
-                        : <RecognitionCard key={entry.key} post={entry.post}
-                            onDone={queue.reload} />)}
-                  </View>
-                );
-              })}
-            </>)}
+          : tab === 'ready'
+            ? readyItems.map((item) => readyCard(item))
+            : tab === 'waiting'
+              ? waitingItems.map((item) => (
+                <WaitingForPicsCard key={item.shift_id} item={item}
+                  onDone={async () => { await home.reload(); }} />))
+              : (<>
+                  {postSection('To approve', draftPosts)}
+                  {postSection('Approved — ready to publish', approvedPosts)}
+                  {postSection('Other posts', otherPosts)}
+                </>)}
       <TextLink title="Refresh queue"
         onPress={() => { void queue.reload(); void home.reload(); }} />
     </Screen>

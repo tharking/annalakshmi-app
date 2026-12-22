@@ -293,6 +293,7 @@ class SimulationLinkTests(AnnalakshmiAPITestCase):
             {"kind": "upload_pics", "party_id": str(party.id)})
         page = self.public_get(raw)
         self.assertIn("Upload picture", page.content.decode())
+        self.assertIn("Caption (optional)", page.content.decode())
         with override_settings(MEDIA_ROOT="/tmp/annalakshmi-test-media"):
             resp = self.public_post(raw, {
                 "action": "upload",

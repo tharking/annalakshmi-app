@@ -97,7 +97,7 @@
       {% csrf_token %}
       <input type="hidden" name="action" value="upload">
       <label>Picture <input type="file" name="image" accept="image/*" required></label>
-      <label>Caption <input type="text" name="caption" maxlength="255"></label>
+      <label>Caption (optional) <input type="text" name="caption" maxlength="255"></label>
       <label><input type="checkbox" name="consent_confirmed" value="true" required>
         Everyone pictured consented to sharing this photo.</label>
       <button type="submit">Upload picture</button>

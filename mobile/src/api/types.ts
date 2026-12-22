@@ -572,6 +572,25 @@ export interface LinkedShift {
   is_primary?: boolean;
   basis?: string; distance_miles?: number | null;
 }
+/** Assign-time preview on shift detail: the nearby unassigned
+ * shelters a cook+delivery assignment would group onto this
+ * Sunday when "also assign nearby shelters" is on. `shelters`
+ * lists the grouped shelters (the primary may or may not be one
+ * of them); `total_meals` is the grouped total and
+ * `added_meals` what grouping adds over this shelter alone. */
+export interface NearbyGroupShelter {
+  shift_id: Id; shelter_id: Id; name: string;
+  city?: string | null; area?: string | null;
+  meals_needed: number;
+  distance_miles?: number | null;
+  basis?: string | null;
+}
+export interface NearbyGroupPreview {
+  shelters: NearbyGroupShelter[];
+  shelter_count: number;
+  total_meals: number;
+  added_meals: number;
+}
 export interface ShiftGroup {
   id: string;
   primary_shift_id: string;
@@ -606,6 +625,9 @@ export interface Shift {
   total_meals?: number;
   group_basis?: string;
   group?: ShiftGroup | null;
+  /** What grouping nearby shelters would add if this Sunday is
+   * assigned cook+delivery with grouping on (shift detail). */
+  nearby_group_preview?: NearbyGroupPreview | null;
   /** Coordinator-only extras on shift detail. */
   pending_applications?: number; open_replacements?: number;
 }
@@ -648,6 +670,9 @@ export interface ShiftQueue {
 }
 export interface Offer {
   id: Id; shift?: Shift; family?: PublicFamily; status?: string; role?: string;
+  /** Grouped Sunday this offer folds onto, when the API sends it
+   * on the offer as well as on the shift. */
+  primary_shift_id?: Id | null;
   alternates?: Shift[]; alternate_shifts?: Shift[];
 }
 export interface ShiftApplication {

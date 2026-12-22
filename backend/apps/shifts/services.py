@@ -1124,40 +1124,110 @@ def parse_group_nearby(data, default=True):
     return bool(value)
 
 
+def _nearby_group_candidates(primary, family=None, for_update=False):
+    """[(shift, basis, distance_miles)] that grouping would link to
+    this primary Sunday, shelter-name order: same date/program,
+    active shelter, still unassigned (open/offered, no accepted or
+    completed offer), not already grouped (neither linked nor a
+    primary with linked shifts), and nearby by distance or the
+    city/area fallback. Shared by group_nearby_shifts and the
+    coordinator preview so the two can never drift apart.
+
+    family=None is the family-independent preview: the one
+    family-specific grouping rule (never re-offer a shelter the
+    host family already declined) is skipped, because no host has
+    been picked yet at preview time."""
+    qs = Shift.objects.select_related("shelter")
+    if for_update:
+        # of=("self",): the offers/linked filters outer-join, and
+        # Postgres rejects FOR UPDATE on the nullable side of an
+        # outer join (SQLite ignores it, so tests alone miss this).
+        qs = qs.select_for_update(of=("self",))
+    candidates = (qs.filter(date=primary.date,
+                            shelter__program=primary.shelter.program,
+                            shelter__is_active=True,
+                            status__in=[Shift.Status.OPEN,
+                                        Shift.Status.OFFERED],
+                            primary_shift__isnull=True,
+                            linked_shifts__isnull=True)
+                  .exclude(pk=primary.pk)
+                  .exclude(offers__status__in=[
+                      ShiftOffer.Status.ACCEPTED,
+                      ShiftOffer.Status.COMPLETED])
+                  .order_by("shelter__name"))
+    if family is not None:
+        candidates = candidates.exclude(
+            offers__family=family,
+            offers__status=ShiftOffer.Status.DECLINED)
+    nearby, seen = [], set()
+    for candidate in candidates:
+        if candidate.pk in seen:  # offer joins can duplicate rows
+            continue
+        seen.add(candidate.pk)
+        basis, miles = shelter_group_basis(primary.shelter,
+                                           candidate.shelter)
+        if basis:
+            nearby.append((candidate, basis, miles))
+    return nearby
+
+
+def nearby_group_preview(shift):
+    """What assigning a cook + delivery host to this Sunday would
+    group together, for the coordinator shift detail: the current
+    primary, shelters already linked to it, and the unassigned
+    nearby candidates grouping would add (same candidate logic as
+    group_nearby_shifts, family-independent). Read-only: nothing is
+    linked, offered, or notified."""
+    primary = primary_of(Shift.objects.select_related(
+        "shelter", "shelter__program").get(pk=shift.pk))
+
+    def entry(grouped_shift, basis, miles, already_grouped):
+        shelter = grouped_shift.shelter
+        return {
+            "shift_id": str(grouped_shift.id),
+            "shelter_id": str(grouped_shift.shelter_id),
+            "name": shelter.name,
+            "city": shelter.city,
+            "area": shelter.area,
+            "meals_needed": grouped_shift.meals_needed,
+            "distance_miles": (round(miles, 1)
+                               if miles is not None else None),
+            "basis": basis,
+            "is_primary": grouped_shift.pk == primary.pk,
+            "already_grouped": already_grouped,
+        }
+
+    shelters = []
+    for grouped_shift in grouped_shifts(primary):
+        if grouped_shift.pk == primary.pk:
+            shelters.append(entry(grouped_shift, "primary", 0.0, True))
+        else:
+            basis, miles = shelter_group_basis(
+                primary.shelter, grouped_shift.shelter)
+            shelters.append(entry(
+                grouped_shift,
+                grouped_shift.group_basis or basis or "city_area",
+                miles, True))
+    added_meals = 0
+    for candidate, basis, miles in _nearby_group_candidates(primary):
+        shelters.append(entry(candidate, basis, miles, False))
+        added_meals += candidate.meals_needed
+    return {
+        "shelters": shelters,
+        "shelter_count": len(shelters),
+        "total_meals": sum(s["meals_needed"] for s in shelters),
+        "added_meals": added_meals,
+    }
+
+
 @transaction.atomic
 def group_nearby_shifts(primary, family, actor=None, notify=True):
     """Link same-date, same-program, unassigned nearby shifts to the
     host's primary Sunday. Returns the newly linked shifts."""
     primary = primary_of(Shift.objects.select_related(
         "shelter", "shelter__program").get(pk=primary.pk))
-    # of=("self",): the offers/linked filters outer-join, and
-    # Postgres rejects FOR UPDATE on the nullable side of an outer
-    # join (SQLite ignores it, so tests alone miss this 500).
-    candidates = (Shift.objects.select_for_update(of=("self",))
-                  .select_related("shelter")
-                  .filter(date=primary.date,
-                          shelter__program=primary.shelter.program,
-                          shelter__is_active=True,
-                          status__in=[Shift.Status.OPEN,
-                                      Shift.Status.OFFERED],
-                          primary_shift__isnull=True,
-                          linked_shifts__isnull=True)
-                  .exclude(pk=primary.pk)
-                  .exclude(offers__status__in=[
-                      ShiftOffer.Status.ACCEPTED,
-                      ShiftOffer.Status.COMPLETED])
-                  .exclude(offers__family=family,
-                           offers__status=ShiftOffer.Status.DECLINED)
-                  .order_by("shelter__name"))
-    nearby, seen = [], set()
-    for candidate in candidates:
-        if candidate.pk in seen:  # offer joins can duplicate rows
-            continue
-        seen.add(candidate.pk)
-        basis, _miles = shelter_group_basis(primary.shelter,
-                                            candidate.shelter)
-        if basis:
-            nearby.append((candidate, basis))
+    nearby = _nearby_group_candidates(
+        primary, family=family, for_update=True)
     if not nearby:
         return []
     # One party + one delivery run on the primary, created before
@@ -1165,7 +1235,7 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
     _sync_party(primary)
     _sync_delivery_run(primary)
     linked = []
-    for candidate, basis in nearby:
+    for candidate, basis, _miles in nearby:
         candidate.primary_shift = primary
         candidate.group_basis = basis
         _clear_host_details(candidate)
@@ -1418,7 +1488,11 @@ def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
     its group first: the rest keep their host, party and delivery
     (detaching the primary promotes a linked shift). Delivery-only
     unassign on a grouped Sunday removes the delivery family from
-    the whole group and clears the primary delivery run."""
+    the whole group and clears the primary delivery run. The
+    combined cook_delivery role clears BOTH slots on the detached
+    shelter even when two different families split them (each is
+    cancelled and notified); the remaining group keeps its own
+    cook and delivery families untouched."""
     if role not in ShiftOffer.Role.values:
         raise ValueError(f"role must be one of {ShiftOffer.Role.values}")
     shift = Shift.objects.select_for_update().select_related(

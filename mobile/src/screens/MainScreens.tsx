@@ -18,6 +18,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { displayName } from '../utils/displayName';
+import { groupOffers } from '../utils/historyGroups';
 import { useShelters } from './OnboardingScreens';
 import { ProgramSwitcher } from './ProgramScreens';
 
@@ -91,7 +92,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   const linked = s.linked_shifts ?? s.group?.linked_shifts ?? [];
   const grouped = linked.length > 0;
   const totalMeals = s.total_meals ?? s.group?.total_meals
-    ?? s.meals_needed;
+    ?? s.meals_needed ?? 0;
   const isPast = String(s.date) < localTodayISO();
   const placeholderFamily = !s.cook_family
     || ['my family', 'family', 'unknown'].includes(
@@ -1208,8 +1209,8 @@ export function ProfilePrivacyScreen() {
     [hasFamily]);
   const joined = (mappings.data ?? []).filter((m) => m.joined ?? m.is_active);
   const totals = history.data?.totals;
-  const recent = (history.data?.programs ?? [])
-    .flatMap((p) => p.past_shifts).slice(0, 3);
+  const recent = groupOffers((history.data?.programs ?? [])
+    .flatMap((p) => p.past_shifts)).slice(0, 3);
 
   return (
     <Screen>
@@ -1332,11 +1333,15 @@ export function ProfilePrivacyScreen() {
                     {totals.meals_served} meals · {totals.services_last_12m} in
                     the last 12 months · {totals.upcoming} upcoming
                   </Text>
-                  {recent.map((o) => (
-                    <Text key={String(o.id)} style={typography.small}>
-                      {formatDate(o.shift?.date)}
-                      {o.shift?.shelter?.name ? ` · ${o.shift.shelter.name}` : ''}
-                      {o.role ? ` · ${roleLabel(o.role)}` : ''}
+                  {recent.map((group) => (
+                    <Text key={group.key} style={typography.small}>
+                      {formatDate(group.date)}
+                      {group.shelterNames.length
+                        ? ` · ${group.shelterNames.join(' + ')}` : ''}
+                      {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
+                      {group.roles.length
+                        ? ` · ${group.roles.map((role) => roleLabel(role)).join(' · ')}`
+                        : ''}
                     </Text>
                   ))}
                 </>)

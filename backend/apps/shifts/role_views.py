@@ -135,6 +135,12 @@ class ShiftDetailView(APIView):
                 status=ShiftApplication.Status.PENDING).count()
             data["open_replacements"] = shift.replacement_requests.filter(
                 status__in=["open", "claimed"]).count()
+            # Coordinator-only: what a cook + delivery assignment
+            # would group (primary + already linked + unassigned
+            # nearby candidates), so the combined cook is visible
+            # before assigning. Family-independent preview.
+            data["nearby_group_preview"] = \
+                services.nearby_group_preview(shift)
         return Response(data)
 
     def delete(self, request, shift_id):

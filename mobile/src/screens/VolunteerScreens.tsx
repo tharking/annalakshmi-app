@@ -4,10 +4,12 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 import { api } from '../api/client';
-import type { Id, InviteMenuItem, Offer, ShiftRole } from '../api/types';
+import type {
+  HostSubmitPrefill, Id, InviteMenuItem, Offer, Shift, ShiftRole,
+} from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
-  Notice, RecipeDetails, Screen, TextField, ToggleRow,
+  Notice, RecipeDetails, Screen, TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -17,6 +19,7 @@ import { formatDate, formatTime, looksLikePhone } from '../utils/format';
 import {
   displayName, isPlaceholderFamilyName, isPlaceholderPersonName,
 } from '../utils/displayName';
+import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -375,10 +378,15 @@ export function PartyDetailScreen(
   );
 }
 
-/** Photo upload from device (consent required, server-enforced). */
+/** Photo upload from device (consent required, server-enforced).
+ * For one Sunday it also shows that Sunday's thank-you checklist
+ * (pics, who attended, meal, meals, family name) from the Sunday
+ * and its host-submit prefill, so the host can see what is still
+ * missing before heading back to Sundays to confirm. */
 export function PhotoUploadScreen(
   { route }: { route: { params?: { partyId?: Id; shiftId?: Id } } },
 ) {
+  const navigation = useNav();
   const { partyId, shiftId } = route.params ?? {};
   const [asset, setAsset] = useState<ImagePicker.ImagePickerAsset | undefined>();
   const [caption, setCaption] = useState('');
@@ -386,9 +394,89 @@ export function PhotoUploadScreen(
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const photos = useAsync(
-    () => (partyId ? api.photos({ party: partyId }) : Promise.resolve([])),
-    [partyId]);
+  const [justUploaded, setJustUploaded] = useState(false);
+  const photos = useAsync(async () => {
+    const [partyPhotos, shiftPhotos] = await Promise.all([
+      partyId ? api.photos({ party: partyId }) : Promise.resolve([]),
+      shiftId ? api.photos({ shift: shiftId }) : Promise.resolve([]),
+    ]);
+    const seen = new Set<string>();
+    return [...shiftPhotos, ...partyPhotos].filter((photo) => {
+      const key = String(photo.id);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [partyId, shiftId]);
+  // Checklist sources: the Sunday itself plus the host-submit
+  // prefill (who attended incl. cook-together guests, meal, meals,
+  // family name). Either may fail on its own; the other still
+  // fills what it can, and uploading never waits on them.
+  const sunday = useAsync(async (): Promise<{
+    shift?: Shift; prefill?: HostSubmitPrefill;
+  }> => {
+    if (!shiftId) return {};
+    const [shift, prefill] = await Promise.all([
+      api.shift(shiftId).catch(() => undefined),
+      api.hostSubmitPrefill(shiftId).catch(() => undefined),
+    ]);
+    return { shift, prefill };
+  }, [shiftId]);
+
+  const shift = sunday.data?.shift;
+  const prefill = sunday.data?.prefill;
+  const photoCount = Math.max(
+    photos.data?.length ?? 0,
+    shift?.photo_count ?? 0,
+    prefill?.photo_count ?? 0,
+  );
+  const attendees = prefill?.attendees?.trim()
+    || (prefill?.attendee_names ?? []).join(', ')
+    || shift?.host_attendees?.trim() || '';
+  const meal = prefill?.meal?.trim()
+    || shift?.host_meal?.trim()
+    || (prefill?.menu_names ?? shift?.menu_names ?? []).join(', ');
+  const mealsCount = prefill?.meals_count
+    ?? shift?.host_meals_count
+    ?? shift?.total_meals
+    ?? shift?.meals_needed
+    ?? null;
+  const familyName = prefill?.family_name?.trim()
+    || shift?.cook_family?.name?.trim() || '';
+  const familyNameReady = Boolean(familyName)
+    && !prefill?.needs_family_name
+    && !isPlaceholderFamilyName(familyName);
+  const checklist = shiftId ? [
+    {
+      key: 'pics', done: photoCount > 0,
+      label: photoCount > 0
+        ? `Pics added (${photoCount})` : 'Pics — add at least one below',
+    },
+    {
+      key: 'attendees', done: Boolean(attendees),
+      label: attendees
+        ? `Who attended: ${attendees}`
+        : 'Who attended — still needed',
+    },
+    {
+      key: 'meal', done: Boolean(meal),
+      label: meal ? `Meal: ${meal}` : 'Meal prepared — still needed',
+    },
+    {
+      key: 'meals', done: Boolean(mealsCount),
+      label: mealsCount
+        ? `Meals: ${mealsCount}` : 'Number of meals — still needed',
+    },
+    {
+      key: 'family', done: familyNameReady,
+      label: familyNameReady
+        ? `Family name for the thank-you post: ${displayName(familyName)}`
+        : 'Real family name — still needed for the thank-you post',
+    },
+  ] : [];
+  const missing = checklist.filter((item) => !item.done);
+  const goToMine = () => navigation.navigate('Tabs',
+    { screen: 'Shifts', params: { filter: 'mine' } });
 
   const pick = async () => {
     setError(undefined);
@@ -429,9 +517,12 @@ export function PhotoUploadScreen(
       if (caption.trim()) form.append('caption', caption.trim());
       form.append('consent_confirmed', 'true');
       await api.uploadPhoto(form);
-      setNotice('Photo uploaded. Thank you for serving.');
       setAsset(undefined); setCaption(''); setConsent(false);
-      await photos.reload();
+      setJustUploaded(true);
+      // Refresh pics + checklist so the counts above include the
+      // photo that just landed.
+      await Promise.all([photos.reload(), sunday.reload()]);
+      setNotice('Photo uploaded. Thank you for serving.');
     } catch (e) { setError(errText(e, 'Upload failed. The photo was not saved.')); }
     finally { setBusy(false); }
   };
@@ -440,11 +531,46 @@ export function PhotoUploadScreen(
     <Screen>
       <Text style={typography.title}>Upload photos</Text>
       <Text style={typography.body}>
+        {shift
+          ? `${[shift.shelter?.name, ...(shift.linked_shifts ?? []).map((g) => g.name)].filter(Boolean).join(' + ')} · ${formatDate(shift.date)}. `
+          : ''}
         Cook-together and delivery photos help thank-you posts. Only
         upload pictures where everyone pictured agreed to sharing.
       </Text>
+      {shiftId ? (
+        <Card>
+          <Text style={typography.heading}>This Sunday&apos;s checklist</Text>
+          {sunday.loading && !sunday.data ? <Loading /> : (<>
+            {checklist.map((item) => (
+              <Text key={item.key} style={typography.body}>
+                {item.done ? '✓' : '○'} {item.label}
+              </Text>
+            ))}
+            <Text style={typography.small}>
+              {missing.length === 0
+                ? 'Everything is here. Confirm in Sundays (Mine) and this Sunday is ready for its thank-you post.'
+                : 'Who attended, the meal, meals and family name are checked and confirmed in Sundays (Mine).'}
+            </Text>
+          </>)}
+        </Card>
+      ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {justUploaded ? (
+        <Card>
+          <Text style={typography.heading}>Next step</Text>
+          <Text style={typography.body}>
+            {shiftId
+              ? missing.length === 0
+                ? 'Pics and details are complete. Go to Sundays (Mine) and confirm this Sunday is ready for its thank-you post.'
+                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} in Sundays (Mine), then confirm ready for post.`
+              : 'Your photo is saved. See your Sundays in Sundays (Mine).'}
+          </Text>
+          <Button title="Go to Sundays — Mine" onPress={goToMine} />
+          <TextLink title="Upload another photo"
+            onPress={() => setJustUploaded(false)} />
+        </Card>
+      ) : null}
       <Button title={asset ? 'Pick a different picture' : 'Pick a picture'}
         variant="secondary" onPress={pick} />
       {asset ? (
@@ -452,15 +578,19 @@ export function PhotoUploadScreen(
           style={{ width: '100%', height: 240, borderRadius: 14 }}
           resizeMode="cover" accessibilityLabel="Selected photo preview" />
       ) : null}
-      <TextField label="Caption (optional)" value={caption}
-        onChangeText={setCaption} />
+      <TextField label="Caption for this photo (optional)" value={caption}
+        onChangeText={setCaption}
+        hint="Shown with this photo only. The thank-you post caption is written separately from who attended, the meal and the number of meals."
+        placeholder="e.g. Packing meals together" />
       <ToggleRow label="Everyone pictured consented to sharing"
         value={consent} onChange={setConsent}
         description="Required. Children under 18 are never shown publicly." />
       <Button title="Upload photo" onPress={upload} loading={busy} />
-      {partyId ? (
+      {partyId || shiftId ? (
         <>
-          <Text style={typography.heading}>Cook-together photos</Text>
+          <Text style={typography.heading}>
+            {shiftId ? 'Photos for this Sunday' : 'Cook-together photos'}
+          </Text>
           {photos.loading ? <Loading />
             : photos.error ? <ErrorState message={photos.error} onRetry={photos.reload} />
             : (photos.data ?? []).length === 0
@@ -491,17 +621,23 @@ export function MyHistoryScreen() {
   const history = useAsync(() => api.myHistory());
   const data = history.data;
   const totals = data?.totals;
-  const offerCard = (o: Offer) => (
-    <Card key={String(o.id)}>
+  // Grouped Sundays fold into one row: shelter names joined,
+  // meals totalled once, linked shelters never listed twice.
+  const offerCards = (offers: Offer[]) => groupOffers(offers).map((group) => (
+    <Card key={group.key}>
       <Text style={typography.body}>
-        {formatDate(o.shift?.date)}
-        {o.shift?.shelter?.name ? ` · ${o.shift.shelter.name}` : ''}
+        {formatDate(group.date)}
+        {group.shelterNames.length
+          ? ` · ${group.shelterNames.join(' + ')}` : ''}
+        {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
       </Text>
       <Text style={typography.small}>
-        {[roleLabel(o.role), statusLabel(o.status)].filter(Boolean).join(' · ')}
+        {[...group.roles.map((role) => roleLabel(role)),
+          ...group.statuses.map((status) => statusLabel(status))]
+          .filter(Boolean).join(' · ')}
       </Text>
     </Card>
-  );
+  ));
   return (
     <Screen>
       <Text style={typography.title}>My service history</Text>
@@ -549,21 +685,29 @@ export function MyHistoryScreen() {
                   <Text style={typography.body}>Upcoming</Text>
                   {entry.upcoming_shifts.length === 0
                     ? <Text style={typography.small}>No upcoming Sundays.</Text>
-                    : entry.upcoming_shifts.map(offerCard)}
+                    : offerCards(entry.upcoming_shifts)}
                   <Text style={typography.body}>Past</Text>
                   {entry.past_shifts.length === 0
                     ? <Text style={typography.small}>No past Sundays.</Text>
-                    : entry.past_shifts.map(offerCard)}
+                    : offerCards(entry.past_shifts)}
                   {entry.service_records.length ? (
                     <>
                       <Text style={typography.body}>Sundays served</Text>
-                      {entry.service_records.map((r) => (
-                        <Card key={String(r.id)}>
+                      {groupServiceRecords(entry.service_records).map((group) => (
+                        <Card key={group.key}>
                           <Text style={typography.body}>
-                            {formatDate(r.service_date)}
-                            {r.kind ? ` · ${statusLabel(r.kind)}` : ''}
-                            {r.meals_served ? ` · ${r.meals_served} meals` : ''}
+                            {formatDate(group.date)}
+                            {group.shelterNames.length
+                              ? ` · ${group.shelterNames.join(' + ')}` : ''}
+                            {group.kind ? ` · ${statusLabel(group.kind)}` : ''}
+                            {group.mealsServed
+                              ? ` · ${group.mealsServed} meals` : ''}
                           </Text>
+                          {group.recordCount > 1 ? (
+                            <Text style={typography.small}>
+                              {group.recordCount} services that day, meals combined.
+                            </Text>
+                          ) : null}
                         </Card>))}
                     </>
                   ) : null}

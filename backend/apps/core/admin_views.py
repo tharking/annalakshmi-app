@@ -19,7 +19,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from drf_spectacular.utils import OpenApiTypes, extend_schema, inline_serializer
 from rest_framework import serializers
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -349,3 +349,49 @@ class CleanupOrphanFamiliesView(APIView):
                   for key, value in _COUNT_LINE.findall(out.getvalue())}
         return Response({"mode": mode, "environment": environment,
                          "counts": counts})
+
+
+class CleanupStagingFixturesView(APIView):
+    """POST admin/cleanup-staging-fixtures/ {mode: dry-run|run}.
+
+    Staff only, staging/local only (production and any other
+    environment: 403, no confirm override). Deactivates active
+    shelters with fixture names (demo/test/sim/fixture wording,
+    cap + number, numbered shelters) and cancels their future
+    open/offered shifts, so staging counts stop including places
+    that do not exist. The five real shelters and realistic names
+    are never touched; dry-run writes nothing; runs are
+    idempotent. Response carries counts plus the shelter names.
+    """
+
+    permission_classes = [IsAuthenticated, IsStaffOrSuperuser]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    @extend_schema(
+        request=inline_serializer("CleanupStagingFixturesRequest", fields={
+            "mode": serializers.ChoiceField(
+                choices=["dry-run", "run"], required=False),
+        }),
+        responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT,
+                   403: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        environment = (
+            getattr(settings, "APP_ENVIRONMENT", "") or "local").lower()
+        if environment not in ("staging", "local"):
+            return Response(
+                {"detail": "Staging fixture cleanup only runs on "
+                           "staging or local."},
+                status=403)
+        mode = str(request.data.get("mode") or "dry-run").strip().lower()
+        if mode not in ("dry-run", "run"):
+            return Response(
+                {"detail": "mode must be 'dry-run' or 'run'."}, status=400)
+        from .staging_cleanup import cleanup_staging_fixtures
+
+        result = cleanup_staging_fixtures(dry_run=mode == "dry-run")
+        logger.info(
+            "cleanup_staging_fixtures_api user=%s mode=%s counts=%s",
+            request.user.pk, mode, result["counts"])
+        return Response({"mode": mode, "environment": environment,
+                         **result})

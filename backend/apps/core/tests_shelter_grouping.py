@@ -931,3 +931,321 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(run.family, self.other)
         near2.refresh_from_db()
         self.assertEqual(near2.primary_shift_id, near.id)
+
+
+class NearbyGroupPreviewTests(AnnalakshmiAPITestCase):
+    """Coordinator shift detail preview: primary + already linked +
+    unassigned nearby candidates, same logic as grouping."""
+
+    def setUp(self):
+        self.program = get_default_program()
+        self.date = next_sunday()
+        self.organizer = User.objects.create_user(
+            phone="+14255550311", name="Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=self.organizer)
+        self.host_user = User.objects.create_user(
+            phone="+14255550312", name="Host")
+        self.host, _ = make_family(
+            "Sharma Family", phone=self.host_user.phone,
+            user=self.host_user, address="9 Host Place (fictional)")
+        join_program(self.host, self.program)
+        self.other_user = User.objects.create_user(
+            phone="+14255550313", name="Other")
+        self.other, _ = make_family(
+            "Patel Family", phone=self.other_user.phone,
+            user=self.other_user)
+        join_program(self.other, self.program)
+
+    def auth(self, user):
+        token, _ = Token.objects.get_or_create(user=user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def shelter_shift(self, name, meals, latitude=None, longitude=None,
+                      city="Bellevue", area="Eastside", date=None,
+                      program=None, is_active=True):
+        shelter = Shelter.objects.create(
+            name=name, program=program or self.program, city=city,
+            area=area, latitude=latitude, longitude=longitude,
+            meals_needed=meals, is_active=is_active)
+        shift = Shift.objects.create(
+            shelter=shelter, date=date or self.date,
+            meals_needed=meals)
+        return shelter, shift
+
+    def test_preview_primary_linked_candidates_and_exclusions(self):
+        from apps.programs.models import Program
+
+        _harbor, harbor_shift = self.shelter_shift(
+            "Harborview Shelter", 40, 47.60, -122.20)
+        _lakeside, lakeside_shift = self.shelter_shift(
+            "Lakeside Family Shelter", 35, 47.63, -122.20)
+        # Already grouped: Lakeside linked to the Harborview primary.
+        for shift in (harbor_shift, lakeside_shift):
+            ShiftOffer.objects.create(
+                shift=shift, family=self.host, role="cook_delivery",
+                status=ShiftOffer.Status.ACCEPTED)
+            shift.status = Shift.Status.ASSIGNED
+            shift.save(update_fields=["status", "updated_at"])
+        lakeside_shift.primary_shift = harbor_shift
+        lakeside_shift.group_basis = "distance"
+        lakeside_shift.save(update_fields=[
+            "primary_shift", "group_basis", "updated_at"])
+        # Candidates: nearby by distance (a pending offer to another
+        # family does not block grouping) and by city/area fallback
+        # (no coordinates; a decline by the eventual host is a
+        # family-specific rule the preview does not apply).
+        _garden, garden_shift = self.shelter_shift(
+            "Garden Court Shelter", 20, 47.62, -122.20)
+        ShiftOffer.objects.create(
+            shift=garden_shift, family=self.other,
+            role="cook_delivery", status=ShiftOffer.Status.OFFERED)
+        garden_shift.status = Shift.Status.OFFERED
+        garden_shift.save(update_fields=["status", "updated_at"])
+        _riverside, riverside_shift = self.shelter_shift(
+            "Riverside Shelter", 25)
+        ShiftOffer.objects.create(
+            shift=riverside_shift, family=self.host,
+            role="cook_delivery", status=ShiftOffer.Status.DECLINED)
+        # Excluded: too far, accepted by another family, completed
+        # offer, inactive shelter, already grouped elsewhere,
+        # another date, another program.
+        self.shelter_shift("Hillcrest Shelter", 30, 47.95, -122.20,
+                           city="Everett", area="North")
+        _meadow, meadow_shift = self.shelter_shift(
+            "Meadowbrook Shelter", 30, 47.61, -122.20)
+        ShiftOffer.objects.create(
+            shift=meadow_shift, family=self.other,
+            role="cook_delivery", status=ShiftOffer.Status.ACCEPTED)
+        _brook, brook_shift = self.shelter_shift(
+            "Brookside Shelter", 30, 47.61, -122.20)
+        ShiftOffer.objects.create(
+            shift=brook_shift, family=self.other,
+            role="cook_delivery", status=ShiftOffer.Status.COMPLETED)
+        self.shelter_shift("Willow Creek Shelter", 30, 47.61, -122.20,
+                           is_active=False)
+        _cedar, cedar_shift = self.shelter_shift(
+            "Cedar Grove Shelter", 30, 47.61, -122.20)
+        _fern, fern_shift = self.shelter_shift(
+            "Fern Hollow Shelter", 30, 47.61, -122.20)
+        fern_shift.primary_shift = cedar_shift
+        fern_shift.group_basis = "distance"
+        fern_shift.save(update_fields=[
+            "primary_shift", "group_basis", "updated_at"])
+        self.shelter_shift("Sunset Shelter", 30, 47.61, -122.20,
+                           date=self.date + timedelta(days=7))
+        other_program = Program.objects.create(
+            name="Neighboring Program", slug="neighboring-program")
+        self.shelter_shift("Orchard Shelter", 30, 47.61, -122.20,
+                           program=other_program)
+
+        self.auth(self.organizer)
+        resp = self.client.get(f"/api/v1/shifts/{harbor_shift.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        preview = resp.data["nearby_group_preview"]
+        self.assertEqual(
+            [s["name"] for s in preview["shelters"]],
+            ["Harborview Shelter", "Lakeside Family Shelter",
+             "Garden Court Shelter", "Riverside Shelter"])
+        self.assertEqual(preview["shelter_count"], 4)
+        self.assertEqual(preview["total_meals"], 120)
+        self.assertEqual(preview["added_meals"], 45)
+        primary, linked, garden, riverside = preview["shelters"]
+        self.assertEqual(primary["shift_id"], str(harbor_shift.id))
+        self.assertEqual(primary["basis"], "primary")
+        self.assertEqual(primary["distance_miles"], 0.0)
+        self.assertTrue(primary["is_primary"])
+        self.assertTrue(primary["already_grouped"])
+        self.assertEqual(linked["basis"], "distance")
+        self.assertTrue(linked["already_grouped"])
+        self.assertGreater(linked["distance_miles"], 0)
+        self.assertLess(linked["distance_miles"], 10)
+        self.assertEqual(garden["city"], "Bellevue")
+        self.assertEqual(garden["area"], "Eastside")
+        self.assertEqual(garden["meals_needed"], 20)
+        self.assertEqual(garden["basis"], "distance")
+        self.assertFalse(garden["already_grouped"])
+        self.assertEqual(riverside["basis"], "city_area")
+        self.assertIsNone(riverside["distance_miles"])
+        self.assertFalse(riverside["already_grouped"])
+        # Read-only: candidates are still unassigned and unlinked.
+        for shift in (garden_shift, riverside_shift):
+            shift.refresh_from_db()
+            self.assertIsNone(shift.primary_shift_id)
+        # The linked shift's detail previews the same primary group.
+        resp = self.client.get(f"/api/v1/shifts/{lakeside_shift.id}/")
+        self.assertEqual(
+            resp.data["nearby_group_preview"]["shelters"][0]["name"],
+            "Harborview Shelter")
+        # Volunteers do not get the coordinator preview.
+        self.auth(self.host_user)
+        resp = self.client.get(f"/api/v1/shifts/{harbor_shift.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertNotIn("nearby_group_preview", resp.data)
+
+    def test_preview_matches_actual_grouping(self):
+        from apps.shifts.services import nearby_group_preview
+
+        _harbor, harbor_shift = self.shelter_shift(
+            "Harborview Shelter", 40, 47.60, -122.20)
+        self.shelter_shift("Lakeside Family Shelter", 35, 47.63, -122.20)
+        self.shelter_shift("Riverside Shelter", 25)
+        self.shelter_shift("Hillcrest Shelter", 30, 47.95, -122.20,
+                           city="Everett", area="North")
+        preview = nearby_group_preview(harbor_shift)
+        candidates = [s["name"] for s in preview["shelters"]
+                      if not s["already_grouped"]]
+        self.assertEqual(
+            candidates,
+            ["Lakeside Family Shelter", "Riverside Shelter"])
+        assign_family(harbor_shift, self.host, "cook_delivery",
+                      notify=False)
+        harbor_shift.refresh_from_db()
+        self.assertEqual(
+            sorted(g.shelter.name
+                   for g in harbor_shift.linked_shifts.all()),
+            sorted(candidates))
+        party = CookingParty.objects.get(shift=harbor_shift)
+        self.assertEqual(party.total_meals, preview["total_meals"])
+
+
+class CombinedUnassignTests(AnnalakshmiAPITestCase):
+    """role=cook_delivery unassign clears both slots, including
+    when two families split them, with grouped semantics."""
+
+    def setUp(self):
+        self.program = get_default_program()
+        self.date = next_sunday()
+        self.organizer = User.objects.create_user(
+            phone="+14255550321", name="Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=self.organizer)
+        self.cook_user = User.objects.create_user(
+            phone="+14255550322", name="Cook")
+        self.cook, _ = make_family(
+            "Sharma Family", phone=self.cook_user.phone,
+            user=self.cook_user, address="9 Host Place (fictional)")
+        join_program(self.cook, self.program)
+        self.delivery_user = User.objects.create_user(
+            phone="+14255550323", name="Delivery")
+        self.delivery, _ = make_family(
+            "Patel Family", phone=self.delivery_user.phone,
+            user=self.delivery_user)
+        join_program(self.delivery, self.program)
+        self.harbor = Shelter.objects.create(
+            name="Harborview Shelter", program=self.program,
+            city="Bellevue", area="Eastside", latitude=47.60,
+            longitude=-122.20, meals_needed=40)
+        self.harbor_shift = Shift.objects.create(
+            shelter=self.harbor, date=self.date, meals_needed=40)
+
+    def auth(self, user):
+        token, _ = Token.objects.get_or_create(user=user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def unassign_combined(self, shift):
+        self.auth(self.organizer)
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/unassign/",
+            {"role": "cook_delivery"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        return resp
+
+    def grouped_split(self):
+        lakeside = Shelter.objects.create(
+            name="Lakeside Family Shelter", program=self.program,
+            city="Bellevue", area="Eastside", latitude=47.63,
+            longitude=-122.20, meals_needed=35)
+        lakeside_shift = Shift.objects.create(
+            shelter=lakeside, date=self.date, meals_needed=35)
+        assign_family(self.harbor_shift, self.cook, "cook_delivery",
+                      notify=False)
+        assign_family(self.harbor_shift, self.delivery, "delivery",
+                      notify=False)
+        self.harbor_shift.refresh_from_db()
+        lakeside_shift.refresh_from_db()
+        self.assertEqual(lakeside_shift.primary_shift_id,
+                         self.harbor_shift.id)
+        return lakeside_shift
+
+    def accepted_roles(self, shift):
+        return {(offer.family_id, offer.role)
+                for offer in shift.offers.filter(
+                    status=ShiftOffer.Status.ACCEPTED)}
+
+    def test_combined_unassign_split_families_solo(self):
+        assign_family(self.harbor_shift, self.cook, "cook",
+                      notify=False, group_nearby=False)
+        assign_family(self.harbor_shift, self.delivery, "delivery",
+                      notify=False)
+        resp = self.unassign_combined(self.harbor_shift)
+        self.assertIsNone(resp.data["cook_family"])
+        self.assertIsNone(resp.data["delivery_family"])
+        self.harbor_shift.refresh_from_db()
+        self.assertEqual(self.harbor_shift.status, Shift.Status.OPEN)
+        self.assertEqual(self.accepted_roles(self.harbor_shift), set())
+        self.assertEqual(
+            self.harbor_shift.offers.filter(
+                status=ShiftOffer.Status.CANCELLED).count(), 2)
+        self.assertFalse(
+            DeliveryRun.objects.filter(shift=self.harbor_shift).exists())
+        party = CookingParty.objects.get(shift=self.harbor_shift)
+        self.assertEqual(party.status, CookingParty.Status.CANCELLED)
+
+    def test_combined_unassign_only_one_slot_filled(self):
+        assign_family(self.harbor_shift, self.delivery, "delivery",
+                      notify=False)
+        self.unassign_combined(self.harbor_shift)
+        self.harbor_shift.refresh_from_db()
+        self.assertEqual(self.harbor_shift.status, Shift.Status.OPEN)
+        self.assertEqual(self.accepted_roles(self.harbor_shift), set())
+        assign_family(self.harbor_shift, self.cook, "cook",
+                      notify=False, group_nearby=False)
+        self.unassign_combined(self.harbor_shift)
+        self.harbor_shift.refresh_from_db()
+        self.assertEqual(self.harbor_shift.status, Shift.Status.OPEN)
+        self.assertEqual(self.accepted_roles(self.harbor_shift), set())
+
+    def test_combined_unassign_grouped_primary_split_families(self):
+        lakeside_shift = self.grouped_split()
+        self.unassign_combined(self.harbor_shift)
+        self.harbor_shift.refresh_from_db()
+        lakeside_shift.refresh_from_db()
+        # Detached primary: both split families cleared there.
+        self.assertEqual(self.harbor_shift.status, Shift.Status.OPEN)
+        self.assertEqual(self.accepted_roles(self.harbor_shift), set())
+        self.assertFalse(self.harbor_shift.linked_shifts.exists())
+        # Promoted linked shelter keeps cook + delivery families.
+        self.assertIsNone(lakeside_shift.primary_shift_id)
+        self.assertEqual(lakeside_shift.status, Shift.Status.ASSIGNED)
+        self.assertEqual(
+            self.accepted_roles(lakeside_shift),
+            {(self.cook.id, "cook"), (self.delivery.id, "delivery")})
+        party = CookingParty.objects.get(shift=lakeside_shift)
+        self.assertIsNone(party.total_meals)
+        self.assertEqual(
+            DeliveryRun.objects.get(shift=lakeside_shift).family,
+            self.delivery)
+        self.assertFalse(
+            DeliveryRun.objects.filter(shift=self.harbor_shift).exists())
+
+    def test_combined_unassign_grouped_linked_split_families(self):
+        lakeside_shift = self.grouped_split()
+        self.unassign_combined(lakeside_shift)
+        self.harbor_shift.refresh_from_db()
+        lakeside_shift.refresh_from_db()
+        # Detached linked shelter: both split families cleared there.
+        self.assertIsNone(lakeside_shift.primary_shift_id)
+        self.assertEqual(lakeside_shift.status, Shift.Status.OPEN)
+        self.assertEqual(self.accepted_roles(lakeside_shift), set())
+        # Primary carries on with its cook + delivery families.
+        self.assertEqual(self.harbor_shift.status, Shift.Status.ASSIGNED)
+        self.assertFalse(self.harbor_shift.linked_shifts.exists())
+        self.assertEqual(
+            self.accepted_roles(self.harbor_shift),
+            {(self.cook.id, "cook"), (self.delivery.id, "delivery")})
+        party = CookingParty.objects.get(shift=self.harbor_shift)
+        self.assertIsNone(party.total_meals)
+        self.assertEqual(
+            DeliveryRun.objects.get(shift=self.harbor_shift).family,
+            self.delivery)

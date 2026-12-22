@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { displayName } from '../utils/displayName';
+import { displayName, isUnnamed } from '../utils/displayName';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -14,7 +14,7 @@ import {
   welcomeBatchText,
 } from '../components/guardrails';
 import {
-  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, ListRow,
+  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, FilterRow, ListRow,
   Loading, LogoHeader, Notice, Screen, TextField, ToggleRow,
 } from '../components/ui';
 import { GenerateSundaysButton } from '../components/GenerateSundays';
@@ -23,6 +23,8 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
+import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
+import { roleLabel, statusLabel } from '../utils/labels';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -496,6 +498,28 @@ export function VolunteersScreen() {
   const [error, setError] = useState<string | undefined>();
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
+  // Named families first by default: records still waiting for a
+  // real name are one tap away under "Needs name", not mixed into
+  // the everyday list.
+  const [nameFilter, setNameFilter] =
+    useState<'named' | 'needs_name' | 'all'>('named');
+  const allMembers = members.data ?? [];
+  const memberName = (m: (typeof allMembers)[number]) =>
+    m.family_name ?? m.family?.name;
+  const namedCount = allMembers.filter((m) => !isUnnamed(memberName(m))).length;
+  const needsNameCount = allMembers.length - namedCount;
+  const matchesQuery = (m: (typeof allMembers)[number]) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return [memberName(m), m.family?.city, m.family?.area]
+      .some((value) => (value ?? '').toLowerCase().includes(q));
+  };
+  const visibleMembers = [...allMembers]
+    .sort((a, b) => Number(isUnnamed(memberName(a)))
+      - Number(isUnnamed(memberName(b))))
+    .filter((m) => nameFilter === 'all'
+      || (nameFilter === 'named') === !isUnnamed(memberName(m)))
+    .filter(matchesQuery);
 
   const add = async () => {
     if (!slug) return;
@@ -532,20 +556,46 @@ export function VolunteersScreen() {
         Phone-only volunteers need no account; if that phone later signs
         up, the record is claimed with history preserved.
       </Text>
-      <TextField label="Search volunteers" value={query} onChangeText={setQuery}
-        placeholder="Type a name" autoCapitalize="none" />
+      <FilterRow value={nameFilter}
+        onChange={(value) => { setNameFilter(value); setShowAll(false); }}
+        options={[
+          ['named', `Named (${namedCount})`],
+          ['needs_name', `Needs name (${needsNameCount})`],
+          ['all', `All (${allMembers.length})`],
+        ]} />
+      <TextField label="Search volunteers" value={query}
+        onChangeText={(value) => { setQuery(value); setShowAll(false); }}
+        placeholder="Type a name, city or area" autoCapitalize="none" />
       {members.data ? <Text style={typography.small}>
-        {(members.data ?? []).filter((m) => !query.trim() || (m.family_name ?? m.family?.name ?? '').toLowerCase().includes(query.trim().toLowerCase())).length}
-        {' '}of {(members.data ?? []).length} volunteer families
+        Showing {visibleMembers.length} of {allMembers.length}{' '}
+        volunteer families
+        {nameFilter === 'named' && needsNameCount
+          ? ` · ${needsNameCount} still need a name (see Needs name above)`
+          : ''}
       </Text> : null}
       {members.loading ? <Loading />
         : members.error ? <ErrorState message={members.error} onRetry={members.reload} />
-        : (members.data ?? []).length === 0
+        : allMembers.length === 0
           ? <EmptyState title="No volunteer families yet"
               message="Share the program signup link, add one below, or upload a CSV."
               actionTitle="Upload volunteers"
               onAction={() => navigation.navigate('VolunteerImport')} />
-          : [...(members.data ?? [])].sort((a, b) => Number(displayName(a.family_name ?? a.family?.name) === 'Name not added yet') - Number(displayName(b.family_name ?? b.family?.name) === 'Name not added yet')).filter((m) => !query.trim() || (m.family_name ?? m.family?.name ?? '').toLowerCase().includes(query.trim().toLowerCase())).slice(0, showAll ? undefined : 50).map((m) => (
+          : visibleMembers.length === 0
+            ? <EmptyState
+                title={query.trim() ? 'No volunteers match that search'
+                  : nameFilter === 'named' ? 'No named volunteers yet'
+                  : 'Every volunteer has a name'}
+                message={query.trim()
+                  ? 'Try another name, city or area, or clear the search.'
+                  : nameFilter === 'named'
+                    ? `${needsNameCount} volunteer ${needsNameCount === 1 ? 'record still needs' : 'records still need'} a real name. Open Needs name to add names.`
+                    : 'Nothing is waiting for a name. Named volunteers are under Named above.'}
+                actionTitle={query.trim() ? 'Clear search'
+                  : nameFilter === 'named' ? 'See volunteers who need a name'
+                  : 'See named volunteers'}
+                onAction={() => (query.trim() ? setQuery('')
+                  : setNameFilter(nameFilter === 'named' ? 'needs_name' : 'named'))} />
+            : visibleMembers.slice(0, showAll ? undefined : 50).map((m) => (
             <Pressable key={String(m.id)}
               onPress={() => (m.family_id ?? m.family?.id) && navigation.navigate(
                 'VolunteerDetail', { familyId: (m.family_id ?? m.family!.id) })}>
@@ -582,8 +632,9 @@ export function VolunteersScreen() {
                 ) : null}
               </Card>
             </Pressable>))}
-      {!showAll && (members.data ?? []).length > 50 ? (
-        <Button title="Show all volunteers" variant="secondary"
+      {!showAll && visibleMembers.length > 50 ? (
+        <Button title={`Show all ${visibleMembers.length} shown here`}
+          variant="secondary"
           onPress={() => setShowAll(true)} />) : null}
       <Card>
         <Text style={typography.heading}>Add a volunteer by phone</Text>
@@ -860,35 +911,54 @@ export function VolunteerDetailScreen(
             <Text style={typography.body}>Upcoming</Text>
             {(history.data?.upcoming_shifts ?? []).length === 0
               ? <Text style={typography.small}>No upcoming Sundays.</Text>
-              : history.data!.upcoming_shifts.map((o) => (
-                <Card key={String(o.id)}>
+              : groupOffers(history.data!.upcoming_shifts).map((group) => (
+                <Card key={group.key}>
                   <Text style={typography.body}>
-                    {formatDate(o.shift?.date)}
-                    {o.shift?.shelter?.name ? ` · ${o.shift.shelter.name}` : ''}
+                    {formatDate(group.date)}
+                    {group.shelterNames.length
+                      ? ` · ${group.shelterNames.join(' + ')}` : ''}
+                    {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
                   </Text>
-                  <Text style={typography.small}>{o.role ?? ''} · {o.status ?? ''}</Text>
+                  <Text style={typography.small}>
+                    {[...group.roles.map((role) => roleLabel(role)),
+                      ...group.statuses.map((status) => statusLabel(status))]
+                      .filter(Boolean).join(' · ')}
+                  </Text>
                 </Card>))}
             <Text style={typography.body}>Past</Text>
             {(history.data?.past_shifts ?? []).length === 0
               ? <Text style={typography.small}>No past Sundays in this program.</Text>
-              : history.data!.past_shifts.map((o) => (
-                <Card key={String(o.id)}>
+              : groupOffers(history.data!.past_shifts).map((group) => (
+                <Card key={group.key}>
                   <Text style={typography.body}>
-                    {formatDate(o.shift?.date)}
-                    {o.shift?.shelter?.name ? ` · ${o.shift.shelter.name}` : ''}
+                    {formatDate(group.date)}
+                    {group.shelterNames.length
+                      ? ` · ${group.shelterNames.join(' + ')}` : ''}
+                    {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
                   </Text>
-                  <Text style={typography.small}>{o.role ?? ''} · {o.status ?? ''}</Text>
+                  <Text style={typography.small}>
+                    {[...group.roles.map((role) => roleLabel(role)),
+                      ...group.statuses.map((status) => statusLabel(status))]
+                      .filter(Boolean).join(' · ')}
+                  </Text>
                 </Card>))}
             {(history.data?.service_records ?? []).length ? (
               <>
-                <Text style={typography.body}>Service records</Text>
-                {history.data!.service_records.map((r) => (
-                  <Card key={String(r.id)}>
+                <Text style={typography.body}>Sundays served</Text>
+                {groupServiceRecords(history.data!.service_records).map((group) => (
+                  <Card key={group.key}>
                     <Text style={typography.body}>
-                      {formatDate(r.service_date)}
-                      {r.kind ? ` · ${r.kind}` : ''}
-                      {r.meals_served ? ` · ${r.meals_served} meals` : ''}
+                      {formatDate(group.date)}
+                      {group.shelterNames.length
+                        ? ` · ${group.shelterNames.join(' + ')}` : ''}
+                      {group.kind ? ` · ${statusLabel(group.kind)}` : ''}
+                      {group.mealsServed ? ` · ${group.mealsServed} meals` : ''}
                     </Text>
+                    {group.recordCount > 1 ? (
+                      <Text style={typography.small}>
+                        {group.recordCount} services that day, meals combined.
+                      </Text>
+                    ) : null}
                   </Card>))}
               </>
             ) : null}
