@@ -12,6 +12,9 @@ python manage.py migrate --noinput
 if [ "$BOOTSTRAP_STAGING" = "true" ]; then
   python manage.py bootstrap_staging
 fi
+if [ -n "$PROMOTE_STAFF_PHONE" ]; then
+  python manage.py promote_staff
+fi
 if [ -n "$IMPORT_REAL_DATA_B64" ]; then
   python manage.py import_real_data_env
 fi
