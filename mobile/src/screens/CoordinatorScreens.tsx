@@ -9,6 +9,7 @@ import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, ListRow, Loading,
   Notice, Screen, TextField, ToggleRow,
 } from '../components/ui';
+import { GenerateSundaysButton } from '../components/GenerateSundays';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -202,6 +203,8 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
                   variant="ghost" onPress={() => setShowPast(!showPast)} />) : null}
               {showPast ? past.slice(0, 50).map(row) : null}
             </>)}
+      <GenerateSundaysButton shelterId={shelterId}
+        onDone={() => shifts.reload()} />
       <Card>
         <Text style={typography.heading}>Add a Sunday</Text>
         <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}

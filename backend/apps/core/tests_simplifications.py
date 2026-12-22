@@ -132,11 +132,19 @@ class FamilyUnitTests(AnnalakshmiAPITestCase):
         mine, _ = make_family("Mine", phone=user.phone, user=user)
         theirs, _ = make_family("Theirs", phone="+14255550215")
         auth(self.client, user)
+        # Unconfirmed merge is refused first (never silent).
+        resp = self.client.post(
+            "/api/v1/families/me/members/",
+            {"name": "Partner", "relationship": "spouse",
+             "phone": "+14255550215"}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "needs_merge_confirm")
         for _ in range(2):
             resp = self.client.post(
                 "/api/v1/families/me/members/",
                 {"name": "Partner", "relationship": "spouse",
-                 "phone": "+14255550215"}, format="json")
+                 "phone": "+14255550215", "confirm_merge": True},
+                format="json")
             self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(Family.objects.filter(pk=theirs.pk).exists())
         self.assertEqual(

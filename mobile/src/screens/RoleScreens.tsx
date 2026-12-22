@@ -17,6 +17,7 @@ import {
   Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, ListRow,
   Loading, LogoHeader, Notice, Screen, TextField, ToggleRow,
 } from '../components/ui';
+import { GenerateSundaysButton } from '../components/GenerateSundays';
 import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -81,6 +82,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   const navigation = useNavigation();
   const {
     pendingSignup, currentProgram, hasFamily, refreshSession, signOut, user,
+    markJoinedOptimistic,
   } = useAuth();
   const [slug, setSlug] = useState(
     pendingSignup.programSlug ?? currentProgram?.slug ?? '');
@@ -99,9 +101,20 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   const routeNames = navigation.getState()?.routeNames ?? [];
   const canRegisterFlow = routeNames.includes('FamilyRegistration');
 
+  const goHome = () => {
+    // Optimistic navigate-home: never leave a joined user sitting
+    // on this screen waiting for a refresh (the old dead-end).
+    if (routeNames.includes('Tabs')) {
+      (navigation as Nav).reset({ index: 0, routes: [{ name: 'Tabs' }] });
+    } else if (onFinish) {
+      onFinish();
+    } else if (navigation.canGoBack()) {
+      navigation.goBack();
+    }
+  };
   const join = async () => {
     const programSlug = slug.trim();
-    if (!programSlug) { setError('Enter the program code from your signup link.'); return; }
+    if (!programSlug) { setError('Enter the code from your signup link.'); return; }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       if (!hasFamily) {
@@ -110,17 +123,22 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
           setBusy(false);
           return;
         }
-        await api.createFamily({ name: familyName.trim(), program_slug: programSlug });
+        await api.createFamily({
+          name: familyName.trim(), program_slug: programSlug,
+          ...(shelterSlug.trim() ? { shelter_slug: shelterSlug.trim() } : {}),
+        });
       } else {
         await api.joinProgram(programSlug, shelterSlug.trim() || undefined);
       }
       setJoined(true);
-      // Navigate now; session refresh runs in background (finishOnboarding
-      // also refreshes). Waiting on refresh left users on this screen.
-      if (onFinish) onFinish();
-      else if (navigation.canGoBack()) navigation.goBack();
+      // Mark joined locally first so the root navigator flips to
+      // Home even if the session refresh is slow or fails, then
+      // navigate home; refresh reconciles in the background.
+      markJoinedOptimistic(programSlug,
+        programInfo.data?.brand_name ?? programInfo.data?.name);
+      goHome();
       void refreshSession();
-    } catch (e) { setError(errText(e, 'Could not join this program.')); }
+    } catch (e) { setError(errText(e, 'Could not join Annalakshmi.')); }
     finally { setBusy(false); }
   };
 
@@ -144,7 +162,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
             {selectedShelter ? ` · serving ${selectedShelter.name}` : ''}
           </Text>
         ) : (
-          <TextField label="Program code (from your signup link)" value={slug}
+          <TextField label="Signup code (from your signup link)" value={slug}
             onChangeText={setSlug} autoCapitalize="none"
             placeholder="e.g. sewa-annalakshmi" />
         )}
@@ -166,8 +184,11 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
         <Button title={joined ? 'Joined ✓'
-            : hasFamily ? 'Join this program' : 'Register family and join'}
+            : hasFamily ? 'Join Annalakshmi' : 'Register family and join'}
           onPress={join} loading={busy} disabled={joined} />
+        {joined ? (
+          <Button title="Go to home" variant="secondary" onPress={goHome} />
+        ) : null}
         {canRegisterFlow && !hasFamily ? (
           <Button title="Add family members now instead" variant="ghost"
             onPress={() => (navigation as Nav).navigate(
@@ -177,11 +198,11 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       <Card>
         <Text style={typography.heading}>Expecting organizer access?</Text>
         <Text style={typography.small}>
-          Those roles are appointed by a program organizer or admin and
-          need no family registration. If you were appointed, refresh —
-          your program will appear with your role.
+          Those roles are appointed by an organizer and need no family
+          registration. If you were appointed, refresh — Annalakshmi
+          will appear with your role.
         </Text>
-        <Button title="Refresh my programs" variant="secondary"
+        <Button title="Refresh" variant="secondary"
           onPress={() => void refreshSession()} />
       </Card>
       <Button title="Sign out" variant="ghost" onPress={() => void signOut()} />
@@ -240,6 +261,7 @@ export function ManageHubScreen() {
         <ListRow icon="settings" title="Setup"
           badgeCount={(waiting.data?.dupes ?? 0) + (waiting.data?.claims ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
+        <GenerateSundaysButton onDone={() => shelters.reload()} />
       </>) : null}
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}
@@ -284,6 +306,7 @@ export function SetupHubScreen() {
       <ListRow icon="add-circle" title="Add shelter" onPress={() => navigation.navigate('ShelterEdit', {})} />
       <ListRow icon="options" title="Settings" onPress={() => navigation.navigate('ProgramSettings')} />
       <ListRow icon="share-social" title="Social accounts" onPress={() => navigation.navigate('ChannelSettings')} />
+      <GenerateSundaysButton />
     </Screen>
   );
 }
@@ -723,7 +746,7 @@ export function VolunteerDetailScreen(
         {detail.data?.member_count ? ` · ${detail.data.member_count} members` : ''}
       </Text>
       <Card>
-        <Text style={typography.heading}>WhatsApp agreed to WhatsApp messages</Text>
+        <Text style={typography.heading}>WhatsApp messages</Text>
         {optIn ? (
           <>
             <OptInChips status={optIn.status} mode={schedulingModeOf(optIn)} />
@@ -732,7 +755,7 @@ export function VolunteerDetailScreen(
               <Text style={typography.small}>
                 {schedulingModeOf(optIn) === 'manual_only'
                   ? 'Manual-only: no auto-scheduling/Sunday invitation messages; they can still pick Sundays manually and get confirmations/reminders for Sundays they chose.'
-                  : 'Auto-scheduling: Sunday Sunday invitations may be sent automatically.'}
+                  : 'Auto-scheduling: Sunday invitations may be sent automatically.'}
               </Text>
             ) : null}
             {optIn.basis ? (
@@ -755,7 +778,7 @@ export function VolunteerDetailScreen(
             {welcomeBatchText(optIn) ? (
               <>
                 <Text style={typography.small}>{welcomeBatchText(optIn)}</Text>
-                <Button title="Open welcome welcome message groups" variant="ghost"
+                <Button title="Open welcome message groups" variant="ghost"
                   onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
               </>
             ) : null}
@@ -1064,7 +1087,7 @@ export function VolunteerImportScreen() {
             <Button title="Review duplicate phones" variant="secondary"
               onPress={() => navigation.navigate('DuplicateReviews')} />
           ) : null}
-          <Text style={typography.heading}>Welcome welcome message group</Text>
+          <Text style={typography.heading}>Welcome message group</Text>
           {result.whatsapp_send_batch ? (
             <>
               <BatchSummary batch={result.whatsapp_send_batch} />
@@ -1073,7 +1096,7 @@ export function VolunteerImportScreen() {
                 opt-outs before continuing — the next batch never
                 auto-sends.
               </Text>
-              <Button title="Review welcome welcome message group" variant="secondary"
+              <Button title="Review welcome message group" variant="secondary"
                 onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
             </>
           ) : (

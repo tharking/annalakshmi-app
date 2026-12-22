@@ -93,6 +93,7 @@ class VolunteerClaimConflict(TimeStampedUUIDModel):
         ALREADY_CLAIMED = "already_claimed", "Record claimed by another login"
         AMBIGUOUS_MULTIPLE = "ambiguous_multiple", "Several records share the phone"
         ALREADY_HAS_FAMILY = "already_has_family", "User already in another family"
+        MINOR_RECORD = "minor_record", "Record belongs to a child under 18"
 
     class Status(models.TextChoices):
         OPEN = "open", "Open"

@@ -363,6 +363,19 @@ export function WaitlistScreen() {
     catch (e) { setActionError(e instanceof Error ? e.message : 'Could not join the waitlist.'); }
     finally { setBusy(false); }
   };
+  const leave = async (id: string | number, name?: string) => {
+    const ok = await confirmAction('Leave the waitlist?',
+      `Your family will leave the waitlist${name ? ` for ${name}` : ''}. You can join again any time.`,
+      'Leave waitlist');
+    if (!ok) return;
+    setBusy(true); setActionError(undefined); setNotice(undefined);
+    try {
+      await api.leaveWaitlist(id);
+      setNotice(`Left the waitlist${name ? ` for ${name}` : ''}.`);
+      await reload();
+    } catch (e) { setActionError(e instanceof Error ? e.message : 'Could not leave the waitlist.'); }
+    finally { setBusy(false); }
+  };
   return (
     <Screen>
       <Text style={typography.title}>Waitlist</Text>
@@ -378,9 +391,16 @@ export function WaitlistScreen() {
           ? <EmptyState title="Not on a waitlist" message="Pick a shelter below to join." />
           : (data ?? []).map((w) => (
               <Card key={String(w.id)}>
-                <Text style={typography.body}>Shelter waitlist</Text>
+                <Text style={typography.body}>
+                  {w.shelter_name ?? 'Shelter'} waitlist
+                </Text>
                 {w.position ? <Text style={typography.small}>Number {w.position} in line</Text> : null}
                 {w.status ? <Chip label={statusLabel(w.status)} /> : null}
+                {w.is_mine !== false
+                  && (w.status === 'waiting' || w.status === 'offered') ? (
+                  <Button title="Leave waitlist" variant="ghost" loading={busy}
+                    onPress={() => void leave(w.id, w.shelter_name)} />
+                ) : null}
               </Card>))}
       {sheltersLoading ? <Loading /> : (
         <ShelterPicker shelters={shelters} selectedId={shelter?.id} onSelect={setShelter} offlineNote={offline} />
@@ -403,6 +423,7 @@ export function CookingPartiesScreen() {
     try {
       await api.requestToJoinParty(id);
       setNotice('Asked to join. The host family replies first; their address is shared only after they accept. Cooking together counts as serving.');
+      await reload();
     } catch (e) { setActionError(e instanceof Error ? e.message : 'Could not ask to join.'); }
     finally { setBusyId(undefined); }
   };
@@ -448,7 +469,9 @@ export function CookingPartiesScreen() {
                   ? <Chip label={`You asked to join: ${statusLabel(p.my_join_status)}`} selected /> : null}
                 <Button title="Invite card, menu and photos" variant="secondary"
                   onPress={() => navigation.navigate('PartyDetail', { partyId: p.id })} />
-                {isVolunteer && !p.my_join_status && !p.invite_card?.is_host ? (
+                {isVolunteer && !p.my_join_status && !p.invite_card?.is_host
+                  && (p.capacity_guests === undefined
+                    || (p.accepted_guest_count ?? 0) < p.capacity_guests) ? (
                   <Button title="Ask to join" loading={busyId === String(p.id)}
                     onPress={() => requestJoin(p.id)} />
                 ) : null}

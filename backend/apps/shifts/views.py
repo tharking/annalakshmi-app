@@ -255,6 +255,12 @@ class WaitlistView(APIView):
             if fam is None:
                 return Response([])
             qs = WaitlistEntry.objects.filter(family=fam)
+            if not request.query_params.get("status"):
+                # Own list shows live entries; left/placed history is
+                # available with ?status=withdrawn etc.
+                qs = qs.filter(status__in=[
+                    WaitlistEntry.Status.WAITING,
+                    WaitlistEntry.Status.OFFERED])
         elif is_coordinator(request.user):
             qs = WaitlistEntry.objects.all()
             ids = user_program_ids(request.user)
@@ -264,7 +270,9 @@ class WaitlistView(APIView):
             qs = WaitlistEntry.objects.filter(family=fam)
         else:
             qs = WaitlistEntry.objects.none()
-        return Response(WaitlistEntrySerializer(qs.select_related("family"), many=True).data)
+        return Response(WaitlistEntrySerializer(
+            qs.select_related("family", "shelter", "program"),
+            many=True, context={"request": request}).data)
 
     def post(self, request):
         fam, err = _require_family(request)
@@ -287,7 +295,7 @@ class WaitlistView(APIView):
                 program=program, family=fam,
                 status=ProgramMembership.Status.ACTIVE).exists():
             return Response(
-                {"detail": "Join this program as a volunteer first "
+                {"detail": "Join Annalakshmi as a volunteer first "
                            "(signup link), then join the waitlist."},
                 status=403)
         entry, created = WaitlistEntry.objects.get_or_create(
@@ -296,8 +304,39 @@ class WaitlistView(APIView):
             defaults={"preferred_from": serializer.validated_data.get("preferred_from"),
                       "source": request.data.get("source", "app"),
                       "notes": serializer.validated_data.get("notes", "")})
-        return Response(WaitlistEntrySerializer(entry).data,
-                        status=201 if created else 200)
+        return Response(WaitlistEntrySerializer(
+            entry, context={"request": request}).data,
+            status=201 if created else 200)
+
+
+class WaitlistLeaveView(APIView):
+    """DELETE waitlist/{id}/ — leave your own waitlist entry.
+
+    Soft-withdraws (history kept); leaving twice is idempotent.
+    Another family's entry is invisible (404)."""
+
+    serializer_class = WaitlistEntrySerializer
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, entry_id):
+        fam, err = _require_family(request)
+        if err:
+            return err
+        entry = get_object_or_404(
+            WaitlistEntry.objects.select_related("shelter", "program"),
+            pk=entry_id, family=fam)
+        if entry.status == WaitlistEntry.Status.WITHDRAWN:
+            return Response(WaitlistEntrySerializer(
+                entry, context={"request": request}).data)
+        if entry.status not in (WaitlistEntry.Status.WAITING,
+                                WaitlistEntry.Status.OFFERED):
+            return Response(
+                {"detail": "This waitlist entry is already closed.",
+                 "code": "waitlist_closed"}, status=409)
+        entry.status = WaitlistEntry.Status.WITHDRAWN
+        entry.save(update_fields=["status", "updated_at"])
+        return Response(WaitlistEntrySerializer(
+            entry, context={"request": request}).data)
 
 
 class PartyListCreateView(APIView):
@@ -319,9 +358,25 @@ class PartyListCreateView(APIView):
                                shift__shelter__program_id__in=ids))
         if request.query_params.get("program"):
             qs = qs.filter(program__slug=request.query_params["program"])
-        if request.query_params.get("from"):
-            qs = qs.filter(date__gte=request.query_params["from"])
-        return Response(CookingPartySerializer(qs, many=True,
+        # Default list is joinable parties only: future (today counts)
+        # and open. Past/full/completed parties are history, not an
+        # invitation. Explicit ?from=/?status= or ?view=all overrides.
+        if request.query_params.get("view") != "all":
+            if request.query_params.get("from"):
+                try:
+                    qs = qs.filter(date__gte=date_cls.fromisoformat(
+                        request.query_params["from"]))
+                except ValueError:
+                    return Response(
+                        {"detail": "'from' must be YYYY-MM-DD."}, status=400)
+            else:
+                qs = qs.filter(date__gte=timezone.localdate())
+            if request.query_params.get("status"):
+                qs = qs.filter(status=request.query_params["status"])
+            else:
+                qs = qs.filter(status=CookingParty.Status.OPEN)
+        return Response(CookingPartySerializer(
+            qs.order_by("date", "start_time"), many=True,
                                                context={"request": request}).data)
 
     def post(self, request):
@@ -347,7 +402,7 @@ class PartyListCreateView(APIView):
                 program=program, family=fam,
                 status=ProgramMembership.Status.ACTIVE).exists():
             return Response(
-                {"detail": "Join this program as a volunteer first to "
+                {"detail": "Join Annalakshmi as a volunteer first to "
                            "host a cooking party."}, status=403)
         party = serializer.save(host_family=fam, program=program)
         menu_ids = request.data.get("menu_item_ids") or []
@@ -377,16 +432,47 @@ class PartyJoinRequestView(APIView):
                 program=party_program, family=fam,
                 status=ProgramMembership.Status.ACTIVE).exists():
             return Response(
-                {"detail": "Join this program as a volunteer first."},
+                {"detail": "Join Annalakshmi as a volunteer first."},
                 status=403)
         if party.host_family_id == fam.id:
             return Response({"detail": "You are the host of this party."}, status=400)
+        # Idempotent re-ask: an existing pending request stands even
+        # if the party has since filled.
+        existing = JoinRequest.objects.filter(
+            party=party, family=fam,
+            status=JoinRequest.Status.PENDING).first()
+        if existing is not None:
+            return Response({**JoinRequestSerializer(existing).data,
+                             "detail": "Request already sent. The host "
+                                       "must accept before the address "
+                                       "is shared."}, status=200)
+        if party.date < timezone.localdate():
+            return Response(
+                {"detail": "That cooking party has already happened, "
+                           "so it can no longer be joined.",
+                 "code": "party_past"}, status=409)
+        try:
+            guest_count = int(request.data.get("guest_count") or 1)
+        except (TypeError, ValueError):
+            return Response({"detail": "guest_count must be a number."},
+                            status=400)
+        if guest_count < 1:
+            return Response({"detail": "guest_count must be at least 1."},
+                            status=400)
+        if party.status == CookingParty.Status.FULL or (
+                party.capacity_guests
+                and party.accepted_guest_count + guest_count
+                > party.capacity_guests):
+            return Response(
+                {"detail": "This cooking party is full. Try another "
+                           "host family, or join the waitlist.",
+                 "code": "party_full"}, status=409)
         if party.status not in [CookingParty.Status.OPEN]:
             return Response({"detail": "This party is not open for join requests."},
                             status=400)
         join, created = JoinRequest.objects.get_or_create(
             party=party, family=fam, status=JoinRequest.Status.PENDING,
-            defaults={"guest_count": int(request.data.get("guest_count") or 1),
+            defaults={"guest_count": guest_count,
                       "message": request.data.get("message", "")})
         return Response({**JoinRequestSerializer(join).data,
                          "detail": "Request sent. The host must accept before the "
@@ -481,7 +567,7 @@ class MenuListView(APIView):
         roles = roles_for_program(request.user, program)["roles"]
         if not roles:
             return Response(
-                {"detail": "Join this program first, then you can add "
+                {"detail": "Join Annalakshmi first, then you can add "
                            "menu items."}, status=403)
         data = {k: v for k, v in request.data.items()
                 if k not in ("shift_id", "shift", "program_id", "program")}

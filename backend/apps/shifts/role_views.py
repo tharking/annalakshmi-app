@@ -350,6 +350,38 @@ class ApplicationActionView(APIView):
         return Response(ShiftApplicationSerializer(application).data)
 
 
+class ApplicationWithdrawView(APIView):
+    """POST applications/{id}/withdraw/ — own family withdraws a
+    pending ask to serve. Approved Sundays are not withdrawn here
+    (find a substitute instead); withdrawing twice is idempotent."""
+
+    serializer_class = ShiftApplicationSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, application_id):
+        family = get_user_family(request.user)
+        if family is None:
+            return Response({"detail": "No family yet."}, status=404)
+        application = get_object_or_404(
+            ShiftApplication.objects.select_related("shift__shelter"),
+            pk=application_id, family=family)
+        if application.status == ShiftApplication.Status.WITHDRAWN:
+            return Response(ShiftApplicationSerializer(application).data)
+        if application.status == ShiftApplication.Status.APPROVED:
+            return Response(
+                {"detail": "This Sunday is already confirmed for "
+                           "your family. Use Find a substitute "
+                           "instead of withdrawing.",
+                 "code": "already_approved"}, status=409)
+        if application.status != ShiftApplication.Status.PENDING:
+            return Response(
+                {"detail": "This ask is already closed.",
+                 "code": "application_closed"}, status=409)
+        application.status = ShiftApplication.Status.WITHDRAWN
+        application.save(update_fields=["status", "updated_at"])
+        return Response(ShiftApplicationSerializer(application).data)
+
+
 class ReplacementListView(APIView):
     """GET replacements/?program={slug}&status=open — open swap
     candidates in programs the caller belongs to."""

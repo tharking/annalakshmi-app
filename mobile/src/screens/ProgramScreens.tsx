@@ -90,8 +90,8 @@ export function ProgramSettingsScreen() {
   }, [currentProgram]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected"
-      message="Join a program first, then its settings appear here." /></Screen>;
+    return <Screen><EmptyState title="Nothing selected yet"
+      message="Join Annalakshmi first, then settings appear here." /></Screen>;
   }
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const save = async () => {

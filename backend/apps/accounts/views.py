@@ -177,6 +177,14 @@ class PhoneChangeRequestView(APIView):
                 "expires_in_minutes": settings.OTP_EXPIRY_MINUTES}
         if settings.DEBUG:
             data["dev_code"] = code
+        if staging_code_shown():
+            # Same staging rule as login: no WhatsApp is connected,
+            # so show/prefill the code and say so honestly instead
+            # of claiming a message was sent.
+            data["staging_demo_code"] = code
+            data["detail"] = (
+                "Staging only: no WhatsApp message was sent. "
+                "Use the code shown in the app.")
         return Response(data)
 
 

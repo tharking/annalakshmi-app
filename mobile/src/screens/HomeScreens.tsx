@@ -54,6 +54,20 @@ function SectionTitle({ children }: { children: string }) {
   return <Text style={[typography.heading, styles.sectionTitle]}>{children}</Text>;
 }
 
+/** One tappable attention line: text + chevron, goes where the
+ * work can actually be done. */
+function AttentionLine({ children, onPress }: {
+  children: React.ReactNode; onPress: () => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress}
+      style={styles.rowBetween}>
+      <Text style={[typography.body, styles.flex]}>{children}</Text>
+      <Text style={typography.body}>›</Text>
+    </Pressable>
+  );
+}
+
 const roleLabel = (role?: string | null) => (
   role === 'cook' ? 'Cooking'
     : role === 'delivery' ? 'Delivering'
@@ -315,35 +329,53 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
           sub="last 12 months" />
       </StatRow>
       {row.next_available_slot ? (
-        <Text style={typography.body}>
-          Next open Sunday: {formatDate(row.next_available_slot.date)}
-          {row.next_available_slot.open_roles?.length
-            ? ` · ${openLabel(row.next_available_slot.open_roles)}` : ''}
-          {row.upcoming_unfilled_count > 1
-            ? ` · ${row.upcoming_unfilled_count} still need a family in the next 8 weeks` : ''}
-        </Text>
+        <Pressable accessibilityRole="button"
+          onPress={() => navigation.navigate('ShiftManage',
+            { shiftId: row.next_available_slot!.shift_id })}
+          style={styles.rowBetween}>
+          <Text style={[typography.body, styles.flex]}>
+            Next open Sunday: {formatDate(row.next_available_slot.date)}
+            {row.next_available_slot.open_roles?.length
+              ? ` · ${openLabel(row.next_available_slot.open_roles)}` : ''}
+            {row.upcoming_unfilled_count
+              ? ` · ${row.upcoming_unfilled_count} ${plural(row.upcoming_unfilled_count, 'Sunday still needs', 'Sundays still need')} a family in the next 8 weeks` : ''}
+          </Text>
+          <Text style={typography.body}>›</Text>
+        </Pressable>
       ) : (
         <Text style={typography.body}>
           All published Sundays have a family. Add more Sundays when ready.
         </Text>
       )}
       {row.queue.applications_pending ? (
-        <Text style={typography.body}>
-          {row.queue.applications_pending}{' '}
-          {plural(row.queue.applications_pending, 'family', 'families')} asked
-          to serve and {plural(row.queue.applications_pending, 'is', 'are')} waiting for your reply.
-        </Text>
+        <Pressable accessibilityRole="button"
+          onPress={() => navigation.navigate('ShelterManage',
+            { shelterId: row.shelter.id, shelterName: row.shelter.name })}
+          style={styles.rowBetween}>
+          <Text style={[typography.body, styles.flex]}>
+            {row.queue.applications_pending}{' '}
+            {plural(row.queue.applications_pending, 'family', 'families')} asked
+            to serve and {plural(row.queue.applications_pending, 'is', 'are')} waiting for your reply.
+          </Text>
+          <Text style={typography.body}>›</Text>
+        </Pressable>
       ) : null}
       {row.party_host_pending.join_requests_pending
         || row.party_host_pending.parties_needing_menu ? (
-        <Text style={typography.body}>
-          Host families: {row.party_host_pending.join_requests_pending}{' '}
-          {plural(row.party_host_pending.join_requests_pending, 'family', 'families')}{' '}
-          waiting for a host family to reply
-          {row.party_host_pending.parties_needing_menu
-            ? ` · ${row.party_host_pending.parties_needing_menu} cook-together ${plural(row.party_host_pending.parties_needing_menu, 'Sunday', 'Sundays')} without a menu`
-            : ''}.
-        </Text>
+        <Pressable accessibilityRole="button"
+          onPress={() => navigation.navigate('ShelterManage',
+            { shelterId: row.shelter.id, shelterName: row.shelter.name })}
+          style={styles.rowBetween}>
+          <Text style={[typography.body, styles.flex]}>
+            Host families: {row.party_host_pending.join_requests_pending}{' '}
+            {plural(row.party_host_pending.join_requests_pending, 'family', 'families')}{' '}
+            waiting for a host family to reply
+            {row.party_host_pending.parties_needing_menu
+              ? ` · ${row.party_host_pending.parties_needing_menu} cook-together ${plural(row.party_host_pending.parties_needing_menu, 'Sunday', 'Sundays')} without a menu`
+              : ''}.
+          </Text>
+          <Text style={typography.body}>›</Text>
+        </Pressable>
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -393,6 +425,8 @@ function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
           Next service: {row.next_service_date
             ? formatDate(row.next_service_date) : 'none published'}
           {' · '}{row.filled_upcoming_count} of {row.upcoming_shifts} upcoming Sundays have a family
+          {row.upcoming_unfilled_count
+            ? ` · ${row.upcoming_unfilled_count} unfilled` : ''}
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
           <IconLabel icon="people" label={`${row.coordinators.length} organizers`} />
@@ -400,7 +434,10 @@ function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
           <IconLabel icon="restaurant" label={`${row.served.meals_last_12m} meals / 12 mo`} />
         </View>
         {row.attention.map((a) => (
-          <Text key={a} style={styles.attention}>{a}</Text>
+          <View key={a} style={styles.rowBetween}>
+            <Text style={[styles.attention, styles.flex]}>{a}</Text>
+            <Text style={styles.attention}>›</Text>
+          </View>
         ))}
       </Card>
     </Pressable>
@@ -560,19 +597,19 @@ export function HomeScreen() {
                   Needs your attention ({attentionCount})
                 </Text>
                 {vol?.pending_offers_count ? (
-                  <Text style={typography.body}>
+                  <AttentionLine onPress={() => navigation.navigate('ShiftOffer')}>
                     {vol.pending_offers_count}{' '}
                     {plural(vol.pending_offers_count, 'Sunday', 'Sundays')} for
                     your family, waiting for your reply.
-                  </Text>
+                  </AttentionLine>
                 ) : null}
                 {coord?.totals.applications_pending ? (
-                  <Text style={typography.body}>
+                  <AttentionLine onPress={() => navigation.navigate('ManageProgram')}>
                     {coord.totals.applications_pending}{' '}
                     {plural(coord.totals.applications_pending, 'family', 'families')}{' '}
                     asked to serve and{' '}
                     {plural(coord.totals.applications_pending, 'is', 'are')} waiting.
-                  </Text>
+                  </AttentionLine>
                 ) : null}
                 {(coord?.totals.ready_for_post ?? sup?.pending.ready_for_post) ? (
                   <Pressable accessibilityRole="button"
@@ -588,39 +625,39 @@ export function HomeScreen() {
                 ) : null}
                 {(coord?.totals.waiting_for_pics
                   ?? sup?.pending.waiting_for_pics) ? (
-                  <Text style={typography.body}>
+                  <AttentionLine onPress={() => navigation.navigate('Roster')}>
                     {coord?.totals.waiting_for_pics
                       ?? sup?.pending.waiting_for_pics} Sunday
                     {(coord?.totals.waiting_for_pics
                       ?? sup?.pending.waiting_for_pics) === 1 ? '' : 's'}{' '}
                     waiting for pics from the host family.
-                  </Text>
+                  </AttentionLine>
                 ) : null}
                 {coord?.totals.recognition_pending ? (
-                  <Text style={typography.body}>
+                  <AttentionLine onPress={() => navigation.navigate('RecognitionQueue')}>
                     {coord.totals.recognition_pending} thank-you{' '}
                     {plural(coord.totals.recognition_pending, 'post', 'posts')} to approve.
-                  </Text>
+                  </AttentionLine>
                 ) : null}
                 {(coord?.totals.party_join_pending ?? 0)
                   + (vol?.party_actions.join_requests_pending ?? 0) > 0 ? (
-                  <Text style={typography.body}>
+                  <AttentionLine onPress={() => navigation.navigate('CookingParties')}>
                     {(coord?.totals.party_join_pending ?? 0)
                       + (vol?.party_actions.join_requests_pending ?? 0)}{' '}
                     {plural((coord?.totals.party_join_pending ?? 0)
                       + (vol?.party_actions.join_requests_pending ?? 0),
                     'family', 'families')} waiting for a host family to reply.
-                  </Text>
+                  </AttentionLine>
                 ) : null}
                 {sup && !coord && sup.pending.pending_actions ? (
-                  <Text style={typography.body}>
+                  <AttentionLine onPress={() => navigation.navigate('ManageProgram')}>
                     {sup.pending.recognition_drafts} thank-you{' '}
                     {plural(sup.pending.recognition_drafts, 'post', 'posts')} to approve ·{' '}
                     {sup.pending.applications_pending}{' '}
                     {plural(sup.pending.applications_pending, 'family', 'families')} asked to serve ·{' '}
                     {sup.pending.duplicate_reviews_open} same phone number{' '}
                     {plural(sup.pending.duplicate_reviews_open, 'check', 'checks')}.
-                  </Text>
+                  </AttentionLine>
                 ) : null}
               </Card>
             ) : null}

@@ -137,15 +137,26 @@ class ShiftOfferSerializer(serializers.ModelSerializer):
 class WaitlistEntrySerializer(serializers.ModelSerializer):
     family = PublicFamilySerializer(read_only=True)
     position = serializers.SerializerMethodField()
+    shelter_name = serializers.SerializerMethodField()
+    is_mine = serializers.SerializerMethodField()
 
     class Meta:
         model = WaitlistEntry
-        fields = ["id", "family", "program", "shelter", "status",
-                  "preferred_from", "source", "notes", "position",
-                  "created_at", "updated_at"]
+        fields = ["id", "family", "program", "shelter", "shelter_name",
+                  "status", "preferred_from", "source", "notes",
+                  "position", "is_mine", "created_at", "updated_at"]
         read_only_fields = ["id", "family", "program", "status", "position",
+                            "shelter_name", "is_mine",
                             "created_at", "updated_at"]
         extra_kwargs = {"shelter": {"required": False, "allow_null": True}}
+
+    def get_shelter_name(self, obj) -> str:
+        return obj.shelter.name if obj.shelter_id else "Any shelter"
+
+    def get_is_mine(self, obj) -> bool:
+        request = self.context.get("request")
+        fam = get_user_family(getattr(request, "user", None))
+        return bool(fam and fam.id == obj.family_id)
 
     def get_position(self, obj) -> int | None:
         if obj.status != WaitlistEntry.Status.WAITING:

@@ -226,7 +226,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
 
   return (
     <Card>
-      <Text style={typography.heading}>Welcome welcome message group</Text>
+      <Text style={typography.heading}>Welcome message group</Text>
       {batch.created_at ? (
         <Text style={typography.small}>
           Started {formatDate(batch.created_at)}
@@ -279,7 +279,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
   );
 }
 
-/** Organizer: staged welcome welcome message groups. First chunk sends on
+/** Organizer: staged welcome message groups. First chunk sends on
  * upload, then sending pauses for review (observation window when
  * the API reports one); the next chunk never auto-sends. */
 export function WhatsAppTrialBatchesScreen() {
@@ -315,7 +315,7 @@ export function WhatsAppTrialBatchesScreen() {
           ? <ErrorState message={batchesAsync.error}
               onRetry={batchesAsync.reload} />
           : batches.length === 0
-            ? <EmptyState title="No welcome welcome message groups yet"
+            ? <EmptyState title="No welcome message groups yet"
                 message="Upload volunteers with a WhatsApp agreed to WhatsApp messages confirmation they agreed and the first welcome message group will appear here." />
             : batches.map((batch) => (
               <BatchCard key={batch.id} slug={currentProgram.slug}

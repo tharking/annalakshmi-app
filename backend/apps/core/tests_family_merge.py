@@ -1,7 +1,7 @@
 """Family merge rule (Kamal, Dec 20, 2026): adding a family-member
 number that already exists (volunteer / user / another family)
-merges into ONE family; history and awards combine; re-adding is
-idempotent. Fictional 555 numbers only."""
+merges into ONE family after explicit confirm_merge (never
+silently); history and awards combine; re-adding is idempotent. Fictional 555 numbers only."""
 from datetime import timedelta
 
 from django.utils import timezone
@@ -33,9 +33,13 @@ class FamilyMergeTests(AnnalakshmiAPITestCase):
             service_date=self.today - timedelta(days=21), meals_served=50)
         auth(self.client, self.me)
 
-    def add_member(self, phone, name="Spouse", relationship="spouse"):
-        return self.client.post("/api/v1/families/me/members/", {
-            "name": name, "relationship": relationship, "phone": phone},
+    def add_member(self, phone, name="Spouse", relationship="spouse",
+                   confirm=True):
+        body = {"name": name, "relationship": relationship,
+                "phone": phone}
+        if confirm:
+            body["confirm_merge"] = True
+        return self.client.post("/api/v1/families/me/members/", body,
             format="json")
 
     def test_add_existing_volunteer_merges_history(self):

@@ -144,7 +144,7 @@ class ShelterJoinLeaveView(APIView):
                             status=400)
         if _family_in_program(family.id, shelter.program) is None:
             return Response(
-                {"detail": "Join this program first (signup link), then "
+                {"detail": "Join Annalakshmi first (signup link), then "
                            "pick shelters."}, status=403)
         if self.action == "join":
             mapping, created = ShelterVolunteer.objects.update_or_create(

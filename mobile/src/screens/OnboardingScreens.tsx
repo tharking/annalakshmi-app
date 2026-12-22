@@ -3,8 +3,8 @@ import { Text, View } from 'react-native';
 import { api, ApiError } from '../api/client';
 import type { FamilyMember, Shelter } from '../api/types';
 import {
-  Button, Card, Chip, EmptyState, ErrorState, Loading, LogoHeader, Notice,
-  Screen, ShelterPicker, TextField, ToggleRow,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
+  LogoHeader, Notice, Screen, ShelterPicker, TextField, ToggleRow,
 } from '../components/ui';
 import { FALLBACK_SHELTERS } from '../data/shelters';
 import { useAuth } from '../context/AuthContext';
@@ -182,7 +182,7 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
       <Text style={typography.body}>
         Your family serves together as one unit, about 2 to 3 Sundays a
         year. Adding family members is optional but recommended, so
-        everyone can be thanked. Organizers and organizers
+        everyone can be thanked. Organizers
         never need a family profile.
       </Text>
       <TextField label="Family name" value={name} onChangeText={setName}
@@ -214,7 +214,7 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
           value={consent.photo}
           onChange={(v) => setConsent((c) => ({ ...c, photo: v }))} />
         <ToggleRow label="Tag me in thank-you posts"
-          description="Only if you give us your Facebook or Instagram username."
+          description="We never collect Facebook or Instagram usernames; this only says we may tag you if you are already connected there."
           value={consent.social_tagging}
           onChange={(v) => setConsent((c) => ({ ...c, social_tagging: v }))} />
         <ToggleRow label="Send me birthday wishes"
@@ -294,7 +294,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
     ? { is_minor_override: true, phone: '', whatsapp_id: '' }
     : { is_minor_override: false });
 
-  const add = async () => {
+  const add = async (confirmMerge = false) => {
     const problems: Record<string, string> = {};
     if (!member.name.trim()) problems.name = 'Please enter their name.';
     if (!member.relationship) {
@@ -328,12 +328,27 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         ...(isChildUnder18 ? { is_minor_override: true } : {}),
         ...(!isChildUnder18 && member.whatsapp_id?.trim()
           ? { whatsapp_id: member.whatsapp_id.trim() } : {}),
+        ...(confirmMerge ? { confirm_merge: true } : {}),
       };
-      await api.addMember(body);
-      setSavedMsg(`${member.name.trim()} added to your family.`);
+      const saved = await api.addMember(body);
+      setSavedMsg(saved.merged
+        ? `${member.name.trim()} added — your families are now combined into one.`
+        : saved.phone_stripped_for_minor
+          ? `${member.name.trim()} added. Children under 18 are kept private, so no phone number was stored.`
+          : `${member.name.trim()} added to your family.`);
       setAdded((a) => [...a, member.name.trim()]);
       setMember(EMPTY_MEMBER);
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'needs_merge_confirm'
+          && !confirmMerge) {
+        // Never merge silently: ask first, retry only on confirm.
+        setBusy(false);
+        const ok = await confirmAction(
+          'Combine into one family?', e.message, 'Combine families');
+        if (ok) await add(true);
+        else setError('Not combined. Leave the number blank to add them without combining families.');
+        return;
+      }
       const parsed = fieldErrorsFrom(e);
       setFields(parsed.fields);
       setError(parsed.general
@@ -351,7 +366,8 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       <Text style={typography.title}>Family members</Text>
       <Text style={typography.body}>
         Optional but recommended, so everyone can be thanked. Date of
-        birth and Facebook/Instagram usernames can be finished later.
+        birth can be finished later. We never collect Facebook or
+        Instagram usernames.
         Adults verify their own phone number; children under 18 are
         kept private and their details are never shared publicly.
       </Text>
@@ -377,7 +393,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       {isChildUnder18 ? (
         <Notice message={'For a child under 18 we only keep their name and, '
           + 'if you add it, their date of birth. No phone number or '
-          + 'Facebook/Instagram username is asked for or stored.'} />
+          + 'username is asked for or stored.'} />
       ) : (
         <>
           <TextField label="Mobile / WhatsApp number (optional)" value={member.phone}
@@ -392,7 +408,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
           ?? 'Private. Used only for birthday wishes and keeping children under 18 private.'} />
       {error ? <Notice message={error} tone="error" /> : null}
       {savedMsg ? <Notice message={savedMsg} tone="success" /> : null}
-      <Button title="Add this member" onPress={add} loading={busy} />
+      <Button title="Add this member" onPress={() => void add()} loading={busy} />
       <Button title={added.length ? 'Done' : 'Finish later'} variant="secondary" onPress={done} />
     </Screen>
   );

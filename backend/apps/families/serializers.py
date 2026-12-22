@@ -125,7 +125,11 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
                 (today.month, today.day) < (dob.month, dob.day))
             is_child = age < 18
         if is_child:
+            # Children under 18: no phone or username is stored,
+            # whatever was sent.
             attrs["whatsapp_id"] = ""
+            attrs["phone"] = ""
+            attrs["phone_verified"] = False
         return attrs
 
     class Meta:

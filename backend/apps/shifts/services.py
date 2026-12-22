@@ -704,6 +704,15 @@ def respond_to_join_request(join, accept):
     Accepting shares the address and records the join as service."""
     if join.status != JoinRequest.Status.PENDING:
         raise ValueError("This request was already answered.")
+    if accept:
+        party = join.party
+        if party.date < timezone.localdate():
+            raise ValueError(
+                "That cooking party has already happened.")
+        if party.capacity_guests and (
+                party.accepted_guest_count + join.guest_count
+                > party.capacity_guests):
+            raise ValueError("This cooking party is full.")
     join.responded_at = timezone.now()
     join.status = (JoinRequest.Status.ACCEPTED if accept
                    else JoinRequest.Status.DECLINED)

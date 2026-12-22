@@ -140,7 +140,10 @@ export const api = {
   myShelterMappings: (programSlug?: string) =>
     list<MyShelterMapping>(`me/shelter-mappings/${qs({ program: programSlug })}`),
   requestPhoneChange: (newPhone: string, programSlug?: string) =>
-    request<{ detail?: string; new_phone?: string }>(
+    request<{
+      detail?: string; new_phone?: string;
+      dev_code?: string; staging_demo_code?: string;
+    }>(
       'me/phone-change/request/', {
         method: 'POST',
         body: { new_phone: newPhone, ...(programSlug ? { program_slug: programSlug } : {}) },
@@ -165,7 +168,7 @@ export const api = {
     request<unknown>(`families/me/members/${memberId}/`, { method: 'DELETE' }),
   updateMemberConsents: (memberId: Id, body: Record<string, boolean>) =>
     request<unknown>(`families/me/members/${memberId}/consents/`, { method: 'POST', body }),
-  /** Confirm your OWN DOB/FB/IG (supervisor-supplied values stay
+  /** Confirm your OWN date of birth (supervisor-supplied values stay
    * unverified until then). Only the claimed person themselves can
    * verify; confirming someone else's details is refused (403). */
   confirmMyDetails: (memberId: Id, body: {
@@ -201,7 +204,7 @@ export const api = {
    * (name required; no login account is created). WhatsApp opt-in:
    * whatsapp_opt_in_basis / attest_whatsapp_opt_in records the
    * supervisor attestation; no basis -> unknown, no shift messages.
-   * Optional DOB/FB/IG are stored unverified. */
+   * Optional date of birth is stored unverified. */
   addProgramMember: (slug: string, body: {
     phone: string; name?: string; family_name?: string; email?: string;
     whatsapp_opt_in_basis?: string; attest_whatsapp_opt_in?: boolean;
@@ -407,6 +410,15 @@ export const api = {
     shelter?: Id; from?: string; to?: string; status?: string;
   }) => list<Shift>(`shifts/${qs({ program: programSlug, ...query })}`),
   shift: (id: Id) => request<Shift>(`shifts/${id}/`),
+  /** Generate upcoming Sundays (all my shelters, or one shelter).
+   * Also offers the soonest open Sunday per shelter to the next
+   * family, so callers confirm first. */
+  generateSundays: (shelterId?: Id, weeks = 12) =>
+    request<{ created_count: number; offers?: unknown[] }>(
+      'shifts/generate/', {
+        method: 'POST',
+        body: { weeks, ...(shelterId ? { shelter_id: shelterId } : {}) },
+      }),
   createShift: (body: {
     shelter_id: Id; date: string; start_time?: string;
     meals_needed?: number; notes?: string; menu_item_ids?: Id[];
@@ -446,6 +458,9 @@ export const api = {
   rejectApplication: (id: Id, reason?: string) =>
     request<ShiftApplication>(`applications/${id}/reject/`,
       { method: 'POST', body: reason ? { reason } : {} }),
+  withdrawApplication: (id: Id) =>
+    request<ShiftApplication>(`applications/${id}/withdraw/`,
+      { method: 'POST', body: {} }),
   myOffers: () => list<Offer>('offers/mine/'),
   acceptOffer: (id: Id) => request<Offer>(`offers/${id}/accept/`, { method: 'POST', body: {} }),
   declineOffer: (id: Id) =>
@@ -467,7 +482,9 @@ export const api = {
     request<Replacement>(`replacements/${id}/cancel/`, { method: 'POST', body: {} }),
 
   // --- Waitlist, parties, menus, delivery, photos
-  waitlist: () => list<WaitlistEntry>('waitlist/'),
+  waitlist: () => list<WaitlistEntry>('waitlist/mine/'),
+  leaveWaitlist: (id: Id) =>
+    request<WaitlistEntry>(`waitlist/${id}/`, { method: 'DELETE' }),
   joinWaitlist: (shelter: Id, programSlug?: string) =>
     request<WaitlistEntry>('waitlist/', {
       method: 'POST',

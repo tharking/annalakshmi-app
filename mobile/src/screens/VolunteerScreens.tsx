@@ -30,6 +30,7 @@ const STATUS_LABELS: Record<string, string> = {
   claimed: 'Substitute found', confirmed: 'Confirmed', cancelled: 'Cancelled',
   completed: 'Done', active: 'Active member', waiting: 'Waiting',
   offered: 'Waiting for your reply', expired: 'Expired', none: 'No level yet',
+  withdrawn: 'Withdrawn',
 };
 const statusLabel = (status?: string | null) => (
   status ? (STATUS_LABELS[status]
@@ -236,14 +237,32 @@ export function OpenShiftsScreen() {
 
 export function MyApplicationsScreen() {
   const applications = useAsync(() => api.myApplications());
+  const [busyId, setBusyId] = useState<string | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const withdraw = async (id: Id, label: string) => {
+    const ok = await confirmAction('Withdraw this ask?',
+      `Your family will no longer be asking for ${label}. You can ask for another Sunday any time.`,
+      'Withdraw');
+    if (!ok) return;
+    setBusyId(String(id)); setError(undefined); setNotice(undefined);
+    try {
+      await api.withdrawApplication(id);
+      setNotice(`Withdrawn: ${label}.`);
+      await applications.reload();
+    } catch (e) { setError(errText(e, 'Could not withdraw that ask.')); }
+    finally { setBusyId(undefined); }
+  };
   return (
     <Screen>
       <Text style={typography.title}>Sundays we asked for</Text>
       <Text style={typography.small}>
         Sundays you asked for wait for the organizer to confirm.
-        You will also hear on WhatsApp. To change your mind, message your
-        organizer.
+        You will also hear on WhatsApp. Changed your mind? Withdraw
+        a waiting ask below.
       </Text>
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
       {applications.loading ? <Loading />
         : applications.error
           ? <ErrorState message={applications.error} onRetry={applications.reload} />
@@ -260,6 +279,12 @@ export function MyApplicationsScreen() {
                   {a.rejection_reason ? ` · ${a.rejection_reason}` : ''}
                 </Text>
                 <Chip label={statusLabel(a.status)} selected={a.status === 'approved'} />
+                {a.status === 'pending' ? (
+                  <Button title="Withdraw this ask" variant="ghost"
+                    loading={busyId === String(a.id)}
+                    onPress={() => void withdraw(a.id,
+                      `${a.shelter_name ?? 'Shelter'} · ${formatDate(a.shift_date)}`)} />
+                ) : null}
               </Card>))}
     </Screen>
   );
@@ -888,13 +913,17 @@ export function PhoneChangeScreen() {
     try {
       const result = await api.requestPhoneChange(newPhone.trim(), currentProgram?.slug);
       setCodeSent(true);
-      setNotice(result.detail
-        ?? `A WhatsApp code was sent to ${newPhone.trim()}. Enter it to confirm the change.`);
+      const shownCode = result.staging_demo_code ?? result.dev_code;
+      if (shownCode) setCode(shownCode);
+      setNotice(shownCode
+        ? 'Staging only: no WhatsApp message was sent. The code is filled in below — tap Verify to confirm the change.'
+        : (result.detail
+          ?? `A WhatsApp code was sent to ${newPhone.trim()}. Enter it to confirm the change.`));
     } catch (e) { setError(errText(e, 'Could not send the code.')); }
     finally { setBusy(false); }
   };
   const verify = async () => {
-    if (code.trim().length < 4) { setError('Enter the code from WhatsApp.'); return; }
+    if (code.trim().length < 4) { setError('Enter the one-time code.'); return; }
     const ok = await confirmAction('Change your phone number?',
       'Your login and volunteer record move to the new number. Old cook-together links stop working, and future codes go to the new number.',
       'Change number');
@@ -940,8 +969,8 @@ export function PhoneChangeScreen() {
 }
 
 /**
- * Family profile: family fields, members with Facebook / Instagram
- * usernames, and per-member privacy choices. Save confirmations
+ * Family profile: family fields, members, and per-member privacy
+ * choices (Facebook/Instagram usernames are never collected). Save confirmations
  * render next to the button that was tapped (never off-screen).
  * Children under 18 get no username fields and no tagging choices.
  */
@@ -1241,7 +1270,8 @@ export function FamilyProfileScreen() {
           <ToggleRow label="Share phone with the Sunday team"
             value={consent.contact_sharing}
             onChange={(v) => setConsent((c) => ({ ...c, contact_sharing: v }))} />
-          <ToggleRow label="Tag in thank-you posts (Facebook / Instagram)"
+          <ToggleRow label="Tag in thank-you posts"
+            description="Facebook / Instagram usernames are never collected; this only allows tagging if already connected there."
             value={consent.social_tagging}
             onChange={(v) => setConsent((c) => ({ ...c, social_tagging: v }))} />
           <ToggleRow label="Use photo in thank-you posts" value={consent.photo}

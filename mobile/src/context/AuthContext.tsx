@@ -73,6 +73,11 @@ interface AuthState {
   refreshSession: () => Promise<void>;
   signInWithOtp: (phone: string, code: string) => Promise<void>;
   finishOnboarding: () => void;
+  /** After a successful join API call, mark the program joined
+   * locally right away so the root navigator switches to Home
+   * immediately instead of waiting on (or dead-ending on) a session
+   * refresh. The refresh still runs and reconciles server truth. */
+  markJoinedOptimistic: (programSlug: string, brandName?: string) => void;
   /** Non-null while signup was started but not finished (and not
    * dismissed). Persisted per phone number, so signing in again on
    * this device resumes instead of silently skipping setup. */
@@ -326,6 +331,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshSession();
   }, [persistResume, refreshSession, setPendingSignup, user?.phone]);
 
+  const markJoinedOptimistic = useCallback((
+    programSlug: string, brandName?: string) => {
+    const existing = programs.find((p) => p.slug === programSlug);
+    const roles = [...new Set([...rolesOf(existing), 'volunteer' as Role])];
+    const joined: Program = existing
+      ? { ...existing, roles, my_role: existing.my_role ?? 'volunteer' }
+      : { id: programSlug, slug: programSlug,
+          name: brandName ?? 'Annalakshmi', brand_name: brandName,
+          roles, my_role: 'volunteer' };
+    setPrograms(existing
+      ? programs.map((p) => (p.slug === programSlug ? joined : p))
+      : [...programs, joined]);
+    setCurrentProgramState(joined);
+    setProgramChosen(true);
+    setUser((prev) => (prev ? { ...prev, has_family: true } : prev));
+    void storage.setItemAsync(PROGRAM_KEY, programSlug);
+  }, [programs]);
+
   const signOut = useCallback(async () => {
     await tokenStore.clear();
     setUser(null); setPrograms([]); setCurrentProgramState(null);
@@ -340,7 +363,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return {
       user, restoring, programs, rolePrograms, currentProgram, programChosen,
       setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
-      refreshSession, signInWithOtp, finishOnboarding, signOut,
+      refreshSession, signInWithOtp, finishOnboarding, markJoinedOptimistic,
+      signOut,
       onboardingResume, onboardingIncomplete: onboardingResume !== null,
       recordOnboardingProgress, resumeOnboarding,
       onboardingResumeRequested, dismissOnboardingResume,
@@ -362,8 +386,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, restoring, programs, rolePrograms, currentProgram, programChosen,
     setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
-    refreshSession, signInWithOtp, finishOnboarding, signOut,
-    onboardingResume, recordOnboardingProgress, resumeOnboarding,
+    refreshSession, signInWithOtp, finishOnboarding, markJoinedOptimistic,
+    signOut, onboardingResume, recordOnboardingProgress, resumeOnboarding,
     onboardingResumeRequested, dismissOnboardingResume]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

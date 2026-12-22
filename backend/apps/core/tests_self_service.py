@@ -494,11 +494,18 @@ class PhoneChangeGuardTests(SelfServiceFixture):
         self.assertEqual(self.user.phone, "+14255553401")
 
     def test_member_phone_clash_guards(self):
-        # Kamal Dec 20, 2026: adding an existing number merges into
-        # one family instead of 409 (supervisor login linked here).
+        # Adding an existing number merges into one family, but
+        # never silently: first 409 needs_merge_confirm, then the
+        # confirmed retry links the supervisor login here.
         resp = self.client.post("/api/v1/families/me/members/", {
             "name": "Spouse", "relationship": "spouse",
             "phone": "+14255553001"}, format="json")  # supervisor's login
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "needs_merge_confirm")
+        resp = self.client.post("/api/v1/families/me/members/", {
+            "name": "Spouse", "relationship": "spouse",
+            "phone": "+14255553001", "confirm_merge": True},
+            format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertTrue(resp.data["merged"])
         resp = self.client.post("/api/v1/families/me/members/", {

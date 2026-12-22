@@ -253,6 +253,19 @@ def _claim_volunteer_record(user, phone, signup_name="",
                 "This login already belongs to another family, so the "
                 "volunteer record(s) with this phone were not merged.")
         return None, None
+    # Children under 18 never claim (and are never claimed): a
+    # minor record sharing a parent's number must not become a
+    # login identity. Adult records on the same number still can.
+    minor_members = [m for m in members if m.is_minor]
+    adult_members = [m for m in members if not m.is_minor]
+    if minor_members and not adult_members:
+        return None, _flag_claim_conflict(
+            phone, user, VolunteerClaimConflict.Kind.MINOR_RECORD,
+            minor_members,
+            "This phone is on a child-under-18 record, which cannot "
+            "be claimed by a login. An organizer can check the "
+            "family record.")
+    members = adult_members
     unlinked = [m for m in members if m.user_id is None]
     claimed_by_other = [m for m in members if m.user_id is not None]
     if len(unlinked) == 1 and not claimed_by_other:

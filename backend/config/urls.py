@@ -94,6 +94,7 @@ from apps.shifts.action_views import (
 )
 from apps.shifts.role_views import (
     ApplicationActionView,
+    ApplicationWithdrawView,
     MyApplicationsView,
     PartyDetailView,
     PartyJoinRequestsView,
@@ -119,6 +120,7 @@ from apps.shifts.views import (
     SundayHostSubmitView,
     SundayMenuView,
     SundayPostView,
+    WaitlistLeaveView,
     WaitlistView,
 )
 
@@ -291,6 +293,9 @@ api = [
     path("applications/<uuid:application_id>/reject/",
          ApplicationActionView.as_view(action="reject"),
          name="application-reject"),
+    path("applications/<uuid:application_id>/withdraw/",
+         ApplicationWithdrawView.as_view(),
+         name="application-withdraw"),
     path("replacements/", ReplacementListView.as_view(), name="replacement-list"),
     path("replacements/<uuid:replacement_id>/claim/",
          ReplacementActionView.as_view(action="claim"), name="replacement-claim"),
@@ -314,6 +319,8 @@ api = [
          OfferActionView.as_view(action="replacement"), name="offer-replacement"),
     path("waitlist/", WaitlistView.as_view(), name="waitlist"),
     path("waitlist/mine/", WaitlistView.as_view(mine_only=True), name="waitlist-mine"),
+    path("waitlist/<uuid:entry_id>/", WaitlistLeaveView.as_view(),
+         name="waitlist-leave"),
     path("parties/", PartyListCreateView.as_view(), name="party-list"),
     path("parties/<uuid:party_id>/", PartyDetailView.as_view(),
          name="party-detail"),

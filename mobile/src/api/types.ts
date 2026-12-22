@@ -510,6 +510,9 @@ export interface FamilyMember {
   id?: Id; name: string; relationship?: string; phone?: string;
   date_of_birth?: string;
   whatsapp_id?: string; is_minor?: boolean; is_minor_override?: boolean | null;
+  /** Only after the user confirms combining two families into one. */
+  confirm_merge?: boolean; merged?: boolean; already_member?: boolean;
+  phone_stripped_for_minor?: boolean; detail?: string;
   is_primary?: boolean; phone_verified?: boolean; profile_complete?: boolean;
   /** Supervisor-supplied DOB/FB/IG stay unverified (no tagging, no
    * birthday wish) until the person confirms their own details. */
@@ -524,7 +527,7 @@ export interface Family {
   id?: Id; name?: string; home_address?: string; contact_email?: string;
   city?: string; area?: string;
   preferred_shelter?: Id | null; target_services_per_year?: number;
-  program_slug?: string;
+  program_slug?: string; shelter_slug?: string;
   members?: FamilyMember[];
 }
 export type SundayStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
@@ -561,7 +564,10 @@ export interface Replacement {
   role?: string; status: string; note?: string; is_mine?: boolean;
   claimed_at?: string | null; confirmed_at?: string | null;
 }
-export interface WaitlistEntry { id: Id; shelter?: Id; status?: string; position?: number | null; created_at?: string; }
+export interface WaitlistEntry {
+  id: Id; shelter?: Id; shelter_name?: string; is_mine?: boolean;
+  status?: string; position?: number | null; created_at?: string;
+}
 
 export interface InviteMenuItem extends Menu {
   batches_needed?: number | null; quantity_for_meals?: number | null;

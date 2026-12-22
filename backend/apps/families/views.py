@@ -46,6 +46,61 @@ def _phone_clash_response(phone, family, exclude_member=None):
 _DETAIL_FIELDS = {"date_of_birth": "date_of_birth_verified"}
 
 
+def _join_shelter_from_signup(request, family, program):
+    """shelter_slug/shelter_id on family registration joins that
+    shelter (mapping + preferred). Returns an error Response for an
+    unknown shelter, else None. No shelter given = no-op."""
+    shelter_slug = request.data.get("shelter_slug")
+    shelter_id = request.data.get("shelter_id")
+    if not shelter_slug and not shelter_id:
+        return None
+    from apps.shelters.models import Shelter, ShelterVolunteer
+
+    qs = Shelter.objects.filter(program=program, is_active=True)
+    shelter = (qs.filter(pk=shelter_id).first() if shelter_id
+               else qs.filter(slug=shelter_slug).first())
+    if shelter is None:
+        return Response(
+            {"detail": "We could not find that shelter. Check the "
+                       "signup link and try again.",
+             "code": "unknown_shelter"}, status=400)
+    ShelterVolunteer.objects.update_or_create(
+        shelter=shelter, family=family,
+        defaults={"is_active": True, "eligible": True,
+                  "preferred": True,
+                  "source": ShelterVolunteer.Source.SELF,
+                  "added_by": request.user})
+    family.preferred_shelter = shelter
+    family.save(update_fields=["preferred_shelter", "updated_at"])
+    return None
+
+
+def _payload_is_minor(data, instance=None):
+    """True when the payload (or existing member) marks a child
+    under 18: explicit flag, or a date of birth under 18."""
+    flag = data.get("is_minor_override",
+                    getattr(instance, "is_minor_override", None))
+    if flag:
+        return True
+    dob = data.get("date_of_birth",
+                   getattr(instance, "date_of_birth", None))
+    if dob:
+        from datetime import date as _date
+
+        from django.utils import timezone as _tz
+
+        if isinstance(dob, str):
+            try:
+                dob = _date.fromisoformat(dob.strip())
+            except ValueError:
+                return False
+        today = _tz.localdate()
+        age = today.year - dob.year - (
+            (today.month, today.day) < (dob.month, dob.day))
+        return age < 18
+    return bool(getattr(instance, "is_minor", False))
+
+
 def _mark_detail_verification(member, request_user, changed_fields):
     """DOB is verified only when the person themselves
     supplies/confirms them. A family member editing someone else
@@ -95,6 +150,10 @@ class FamilyCreateView(APIView):
                     defaults={"status": ProgramMembership.Status.ACTIVE,
                               "joined_via": "signup_link",
                               "added_by": request.user})
+                shelter_err = _join_shelter_from_signup(
+                    request, existing, program)
+                if shelter_err is not None:
+                    return shelter_err
                 data = FamilySerializer(
                     existing, context={"request": request}).data
                 data["joined_program_slug"] = program.slug
@@ -109,7 +168,9 @@ class FamilyCreateView(APIView):
                     {"detail": "We could not find the Annalakshmi group in "
                                "that signup link. Check the link and try again.",
                      "code": "unknown_program"}, status=400)
-        data = {k: v for k, v in request.data.items() if k != "program_slug"}
+        data = {k: v for k, v in request.data.items()
+                if k not in ("program_slug", "shelter_slug",
+                             "shelter_id")}
         serializer = FamilySerializer(data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         family = serializer.save(created_by=request.user)
@@ -137,6 +198,22 @@ class FamilyCreateView(APIView):
         from apps.communications.models import WhatsAppOptIn
         from apps.communications.optin import ensure_opt_in
 
+        shelter_err = _join_shelter_from_signup(request, family, program)
+        if shelter_err is not None:
+            return shelter_err
+        if family.preferred_shelter_id and not (
+                request.data.get("shelter_slug")
+                or request.data.get("shelter_id")):
+            # Preferred shelter picked during registration is also a
+            # shelter join (mapping), not just a hint.
+            from apps.shelters.models import ShelterVolunteer
+
+            ShelterVolunteer.objects.update_or_create(
+                shelter=family.preferred_shelter, family=family,
+                defaults={"is_active": True, "eligible": True,
+                          "preferred": True,
+                          "source": ShelterVolunteer.Source.SELF,
+                          "added_by": request.user})
         ensure_opt_in(
             program, family, status=WhatsAppOptIn.Status.CONFIRMED,
             basis="Registered via the app after WhatsApp OTP verification",
@@ -185,8 +262,17 @@ class FamilyMemberListCreateView(APIView):
         if fam is None:
             return Response({"detail": "Register your family first."}, status=404)
         data = dict(request.data)
+        data.pop("confirm_merge", None)
         if isinstance(data.get("phone"), str):
             data["phone"] = data["phone"].strip()
+        phone_stripped_for_minor = False
+        if _payload_is_minor(data) and (data.get("phone")
+                                        or data.get("whatsapp_id")):
+            # Children under 18 never carry a phone/username, and a
+            # minor's number must never trigger a family merge.
+            data["phone"] = ""
+            data["whatsapp_id"] = ""
+            phone_stripped_for_minor = True
         if data.get("phone"):
             data["phone"] = normalize_phone(data["phone"])
             merged = self._merge_existing(request, fam, data)
@@ -203,7 +289,13 @@ class FamilyMemberListCreateView(APIView):
             member, request.user,
             [f for f in _DETAIL_FIELDS if data.get(f)])
         self._save_consents(member, request.data.get("consents"))
-        return Response(FamilyMemberSerializer(member).data, status=201)
+        payload = FamilyMemberSerializer(member).data
+        if phone_stripped_for_minor:
+            payload["phone_stripped_for_minor"] = True
+            payload["detail"] = (
+                "Children under 18 are kept private, so no phone "
+                "number was stored for them.")
+        return Response(payload, status=201)
 
     def _merge_existing(self, request, fam, data):
         """Kamal rule: adding a number that already exists (volunteer
@@ -225,6 +317,30 @@ class FamilyMemberListCreateView(APIView):
             payload = FamilyMemberSerializer(existing).data
             payload.update({"merged": False, "already_member": True})
             return Response(payload, status=200)
+        confirmed = request.data.get("confirm_merge") in (
+            True, "true", "True", "1", 1)
+        if (existing is not None or user is not None) and not confirmed:
+            # Never merge silently: the person adding must confirm
+            # that two records become one family first.
+            from apps.core.utils import display_name
+
+            if existing is not None:
+                who = display_name(existing.family.name)
+                detail = (
+                    f"That number already belongs to {who}. Adding it "
+                    "here combines both families into one, with "
+                    "history and service together. Confirm to merge, "
+                    "or leave the number blank.")
+            else:
+                who = display_name(user.name or "someone")
+                detail = (
+                    f"That number already has an Annalakshmi login "
+                    f"({who}). Adding it here links that login to "
+                    "your family. Confirm to continue, or leave the "
+                    "number blank.")
+            return Response(
+                {"detail": detail, "code": "needs_merge_confirm",
+                 "needs_merge_confirm": True}, status=409)
         if existing is not None:
             counts = merge_families(fam, existing.family,
                                     actor=request.user)
@@ -300,6 +416,12 @@ class FamilyMemberDetailView(APIView):
         if member is None:
             return Response({"detail": "No family yet."}, status=404)
         data = dict(request.data)
+        data.pop("confirm_merge", None)
+        if _payload_is_minor(data, instance=member):
+            # Becoming/being a minor strips phone + username.
+            if data.get("phone") or member.phone:
+                data["phone"] = ""
+            data["whatsapp_id"] = ""
         if data.get("phone"):
             data["phone"] = normalize_phone(data["phone"])
             if data["phone"] != member.phone:

@@ -172,7 +172,7 @@ class ProgramJoinView(APIView):
         family = get_user_family(request.user)
         if family is None:
             return Response(
-                {"detail": "Register your family first, then join the program."},
+                {"detail": "Register your family first, then join Annalakshmi."},
                 status=400)
         shelter = None
         shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
@@ -203,6 +203,17 @@ class ProgramJoinView(APIView):
             volunteer_action=bool(
                 request.data.get("whatsapp_opt_in_consent")))
         if shelter is not None:
+            # Picking a shelter joins it: create the mapping, not
+            # just a preferred-shelter hint, so rotation/My shelters
+            # see the family right away.
+            from apps.shelters.models import ShelterVolunteer
+
+            ShelterVolunteer.objects.update_or_create(
+                shelter=shelter, family=family,
+                defaults={"is_active": True, "eligible": True,
+                          "preferred": True,
+                          "source": ShelterVolunteer.Source.SELF,
+                          "added_by": request.user})
             family.preferred_shelter = shelter
             family.save(update_fields=["preferred_shelter", "updated_at"])
         data = ProgramMembershipSerializer(membership).data
