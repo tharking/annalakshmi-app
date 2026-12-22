@@ -15,7 +15,7 @@ from apps.accounts.views import (
 )
 from apps.communications.views import WhatsAppWebhookView
 from apps.core import views as web
-from apps.core.admin_views import CleanupNamesView, ImportRealDataView
+from apps.core.admin_views import CleanupNamesView, ImportRealDataView, MergeDuplicatesView
 from apps.families.views import (
     FamilyCreateView,
     FamilyMemberDetailView,
@@ -124,6 +124,8 @@ api = [
          name="admin-import-real-data"),
     path("admin/cleanup-names/", CleanupNamesView.as_view(),
          name="admin-cleanup-names"),
+    path("admin/merge-duplicates/", MergeDuplicatesView.as_view(),
+         name="admin-merge-duplicates"),
     path("programs/", ProgramListCreateView.as_view(), name="program-list"),
     path("programs/mine/", MyProgramsView.as_view(), name="programs-mine"),
     path("programs/signup-by-shelter/<slug:shelter_slug>/",
