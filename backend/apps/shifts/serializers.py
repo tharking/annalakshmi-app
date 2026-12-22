@@ -21,10 +21,37 @@ from .models import (
 
 
 class MenuItemSerializer(serializers.ModelSerializer):
+    # No auto unique validator: duplicates handled in view (409).
+    name = serializers.CharField(max_length=160, validators=[])
+
     class Meta:
         model = MenuItem
         fields = "__all__"
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "program", "created_at", "updated_at"]
+        # Duplicate names handled in MenuListView (409 + existing item).
+        validators = []
+
+    def validate_name(self, value):
+        name = " ".join((value or "").split())
+        if len(name) < 2:
+            raise serializers.ValidationError(
+                "Give the menu item a name (at least 2 characters).")
+        return name
+
+    def validate_description(self, value):
+        return (value or "").strip()
+
+    def validate_serves(self, value):
+        if not value or value < 1 or value > 1000:
+            raise serializers.ValidationError(
+                "Serves per batch must be between 1 and 1000.")
+        return value
+
+    def validate_prep_time_minutes(self, value):
+        if value is not None and value > 1440:
+            raise serializers.ValidationError(
+                "Prep time must be 1440 minutes or less.")
+        return value
 
 
 class ShiftSerializer(serializers.ModelSerializer):

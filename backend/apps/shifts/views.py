@@ -14,6 +14,7 @@ from apps.programs.permissions import (
     can_access_program,
     can_coordinate_program,
     is_global_admin,
+    roles_for_program,
     user_program_ids,
 )
 from apps.shelters.models import Shelter
@@ -391,19 +392,92 @@ class JoinRequestActionView(APIView):
 
 
 class MenuListView(APIView):
+    """Shared library + this program's items.
+
+    GET ?shift=<id> or ?program=<id|slug> scopes to that program
+    (plus shared items). POST: any authenticated program member
+    (organizer or volunteer/host) may add an item to their program
+    library; it is immediately selectable for a Sunday.
+    """
     serializer_class = MenuItemSerializer  # for OpenAPI schema
     permission_classes = [IsAuthenticated]
 
+    def _resolve_program(self, request, data):
+        """(program, error_response)."""
+        shift_id = data.get("shift_id") or data.get("shift")
+        if shift_id:
+            shift = Shift.objects.select_related("shelter__program").filter(
+                pk=shift_id).first()
+            if shift is None:
+                return None, Response({"detail": "Sunday not found."}, status=404)
+            return shift.shelter.program, None
+        program_ref = data.get("program_id") or data.get("program")
+        if program_ref:
+            program = Program.objects.filter(pk=program_ref).first() \
+                if len(str(program_ref)) == 36 else None
+            program = program or Program.objects.filter(
+                slug=program_ref).first()
+            if program is None:
+                return None, Response(
+                    {"detail": "Program not found."}, status=404)
+            return program, None
+        ids = user_program_ids(request.user)
+        if ids is None:  # global admin
+            return get_default_program(), None
+        if len(ids) == 1:
+            return Program.objects.filter(pk__in=ids).first(), None
+        return None, Response(
+            {"detail": "Choose a program for this menu item."}, status=400)
+
     def get(self, request):
-        return Response(MenuItemSerializer(
-            MenuItem.objects.filter(is_active=True), many=True).data)
+        from django.db.models import Q
+
+        qs = MenuItem.objects.filter(is_active=True).select_related("program")
+        program, err = self._resolve_program(request, request.query_params)
+        if err and (request.query_params.get("shift")
+                    or request.query_params.get("program")):
+            return err
+        if program is not None:
+            if not can_access_program(request.user, program):
+                return Response(
+                    {"detail": "You are not part of this program."}, status=403)
+            qs = qs.filter(Q(program__isnull=True) | Q(program=program))
+        else:
+            ids = user_program_ids(request.user)
+            if ids is not None:
+                qs = qs.filter(Q(program__isnull=True) | Q(program_id__in=ids))
+        return Response(MenuItemSerializer(qs, many=True).data)
 
     def post(self, request):
-        if not is_coordinator(request.user):
-            return Response({"detail": "Only an organizer can add menu items."}, status=403)
-        serializer = MenuItemSerializer(data=request.data)
+        program, err = self._resolve_program(request, request.data)
+        if err:
+            return err
+        roles = roles_for_program(request.user, program)["roles"]
+        if not roles:
+            return Response(
+                {"detail": "Join this program first, then you can add "
+                           "menu items."}, status=403)
+        data = {k: v for k, v in request.data.items()
+                if k not in ("shift_id", "shift", "program_id", "program")}
+        serializer = MenuItemSerializer(data=data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        name = serializer.validated_data["name"]
+        from django.db.models import Q
+
+        existing = MenuItem.objects.filter(
+            Q(program__isnull=True) | Q(program=program),
+            name__iexact=name).first()
+        if existing is not None:
+            if not existing.is_active:
+                existing.is_active = True
+                existing.save(update_fields=["is_active", "updated_at"])
+            return Response(
+                {"detail": f"“{existing.name}” is already in the menu "
+                           "library, so we selected it for you.",
+                 "code": "menu_item_exists",
+                 "item": MenuItemSerializer(existing).data},
+                status=409)
+        serializer.save(program=program)
         return Response(serializer.data, status=201)
 
 
@@ -620,16 +694,24 @@ class SundayMenuView(APIView):
         if not isinstance(ids, list):
             return Response({"detail": "menu_item_ids must be a list."},
                             status=400)
-        items = list(MenuItem.objects.filter(pk__in=ids, is_active=True))
+        from django.db.models import Q
+
+        items = list(MenuItem.objects.filter(
+            Q(program__isnull=True) | Q(program=shift.shelter.program),
+            pk__in=ids, is_active=True))
         if len(items) != len(set(str(i) for i in ids)):
             return Response({"detail": "One menu item was not found."},
                             status=400)
         custom = str(request.data.get("custom_menu") or "").strip()
         if custom:
-            item, _ = MenuItem.objects.get_or_create(
-                name=custom[:160],
-                defaults={"category": MenuItem.Category.MAIN,
-                          "description": "Host-chosen menu / restaurant order."})
+            item = MenuItem.objects.filter(
+                Q(program__isnull=True) | Q(program=shift.shelter.program),
+                name__iexact=custom[:160]).first()
+            if item is None:
+                item = MenuItem.objects.create(
+                    program=shift.shelter.program, name=custom[:160],
+                    category=MenuItem.Category.CUSTOM,
+                    description="Host-chosen menu / restaurant order.")
             if item not in items:
                 items.append(item)
         if not items:

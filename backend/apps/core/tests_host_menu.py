@@ -78,6 +78,79 @@ class HostMenuTests(AnnalakshmiAPITestCase):
             {"menu_item_ids": []}, format="json")
         self.assertEqual(resp.status_code, 400)
 
+    def test_volunteer_and_organizer_add_menu_item(self):
+        from apps.programs.models import Program, ProgramSupervisor
+
+        # Volunteer/host adds, scoped to program, immediately selectable.
+        auth(self.client, self.host_user)
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "  Paneer   Butter Masala ", "category": "main",
+            "description": "Mild", "shift_id": str(self.shift.id),
+            "serves": 25, "prep_time_minutes": 90,
+            "ingredients": "Paneer 2 kg\nTomatoes 3 kg",
+            "supplies": "2 large foil trays",
+            "prep_steps": "1. Blend tomatoes.\n2. Simmer."},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["name"], "Paneer Butter Masala")
+        self.assertEqual(resp.data["ingredients"], "Paneer 2 kg\nTomatoes 3 kg")
+        self.assertEqual(resp.data["prep_time_minutes"], 90)
+        self.assertEqual(str(resp.data["program"]), str(self.program.id))
+        item_id = resp.data["id"]
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/menu/",
+            {"menu_item_ids": [item_id]}, format="json")
+        self.assertEqual(resp.data["menu_names"], ["Paneer Butter Masala"])
+        party_id = resp.data["party_id"]
+        resp = self.client.get(f"/api/v1/parties/{party_id}/")
+        invite_item = resp.data["invite_card"]["menu"][0]
+        self.assertEqual(invite_item["batches_needed"], 2)
+        self.assertIn("Paneer 2 kg", invite_item["ingredients"])
+        self.assertIn("Blend tomatoes", invite_item["prep_steps"])
+        # Duplicate (case-insensitive) -> 409 with existing item.
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "paneer butter masala", "category": "side",
+            "shift_id": str(self.shift.id)}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(str(resp.data["item"]["id"]), str(item_id))
+        # Shared seeded duplicate also clear.
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "Dal Tadka", "category": "main",
+            "shift_id": str(self.shift.id)}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        # Validation.
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "X", "category": "main",
+            "shift_id": str(self.shift.id)}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "Good Name", "category": "bogus",
+            "shift_id": str(self.shift.id)}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        # Organizer adds restaurant item.
+        organizer = User.objects.create_user(
+            phone="+14255550303", name="Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=organizer)
+        auth(self.client, organizer)
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "Samosa Platter", "category": "restaurant",
+            "program_id": str(self.program.id)}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        # Non-member cannot add to this program; item not leaked to
+        # another program's list.
+        outsider = User.objects.create_user(
+            phone="+14255550304", name="Outsider")
+        auth(self.client, outsider)
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "Outsider Dish", "category": "custom",
+            "program_id": str(self.program.id)}, format="json")
+        self.assertEqual(resp.status_code, 403)
+        other_program = Program.objects.create(name="Other Program")
+        resp = self.client.get(
+            f"/api/v1/menus/?program={other_program.slug}")
+        self.assertEqual(resp.status_code, 403)
+
     def test_menu_library_seeded(self):
         auth(self.client, self.host_user)
         resp = self.client.get("/api/v1/menus/")

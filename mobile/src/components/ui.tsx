@@ -7,7 +7,7 @@ import { NavigationContext } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography } from '../theme';
-import type { Shelter } from '../api/types';
+import type { Menu, Shelter } from '../api/types';
 
 export function Screen({ children, scroll = true }: { children: React.ReactNode; scroll?: boolean }) {
   const inner = <View style={styles.content}>{children}</View>;
@@ -92,6 +92,44 @@ export function Chip({ label, selected, onPress }: { label: string; selected?: b
       style={({ pressed }) => [styles.chip, selected && styles.chipSelected, pressed && styles.pressed]}>
       <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
     </Pressable>
+  );
+}
+
+/** Shared recipe detail: ingredients/supplies per batch, scaling to
+ * the Sunday's meals, prep steps/time. Expandable in menu + invite. */
+export function RecipeDetails({ item, meals }: { item: Menu; meals?: number | null }) {
+  const [open, setOpen] = React.useState(false);
+  const batches = meals && item.serves ? Math.ceil(meals / item.serves) : null;
+  const hasRecipe = Boolean(item.ingredients || item.supplies
+    || item.prep_steps || item.recipe_notes || item.prep_time_minutes);
+  return (
+    <View>
+      <Text style={typography.small}>
+        {item.category ? item.category.replace(/^./, (c) => c.toUpperCase()) : ''}
+        {item.serves ? ` · one batch serves about ${item.serves}` : ''}
+        {batches ? ` · make ${batches} ${batches === 1 ? 'batch' : 'batches'} for ${meals} meals` : ''}
+        {item.prep_time_minutes ? ` · prep about ${item.prep_time_minutes} min` : ''}
+      </Text>
+      {item.description ? <Text style={typography.body}>{item.description}</Text> : null}
+      {hasRecipe ? (
+        <Button title={open ? 'Hide recipe' : 'View recipe'} variant="ghost"
+          onPress={() => setOpen(!open)} />
+      ) : null}
+      {open ? (
+        <View>
+          {item.ingredients ? (
+            <Text style={typography.body}>
+              {`Ingredients (per batch${batches && batches > 1 ? `, multiply by ${batches}` : ''}):\n${item.ingredients}`}
+            </Text>) : null}
+          {item.supplies ? (
+            <Text style={typography.body}>{`Supplies:\n${item.supplies}`}</Text>) : null}
+          {item.prep_steps ? (
+            <Text style={typography.body}>{`Prep steps:\n${item.prep_steps}`}</Text>) : null}
+          {item.recipe_notes ? <Text style={typography.small}>{item.recipe_notes}</Text> : null}
+          {item.allergens ? <Text style={typography.small}>Allergens: {item.allergens}</Text> : null}
+        </View>
+      ) : null}
+    </View>
   );
 }
 

@@ -595,9 +595,10 @@ export interface ActionLink {
   url?: string;
 }
 export interface Menu {
-  id: Id; name?: string; description?: string; category?: string;
+  id: Id; program?: Id | null; name?: string; description?: string; category?: string;
   allergens?: string; is_vegetarian?: boolean; serves?: number; recipe_notes?: string;
-  is_active?: boolean;
+  ingredients?: string; supplies?: string; prep_steps?: string;
+  prep_time_minutes?: number | null; is_active?: boolean;
 }
 export interface DeliveryRun {
   id: Id; shift?: Shift; family?: PublicFamily; status?: string; driver_name?: string;

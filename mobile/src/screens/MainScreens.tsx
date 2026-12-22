@@ -6,7 +6,7 @@ import { api } from '../api/client';
 import type { Offer, Shelter, Shift } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
-  Notice, Screen, ShelterPicker, TextField,
+  Notice, RecipeDetails, Screen, ShelterPicker, TextField,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -402,18 +402,61 @@ export function MenuPartyCardScreen(
   { route }: { route: { params?: { shiftId?: string | number } } },
 ) {
   const shiftId = route.params?.shiftId;
-  const menus = useAsync(() => api.menus());
+  const menus = useAsync(() => api.menus(shiftId), [shiftId]);
   const shift = useAsync(
     () => (shiftId ? api.shift(shiftId) : Promise.resolve(undefined)),
     [shiftId]);
   const [selected, setSelected] = useState<string[] | undefined>();
   const [custom, setCustom] = useState('');
+  const [showAdd, setShowAdd] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newCategory, setNewCategory] = useState('main');
+  const [newDescription, setNewDescription] = useState('');
+  const [newServes, setNewServes] = useState('50');
+  const [newPrepTime, setNewPrepTime] = useState('');
+  const [newIngredients, setNewIngredients] = useState('');
+  const [newSupplies, setNewSupplies] = useState('');
+  const [newPrepSteps, setNewPrepSteps] = useState('');
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const current = selected ?? (shift.data?.menu_items ?? []).map(String);
   const toggle = (id: string) => setSelected(
     current.includes(id) ? current.filter((x) => x !== id) : [...current, id]);
+  const addItem = async () => {
+    if (newName.trim().length < 2) {
+      setError('Give the new menu item a name first.'); return;
+    }
+    setAdding(true); setError(undefined); setNotice(undefined);
+    try {
+      const item = await api.createMenuItem({
+        name: newName.trim(), category: newCategory,
+        description: newDescription.trim() || undefined, shift_id: shiftId,
+        serves: Number(newServes) || 50,
+        prep_time_minutes: Number(newPrepTime) || undefined,
+        ingredients: newIngredients.trim() || undefined,
+        supplies: newSupplies.trim() || undefined,
+        prep_steps: newPrepSteps.trim() || undefined,
+      });
+      setSelected([...new Set([...current, String(item.id)])]);
+      setNewName(''); setNewDescription(''); setNewIngredients('');
+      setNewSupplies(''); setNewPrepSteps(''); setNewPrepTime('');
+      setShowAdd(false);
+      setNotice(`Added “${item.name}” to the menu library and selected it for this Sunday. Tap Save menu to confirm.`);
+      await menus.reload();
+    } catch (e) {
+      const body = (e as { body?: { item?: { id: string | number; name?: string } } })?.body;
+      if (body?.item?.id) {
+        setSelected([...new Set([...current, String(body.item.id)])]);
+        setShowAdd(false);
+        setNotice(e instanceof Error ? e.message : 'That item already exists and is selected.');
+        await menus.reload();
+      } else {
+        setError(e instanceof Error ? e.message : 'Could not add the menu item.');
+      }
+    } finally { setAdding(false); }
+  };
   const save = async () => {
     if (!shiftId) { setError('Open this from your Sunday to choose its menu.'); return; }
     if (!current.length && !custom.trim()) {
@@ -459,17 +502,54 @@ export function MenuPartyCardScreen(
           : (menus.data ?? []).map((m) => (
               <Card key={String(m.id)}>
                 <Text style={typography.heading}>{m.name ?? 'Menu'}</Text>
-                <Text style={typography.small}>
-                  {m.category ? m.category.replace(/^./, (c) => c.toUpperCase()) : ''}{m.serves ? ` · one batch serves about ${m.serves}` : ''}
-                </Text>
-                {m.description ? <Text style={typography.body}>{m.description}</Text> : null}
-                {m.recipe_notes ? <Text style={typography.small}>{m.recipe_notes}</Text> : null}
-                {m.allergens ? <Text style={typography.small}>Allergens: {m.allergens}</Text> : null}
+                <RecipeDetails item={m} meals={shift.data?.meals_needed} />
                 <Button
                   title={current.includes(String(m.id)) ? 'Selected — tap to remove' : 'Select for this Sunday'}
                   variant={current.includes(String(m.id)) ? 'primary' : 'secondary'}
                   onPress={() => toggle(String(m.id))} />
               </Card>))}
+      {showAdd ? (
+        <Card>
+          <Text style={typography.heading}>Add a menu item</Text>
+          <Text style={typography.small}>
+            Saved to your program menu library for everyone to reuse.
+          </Text>
+          <TextField label="Item name" value={newName} onChangeText={setNewName}
+            placeholder="e.g. Paneer Butter Masala" />
+          <Text style={typography.small}>Category</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {[['main', 'Main'], ['side', 'Side'], ['dessert', 'Dessert'],
+              ['drink', 'Drink'], ['restaurant', 'Restaurant'],
+              ['custom', 'Custom']].map(([value, label]) => (
+              <Chip key={value} label={label} selected={newCategory === value}
+                onPress={() => setNewCategory(value)} />))}
+          </View>
+          <TextField label="Description (optional)" value={newDescription}
+            onChangeText={setNewDescription}
+            placeholder="e.g. Mild, no onion/garlic" />
+          <TextField label="One batch serves (meals)" value={newServes}
+            onChangeText={setNewServes} keyboardType="numeric"
+            hint="Quantities below are per batch; the app scales batches to the Sunday's meals." />
+          <TextField label="Prep time in minutes (optional)" value={newPrepTime}
+            onChangeText={setNewPrepTime} keyboardType="numeric" />
+          <TextField label="Ingredients per batch (optional)" value={newIngredients}
+            onChangeText={setNewIngredients} multiline
+            placeholder={'One per line, e.g.\nPaneer 2 kg\nTomatoes 3 kg'} />
+          <TextField label="Supplies (optional)" value={newSupplies}
+            onChangeText={setNewSupplies} multiline
+            placeholder={'One per line, e.g.\n2 large foil trays'} />
+          <TextField label="Prep steps (optional)" value={newPrepSteps}
+            onChangeText={setNewPrepSteps} multiline
+            placeholder="How to cook it, step by step" />
+          <Button title="Add and select for this Sunday" loading={adding}
+            onPress={() => void addItem()} />
+          <Button title="Cancel" variant="ghost"
+            onPress={() => setShowAdd(false)} />
+        </Card>
+      ) : (
+        <Button title="Add a new menu item" variant="secondary"
+          onPress={() => setShowAdd(true)} />
+      )}
       <TextField label="Or write your own menu / restaurant order"
         value={custom} onChangeText={setCustom}
         placeholder="e.g. Pizza and salad from a restaurant" />

@@ -7,7 +7,7 @@ import { api } from '../api/client';
 import type { Id, InviteMenuItem, Offer, Replacement, Shift, ShiftRole } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
-  Notice, Screen, TextField, ToggleRow,
+  Notice, RecipeDetails, Screen, TextField, ToggleRow,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -650,16 +650,7 @@ export function PartyDetailScreen(
         : menu.map((m) => (
           <Card key={String(m.id)}>
             <Text style={typography.body}>{m.name ?? 'Menu item'}</Text>
-            <Text style={typography.small}>
-              {m.category ? m.category.replace(/^./, (c) => c.toUpperCase()) : ''}
-              {m.serves ? ` · one batch serves about ${m.serves}` : ''}
-              {m.batches_needed
-                ? ` · make ${m.batches_needed} ${plural(m.batches_needed, 'batch', 'batches')}` : ''}
-              {m.quantity_for_meals ? ` for ${m.quantity_for_meals} meals` : ''}
-            </Text>
-            {m.description ? <Text style={typography.small}>{m.description}</Text> : null}
-            {m.recipe_notes ? <Text style={typography.small}>{m.recipe_notes}</Text> : null}
-            {m.allergens ? <Text style={typography.small}>Allergens: {m.allergens}</Text> : null}
+            <RecipeDetails item={m} meals={m.quantity_for_meals} />
           </Card>))}
       {isHost && p.shift ? (
         <Button title={menu.length ? 'Change menu' : 'Choose menu'}

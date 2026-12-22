@@ -492,7 +492,12 @@ export const api = {
     request<ActionLink>(`parties/${id}/action-links/`, { method: 'POST', body: {} }),
   revokeActionLink: (id: Id) =>
     request<unknown>(`action-links/${id}/revoke/`, { method: 'POST', body: {} }),
-  menus: () => list<Menu>('menus/'),
+  menus: (shiftId?: Id) => list<Menu>(`menus/${qs({ shift: shiftId })}`),
+  createMenuItem: (body: {
+    name: string; category: string; description?: string; shift_id?: Id;
+    serves?: number; ingredients?: string; supplies?: string;
+    prep_steps?: string; prep_time_minutes?: number;
+  }) => request<Menu>('menus/', { method: 'POST', body }),
   setSundayMenu: (id: Id, body: { menu_item_ids: Id[]; custom_menu?: string }) =>
     request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body }),
   myDeliveryRuns: () => list<DeliveryRun>('delivery-runs/mine/'),

@@ -47,7 +47,11 @@ def _invite_context(token):
     if not items and shift:
         items = list(shift.menu_items.all())
     menu = [{"name": item.name, "description": item.description,
-             "serves": item.serves, "recipe_notes": item.recipe_notes,
+             "category": item.category, "serves": item.serves,
+             "ingredients": item.ingredients, "supplies": item.supplies,
+             "prep_steps": item.prep_steps,
+             "prep_time_minutes": item.prep_time_minutes,
+             "recipe_notes": item.recipe_notes, "allergens": item.allergens,
              "batches_needed": math.ceil(meals / item.serves)
              if meals and item.serves else None} for item in items]
     join_requests = []

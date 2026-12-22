@@ -11,18 +11,43 @@ class MenuItem(TimeStampedUUIDModel):
         BREAD = "bread", "Bread / rice"
         DESSERT = "dessert", "Dessert"
         DRINK = "drink", "Drink"
+        RESTAURANT = "restaurant", "Restaurant order"
+        CUSTOM = "custom", "Custom"
 
-    name = models.CharField(max_length=160, unique=True)
+    # Null program = shared library item visible to every program.
+    # Items added by organizers/volunteers belong to their program.
+    program = models.ForeignKey(
+        "programs.Program", on_delete=models.CASCADE, null=True, blank=True,
+        related_name="menu_items")
+    name = models.CharField(max_length=160)
     description = models.TextField(blank=True)
     category = models.CharField(max_length=20, choices=Category.choices, default=Category.MAIN)
     allergens = models.CharField(max_length=255, blank=True)
     is_vegetarian = models.BooleanField(default=True)
+    # Recipe quantities are per batch; serves = meals per batch, so
+    # batches for a Sunday = ceil(meals_needed / serves).
     serves = models.PositiveIntegerField(default=50)
+    ingredients = models.TextField(
+        blank=True, help_text="One ingredient + quantity per line, per batch.")
+    supplies = models.TextField(
+        blank=True, help_text="Containers/supplies needed, one per line.")
+    prep_steps = models.TextField(blank=True, help_text="Prep/cooking steps.")
+    prep_time_minutes = models.PositiveIntegerField(null=True, blank=True)
     recipe_notes = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
 
     class Meta:
         ordering = ["category", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["program", "name"],
+                condition=models.Q(program__isnull=False),
+                name="uniq_menu_name_per_program"),
+            models.UniqueConstraint(
+                fields=["name"],
+                condition=models.Q(program__isnull=True),
+                name="uniq_shared_menu_name"),
+        ]
 
     def __str__(self):
         return self.name

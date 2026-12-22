@@ -33,7 +33,7 @@
     <div class="row"><strong>Meals needed:</strong> {{ meals_needed }}</div>{% endif %}
     {% if party and party.address %}<div class="row"><strong>Your home (host address, shown only on your link):</strong> {{ party.address }}{% if party.city %}, {{ party.city }}{% endif %}</div>{% endif %}
     {% if menu %}<h2>What to cook</h2>
-    <ul>{% for item in menu %}<li><strong>{{ item.name }}</strong>{% if item.batches_needed %} — about {{ item.batches_needed }} batch(es) for {{ meals_needed }} meals{% endif %}{% if item.recipe_notes %}<br><span class="muted">{{ item.recipe_notes }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+    <ul>{% for item in menu %}<li><strong>{{ item.name }}</strong>{% if item.batches_needed %} — about {{ item.batches_needed }} batch(es) for {{ meals_needed }} meals{% endif %}{% if item.prep_time_minutes %}<br><span class="muted">Prep about {{ item.prep_time_minutes }} min</span>{% endif %}{% if item.ingredients %}<br><strong>Ingredients (per batch):</strong><br><span class="muted">{{ item.ingredients|linebreaksbr }}</span>{% endif %}{% if item.supplies %}<br><strong>Supplies:</strong><br><span class="muted">{{ item.supplies|linebreaksbr }}</span>{% endif %}{% if item.prep_steps %}<br><strong>Steps:</strong><br><span class="muted">{{ item.prep_steps|linebreaksbr }}</span>{% endif %}{% if item.recipe_notes %}<br><span class="muted">{{ item.recipe_notes }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
     <p class="noprint"><a class="btn" href="?download=1">Download invite card</a>
     <button class="secondary" onclick="window.print()">Print</button></p>
   </div>
