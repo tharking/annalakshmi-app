@@ -169,8 +169,8 @@ export const api = {
    * unverified until then). Only the claimed person themselves can
    * verify; confirming someone else's details is refused (403). */
   confirmMyDetails: (memberId: Id, body: {
-    confirm?: ('date_of_birth' | 'facebook_id' | 'instagram_id')[];
-    date_of_birth?: string; facebook_id?: string; instagram_id?: string;
+    confirm?: ('date_of_birth')[];
+    date_of_birth?: string;
   }) => request<ConfirmDetailsResult>(
     `families/me/members/${memberId}/confirm-details/`,
     { method: 'POST', body }),
@@ -205,7 +205,7 @@ export const api = {
   addProgramMember: (slug: string, body: {
     phone: string; name?: string; family_name?: string; email?: string;
     whatsapp_opt_in_basis?: string; attest_whatsapp_opt_in?: boolean;
-    date_of_birth?: string; facebook_id?: string; instagram_id?: string;
+    date_of_birth?: string;
   }) => request<ProgramMembership & { whatsapp_opt_in?: WhatsAppOptIn }>(
     `programs/${enc(slug)}/members/`, { method: 'POST', body }),
   programMember: (slug: string, familyId: Id) =>
@@ -418,6 +418,15 @@ export const api = {
   assignShift: (id: Id, familyId: Id, role: ShiftRole) =>
     request<Shift>(`shifts/${id}/assign/`,
       { method: 'POST', body: { family_id: familyId, role } }),
+  hostSubmitSunday: (id: Id, body: {
+    attendees: string; meal: string; meals_count: number;
+  }) => request<Shift>(`shifts/${id}/host-submit/`,
+    { method: 'POST', body }),
+  sundayPost: (id: Id) => request<{
+    shift: Shift; caption: string; photos: Photo[];
+  }>(`shifts/${id}/post/`),
+  confirmSundayPosted: (id: Id) =>
+    request<Shift>(`shifts/${id}/post/`, { method: 'POST', body: {} }),
   unassignShift: (id: Id, role: ShiftRole) =>
     request<Shift>(`shifts/${id}/unassign/`, { method: 'POST', body: { role } }),
   applyForShift: (id: Id, role: ShiftRole, message?: string) =>

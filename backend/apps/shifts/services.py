@@ -249,7 +249,10 @@ def decline_offer(offer, reason=""):
     offer.responded_at = timezone.now()
     offer.decline_reason = reason or ""
     offer.save(update_fields=["status", "responded_at", "decline_reason", "updated_at"])
-    if not offer.shift.offers.filter(status=ShiftOffer.Status.ACCEPTED).exists():
+    if (offer.shift.status in (Shift.Status.OPEN, Shift.Status.OFFERED,
+                               Shift.Status.ASSIGNED)
+            and not offer.shift.offers.filter(
+                status=ShiftOffer.Status.ACCEPTED).exists()):
         offer.shift.status = Shift.Status.OPEN
         offer.shift.save(update_fields=["status", "updated_at"])
     return alternate_shifts(offer)
@@ -263,7 +266,9 @@ def complete_delivery(run, meals=None):
         run.meals_delivered = meals
     run.save(update_fields=["status", "delivered_at", "meals_delivered", "updated_at"])
     shift = run.shift
-    shift.status = Shift.Status.COMPLETED
+    # Lifecycle: delivered Sunday waits for host pics/details, then
+    # organizer post, only then Completed.
+    shift.status = Shift.Status.WAITING_FOR_PICS
     shift.save(update_fields=["status", "updated_at"])
     # Cook and delivery may be different families; both served.
     served = {run.family_id: run.family}
@@ -469,7 +474,9 @@ def slot_open(shift, role):
 
 
 def _sync_shift_status(shift):
-    if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
+    if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED,
+                        Shift.Status.WAITING_FOR_PICS,
+                        Shift.Status.READY_FOR_POST):
         return
     if slot_family(shift, "cook") is not None:
         status = Shift.Status.ASSIGNED
@@ -548,8 +555,10 @@ def assign_family(shift, family, role, actor=None, notify=True):
         raise ValueError(f"role must be one of {ShiftOffer.Role.values}")
     shift = Shift.objects.select_for_update().select_related(
         "shelter", "shelter__program").get(pk=shift.pk)
-    if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
-        raise ValueError("This shift is completed/cancelled.")
+    if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED,
+                        Shift.Status.WAITING_FOR_PICS,
+                        Shift.Status.READY_FOR_POST):
+        raise ValueError("This Sunday is already past the confirmed stage.")
     displaced = []
     for offer in accepted_offers(shift):
         if offer.status == ShiftOffer.Status.COMPLETED:
@@ -702,3 +711,65 @@ def respond_to_join_request(join, accept):
             kind=ServiceRecord.Kind.COOKING_PARTY_JOIN,
             defaults={"party": join.party, "source": "cooking_party"})
     return join
+
+
+# --- Sunday lifecycle: Waiting for pics -> Ready for post -> Completed ---
+
+def sunday_post_caption(shift):
+    """Copy-paste FB/IG caption from host-submitted details."""
+    cook = slot_family(shift, "cook")
+    from apps.core.utils import display_name
+    family = display_name(cook.name) if cook else "Our volunteers"
+    meals = shift.host_meals_count or shift.meals_needed
+    lines = [
+        f"Thank you, {family}!",
+        "",
+        f"On Sunday, {shift.date:%B %d}, they prepared "
+        f"{shift.host_meal or 'a fresh meal'} for {meals} people "
+        f"at {shift.shelter.name}.",
+    ]
+    if shift.host_attendees:
+        lines += ["", f"Cooking together: {shift.host_attendees}"]
+    lines += ["", "Together We Serve Better.",
+              "#Annalakshmi #SewaSeattle #FoodService"]
+    return "\n".join(lines)
+
+
+def submit_host_details(shift, actor, attendees, meal, meals_count):
+    """Host confirms pics/attendees/meal/meals -> Ready for post."""
+    if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
+        raise ValueError("This Sunday is not waiting for pics.")
+    if not str(attendees or "").strip():
+        raise ValueError("Confirm who attended.")
+    if not str(meal or "").strip():
+        raise ValueError("Confirm the meal prepared.")
+    try:
+        meals_count = int(meals_count)
+    except (TypeError, ValueError):
+        raise ValueError("Confirm the number of meals.") from None
+    if meals_count <= 0:
+        raise ValueError("Number of meals must be more than zero.")
+    if not shift.photos.filter(consent_confirmed=True).exists():
+        raise ValueError("Upload at least one picture first.")
+    shift.host_attendees = str(attendees).strip()
+    shift.host_meal = str(meal).strip()
+    shift.host_meals_count = meals_count
+    shift.host_submitted_at = timezone.now()
+    shift.host_submitted_by = actor
+    shift.status = Shift.Status.READY_FOR_POST
+    shift.save(update_fields=[
+        "host_attendees", "host_meal", "host_meals_count",
+        "host_submitted_at", "host_submitted_by", "status", "updated_at"])
+    return shift
+
+
+def confirm_sunday_posted(shift, actor):
+    """Organizer copied caption, made FB/IG post -> Completed."""
+    if shift.lifecycle_stage != Shift.Stage.READY_FOR_POST:
+        raise ValueError("This Sunday is not ready for post.")
+    shift.posted_at = timezone.now()
+    shift.posted_by = actor
+    shift.status = Shift.Status.COMPLETED
+    shift.save(update_fields=["posted_at", "posted_by", "status",
+                              "updated_at"])
+    return shift

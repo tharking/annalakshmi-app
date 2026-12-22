@@ -171,7 +171,7 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["home_address"], "1 Private Ln")
         names = {m["name"]: m for m in resp.data["members"]}
-        self.assertEqual(names["Demo Test Family Parent"]["instagram_id"], "@asha.example")
+        self.assertNotIn("instagram_id", names["Demo Test Family Parent"])
         self.assertTrue(names["Kid"]["is_minor"])
 
     def test_other_volunteer_never_sees_private_fields(self):
@@ -341,7 +341,8 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         complete_delivery(shift.delivery_run, meals=55)
         record = ServiceRecord.objects.get(family=fam)
         self.assertEqual(record.meals_served, 55)
-        self.assertEqual(Shift.objects.get(pk=shift.pk).status, Shift.Status.COMPLETED)
+        self.assertEqual(Shift.objects.get(pk=shift.pk).status,
+                         Shift.Status.WAITING_FOR_PICS)
 
 
 class AwardTests(AnnalakshmiAPITestCase):
@@ -635,7 +636,7 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
         # No consent from the adult yet; minor is never tagged.
         self.assertEqual(consented_tags(post, "facebook"), [])
         Consent.objects.create(member=member, kind="social_tagging", granted=True)
-        self.assertEqual(consented_tags(post, "facebook"), ["fb.parent"])
+        self.assertEqual(consented_tags(post, "facebook"), [])  # FB/IG IDs no longer collected
 
 
 class HealthzTests(AnnalakshmiAPITestCase):

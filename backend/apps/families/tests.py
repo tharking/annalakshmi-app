@@ -114,17 +114,17 @@ class AddMemberTests(APITestCase):
                          "instagram_id": "@kid.ig",
                          "whatsapp_id": "kid-wa"})
         self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(resp.data["facebook_id"], "")
-        self.assertEqual(resp.data["instagram_id"], "")
+        self.assertNotIn("facebook_id", resp.data)
+        self.assertNotIn("instagram_id", resp.data)
         self.assertEqual(resp.data["whatsapp_id"], "")
 
-    def test_adult_usernames_stored(self):
+    def test_adult_fb_ig_not_collected(self):
         resp = self.add({"name": "Partner", "relationship": "spouse",
                          "facebook_id": "partner.fb",
                          "instagram_id": "partner.ig"})
         self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(resp.data["facebook_id"], "partner.fb")
-        self.assertEqual(resp.data["instagram_id"], "partner.ig")
+        self.assertNotIn("facebook_id", resp.data)
+        self.assertNotIn("instagram_id", resp.data)
 
     def test_patch_can_clear_phone_to_blank(self):
         member = FamilyMember.objects.create(

@@ -238,7 +238,7 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
 }
 
 const EMPTY_MEMBER: FamilyMember = { name: '', relationship: '', phone: '', date_of_birth: '',
-  facebook_id: '', instagram_id: '', whatsapp_id: '', is_minor_override: false };
+  whatsapp_id: '', is_minor_override: false };
 
 const RELATIONSHIPS: { value: string; label: string }[] = [
   { value: 'spouse', label: 'Spouse' },
@@ -291,8 +291,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
 
   const setChildUnder18 = (v: boolean) => set(v
     // Children under 18 are kept private: no phone or usernames.
-    ? { is_minor_override: true, phone: '', facebook_id: '',
-        instagram_id: '', whatsapp_id: '' }
+    ? { is_minor_override: true, phone: '', whatsapp_id: '' }
     : { is_minor_override: false });
 
   const add = async () => {
@@ -327,10 +326,6 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         ...(member.date_of_birth?.trim()
           ? { date_of_birth: member.date_of_birth.trim() } : {}),
         ...(isChildUnder18 ? { is_minor_override: true } : {}),
-        ...(!isChildUnder18 && member.facebook_id?.trim()
-          ? { facebook_id: member.facebook_id.trim().replace(/^@/, '') } : {}),
-        ...(!isChildUnder18 && member.instagram_id?.trim()
-          ? { instagram_id: member.instagram_id.trim().replace(/^@/, '') } : {}),
         ...(!isChildUnder18 && member.whatsapp_id?.trim()
           ? { whatsapp_id: member.whatsapp_id.trim() } : {}),
       };
@@ -389,12 +384,6 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
             onChangeText={(v) => set({ phone: v })} keyboardType="phone-pad"
             hint={fields.phone
               ?? 'Leave blank if they do not have one. Adults verify their own number with a WhatsApp code.'} />
-          <TextField label="Facebook username (optional, finish later)" value={member.facebook_id}
-            onChangeText={(v) => set({ facebook_id: v })} autoCapitalize="none"
-            hint={fields.facebook_id} />
-          <TextField label="Instagram username (optional, finish later)" value={member.instagram_id}
-            onChangeText={(v) => set({ instagram_id: v })} autoCapitalize="none"
-            hint={fields.instagram_id} />
         </>
       )}
       <TextField label="Date of birth (optional, finish later)" value={member.date_of_birth}

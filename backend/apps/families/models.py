@@ -52,7 +52,9 @@ class FamilyMember(TimeStampedUUIDModel):
                                     default=Relationship.SELF)
     phone = models.CharField(max_length=20, blank=True, db_index=True)
     phone_verified = models.BooleanField(default=False)
-    # DOB and social IDs are finish-later and consent-gated (see Consent).
+    # DOB is finish-later and consent-gated (see Consent).
+    # facebook/instagram columns are deprecated (Dec 21, 2026): no
+    # longer collected or exposed; kept to avoid data-loss migration.
     # Supervisor-supplied values (CSV upload / supervisor create) are
     # UNVERIFIED until the person claims the record and confirms their
     # own details; recognition tagging and birthday logic skip
@@ -74,9 +76,10 @@ class FamilyMember(TimeStampedUUIDModel):
     class Meta:
         ordering = ["-is_primary", "name"]
         constraints = [
-            models.UniqueConstraint(fields=["family", "phone"],
+            # One number belongs to exactly one family (Dec 21, 2026).
+            models.UniqueConstraint(fields=["phone"],
                                     condition=models.Q(phone__gt=""),
-                                    name="uniq_member_phone_per_family"),
+                                    name="uniq_member_phone_one_family"),
         ]
 
     @property
@@ -92,10 +95,15 @@ class FamilyMember(TimeStampedUUIDModel):
             return age < 18
         return bool(self.is_minor_override)
 
+    def save(self, *args, **kwargs):
+        if self.phone:
+            from apps.core.utils import normalize_phone
+            self.phone = normalize_phone(self.phone)
+        super().save(*args, **kwargs)
+
     @property
     def profile_complete(self) -> bool:
-        return bool(self.date_of_birth and (self.facebook_id or self.instagram_id
-                                            or self.whatsapp_id))
+        return bool(self.date_of_birth)
 
     def __str__(self):
         return f"{self.name} ({self.family.name})"

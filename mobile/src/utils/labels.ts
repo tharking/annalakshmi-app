@@ -90,7 +90,10 @@ export function humanLabel(value?: string | null): string {
 
 const STATUS_LABELS: Record<string, string> = {
   // Sundays / service
-  open: 'Needs a family',
+  open: 'Unassigned',
+  unassigned: 'Unassigned',
+  waiting_for_pics: 'Waiting for pics',
+  ready_for_post: 'Ready for post',
   assigned: 'Confirmed',
   confirmed: 'Confirmed',
   completed: 'Completed',

@@ -34,14 +34,24 @@ class ShiftSerializer(serializers.ModelSerializer):
     cook_family = serializers.SerializerMethodField()
     delivery_family = serializers.SerializerMethodField()
     party_id = serializers.SerializerMethodField()
+    lifecycle_stage = serializers.ReadOnlyField()
+    lifecycle_label = serializers.ReadOnlyField()
+    photo_count = serializers.SerializerMethodField()
+    post_caption = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
         fields = ["id", "shelter", "shelter_id", "date", "start_time", "meals_needed",
-                  "status", "menu_items", "notes", "assigned_family",
+                  "status", "lifecycle_stage", "lifecycle_label",
+                  "host_attendees", "host_meal", "host_meals_count",
+                  "host_submitted_at", "posted_at", "photo_count",
+                  "post_caption",
+                  "menu_items", "notes", "assigned_family",
                   "cook_family", "delivery_family", "party_id",
                   "created_at", "updated_at"]
-        read_only_fields = ["id", "status", "created_at", "updated_at"]
+        read_only_fields = ["id", "status", "host_attendees", "host_meal",
+                            "host_meals_count", "host_submitted_at",
+                            "posted_at", "created_at", "updated_at"]
 
     def _slot(self, obj, slot):
         cache = getattr(self, "_slot_cache", None)
@@ -66,6 +76,15 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_delivery_family(self, obj) -> dict | None:
         return self._slot(obj, "delivery")
+
+    def get_photo_count(self, obj) -> int:
+        return obj.photos.count()
+
+    def get_post_caption(self, obj) -> str | None:
+        if obj.lifecycle_stage not in ("ready_for_post", "completed"):
+            return None
+        from .services import sunday_post_caption
+        return sunday_post_caption(obj)
 
     def get_party_id(self, obj) -> str | None:
         parties = sorted(obj.parties.all(), key=lambda x: x.created_at)

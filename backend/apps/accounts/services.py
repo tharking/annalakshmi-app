@@ -174,7 +174,6 @@ def _record_claim_event(user, member, phone, signup_name="",
         memberships__family=family).distinct())
     sensitive = bool(
         family.home_address or member.date_of_birth
-        or member.facebook_id or member.instagram_id
         or family.service_records.exists()
         or family.shift_offers.filter(
             status__in=["accepted", "completed"]).exists()
@@ -345,6 +344,28 @@ def verify_otp_detailed(raw_phone, code, purpose="login", program=None,
     from apps.core.permissions import get_user_family
 
     family = get_user_family(user)
+    if purpose == "login" and family is None:
+        # Family is the unit: every number starts as a one-person
+        # family. Organizer-only logins (supervisor/coordinator with
+        # no volunteer family) are not forced into one.
+        from apps.programs.models import ProgramSupervisor
+        from apps.shelters.models import CoordinatorAssignment
+        organizer_only = (
+            ProgramSupervisor.objects.filter(user=user, is_active=True).exists()
+            or CoordinatorAssignment.objects.filter(user=user).exists())
+        from apps.families.models import FamilyMember as _FM
+        if not organizer_only and not _FM.objects.filter(phone=phone).exists():
+            from apps.families.models import Family, FamilyMember
+            family = Family.objects.create(
+                name=user.name or "My family", created_by=user)
+            FamilyMember.objects.create(
+                family=family, user=user, name=user.name or "Me",
+                relationship=FamilyMember.Relationship.SELF,
+                phone=phone, phone_verified=True, is_primary=True)
+            if program is not None:
+                _join_program_from_signup(user, program,
+                                          shelter_slug=shelter_slug)
+                joined_program_slug = program.slug
     return {"user": user, "token": token, "created": created,
             "claimed_volunteer_record": claimed_member is not None,
             "claim_conflict": conflict is not None,

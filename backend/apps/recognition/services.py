@@ -85,28 +85,9 @@ def generate_recognition_posts(shelter=None, publish=False, program=None):
 
 
 def consented_tags(post, channel):
-    """Social IDs that may be tagged for this post on this channel.
-
-    Only adult members of the post's family who explicitly granted
-    social_tagging consent AND whose social ID is verified (confirmed
-    by the person themselves — a supervisor-supplied ID is never
-    tagged). No consent or unverified ID, no tag; minors never
-    tagged. Award-tier posts have no single family, so no tags.
-    """
-    if not post.family_id:
-        return []
-    field = "facebook_id" if channel == "facebook" else "instagram_id"
-    tags = []
-    members = post.family.members.prefetch_related("consents")
-    for member in members:
-        social_id = getattr(member, field, "")
-        if not social_id or member.is_minor:
-            continue
-        if not getattr(member, f"{field}_verified", False):
-            continue
-        if any(c.kind == "social_tagging" and c.granted for c in member.consents.all()):
-            tags.append(social_id)
-    return tags
+    """FB/IG usernames are no longer collected (Dec 21, 2026), so
+    posts are never auto-tagged; organizer tags manually if known."""
+    return []
 
 
 def publish_recognition_post(post, channels=("facebook", "instagram")):

@@ -81,6 +81,12 @@ class ShiftListView(APIView):
                            date__lte=today + timedelta(days=56))
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
+        stage = request.query_params.get("stage")
+        if stage:
+            # Lifecycle stage filter (derived for past Confirmed).
+            rows = [sh for sh in qs if sh.lifecycle_stage == stage]
+            return Response(ShiftSerializer(
+                rows[:200], many=True, context={"request": request}).data)
         return Response(ShiftSerializer(qs[:200], many=True,
                                         context={"request": request}).data)
 
@@ -500,3 +506,83 @@ class PhotoCreateView(APIView):
         qs = qs.filter(Q(consent_confirmed=True)
                        | Q(uploaded_by=request.user))
         return Response(PhotoSerializer(qs[:200], many=True).data)
+
+
+class SundayHostSubmitView(APIView):
+    """POST shifts/<id>/host-submit/ — host family (or organizer)
+    confirms pics already uploaded + attendees/meal/meals.
+    Waiting for pics -> Ready for post."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request, shift_id):
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program")
+            .prefetch_related("offers__family", "photos"), pk=shift_id)
+        fam = get_user_family(request.user)
+        cook = services.slot_family(shift, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        if not is_host and not can_coordinate_program(
+                request.user, shift.shelter.program):
+            return Response({"detail": "Only the host family can do this."},
+                            status=403)
+        # Optional pics in same request (multipart image files).
+        from .models import Photo
+        consent = str(request.data.get("consent_confirmed", "")).lower() in (
+            "true", "1", "yes")
+        for image in request.FILES.getlist("image"):
+            if not consent:
+                return Response(
+                    {"detail": "Confirm everyone pictured consented."},
+                    status=400)
+            Photo.objects.create(
+                uploaded_by=request.user, shift=shift, image=image,
+                consent_confirmed=True)
+        try:
+            services.submit_host_details(
+                shift, request.user,
+                attendees=request.data.get("attendees", ""),
+                meal=request.data.get("meal", ""),
+                meals_count=request.data.get("meals_count"))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response(ShiftSerializer(
+            shift, context={"request": request}).data)
+
+
+class SundayPostView(APIView):
+    """GET shifts/<id>/post/ caption+pics; POST confirms posted.
+    Ready for post -> Completed. Organizer only."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def _shift(self, request, shift_id):
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program")
+            .prefetch_related("offers__family", "photos"), pk=shift_id)
+        if not can_coordinate_program(request.user, shift.shelter.program):
+            return None, Response({"detail": "Organizer access required."},
+                                  status=403)
+        return shift, None
+
+    def get(self, request, shift_id):
+        shift, err = self._shift(request, shift_id)
+        if err:
+            return err
+        return Response({
+            "shift": ShiftSerializer(shift, context={"request": request}).data,
+            "caption": services.sunday_post_caption(shift),
+            "photos": PhotoSerializer(shift.photos.all(), many=True).data,
+        })
+
+    def post(self, request, shift_id):
+        shift, err = self._shift(request, shift_id)
+        if err:
+            return err
+        try:
+            services.confirm_sunday_posted(shift, request.user)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response(ShiftSerializer(
+            shift, context={"request": request}).data)

@@ -312,3 +312,40 @@ class MergeDuplicatesView(APIView):
                     request.user.pk, mode, counts)
         return Response({"mode": mode, "environment": environment,
                          "counts": counts})
+
+
+class CleanupOrphanFamiliesView(APIView):
+    """POST admin/cleanup-orphan-families/ {mode: dry-run|run}.
+    Removes families with no phone number. Counts only."""
+    permission_classes = [IsAuthenticated, IsStaffOrSuperuser]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        mode = str(request.data.get("mode") or "dry-run").strip().lower()
+        if mode not in ("dry-run", "run"):
+            return Response({"detail": "mode must be 'dry-run' or 'run'."},
+                            status=400)
+        confirm = _parse_bool(request.data.get("confirm_production"),
+                              "confirm_production")
+        if confirm is None:
+            return Response(
+                {"detail": "confirm_production must be true or false."},
+                status=400)
+        environment = getattr(settings, "APP_ENVIRONMENT", "") or "local"
+        if environment == "production" and not confirm:
+            return Response(
+                {"detail": "Refusing cleanup in production without "
+                           "confirm_production=true. Dry-run first."},
+                status=403)
+        out = io.StringIO()
+        try:
+            call_command("cleanup_orphan_families", stdout=out,
+                         dry_run=mode == "dry-run",
+                         confirm_production=confirm)
+        except CommandError:
+            return Response({"detail": "Cleanup failed; nothing written.",
+                             "mode": mode}, status=400)
+        counts = {key: int(value)
+                  for key, value in _COUNT_LINE.findall(out.getvalue())}
+        return Response({"mode": mode, "environment": environment,
+                         "counts": counts})

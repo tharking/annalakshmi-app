@@ -514,7 +514,7 @@ export function ShiftManageScreen(
         {formatDate(s.date)}
         {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
         {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-        {s.status ? ` · ${s.status}` : ''}
+        {s.lifecycle_label ? ` · ${s.lifecycle_label}` : ''}
       </Text>
       <Card>
         <Text style={typography.heading}>Current assignment</Text>

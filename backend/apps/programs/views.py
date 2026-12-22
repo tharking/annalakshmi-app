@@ -250,7 +250,7 @@ class ProgramMembersView(APIView):
         the supervisor's attestation that this existing volunteer
         agreed to WhatsApp coordination; without a basis the opt-in
         stays unknown and no shift messages are sent. Optional
-        date_of_birth/facebook_id/instagram_id are supervisor-supplied
+        date_of_birth is supervisor-supplied
         and stored UNVERIFIED until the person claims and confirms.
         """
         program = _program_or_404(request, slug, manage=True)
@@ -288,8 +288,6 @@ class ProgramMembersView(APIView):
                     family=family, user=None, name=name,
                     relationship=FamilyMember.Relationship.SELF,
                     phone=phone, is_primary=True, date_of_birth=dob,
-                    facebook_id=str(request.data.get("facebook_id", "")),
-                    instagram_id=str(request.data.get("instagram_id", "")),
                     profile_details_source="supervisor_create")
             else:
                 family = member.family

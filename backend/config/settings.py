@@ -232,9 +232,9 @@ WHATSAPP_TEMPLATE_LANGUAGE = os.environ.get("WHATSAPP_TEMPLATE_LANGUAGE", "en_US
 # Approved template names in whichever WhatsApp account is chosen.
 # Defaults preserve the names the code has always sent.
 WHATSAPP_OTP_TEMPLATE = os.environ.get("WHATSAPP_OTP_TEMPLATE", "annalakshmi_otp")
-WHATSAPP_OFFER_TEMPLATE = os.environ.get("WHATSAPP_OFFER_TEMPLATE", "shift_offer")
+WHATSAPP_OFFER_TEMPLATE = os.environ.get("WHATSAPP_OFFER_TEMPLATE", "sunday_cooking_slot")
 WHATSAPP_CONFIRMED_TEMPLATE = os.environ.get(
-    "WHATSAPP_CONFIRMED_TEMPLATE", "shift_confirmed")
+    "WHATSAPP_CONFIRMED_TEMPLATE", "sunday_confirmed")
 WHATSAPP_REMINDER_1MONTH_TEMPLATE = os.environ.get(
     "WHATSAPP_REMINDER_1MONTH_TEMPLATE", "reminder_1month")
 WHATSAPP_REMINDER_1WEEK_TEMPLATE = os.environ.get(

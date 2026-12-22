@@ -32,9 +32,21 @@ class Shift(TimeStampedUUIDModel):
     """One Sunday cook + delivery service for one shelter."""
 
     class Status(models.TextChoices):
-        OPEN = "open", "Open"
-        OFFERED = "offered", "Offered"
-        ASSIGNED = "assigned", "Assigned"
+        # Stored values keep open/offered/assigned for compatibility;
+        # lifecycle_stage presents Unassigned/Confirmed/etc.
+        OPEN = "open", "Unassigned"
+        OFFERED = "offered", "Unassigned (family asked)"
+        ASSIGNED = "assigned", "Confirmed"
+        WAITING_FOR_PICS = "waiting_for_pics", "Waiting for pics"
+        READY_FOR_POST = "ready_for_post", "Ready for post"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    class Stage(models.TextChoices):
+        UNASSIGNED = "unassigned", "Unassigned"
+        CONFIRMED = "confirmed", "Confirmed"
+        WAITING_FOR_PICS = "waiting_for_pics", "Waiting for pics"
+        READY_FOR_POST = "ready_for_post", "Ready for post"
         COMPLETED = "completed", "Completed"
         CANCELLED = "cancelled", "Cancelled"
 
@@ -45,6 +57,18 @@ class Shift(TimeStampedUUIDModel):
     meals_needed = models.PositiveIntegerField(default=50)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
+    # Host confirmation after the Sunday (Waiting for pics -> Ready).
+    host_attendees = models.TextField(blank=True)
+    host_meal = models.CharField(max_length=255, blank=True)
+    host_meals_count = models.PositiveIntegerField(null=True, blank=True)
+    host_submitted_at = models.DateTimeField(null=True, blank=True)
+    host_submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="sunday_host_submissions")
+    posted_at = models.DateTimeField(null=True, blank=True)
+    posted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="sunday_posts_confirmed")
     menu_items = models.ManyToManyField(MenuItem, blank=True, related_name="shifts")
     notes = models.TextField(blank=True)
 
@@ -54,8 +78,32 @@ class Shift(TimeStampedUUIDModel):
                                                name="uniq_shift_per_shelter_date")]
         indexes = [models.Index(fields=["date", "status"])]
 
+    @property
+    def lifecycle_stage(self):
+        """Unassigned -> Confirmed -> Waiting for pics -> Ready for
+        post -> Completed. Past Confirmed Sundays derive Waiting for
+        pics on read; imported past Sundays are stored Completed."""
+        from django.utils import timezone
+        if self.status == self.Status.CANCELLED:
+            return self.Stage.CANCELLED
+        if self.status == self.Status.COMPLETED:
+            return self.Stage.COMPLETED
+        if self.status == self.Status.READY_FOR_POST:
+            return self.Stage.READY_FOR_POST
+        if self.status == self.Status.WAITING_FOR_PICS:
+            return self.Stage.WAITING_FOR_PICS
+        if self.status == self.Status.ASSIGNED:
+            if self.date < timezone.localdate():
+                return self.Stage.WAITING_FOR_PICS
+            return self.Stage.CONFIRMED
+        return self.Stage.UNASSIGNED
+
+    @property
+    def lifecycle_label(self):
+        return self.Stage(self.lifecycle_stage).label
+
     def __str__(self):
-        return f"{self.shelter.name} {self.date} ({self.status})"
+        return f"{self.shelter.name} {self.date} ({self.lifecycle_label})"
 
 
 class ShiftOffer(TimeStampedUUIDModel):

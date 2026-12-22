@@ -43,15 +43,11 @@ def _phone_clash_response(phone, family, exclude_member=None):
     return None
 
 
-_DETAIL_FIELDS = {
-    "date_of_birth": "date_of_birth_verified",
-    "facebook_id": "facebook_id_verified",
-    "instagram_id": "instagram_id_verified",
-}
+_DETAIL_FIELDS = {"date_of_birth": "date_of_birth_verified"}
 
 
 def _mark_detail_verification(member, request_user, changed_fields):
-    """DOB/social IDs are verified only when the person themselves
+    """DOB is verified only when the person themselves
     supplies/confirms them. A family member editing someone else
     (spouse/child) leaves the values unverified, as does any
     supervisor-supplied value; claiming via OTP verifies phone only.
@@ -191,6 +187,10 @@ class FamilyMemberListCreateView(APIView):
         serializer = FamilyMemberSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         member = serializer.save(family=fam)
+        if member.phone and not member.is_minor:
+            # Added adult verifies own number by OTP login (claim);
+            # invite tells them, phone stays unverified until then.
+            self._notify_merged(request, fam, member)
         _mark_detail_verification(
             member, request.user,
             [f for f in _DETAIL_FIELDS if data.get(f)])
@@ -309,6 +309,12 @@ class FamilyMemberDetailView(APIView):
                 if clash is not None:
                     return clash
                 member.phone_verified = False
+        if ("phone" in data and not data.get("phone") and member.phone
+                and not member.family.members.exclude(pk=member.pk)
+                .exclude(phone="").exists()):
+            return Response(
+                {"detail": "A family must have at least one number."},
+                status=400)
         before = {f: getattr(member, f) for f in _DETAIL_FIELDS}
         serializer = FamilyMemberSerializer(member, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -329,6 +335,11 @@ class FamilyMemberDetailView(APIView):
             return Response({"detail": "No family yet."}, status=404)
         if member.is_primary:
             return Response({"detail": "The primary member cannot be removed."}, status=400)
+        if (member.phone and not member.family.members.exclude(pk=member.pk)
+                .exclude(phone="").exists()):
+            return Response(
+                {"detail": "A family must have at least one number."},
+                status=400)
         member.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -389,12 +400,12 @@ class MemberConfirmDetailsView(APIView):
     """POST families/me/members/{id}/confirm-details/
 
     The person confirms their OWN profile details after claiming:
-    {confirm: ["date_of_birth", "facebook_id", "instagram_id"]} marks
+    {confirm: ["date_of_birth"]} marks
     existing (e.g. supervisor-supplied) values verified, and/or new
     values may be supplied in the same call. Only the member linked
     to the signed-in user can confirm their own details — nobody can
-    verify someone else's DOB/social IDs. Until confirmed, tagging
-    and birthday logic skip the values.
+    verify someone else's DOB. Until confirmed, birthday logic
+    skips the value.
     """
 
     serializer_class = FamilyMemberSerializer

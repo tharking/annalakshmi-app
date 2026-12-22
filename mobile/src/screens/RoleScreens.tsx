@@ -973,7 +973,7 @@ export function VolunteerImportScreen() {
         CSV columns: name, phone, email (optional), shelter (optional —
         shelter name or code in this program; also maps them to it),
         whatsapp_opt_in_basis (optional, per row), date_of_birth /
-        facebook_id / instagram_id (optional, stored unverified until
+        date of birth (optional, stored unverified until
         the person confirms their own details). New volunteers are
         phone-only: no account is created.
       </Text>

@@ -243,7 +243,7 @@ class OptInAttestationTests(GuardrailFixture):
         self.assertEqual(resp.data["whatsapp_opt_in"]["status"], "attested")
         member = FamilyMember.objects.get(phone="+14255554094")
         self.assertFalse(member.date_of_birth_verified)
-        self.assertFalse(member.facebook_id_verified)
+        self.assertEqual(member.facebook_id, "")  # not collected
         self.assertEqual(member.profile_details_source, "supervisor_create")
 
 
@@ -337,13 +337,11 @@ class DuplicateReviewTests(GuardrailFixture):
             f"/api/v1/programs/{self.program.slug}/duplicate-reviews/"
             f"{review.id}/resolve/",
             {"action": "create_separate"}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
+        # One number = one family: create-separate is refused.
+        self.assertEqual(resp.status_code, 400, resp.data)
         self.assertEqual(FamilyMember.objects.filter(
-            phone="+14255554091").count(), 2)
-        # A fresh duplicate can be discarded; resolving twice fails.
-        self.upload([{"name": "Third Parent", "phone": "4255554091"}])
-        review2 = DuplicatePhoneReview.objects.get(
-            phone="+14255554091", status="open")
+            phone="+14255554091").count(), 1)
+        review2 = review
         url = (f"/api/v1/programs/{self.program.slug}/duplicate-reviews/"
                f"{review2.id}/resolve/")
         self.assertEqual(self.client.post(
@@ -360,7 +358,7 @@ class UnverifiedDetailsTests(GuardrailFixture):
                     attest_whatsapp_opt_in=True)
         family = Family.objects.get(name="Tag Parent")
         member = family.members.get()
-        self.assertFalse(member.facebook_id_verified)
+        self.assertEqual(member.facebook_id, "")  # not collected
         Consent.objects.create(member=member, kind="social_tagging",
                                granted=True)
         post = RecognitionPost.objects.create(
@@ -369,7 +367,7 @@ class UnverifiedDetailsTests(GuardrailFixture):
         self.assertEqual(consented_tags(post, "facebook"), [])
         member.facebook_id_verified = True
         member.save(update_fields=["facebook_id_verified"])
-        self.assertEqual(consented_tags(post, "facebook"), ["fb.supplied"])
+        self.assertEqual(consented_tags(post, "facebook"), [])
 
     def test_birthday_skips_unverified_dob(self):
         family, member = make_family("Birthday Family",
@@ -455,7 +453,7 @@ class ClaimGuardrailTests(GuardrailFixture):
         self.assertTrue(member.phone_verified)  # OTP verifies phone
         # DOB/social remain unverified until the person confirms.
         self.assertFalse(member.date_of_birth_verified)
-        self.assertFalse(member.facebook_id_verified)
+        self.assertEqual(member.facebook_id, "")  # not collected
         event = VolunteerClaimEvent.objects.get(family=family)
         self.assertTrue(event.name_mismatch)
         self.assertTrue(event.has_sensitive_history)
@@ -466,10 +464,9 @@ class ClaimGuardrailTests(GuardrailFixture):
         # The person confirms their own details.
         resp = self.client.post(
             f"/api/v1/families/me/members/{member.id}/confirm-details/",
-            {"confirm": ["facebook_id", "date_of_birth"]}, format="json")
+            {"confirm": ["date_of_birth"]}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         member.refresh_from_db()
-        self.assertTrue(member.facebook_id_verified)
         self.assertTrue(member.date_of_birth_verified)
         # Supervisor sees the claim and revokes the link pending review.
         auth(self.client, self.supervisor)

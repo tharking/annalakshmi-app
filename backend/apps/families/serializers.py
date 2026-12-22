@@ -1,11 +1,10 @@
 """Privacy-first serializers.
 
 - Own family (or organizer): full member detail incl. date of
-  birth, Facebook/Instagram usernames and phone.
+  birth and phone. FB/IG usernames are no longer collected.
 - Any other volunteer: family name + area only. Never date of birth,
   usernames, home address, or phone. Children under 18 get no extra
-  exposure anywhere, and their social usernames are never stored
-  through this serializer.
+  exposure anywhere.
 
 Errors are written for people, per field: the app shows each message
 next to the field it belongs to, so no raw choice/enum text leaks.
@@ -79,10 +78,6 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
         error_messages={"invalid": "Enter the date of birth as "
                                    "YYYY-MM-DD, or leave it blank and "
                                    "finish it later."})
-    facebook_id = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, max_length=120)
-    instagram_id = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, max_length=120)
     whatsapp_id = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, max_length=120)
     is_minor_override = serializers.BooleanField(
@@ -102,13 +97,8 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
         return mapped
 
     def validate_phone(self, value):
-        return str(value or "").strip()
-
-    def validate_facebook_id(self, value):
-        return str(value or "").strip()
-
-    def validate_instagram_id(self, value):
-        return str(value or "").strip()
+        from apps.core.utils import normalize_phone
+        return normalize_phone(value) if str(value or "").strip() else ""
 
     def validate_whatsapp_id(self, value):
         return str(value or "").strip()
@@ -121,8 +111,8 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        # Children under 18 are kept private: no Facebook/Instagram/
-        # WhatsApp usernames are stored for them, whatever was sent.
+        # Children under 18 are kept private: no WhatsApp username
+        # is stored for them, whatever was sent.
         dob = attrs.get("date_of_birth",
                         getattr(self.instance, "date_of_birth", None))
         minor_flag = attrs.get(
@@ -135,8 +125,6 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
                 (today.month, today.day) < (dob.month, dob.day))
             is_child = age < 18
         if is_child:
-            attrs["facebook_id"] = ""
-            attrs["instagram_id"] = ""
             attrs["whatsapp_id"] = ""
         return attrs
 
@@ -144,8 +132,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
         model = FamilyMember
         fields = ["id", "family", "name", "relationship", "phone", "phone_verified",
                   "date_of_birth", "date_of_birth_verified",
-                  "facebook_id", "facebook_id_verified",
-                  "instagram_id", "instagram_id_verified", "whatsapp_id",
+                  "whatsapp_id",
                   "profile_details_source",
                   "is_primary", "is_minor", "is_minor_override",
                   "profile_complete", "consents",
@@ -153,14 +140,14 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
         # Verified flags are set only by the person's own confirmation
         # (confirm-details / self edit), never by a payload flag.
         read_only_fields = ["id", "family", "phone_verified",
-                            "date_of_birth_verified", "facebook_id_verified",
-                            "instagram_id_verified", "profile_details_source",
+                            "date_of_birth_verified",
+                            "profile_details_source",
                             "created_at", "updated_at"]
 
 
 class PublicFamilySerializer(serializers.ModelSerializer):
     name = serializers.SerializerMethodField()
-    """Safe view for other volunteers: no address/phone/DOB/social, ever."""
+    """Safe view for other volunteers: no address/phone/DOB, ever."""
 
     member_count = serializers.SerializerMethodField()
 

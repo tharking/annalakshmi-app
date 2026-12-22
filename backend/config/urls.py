@@ -15,7 +15,12 @@ from apps.accounts.views import (
 )
 from apps.communications.views import WhatsAppWebhookView
 from apps.core import views as web
-from apps.core.admin_views import CleanupNamesView, ImportRealDataView, MergeDuplicatesView
+from apps.core.admin_views import (
+    CleanupNamesView,
+    CleanupOrphanFamiliesView,
+    ImportRealDataView,
+    MergeDuplicatesView,
+)
 from apps.families.views import (
     FamilyCreateView,
     FamilyMemberDetailView,
@@ -111,6 +116,8 @@ from apps.shifts.views import (
     PhotoCreateView,
     ShiftGenerateView,
     ShiftListView,
+    SundayHostSubmitView,
+    SundayPostView,
     WaitlistView,
 )
 
@@ -126,6 +133,9 @@ api = [
          name="admin-cleanup-names"),
     path("admin/merge-duplicates/", MergeDuplicatesView.as_view(),
          name="admin-merge-duplicates"),
+    path("admin/cleanup-orphan-families/",
+         CleanupOrphanFamiliesView.as_view(),
+         name="admin-cleanup-orphan-families"),
     path("programs/", ProgramListCreateView.as_view(), name="program-list"),
     path("programs/mine/", MyProgramsView.as_view(), name="programs-mine"),
     path("programs/signup-by-shelter/<slug:shelter_slug>/",
@@ -264,6 +274,10 @@ api = [
          ShiftAssignView.as_view(action="unassign"), name="shift-unassign"),
     path("shifts/<uuid:shift_id>/apply/",
          ShiftApplyView.as_view(), name="shift-apply"),
+    path("shifts/<uuid:shift_id>/host-submit/",
+         SundayHostSubmitView.as_view(), name="sunday-host-submit"),
+    path("shifts/<uuid:shift_id>/post/",
+         SundayPostView.as_view(), name="sunday-post"),
     path("shifts/<uuid:shift_id>/applications/",
          ShiftApplyView.as_view(), name="shift-applications"),
     path("applications/mine/", MyApplicationsView.as_view(),

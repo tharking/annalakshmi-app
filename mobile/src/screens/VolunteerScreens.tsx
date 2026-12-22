@@ -952,7 +952,7 @@ export function FamilyProfileScreen() {
     name: '', city: '', area: '', contact_email: '', home_address: '',
   });
   const [memberEdits, setMemberEdits] = useState<Record<string, {
-    facebook_id: string; instagram_id: string; whatsapp_id: string;
+    whatsapp_id: string;
   }>>({});
   const [consentMemberId, setConsentMemberId] = useState<Id | undefined>();
   const [consent, setConsent] = useState({
@@ -962,7 +962,7 @@ export function FamilyProfileScreen() {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [ownDetails, setOwnDetails] = useState({
-    date_of_birth: '', facebook_id: '', instagram_id: '',
+    date_of_birth: '',
   });
 
   useEffect(() => {
@@ -976,8 +976,6 @@ export function FamilyProfileScreen() {
       for (const m of f.members ?? []) {
         if (m.id) {
           edits[String(m.id)] = {
-            facebook_id: m.facebook_id ?? '',
-            instagram_id: m.instagram_id ?? '',
             whatsapp_id: m.whatsapp_id ?? '',
           };
         }
@@ -989,8 +987,6 @@ export function FamilyProfileScreen() {
       if (own) {
         setOwnDetails({
           date_of_birth: own.date_of_birth ?? '',
-          facebook_id: own.facebook_id ?? '',
-          instagram_id: own.instagram_id ?? '',
         });
       }
     }
@@ -1085,12 +1081,12 @@ export function FamilyProfileScreen() {
           }, 'family')} />
         {sectionNotice('family')}
       </Card>
-      <Text style={typography.heading}>Members and usernames</Text>
+      <Text style={typography.heading}>Family members</Text>
       {members.length === 0
         ? <EmptyState title="No members yet" message="Add members so everyone is thanked." />
         : members.map((m) => {
           const edit = memberEdits[String(m.id)] ?? {
-            facebook_id: '', instagram_id: '', whatsapp_id: '',
+            whatsapp_id: '',
           };
           const setEdit = (patch: Partial<typeof edit>) => setMemberEdits(
             (all) => ({ ...all, [String(m.id)]: { ...edit, ...patch } }));
@@ -1107,21 +1103,10 @@ export function FamilyProfileScreen() {
                   {m.date_of_birth_verified ? ' · confirmed' : ' · not confirmed yet'}
                 </Text>
               ) : null}
-              {(m.facebook_id && !m.facebook_id_verified)
-                || (m.instagram_id && !m.instagram_id_verified) ? (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {m.facebook_id && !m.facebook_id_verified
-                    ? <Chip label="Facebook username not confirmed yet" /> : null}
-                  {m.instagram_id && !m.instagram_id_verified
-                    ? <Chip label="Instagram username not confirmed yet" /> : null}
-                </View>
-              ) : null}
-              {(!m.date_of_birth_verified && m.date_of_birth)
-                || (m.facebook_id && !m.facebook_id_verified)
-                || (m.instagram_id && !m.instagram_id_verified) ? (
+              {(!m.date_of_birth_verified && m.date_of_birth) ? (
                 <Text style={typography.small}>
-                  Details that are not confirmed yet are not used for
-                  thank-you posts or birthday wishes until the person
+                  Date of birth that is not confirmed yet is not used for
+                  birthday wishes until the person
                   confirms their own details.
                 </Text>
               ) : null}
@@ -1132,25 +1117,19 @@ export function FamilyProfileScreen() {
                 </Text>
               ) : String(m.id) === String(ownMemberId) ? (
                 <Text style={typography.small}>
-                  Your own usernames are in &ldquo;Confirm your own
+                  Your own details are in &ldquo;Confirm your own
                   details&rdquo; below, so you only enter them once.
                 </Text>
               ) : (
                 <>
-                  <TextField label="Facebook username (optional)" value={edit.facebook_id}
-                    onChangeText={(v) => setEdit({ facebook_id: v })}
-                    autoCapitalize="none" />
-                  <TextField label="Instagram username (optional)" value={edit.instagram_id}
-                    onChangeText={(v) => setEdit({ instagram_id: v })}
-                    autoCapitalize="none" />
                   <TextField label="WhatsApp number (optional)" value={edit.whatsapp_id}
                     onChangeText={(v) => setEdit({ whatsapp_id: v })}
                     autoCapitalize="none" />
-                  <Button title={`Save ${m.name}'s usernames`} variant="secondary"
+                  <Button title={`Save ${m.name}'s WhatsApp number`} variant="secondary"
                     loading={busy}
                     onPress={() => m.id && void act(async () => {
                       await api.updateMember(m.id!, edit);
-                      return `${m.name}'s usernames saved.`;
+                      return `${m.name}'s WhatsApp number saved.`;
                     }, `member:${m.id}`)} />
                   {sectionNotice(`member:${m.id}`)}
                 </>
@@ -1179,8 +1158,6 @@ export function FamilyProfileScreen() {
         const fields = [
           ['date_of_birth', 'Date of birth (YYYY-MM-DD)',
             ownMember.date_of_birth_verified],
-          ['facebook_id', 'Facebook username', ownMember.facebook_id_verified],
-          ['instagram_id', 'Instagram username', ownMember.instagram_id_verified],
         ] as const;
         const unverified = fields.filter(
           ([key, , verified]) => ownDetails[key].trim() && !verified);
@@ -1189,8 +1166,8 @@ export function FamilyProfileScreen() {
             <Text style={typography.heading}>Confirm your own details</Text>
             <Text style={typography.small}>
               For {ownMember.name}. An organizer may have supplied
-              these when adding you; they stay unconfirmed — no tagging
-              in thank-you posts, no birthday wish — until you confirm
+              this when adding you; it stays unconfirmed, no birthday
+              wish, until you confirm
               them yourself. Only you can confirm your own details.
               Correct anything wrong, then confirm.
             </Text>
@@ -1218,17 +1195,13 @@ export function FamilyProfileScreen() {
                 const values = {
                   ...(ownDetails.date_of_birth.trim()
                     ? { date_of_birth: ownDetails.date_of_birth.trim() } : {}),
-                  ...(ownDetails.facebook_id.trim()
-                    ? { facebook_id: ownDetails.facebook_id.trim() } : {}),
-                  ...(ownDetails.instagram_id.trim()
-                    ? { instagram_id: ownDetails.instagram_id.trim() } : {}),
                 };
                 if (!Object.keys(values).length) {
                   throw new Error('Enter at least one detail to confirm.');
                 }
                 const result = await api.confirmMyDetails(ownMember.id!, {
                   confirm: Object.keys(values) as (
-                    'date_of_birth' | 'facebook_id' | 'instagram_id')[],
+                    'date_of_birth')[],
                   ...values,
                 });
                 const confirmed = result.confirmed_fields ?? [];
@@ -1239,8 +1212,6 @@ export function FamilyProfileScreen() {
                 }
                 const names: Record<string, string> = {
                   date_of_birth: 'date of birth',
-                  facebook_id: 'Facebook username',
-                  instagram_id: 'Instagram username',
                 };
                 return `Confirmed: ${confirmed
                   .map((f) => names[f] ?? 'detail').join(', ')}.`;

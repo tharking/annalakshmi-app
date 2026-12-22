@@ -228,7 +228,7 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         self.assertIn(resp.status_code, (200, 201), resp.data)
         self.assertTrue(ShelterVolunteer.objects.filter(
             shelter=self.shelter_a2, family=family, is_active=True).exists())
-        # Family profile + FB/IG + consents update.
+        # Family profile + consents update (FB/IG no longer collected).
         resp = self.client.patch("/api/v1/families/me/", {
             "name": "Phone Only Family", "city": "Bothell",
             "contact_email": "family@example.org"}, format="json")
@@ -240,8 +240,8 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
                 "consents": {"social_tagging": True, "photo": True}},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["facebook_id"], "fb.phoneonly")
-        self.assertEqual(resp.data["instagram_id"], "@phoneonly")
+        self.assertNotIn("facebook_id", resp.data)
+        self.assertNotIn("instagram_id", resp.data)
         granted = {c["kind"] for c in resp.data["consents"] if c["granted"]}
         self.assertEqual(granted, {"social_tagging", "photo"})
         resp = self.client.post(
@@ -306,11 +306,12 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         self.assertEqual(history["totals"]["service_records"], 1)
         self.assertEqual(history["totals"]["upcoming"], 1)
         # Old number no longer signs in to this account: at most a
-        # fresh empty account with no family/history.
+        # fresh empty account/family with no history.
         backdate_otp()
         resp = self.login_via_api("+14255553099")
         self.assertNotEqual(resp.data["user"]["id"], str(user.id))
-        self.assertIsNone(resp.data["family_id"])
+        # Fresh one-person family, never the old family's history.
+        self.assertNotEqual(resp.data["family_id"], str(family.id))
         self.assertFalse(resp.data["claimed_volunteer_record"])
 
     def test_claimed_family_post_families_with_program_slug_joins(self):
@@ -345,7 +346,8 @@ class ClaimConflictTests(SelfServiceFixture):
         resp = self.login_via_api("+14255553199")
         self.assertFalse(resp.data["claimed_volunteer_record"])
         self.assertTrue(resp.data["claim_conflict"])
-        self.assertIsNone(resp.data["family_id"])  # own account, no history
+        # Own one-person family, never the claimed family's history.
+        self.assertNotEqual(resp.data["family_id"], str(family.id))
         member.refresh_from_db()
         self.assertEqual(member.user, other_user)  # never merged
         conflict = VolunteerClaimConflict.objects.get()
@@ -389,28 +391,13 @@ class ClaimConflictTests(SelfServiceFixture):
         self.assertEqual(len(self.client.get(
             "/api/v1/programs/program-a/claim-conflicts/?status=all").data), 1)
 
-    def test_ambiguous_multiple_records_claim_none_both_supervisors_see(self):
-        fam_a, member_a = make_family("Ambiguous A", phone="+14255553299")
-        join_program(fam_a, self.prog_a)
-        fam_b, member_b = make_family("Ambiguous B", phone="+14255553299")
-        join_program(fam_b, self.prog_b)
-        resp = self.login_via_api("+14255553299")
-        self.assertFalse(resp.data["claimed_volunteer_record"])
-        self.assertTrue(resp.data["claim_conflict"])
-        self.assertIsNone(resp.data["family_id"])
-        member_a.refresh_from_db()
-        member_b.refresh_from_db()
-        self.assertIsNone(member_a.user)
-        self.assertIsNone(member_b.user)
-        conflict = VolunteerClaimConflict.objects.get()
-        self.assertEqual(conflict.kind, "ambiguous_multiple")
-        self.assertEqual({p.slug for p in conflict.programs.all()},
-                         {"program-a", "program-b"})
-        for sup, slug in ((self.sup_a, "program-a"), (self.sup_b, "program-b")):
-            auth(self.client, sup)
-            rows = self.client.get(
-                f"/api/v1/programs/{slug}/claim-conflicts/").data
-            self.assertEqual(len(rows), 1)
+    def test_ambiguous_multiple_records_impossible_one_number_one_family(self):
+        # DB constraint: same phone cannot exist in two families.
+        from django.db import IntegrityError, transaction
+        make_family("Ambiguous A", phone="+14255553299")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                make_family("Ambiguous B", phone="+14255553299")
 
     def test_user_already_in_another_family_no_merge(self):
         user = make_user("+14255553399", "Has Family")

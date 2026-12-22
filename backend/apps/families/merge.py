@@ -20,8 +20,7 @@ from .models import Consent, Family, FamilyMember
 
 _FILL_FIELDS = ("home_address", "contact_email", "city", "area",
                 "preferred_shelter")
-_MEMBER_FILL = ("name", "phone", "date_of_birth", "facebook_id",
-                "instagram_id", "whatsapp_id")
+_MEMBER_FILL = ("name", "phone", "date_of_birth", "whatsapp_id")
 
 
 def _merge_member_into(existing, absorbed):
@@ -37,8 +36,7 @@ def _merge_member_into(existing, absorbed):
         if not getattr(existing, field) and getattr(absorbed, field):
             setattr(existing, field, getattr(absorbed, field))
             changed.append(field)
-    for flag in ("date_of_birth_verified", "facebook_id_verified",
-                 "instagram_id_verified"):
+    for flag in ("date_of_birth_verified",):
         if getattr(absorbed, flag) and not getattr(existing, flag):
             setattr(existing, flag, True)
             changed.append(flag)

@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Share, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type { Offer, Shelter, Shift } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
-  Notice, Screen, ShelterPicker,
+  Notice, Screen, ShelterPicker, TextField,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -21,10 +21,11 @@ const useNav = () => useNavigation<Nav>();
 
 /** Plain-language labels (audit §5); raw API values never shown. */
 const STATUS_LABELS: Record<string, string> = {
-  open: 'Needs a family', assigned: 'Family confirmed', confirmed: 'Confirmed',
+  open: 'Unassigned', unassigned: 'Unassigned', assigned: 'Confirmed', confirmed: 'Confirmed',
+  waiting_for_pics: 'Waiting for pics', ready_for_post: 'Ready for post',
   offered: 'Waiting for your reply', accepted: 'Confirmed',
   declined: 'Declined', pending: 'Waiting', approved: 'Confirmed',
-  rejected: 'Not this time', completed: 'Done', cancelled: 'Cancelled',
+  rejected: 'Not this time', completed: 'Completed', cancelled: 'Cancelled',
   en_route: 'On our way', delivered: 'Delivered', scheduled: 'Planned',
   active: 'Active', waiting: 'Waiting', claimed: 'Substitute found',
   expired: 'Expired', none: 'No level yet',
@@ -51,10 +52,102 @@ const organizerLabel = (program?: {
 
 export { HomeScreen } from './HomeScreens';
 
+
+const STAGES: [string, string][] = [
+  ['unassigned', 'Unassigned'], ['confirmed', 'Confirmed'],
+  ['waiting_for_pics', 'Waiting for pics'],
+  ['ready_for_post', 'Ready for post'], ['completed', 'Completed'],
+  ['cancelled', 'Cancelled'],
+];
+const stageOf = (s: Shift) => s.lifecycle_stage
+  ?? (s.status === 'assigned' ? 'confirmed'
+    : s.status === 'completed' ? 'completed'
+    : s.status === 'cancelled' ? 'cancelled' : 'unassigned');
+
+function SundayCard({ s, canManage, isHost, onDone }: {
+  s: Shift; canManage: boolean; isHost: boolean;
+  onDone: () => Promise<void>;
+}) {
+  const navigation = useNav();
+  const [attendees, setAttendees] = useState(s.host_attendees ?? '');
+  const [meal, setMeal] = useState(s.host_meal ?? '');
+  const [meals, setMeals] = useState(
+    s.host_meals_count ? String(s.host_meals_count) : '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const stage = stageOf(s);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setError(undefined);
+    try { await fn(); await onDone(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'That did not go through.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <Text style={typography.heading}>{s.shelter?.name ?? 'Sunday service'}</Text>
+      <Text style={typography.body}>
+        {formatDate(s.date)}
+        {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
+        {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
+      </Text>
+      <Text style={typography.small}>
+        Cooking: {s.cook_family?.name ?? 'needs a family'} · Delivering:{' '}
+        {s.delivery_family?.name ?? 'needs a family'}
+      </Text>
+      <Chip label={s.lifecycle_label ?? statusLabel(stage)} selected />
+      {error ? <Notice message={error} tone="error" /> : null}
+      {stage === 'waiting_for_pics' && (isHost || canManage) ? (
+        <>
+          <Text style={typography.small}>
+            Upload pics, then confirm who attended, meal prepared,
+            and number of meals.
+          </Text>
+          <Button title={`Upload pics${s.photo_count ? ` (${s.photo_count} added)` : ''}`}
+            variant="secondary"
+            onPress={() => navigation.navigate('PhotoUpload', { shiftId: s.id })} />
+          <TextField label="Who attended" value={attendees}
+            onChangeText={setAttendees} placeholder="Names of everyone who cooked" />
+          <TextField label="Meal prepared" value={meal}
+            onChangeText={setMeal} placeholder="e.g. Rajma, rice and salad" />
+          <TextField label="Number of meals" value={meals}
+            onChangeText={setMeals} keyboardType="numeric" />
+          <Button title="Confirm — ready for post" loading={busy}
+            onPress={() => void act(() => api.hostSubmitSunday(s.id, {
+              attendees: attendees.trim(), meal: meal.trim(),
+              meals_count: Number(meals),
+            }))} />
+        </>
+      ) : null}
+      {stage === 'ready_for_post' && canManage ? (
+        <>
+          <Text style={typography.small}>
+            Copy this caption for Facebook / Instagram, add the pics,
+            make the post, then confirm.
+          </Text>
+          <Text selectable style={typography.body}>{s.post_caption ?? ''}</Text>
+          <Button title="Copy / share caption" variant="secondary"
+            onPress={() => void Share.share({ message: s.post_caption ?? '' })} />
+          <Button title="Posted — mark completed" loading={busy}
+            onPress={() => void act(() => api.confirmSundayPosted(s.id))} />
+        </>
+      ) : null}
+      {canManage ? (
+        <Button title="Assign a family / manage this Sunday" variant="secondary"
+          onPress={() => navigation.navigate('ShiftManage', { shiftId: s.id })} />
+      ) : null}
+      {s.party_id ? (
+        <Button title="Cook together: invite card" variant="ghost"
+          onPress={() => navigation.navigate('PartyDetail',
+            { partyId: s.party_id! })} />
+      ) : null}
+    </Card>
+  );
+}
+
 export function ShiftsScreen() {
   const navigation = useNav();
   const {
-    currentProgram, isSupervisor, isCoordinator, isVolunteer, coordinatorShelterIds,
+    currentProgram, isSupervisor, isCoordinator, isVolunteer, coordinatorShelterIds, user,
   } = useAuth();
   const { data, error, loading, reload } = useAsync(
     () => api.shifts(currentProgram?.slug), [currentProgram?.slug]);
@@ -77,30 +170,22 @@ export function ShiftsScreen() {
       {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
         : sorted.length === 0
           ? <EmptyState title="No Sundays yet" message="Sundays will appear here once they are added." />
-          : sorted.map((s) => (
-              <Card key={String(s.id)}>
-                <Text style={typography.heading}>{s.shelter?.name ?? 'Sunday service'}</Text>
-                <Text style={typography.body}>
-                  {formatDate(s.date)}
-                  {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-                  {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-                </Text>
-                <Text style={typography.small}>
-                  Cooking: {s.cook_family?.name ?? 'needs a family'} · Delivering:{' '}
-                  {s.delivery_family?.name ?? 'needs a family'}
-                </Text>
-                {s.status ? <Chip label={statusLabel(s.status)} /> : null}
-                {canManage(s.shelter?.id) ? (
-                  <Button title="Assign a family / manage this Sunday" variant="secondary"
-                    onPress={() => navigation.navigate('ShiftManage',
-                      { shiftId: s.id })} />
-                ) : null}
-                {s.party_id ? (
-                  <Button title="Cook together: invite card" variant="ghost"
-                    onPress={() => navigation.navigate('PartyDetail',
-                      { partyId: s.party_id! })} />
-                ) : null}
-              </Card>))}
+          : STAGES.map(([stage, label]) => {
+              const rows = sorted.filter((x) => stageOf(x) === stage);
+              if (!rows.length) return null;
+              return (
+                <View key={stage} style={{ gap: 8 }}>
+                  <Text style={typography.heading}>{label} ({rows.length})</Text>
+                  {rows.map((s) => (
+                    <SundayCard key={String(s.id)} s={s}
+                      canManage={canManage(s.shelter?.id)}
+                      isHost={Boolean(user?.family_id && s.cook_family?.id
+                        && String(user.family_id) === String(s.cook_family.id))}
+                      onDone={reload} />
+                  ))}
+                </View>
+              );
+            })}
       <Button title="Refresh" variant="ghost" onPress={reload} />
     </Screen>
   );

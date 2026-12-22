@@ -10,7 +10,7 @@ whatsapp_opt_in_basis (optional; the supervisor's attestation that
 this existing volunteer agreed to WhatsApp coordination — a
 confirm-level default basis may cover rows without their own column,
 and rows with no basis at all stay opt-in ``unknown`` and receive no
-shift messages), date_of_birth / facebook_id / instagram_id
+shift messages), date_of_birth
 (optional, supervisor-supplied and therefore UNVERIFIED until the
 person claims and confirms them).
 
@@ -283,8 +283,6 @@ def confirm_volunteer_rows(program, rows, actor, default_basis=""):
             # Supervisor-supplied profile details: unverified until
             # the person claims and confirms them.
             date_of_birth=date_cls.fromisoformat(dob_raw) if dob_raw else None,
-            facebook_id=(row.get("facebook_id") or "").strip(),
-            instagram_id=(row.get("instagram_id") or "").strip(),
             profile_details_source="supervisor_csv")
         _apply_shelter_and_membership(program, family, shelter, actor)
         record, _ = _record_upload_opt_in(
@@ -337,29 +335,11 @@ def resolve_duplicate_review(review, action, actor, note=""):
         resolved_family = family
         review.status = DuplicatePhoneReview.Status.RESOLVED
     elif action == DuplicatePhoneReview.Resolution.CREATE_SEPARATE:
-        row = review.row_data or {}
-        family = Family.objects.create(
-            name=review.incoming_family_name or review.incoming_name,
-            created_by=None, contact_email=review.incoming_email,
-            city=row.get("city", ""), area=row.get("area", ""),
-            preferred_shelter=review.incoming_shelter)
-        dob_raw = (row.get("date_of_birth") or row.get("dob") or "").strip()
-        try:
-            dob = date_cls.fromisoformat(dob_raw) if dob_raw else None
-        except ValueError:
-            dob = None
-        FamilyMember.objects.create(
-            family=family, user=None, name=review.incoming_name,
-            relationship=FamilyMember.Relationship.SELF,
-            phone=review.phone, is_primary=True, date_of_birth=dob,
-            facebook_id=(row.get("facebook_id") or "").strip(),
-            instagram_id=(row.get("instagram_id") or "").strip(),
-            profile_details_source="supervisor_csv")
-        _apply_shelter_and_membership(program, family,
-                                      review.incoming_shelter, actor)
-        _record_upload_opt_in(program, family, review.opt_in_basis, actor)
-        resolved_family = family
-        review.status = DuplicatePhoneReview.Status.RESOLVED
+        # One number = one family: a separate family with the same
+        # number can no longer be created. Merge or discard instead.
+        raise ValueError(
+            "That number already belongs to a family. "
+            "Merge into that family or discard this row.")
     else:  # discard
         review.status = DuplicatePhoneReview.Status.DISCARDED
     review.resolution_action = action
@@ -373,7 +353,7 @@ def resolve_duplicate_review(review, action, actor, note=""):
 
 def supervisor_family_payload(family, program):
     """Privacy-safe supervisor view: contact fields needed to manage
-    the volunteer list; never DOB, social IDs, home address, minors."""
+    the volunteer list; never DOB, home address, minors."""
     primary = family.members.filter(is_primary=True).first() \
         or family.members.order_by("created_at").first()
     membership = family.program_memberships.filter(program=program).first()

@@ -508,13 +508,12 @@ export interface MetaConnectSelectResult {
 export interface Consent { id?: Id; kind: string; granted: boolean; }
 export interface FamilyMember {
   id?: Id; name: string; relationship?: string; phone?: string;
-  date_of_birth?: string; facebook_id?: string; instagram_id?: string;
+  date_of_birth?: string;
   whatsapp_id?: string; is_minor?: boolean; is_minor_override?: boolean | null;
   is_primary?: boolean; phone_verified?: boolean; profile_complete?: boolean;
   /** Supervisor-supplied DOB/FB/IG stay unverified (no tagging, no
    * birthday wish) until the person confirms their own details. */
-  date_of_birth_verified?: boolean; facebook_id_verified?: boolean;
-  instagram_id_verified?: boolean; profile_details_source?: string;
+  date_of_birth_verified?: boolean; profile_details_source?: string;
   consents?: Consent[];
 }
 /** confirm-details response: the member plus which fields verified. */
@@ -528,9 +527,16 @@ export interface Family {
   program_slug?: string;
   members?: FamilyMember[];
 }
+export type SundayStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
+  | 'ready_for_post' | 'completed' | 'cancelled';
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
+  lifecycle_stage?: SundayStage; lifecycle_label?: string;
+  host_attendees?: string; host_meal?: string;
+  host_meals_count?: number | null; host_submitted_at?: string | null;
+  posted_at?: string | null; photo_count?: number;
+  post_caption?: string | null;
   menu_items?: Id[];
   assigned_family?: PublicFamily | null;
   cook_family?: PublicFamily | null;
