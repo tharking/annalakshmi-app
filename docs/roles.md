@@ -292,11 +292,15 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   counts as the introduction: the first shift message does not
   repeat it.
 - **Auto-scheduling off by default** (Kamal, Dec 22 2026): every
-  volunteer starts with auto-scheduling off. An organizer explicitly
-  enables it for a few families (whatsapp-opt-in `auto` + main
-  shelter, basis recorded); only then are Sundays offered
-  automatically. Signup, login, shelter joining, YES and START
-  never enable it.
+  volunteer starts with auto-scheduling off. An organizer
+  (whatsapp-opt-in `auto` + main shelter, basis recorded) or the
+  family itself (`POST programs/<slug>/me/auto-scheduling/`
+  `{enabled: true}`) explicitly enables it; only then are
+  Sundays offered automatically. The family can turn it off any
+  time. Turning it on requires an organizer-set main shelter:
+  without one, the family's request is recorded for organizers
+  (`auto_scheduling_requested`) and it stays off. Signup, login,
+  shelter joining, YES and START never enable it.
 - **Two-level opt-out.** (1) **Auto-scheduling opt-out**
   (MANUAL / manual-only, and the default off state): no
   auto-scheduling/offer messages and scheduling ranking flags them
@@ -307,7 +311,7 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   **STOP** is program opt-out plus a phone-level suppression
   (honoured even with no matching record, survives later uploads).
   YES clears a MANUAL opt-out (auto-scheduling still needs an
-  organizer to enable it) but never overrides STOP.
+  explicit organizer or family turn-on) but never overrides STOP.
   Rejoin/reactivation: **START** reply (confirmed, membership
   active, MANUAL cleared, fresh welcome), supervisor
   re-add with attestation after LEAVE (never after STOP), or the
