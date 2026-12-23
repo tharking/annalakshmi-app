@@ -122,6 +122,8 @@ export interface ProgramMembership {
    * fields kept defensive. Absent both: computed from awards +
    * Sundays in useVolunteerPool. */
   fairness?: Fairness;
+  member_names?: string[];
+  past_cook_photos?: PastCookPhoto[];
   services_last_12m?: number; total_services?: number;
   last_served?: string | null; next_assigned?: string | null;
   upcoming_assignments?: number; fairness_note?: string;
@@ -137,6 +139,10 @@ export interface SupervisorFamilyMember {
 }
 
 /** Supervisor view of one volunteer family (privacy-safe contact fields). */
+export interface PastCookPhoto {
+  url: string; date?: string | null; caption?: string;
+}
+
 export interface SupervisorFamily {
   family_id: string; name: string; city?: string; area?: string;
   contact_email?: string; preferred_shelter_id?: string | null;
@@ -154,6 +160,7 @@ export interface SupervisorFamily {
   auto_scheduling_eligible_from?: string | null;
   eligible_from?: string | null;
   shelter_mappings?: ProgramMemberShelterMapping[];
+  past_cook_photos?: PastCookPhoto[];
 }
 
 /* --- WhatsApp guardrails (docs/roles.md, docs/api.md) --- */
