@@ -691,6 +691,13 @@ export function VolunteersScreen() {
                   status={m.whatsapp_opt_in_status ?? m.whatsapp_opt_in?.status}
                   mode={m.whatsapp_scheduling_mode
                     ?? schedulingModeOf(m.whatsapp_opt_in)} />
+                {(m.auto_scheduling?.auto_scheduling_requested
+                  || m.whatsapp_opt_in?.auto_scheduling_requested) ? (
+                  <Text style={typography.small}>
+                    Asked for auto-scheduling — set their main
+                    shelter to turn it on.
+                  </Text>
+                ) : null}
                 {mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name
                   ? <Text style={typography.small}>
                       Main shelter:{' '}
@@ -1157,6 +1164,10 @@ export function VolunteerDetailScreen(
         <Text style={typography.body}>
           Main shelter: {autoMainName ?? 'not set'}
         </Text>
+        {(detail.data?.auto_scheduling?.auto_scheduling_requested
+          || optIn?.auto_scheduling_requested) && !autoOn ? (
+          <Notice message="This family asked to turn on auto-scheduling. Pick their main shelter below and turn it on." />
+        ) : null}
         {autoOn ? (
           <>
             {autoOffered ? (
@@ -1189,9 +1200,10 @@ export function VolunteerDetailScreen(
         ) : (
           <>
             <Text style={typography.small}>
-              Turn this on only for families you choose. Pick
-              their main shelter first — Sundays there are the
-              ones offered automatically, with nearby shelters
+              The family can also turn this on or off
+              themselves once a main shelter is set. Pick their
+              main shelter first — Sundays there are the ones
+              offered automatically, with nearby shelters
               grouped into the same cooking party. They can
               still pick Sundays themselves either way.
             </Text>
@@ -1488,7 +1500,7 @@ export function VolunteerImportScreen() {
           }}
           multiline autoCapitalize="none"
           placeholder="Preview fills in the suggested wording"
-          hint="Each added volunteer gets a WhatsApp welcome (approved list, reply YES to stay in the program, MANUAL for manual-only, LEAVE to leave the program, STOP to stop all messages), sent in staged welcome message groups. Auto-scheduling stays off unless an organizer turns it on for a family." />
+          hint="Each added volunteer gets a WhatsApp welcome (approved list, reply YES to stay in the program, MANUAL for manual-only, LEAVE to leave the program, STOP to stop all messages), sent in staged welcome message groups. Auto-scheduling stays off unless an organizer or the family turns it on (a main shelter must be set first)." />
       </Card>
       {notice ? <Notice message={notice} /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
