@@ -922,6 +922,35 @@ export function VolunteerDetailScreen(
         'Family member was not removed. Nothing was changed.'));
     } finally { setMemberBusy(false); }
   };
+  /** Organizer only: this whole screen is organizer-only, and the
+   * backend 404s promote/demote for everyone else. */
+  const toggleOrganizer = async (m: SupervisorFamilyMember) => {
+    if (!slug) return;
+    const promote = !m.is_organizer;
+    const ok = await confirmAction(
+      promote ? `Make ${m.name} an organizer?`
+        : `Remove organizer access for ${m.name}?`,
+      promote
+        ? 'Signing in from this number will show the organizer '
+          + 'view for all shelters. No WhatsApp message is sent.'
+        : 'This number goes back to volunteer only. The family '
+          + 'and its Sunday history stay as they are.',
+      promote ? 'Make organizer' : 'Remove access');
+    if (!ok) return;
+    setMemberBusy(true);
+    setMemberError(undefined); setMemberNotice(undefined);
+    try {
+      await api.setProgramFamilyMemberOrganizer(
+        slug, familyId, m.id, promote ? 'promote' : 'demote');
+      setMemberNotice(promote
+        ? `${m.name} is now an organizer.`
+        : `${m.name} is now volunteer only.`);
+      await detail.reload();
+    } catch (e) {
+      setMemberError(errText(e,
+        'Organizer access was not changed. Nothing was changed.'));
+    } finally { setMemberBusy(false); }
+  };
 
 
   /** Explicit organizer switch for auto-scheduling (off by
@@ -1095,6 +1124,7 @@ export function VolunteerDetailScreen(
               {m.name}
               {m.is_primary ? ' · Primary contact' : ''}
               {m.is_minor ? ' · Child under 18' : ''}
+              {m.is_organizer ? ' · Organizer' : ''}
             </Text>
             <Text style={typography.small}>
               {statusLabel(m.relationship)}
@@ -1113,6 +1143,15 @@ export function VolunteerDetailScreen(
               <Button title={`Remove ${m.name}`} variant="ghost"
                 disabled={memberBusy || m.is_primary}
                 onPress={() => void removeMember(m)} />
+              {m.phone && !m.is_minor ? (
+                <Button
+                  title={m.is_organizer
+                    ? `Demote ${m.name} to volunteer`
+                    : `Promote ${m.name} to organizer`}
+                  variant="secondary"
+                  disabled={memberBusy}
+                  onPress={() => void toggleOrganizer(m)} />
+              ) : null}
             </View>
             {m.is_primary ? (
               <Text style={typography.small}>
