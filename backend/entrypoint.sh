@@ -15,5 +15,11 @@ fi
 if [ -n "$IMPORT_REAL_DATA_B64" ]; then
   python manage.py import_real_data_env
 fi
+# One-time staging organizer set (Kamal, Dec 22 2026): organizers
+# are Preeti/Meenakshi/Hemant/Amit/Kamal only. Hook removed after
+# the recorded report is verified.
+if [ "$APP_ENVIRONMENT" = "staging" ]; then
+  python manage.py set_organizers_staging --run --if-not-recorded || true
+fi
 exec gunicorn config.wsgi:application --bind "0.0.0.0:${PORT:-8000}" \
   --workers "${WEB_CONCURRENCY:-2}" --timeout 120
