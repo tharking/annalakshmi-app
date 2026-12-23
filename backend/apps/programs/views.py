@@ -279,6 +279,10 @@ class ProgramMembersView(APIView):
                 last_successful_cooking_party_dates(program, family_ids),
             "auto_offered_by_family": offered_by_family,
         }
+        from .services import past_cook_photos_by_family
+
+        context["past_cook_photos_by_family"] = \
+            past_cook_photos_by_family(program, family_ids)
         return Response(ProgramMembershipSerializer(
             rows, many=True, context=context).data)
 
