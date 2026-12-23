@@ -7,7 +7,10 @@ import type {
 } from '../api/types';
 import { formatDate, localTodayISO, parseApiDate } from '../utils/format';
 import { colors, radius, spacing, typography } from '../theme';
-import { Button, Card, Chip } from './ui';
+import { api } from '../api/client';
+import {
+  Button, Card, Chip, confirmAction, Notice,
+} from './ui';
 
 /** Shared WhatsApp-guardrail labels/display (docs/roles.md). Copy is
  * plain about the two opt-out levels so organizers never confuse
@@ -61,7 +64,7 @@ export function OptInChips({ status, mode }: {
   );
 }
 
-/* --- Auto-scheduling: organizer-set mode + main shelter --- */
+/* --- Auto-scheduling: family/organizer mode, organizer main --- */
 
 /** Explicit mode only: absent data means "not shown", never a
  * guessed "auto". (schedulingModeOf above keeps the organizer
@@ -203,88 +206,186 @@ export function eligibilityText(input: {
     + `successful cooking party.${last}`;
 }
 
-/** Read-only auto-scheduling status for volunteers. The mode and
- * the main shelter are set by an organizer; joining/leaving
- * shelters stays the family's own choice (My shelters). */
+/** Family auto-scheduling card: clear On/Off status and main
+ * shelter, with an explicit Turn on / Turn off button. Turning
+ * on needs an organizer-set main shelter; without one the
+ * button asks an organizer to set it (request recorded, stays
+ * off). Joining/leaving shelters stays the family's own choice
+ * (My shelters) and never sets the main shelter. */
 export function AutoSchedulingStatusCard({ info, mainShelterName,
   joinedShelterNames, offeredSunday, lastCookingPartyDate,
-  onJoinShelter }: {
+  onJoinShelter, programSlug, onChanged }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   mainShelterName?: string;
   joinedShelterNames: string[];
   offeredSunday?: OfferedSunday;
   lastCookingPartyDate?: string | null;
   onJoinShelter?: () => void;
+  programSlug?: string;
+  onChanged?: () => void | Promise<void>;
 }) {
-  const mode = explicitSchedulingMode(info);
-  const offered = offeredSunday ?? offeredSundayOf(info);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  // Local override so the card reflects the toggle immediately,
+  // before the parent reload lands.
+  const [localInfo, setLocalInfo] = useState<
+    AutoSchedulingInfo | undefined>();
+  const shown = localInfo ?? info;
+  const mode = explicitSchedulingMode(shown) ?? 'manual_only';
+  const on = mode === 'auto';
+  const requested = Boolean(shown?.auto_scheduling_requested) && !on;
+  const offered = offeredSunday ?? offeredSundayOf(shown);
   const eligibleFrom = autoSchedulingEligibleFrom(
-    { info, lastCookingPartyDate });
+    { info: shown, lastCookingPartyDate });
+
+  const toggle = async (turnOn: boolean) => {
+    if (!programSlug) return;
+    const ok = await confirmAction(
+      turnOn
+        ? (mainShelterName
+          ? 'Turn on auto-scheduling?'
+          : 'Ask an organizer to set your main shelter?')
+        : (requested
+          ? 'Cancel your request?' : 'Turn off auto-scheduling?'),
+      turnOn
+        ? (mainShelterName
+          ? `Main shelter: ${mainShelterName}\n\n`
+            + 'Sundays at your main shelter may be offered to '
+            + 'your family automatically on WhatsApp, starting '
+            + 'with the next open Sunday. Nearby shelters that '
+            + 'still need a family that Sunday are grouped into '
+            + 'the same cooking party when you accept. No offer '
+            + 'before one week after your last successful '
+            + 'cooking party. Nothing is booked without your '
+            + 'reply, and you can turn this off any time.'
+          : 'An organizer sets your main shelter for automatic '
+            + 'Sunday offers. We will record your request for '
+            + 'an organizer. Auto-scheduling stays off until '
+            + 'they set it. You can still pick Sundays '
+            + 'yourselves any time.')
+        : (requested
+          ? 'Your request to an organizer will be cancelled. '
+            + 'Auto-scheduling stays off.'
+          : 'No Sundays will be offered automatically. Your '
+            + 'family can still pick Sundays itself and will '
+            + 'still get confirmations and reminders for Sundays '
+            + 'you chose. You can turn auto-scheduling back on '
+            + 'any time.'),
+      turnOn
+        ? (mainShelterName ? 'Turn on' : 'Ask organizer')
+        : (requested ? 'Cancel request' : 'Turn off'));
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.setMyAutoScheduling(
+        programSlug, turnOn);
+      if (result.auto_scheduling) setLocalInfo(result.auto_scheduling);
+      const resultOffered = result.offered_sunday
+        ?? offeredSundayOf(result.auto_scheduling);
+      setNotice(result.request_pending
+        ? 'Request sent to an organizer to set your main '
+          + 'shelter. Auto-scheduling stays off until then.'
+        : turnOn
+          ? `Auto-scheduling is on`
+            + `${result.main_shelter_name ?? mainShelterName
+              ? ` for ${result.main_shelter_name
+                ?? mainShelterName}` : ''}.`
+            + (resultOffered
+              ? ` Offered Sunday: ${offeredSundayText(resultOffered)}.`
+              : ' No Sunday offered yet.')
+          : requested
+            ? 'Request cancelled. Auto-scheduling is off.'
+            : 'Auto-scheduling is off. Your family can still '
+              + 'pick Sundays itself.');
+      await onChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message
+        : 'Auto-scheduling was not changed. Nothing was changed.');
+    } finally { setBusy(false); }
+  };
+
   return (
     <Card>
       <Text style={typography.heading}>Auto-scheduling</Text>
-      {joinedShelterNames.length === 0 ? (
-        <>
-          <Text style={typography.body}>
-            Your family has not joined a shelter yet. Joining a
-            shelter is your choice; an organizer sets your main
-            shelter for automatic Sunday offers. You can pick an
-            open Sunday yourself any time.
-          </Text>
-          {onJoinShelter ? (
-            <Button title="Join a shelter" onPress={onJoinShelter} />
-          ) : null}
-        </>
-      ) : (
-        <>
-          <Text style={typography.body}>
-            {mode === 'manual_only'
+      <View style={styles.chipRow}>
+        <Chip label={on ? 'On' : 'Off'} selected={on} />
+        {requested
+          ? <Chip label="Asked an organizer for a main shelter" />
+          : null}
+      </View>
+      <Text style={typography.body}>
+        Main shelter: {mainShelterName ?? 'not set yet'}
+        {mainShelterName ? ' (set by an organizer)' : ''}
+      </Text>
+      <Text style={typography.body}>
+        {on
+          ? (mainShelterName
+            ? 'Sundays at your main shelter may be offered to '
+              + 'your family automatically on WhatsApp. Reply to '
+              + 'accept or pass — nothing is booked without '
+              + 'your reply.'
+            : 'On, but no main shelter is set yet, so no '
+              + 'Sundays can be offered automatically. An '
+              + 'organizer sets the main shelter.')
+          : requested
+            ? 'Off for now. An organizer has your request to '
+              + 'set a main shelter. Once they set it, you can '
+              + 'turn auto-scheduling on here. You can still '
+              + 'pick Sundays yourselves any time.'
+            : mainShelterName
               ? 'Off: no Sundays are offered automatically. '
-                + 'Your family picks Sundays itself, and still gets '
-                + 'confirmations and reminders for Sundays you chose. '
-                + 'An organizer can turn auto-scheduling on for '
-                + 'your family.'
-              : mode === 'auto' && mainShelterName
-                ? `On, for your main shelter, ${mainShelterName}. `
-                  + 'When a Sunday there needs a family, it may be '
-                  + 'offered to your family on WhatsApp. Reply to '
-                  + 'accept or pass — nothing is booked without '
-                  + 'your reply.'
-                : mode === 'auto'
-                  ? 'On, but no main shelter is set yet, so no '
-                    + 'Sundays can be offered automatically. An '
-                    + 'organizer sets the main shelter.'
-                  : mainShelterName
-                    ? `Your main shelter is ${mainShelterName}. An `
-                      + 'organizer sets whether Sundays there are '
-                      + 'offered automatically.'
-                    : 'No main shelter is set yet. An organizer '
-                      + 'sets your main shelter and whether Sundays '
-                      + 'are offered automatically; joining shelters '
-                      + 'below is your own choice.'}
-          </Text>
-          <Text style={typography.small}>
-            Joined: {joinedShelterNames.join(', ')}
-            {mainShelterName ? ` · Main shelter: ${mainShelterName}` : ''}
-          </Text>
-          {offered ? (
-            <Text style={typography.body}>
-              Offered Sunday: {offeredSundayText(offered)} — waiting
-              for your family&apos;s reply.
-            </Text>
-          ) : null}
-          {mode === 'auto' ? (
-            <Text style={typography.small}>
-              {eligibilityText({ eligibleFrom, lastCookingPartyDate })}
-            </Text>
-          ) : null}
-          <Text style={typography.small}>
-            This is set by an organizer, so it cannot be changed
-            here. To change it, reply MANUAL on WhatsApp to only
-            pick Sundays yourselves, or ask an organizer.
-          </Text>
-        </>
+                + 'Your family picks Sundays itself, and still '
+                + 'gets confirmations and reminders for Sundays '
+                + 'you chose. Turn it on any time.'
+              : 'Off: no Sundays are offered automatically. '
+                + 'Your family picks Sundays itself. To turn '
+                + 'auto-scheduling on, an organizer first sets '
+                + 'your main shelter — ask them below.'}
+      </Text>
+      {joinedShelterNames.length ? (
+        <Text style={typography.small}>
+          Joined: {joinedShelterNames.join(', ')}
+        </Text>
+      ) : (
+        <Text style={typography.small}>
+          Your family has not joined a shelter yet. Joining is
+          your choice and does not set your main shelter.
+        </Text>
       )}
+      {offered && on ? (
+        <Text style={typography.body}>
+          Offered Sunday: {offeredSundayText(offered)} — waiting
+          for your family&apos;s reply.
+        </Text>
+      ) : null}
+      {on ? (
+        <Text style={typography.small}>
+          {eligibilityText({ eligibleFrom, lastCookingPartyDate })}
+        </Text>
+      ) : null}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      {programSlug ? (
+        on ? (
+          <Button title="Turn off auto-scheduling"
+            variant="secondary" loading={busy}
+            onPress={() => void toggle(false)} />
+        ) : requested ? (
+          <Button title="Cancel request" variant="secondary"
+            loading={busy} onPress={() => void toggle(false)} />
+        ) : mainShelterName ? (
+          <Button title="Turn on auto-scheduling" loading={busy}
+            onPress={() => void toggle(true)} />
+        ) : (
+          <Button title="Ask organizer to set main shelter"
+            loading={busy} onPress={() => void toggle(true)} />
+        )
+      ) : null}
+      {onJoinShelter && joinedShelterNames.length === 0 ? (
+        <Button title="Join a shelter" variant="secondary"
+          onPress={onJoinShelter} />
+      ) : null}
     </Card>
   );
 }
