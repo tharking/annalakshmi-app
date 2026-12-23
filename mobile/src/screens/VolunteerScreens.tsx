@@ -888,6 +888,12 @@ export function FamilyProfileScreen() {
   const navigation = useNav();
   const { currentProgram, refreshSession, user, hasFamily } = useAuth();
   const family = useAsync(() => api.myFamily());
+  const slug = currentProgram?.slug;
+  const whatsapp = useAsync(
+    () => (slug ? api.myWhatsAppMessages(slug)
+      : Promise.resolve(undefined)), [slug]);
+  const [whatsappEnabled, setWhatsappEnabled] =
+    useState<boolean | undefined>();
   const [form, setForm] = useState({
     name: '', city: '', area: '', contact_email: '', home_address: '',
   });
@@ -1246,6 +1252,34 @@ export function FamilyProfileScreen() {
       })()}
       <Button title="Add / finish family members" variant="secondary"
         onPress={() => navigation.navigate('AddMembers')} />
+      <Card>
+        <Text style={typography.heading}>WhatsApp messages</Text>
+        <ToggleRow label="WhatsApp messages"
+          description="Sunday offers, confirmations and reminders on WhatsApp. Signing in uses WhatsApp too. Turn off to stop program messages; you can still pick Sundays in the app."
+          value={whatsappEnabled ?? whatsapp.data?.enabled ?? true}
+          onChange={(v) => {
+            if (!slug) return;
+            const before = whatsappEnabled ?? whatsapp.data?.enabled ?? true;
+            setWhatsappEnabled(v);
+            void (async () => {
+              setBusy(true); setError(undefined); setNotice(undefined);
+              setNoticeSection('whatsapp');
+              try {
+                const result = await api.setMyWhatsAppMessages(slug, v);
+                setWhatsappEnabled(result.enabled);
+                setNotice(result.detail
+                  ?? (v ? 'WhatsApp messages are on.'
+                    : 'WhatsApp messages are off.'));
+                await whatsapp.reload();
+              } catch (e) {
+                setWhatsappEnabled(before);
+                setError(errText(e,
+                  'That change did not save. It is back as it was.'));
+              } finally { setBusy(false); }
+            })();
+          }} />
+        {sectionNotice('whatsapp')}
+      </Card>
       {consentMember?.id ? (
         <Card>
           <Text style={typography.heading}>Privacy choices</Text>
