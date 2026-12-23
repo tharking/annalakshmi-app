@@ -8,6 +8,7 @@ import * as FileSystem from 'expo-file-system';
 import { api, ApiError, IS_SIMULATION_ENV } from '../api/client';
 import type {
   Id, ImportConfirm, ImportPreview, RecordableOptInStatus, Shelter,
+  SupervisorFamilyMember,
 } from '../api/types';
 import {
   autoSchedulingEligibleFrom, BatchSummary, eligibilityText,
@@ -789,6 +790,20 @@ export function VolunteerDetailScreen(
   const [autoError, setAutoError] = useState<string | undefined>();
   const [optInNotice, setOptInNotice] = useState<string | undefined>();
   const [optInError, setOptInError] = useState<string | undefined>();
+  const [editingConsent, setEditingConsent] = useState(false);
+  // Family members section: one member form at a time
+  // ('new' = adding, otherwise the member id being edited).
+  const [editingMember, setEditingMember] =
+    useState<string | undefined>();
+  const [memberForm, setMemberForm] = useState({
+    name: '', phone: '', relationship: 'spouse',
+    is_primary: false, is_minor: false,
+  });
+  const [memberBusy, setMemberBusy] = useState(false);
+  const [memberNotice, setMemberNotice] =
+    useState<string | undefined>();
+  const [memberError, setMemberError] =
+    useState<string | undefined>();
   // Auto-scheduling needs a main shelter: the picker below is
   // required for the 'auto' choice and its id is sent along.
   const shelters = useAsync(
@@ -823,10 +838,8 @@ export function VolunteerDetailScreen(
       await api.updateProgramMember(slug, familyId, {
         name: form.name.trim(), city: form.city.trim(), area: form.area.trim(),
         contact_email: form.contact_email.trim(),
-        primary_name: form.primary_name.trim(),
-        primary_phone: form.primary_phone.trim(),
       });
-      setNotice('Volunteer updated.');
+      setNotice('Family details saved.');
       await detail.reload();
     } catch (e) { setError(errText(e, 'Could not save this volunteer.')); }
     finally { setBusy(false); }
@@ -847,6 +860,84 @@ export function VolunteerDetailScreen(
       navigation.goBack();
     } catch (e) { setError(errText(e, 'Could not remove this volunteer.')); }
     finally { setBusy(false); }
+  };
+
+  const startAddMember = () => {
+    setMemberForm({
+      name: '', phone: '', relationship: 'spouse',
+      is_primary: false, is_minor: false,
+    });
+    setMemberError(undefined); setMemberNotice(undefined);
+    setEditingMember('new');
+  };
+  const startEditMember = (m: SupervisorFamilyMember) => {
+    setMemberForm({
+      name: m.name, phone: m.phone,
+      relationship: m.relationship || 'other',
+      is_primary: m.is_primary, is_minor: m.is_minor,
+    });
+    setMemberError(undefined); setMemberNotice(undefined);
+    setEditingMember(String(m.id));
+  };
+  const saveMember = async () => {
+    if (!slug || !editingMember) return;
+    if (!memberForm.name.trim()) {
+      setMemberError('Enter the family member\'s name.');
+      return;
+    }
+    if (memberForm.is_minor && memberForm.phone.trim()) {
+      setMemberError('Children under 18 are kept private, so no '
+        + 'phone number is stored for them. Clear the number '
+        + 'or untick Child under 18.');
+      return;
+    }
+    setMemberBusy(true);
+    setMemberError(undefined); setMemberNotice(undefined);
+    const body = {
+      name: memberForm.name.trim(),
+      relationship: memberForm.relationship,
+      phone: memberForm.phone.trim(),
+      is_primary: memberForm.is_primary,
+      is_minor_override: memberForm.is_minor ? true : null,
+    };
+    try {
+      if (editingMember === 'new') {
+        await api.addProgramFamilyMember(slug, familyId, body);
+        setMemberNotice(`${body.name} added to the family. `
+          + 'No WhatsApp message was sent.');
+      } else {
+        await api.updateProgramFamilyMember(
+          slug, familyId, editingMember, body);
+        setMemberNotice(`${body.name} updated.`);
+      }
+      setEditingMember(undefined);
+      await detail.reload();
+    } catch (e) {
+      setMemberError(errText(e,
+        'Family member was not saved. Nothing was changed.'));
+    } finally { setMemberBusy(false); }
+  };
+  const removeMember = async (m: SupervisorFamilyMember) => {
+    if (!slug) return;
+    const ok = await confirmAction(
+      `Remove ${m.name} from this family?`,
+      'They will no longer be listed as a family member. '
+      + 'The family\'s Sunday history stays with the family.',
+      'Remove member');
+    if (!ok) return;
+    setMemberBusy(true);
+    setMemberError(undefined); setMemberNotice(undefined);
+    try {
+      await api.removeProgramFamilyMember(slug, familyId, m.id);
+      setMemberNotice(`${m.name} removed from the family.`);
+      if (editingMember === String(m.id)) {
+        setEditingMember(undefined);
+      }
+      await detail.reload();
+    } catch (e) {
+      setMemberError(errText(e,
+        'Family member was not removed. Nothing was changed.'));
+    } finally { setMemberBusy(false); }
   };
 
 
@@ -955,7 +1046,7 @@ export function VolunteerDetailScreen(
   const recordOptIn = async () => {
     if (!slug) return;
     if (!optInBasis.trim()) {
-      setOptInError('A basis is required — say how this was agreed or confirmed. It is recorded with your name.');
+      setOptInError('Say how you know — it is recorded with your name.');
       return;
     }
     if (optInChoice === 'auto' && !mainShelter) {
@@ -964,15 +1055,20 @@ export function VolunteerDetailScreen(
         + 'turned on without one.');
       return;
     }
-    if (optInChoice === 'opted_out') {
-      const ok = await confirmAction(
-        'Record a program opt-out?',
-        'This removes the volunteer from the program and stops all '
-        + 'program messages. Only record this if the volunteer asked '
-        + 'to opt out.',
-        'Record opt-out');
-      if (!ok) return;
-    }
+    const ok = await confirmAction(
+      optInChoice === 'opted_out'
+        ? 'Record WhatsApp opt-out?'
+        : 'Save WhatsApp consent status?',
+      optInChoice === 'opted_out'
+        ? 'This removes the family from the program and stops '
+          + 'all program messages. Only record this if the '
+          + 'family asked to opt out.'
+        : 'This records that the family agreed to WhatsApp '
+          + 'messages, with how you know and your name. If no '
+          + 'welcome message has been sent yet, saving may send '
+          + 'the welcome message on WhatsApp.',
+      optInChoice === 'opted_out' ? 'Record opt-out' : 'Save consent');
+    if (!ok) return;
     setOptInBusy(true); setOptInError(undefined); setOptInNotice(undefined);
     try {
       const result = await api.recordWhatsAppOptIn(
@@ -1032,6 +1128,7 @@ export function VolunteerDetailScreen(
                   + 'be offered.')
           : ''));
       setOptInBasis('');
+      setEditingConsent(false);
       await detail.reload();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -1082,7 +1179,127 @@ export function VolunteerDetailScreen(
         {detail.data?.member_count ? ` · ${detail.data.member_count} members` : ''}
       </Text>
       <Card>
-        <Text style={typography.heading}>WhatsApp messages</Text>
+        <Text style={typography.heading}>Family details</Text>
+        <TextField label="Family name" value={form.name}
+          onChangeText={(v) => set({ name: v })} />
+        <TextField label="Contact email" value={form.contact_email}
+          onChangeText={(v) => set({ contact_email: v })}
+          keyboardType="email-address" autoCapitalize="none" />
+        <TextField label="City" value={form.city}
+          onChangeText={(v) => set({ city: v })} />
+        <TextField label="Area" value={form.area}
+          onChangeText={(v) => set({ area: v })} />
+        {notice ? <Notice message={notice} tone="success" /> : null}
+        {error ? <Notice message={error} tone="error" /> : null}
+        <Button title="Save family details" onPress={save}
+          loading={busy} />
+      </Card>
+      <Card>
+        <Text style={typography.heading}>Family members</Text>
+        <Text style={typography.small}>
+          Names, mobile numbers and relationships for this
+          family. One number belongs to exactly one family.
+          Adding a member sends no WhatsApp message.
+        </Text>
+        {(detail.data?.members ?? []).length === 0 ? (
+          <Text style={typography.body}>
+            No family members on record yet. Add the first
+            member below.
+          </Text>
+        ) : (detail.data?.members ?? []).map((m) => (
+          <View key={String(m.id)} style={{ gap: 4 }}>
+            <Text style={typography.body}>
+              {m.name}
+              {m.is_primary ? ' · Primary contact' : ''}
+              {m.is_minor ? ' · Child under 18' : ''}
+            </Text>
+            <Text style={typography.small}>
+              {statusLabel(m.relationship)}
+              {m.phone ? ` · ${m.phone}` : ' · No number'}
+              {m.phone
+                ? (m.phone_verified
+                  ? ' · Number verified'
+                  : ' · Number not verified yet') : ''}
+              {m.has_login ? ' · Signs in with this number' : ''}
+            </Text>
+            <View style={{ flexDirection: 'row',
+              flexWrap: 'wrap', gap: 8 }}>
+              <Button title={`Edit ${m.name}`} variant="secondary"
+                disabled={memberBusy}
+                onPress={() => startEditMember(m)} />
+              <Button title={`Remove ${m.name}`} variant="ghost"
+                disabled={memberBusy || m.is_primary}
+                onPress={() => void removeMember(m)} />
+            </View>
+            {m.is_primary ? (
+              <Text style={typography.small}>
+                Primary contact cannot be removed. Make another
+                member primary first.
+              </Text>
+            ) : null}
+          </View>
+        ))}
+        {memberNotice
+          ? <Notice message={memberNotice} tone="success" /> : null}
+        {memberError
+          ? <Notice message={memberError} tone="error" /> : null}
+        {editingMember ? (
+          <>
+            <Text style={typography.body}>
+              {editingMember === 'new'
+                ? 'Add a family member' : 'Edit family member'}
+            </Text>
+            <TextField label="Name" value={memberForm.name}
+              onChangeText={(v) => setMemberForm(
+                (f) => ({ ...f, name: v }))}
+              placeholder="e.g. Rohan Sharma" />
+            <Text style={typography.body}>Relationship</Text>
+            <View style={{ flexDirection: 'row',
+              flexWrap: 'wrap', gap: 8 }}>
+              {([
+                ['self', 'Self'], ['spouse', 'Spouse'],
+                ['child', 'Child'], ['parent', 'Parent'],
+                ['sibling', 'Sibling'], ['other', 'Other'],
+              ] as [string, string][]).map(([value, label]) => (
+                <Chip key={value} label={label}
+                  selected={memberForm.relationship === value}
+                  onPress={() => setMemberForm(
+                    (f) => ({ ...f, relationship: value }))} />
+              ))}
+            </View>
+            <CheckboxRow label="Child under 18"
+              description="Children under 18 are kept private and carry no phone number."
+              value={memberForm.is_minor}
+              onChange={(v) => setMemberForm(
+                (f) => ({ ...f, is_minor: v }))} />
+            {!memberForm.is_minor ? (
+              <TextField label="Mobile / WhatsApp number (optional)"
+                value={memberForm.phone}
+                onChangeText={(v) => setMemberForm(
+                  (f) => ({ ...f, phone: v }))}
+                keyboardType="phone-pad"
+                placeholder="+1 425 555 0123" />
+            ) : null}
+            <CheckboxRow label="Primary contact"
+              description="The main contact for this family. Making this member primary replaces the current primary contact."
+              value={memberForm.is_primary}
+              onChange={(v) => setMemberForm(
+                (f) => ({ ...f, is_primary: v }))} />
+            <Button title={editingMember === 'new'
+              ? 'Save new member' : 'Save member'}
+              loading={memberBusy}
+              onPress={() => void saveMember()} />
+            <Button title="Cancel" variant="ghost"
+              disabled={memberBusy}
+              onPress={() => setEditingMember(undefined)} />
+          </>
+        ) : (
+          <Button title="Add family member"
+            onPress={startAddMember} />
+        )}
+      </Card>
+      <Card>
+        <Text style={typography.heading}>WhatsApp consent</Text>
         {optIn ? (
           <>
             <OptInChips status={optIn.status} mode={schedulingModeOf(optIn)} />
@@ -1128,26 +1345,48 @@ export function VolunteerDetailScreen(
             recorded.
           </Text>
         )}
-        <Text style={typography.body}>Record agreed to WhatsApp messages</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {([
-            ['attested', 'Attested (existing volunteer agreed)'],
-            ['confirmed', 'Confirmed by volunteer'],
-            ['opted_out', 'Program opt-out'],
-          ] as [RecordableOptInStatus, string][]).map(([value, label]) => (
-            <Chip key={value} label={label}
-              selected={optInChoice === value}
-              onPress={() => setOptInChoice(value)} />
-          ))}
-        </View>
-        <TextField label="Basis (required, recorded with your name)"
-          value={optInBasis} onChangeText={setOptInBasis} multiline
-          placeholder="e.g. Existing volunteer agreed to WhatsApp coordination; confirmed at the shelter on Sunday" />
         {optInNotice ? <Notice message={optInNotice} tone="success" /> : null}
         {optInError ? <Notice message={optInError} tone="error" /> : null}
-        <Button title="Record agreed to WhatsApp messages choice"
-          variant="secondary" loading={optInBusy}
-          onPress={() => void recordOptIn()} />
+        {editingConsent ? (
+          <>
+            <Text style={typography.body}>
+              Change consent status
+            </Text>
+            <View style={{ flexDirection: 'row',
+              flexWrap: 'wrap', gap: 8 }}>
+              {([
+                ['attested', 'Agreed — organizer confirmed it'],
+                ['confirmed', 'Agreed — family confirmed it'],
+                ['opted_out', 'Opted out — family asked to stop'],
+              ] as [RecordableOptInStatus, string][]).map(
+                ([value, label]) => (
+                  <Chip key={value} label={label}
+                    selected={optInChoice === value}
+                    onPress={() => setOptInChoice(value)} />
+                ))}
+            </View>
+            <TextField label="How do you know? (required, recorded with your name)"
+              value={optInBasis} onChangeText={setOptInBasis}
+              multiline
+              placeholder="e.g. Agreed to WhatsApp coordination at the Sunday cooking party" />
+            <Button title="Save consent status"
+              loading={optInBusy}
+              onPress={() => void recordOptIn()} />
+            <Button title="Cancel" variant="ghost"
+              disabled={optInBusy}
+              onPress={() => setEditingConsent(false)} />
+          </>
+        ) : (
+          <Button title="Change consent status"
+            variant="secondary"
+            onPress={() => {
+              setOptInChoice(
+                optIn?.status === 'confirmed'
+                  ? 'confirmed' : 'attested');
+              setOptInError(undefined);
+              setEditingConsent(true);
+            }} />
+        )}
       </Card>
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
@@ -1245,21 +1484,6 @@ export function VolunteerDetailScreen(
               onPress={() => void toggleAutoScheduling(true)} />
           </>
         )}
-      </Card>
-      <Card>
-        <Text style={typography.heading}>Edit volunteer</Text>
-        <TextField label="Family name" value={form.name}
-          onChangeText={(v) => set({ name: v })} />
-        <TextField label="Primary contact name" value={form.primary_name}
-          onChangeText={(v) => set({ primary_name: v })} />
-        <TextField label="Primary phone (WhatsApp)" value={form.primary_phone}
-          onChangeText={(v) => set({ primary_phone: v })} keyboardType="phone-pad" />
-        <TextField label="Contact email" value={form.contact_email}
-          onChangeText={(v) => set({ contact_email: v })}
-          keyboardType="email-address" autoCapitalize="none" />
-        <TextField label="City" value={form.city} onChangeText={(v) => set({ city: v })} />
-        <TextField label="Area" value={form.area} onChangeText={(v) => set({ area: v })} />
-        <Button title="Save changes" onPress={save} loading={busy} />
       </Card>
       <Text style={typography.heading}>Sunday history</Text>
       {history.loading ? <Loading />
