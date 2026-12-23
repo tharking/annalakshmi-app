@@ -18,6 +18,7 @@ from apps.core import views as web
 from apps.core.admin_views import (
     CleanupNamesView,
     CleanupOrphanFamiliesView,
+    CleanupRealOnlyView,
     CleanupStagingFixturesView,
     ImportRealDataView,
     MergeDuplicatesView,
@@ -160,6 +161,10 @@ api = [
     path("admin/cleanup-staging-fixtures/",
          CleanupStagingFixturesView.as_view(),
          name="admin-cleanup-staging-fixtures"),
+    # Staging/local only: real shelters/volunteers only.
+    path("admin/cleanup-real-only/",
+         CleanupRealOnlyView.as_view(),
+         name="admin-cleanup-real-only"),
     path("programs/", ProgramListCreateView.as_view(), name="program-list"),
     path("programs/mine/", MyProgramsView.as_view(), name="programs-mine"),
     path("programs/signup-by-shelter/<slug:shelter_slug>/",
