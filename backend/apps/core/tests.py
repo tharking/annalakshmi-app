@@ -694,6 +694,49 @@ class HealthzTests(AnnalakshmiAPITestCase):
         resp = self.client.get("/healthz/", secure=False)
         self.assertEqual(resp.status_code, 200)
 
+    @override_settings(
+        APP_ENVIRONMENT="staging", WHATSAPP_PROVIDER="cloud",
+        WHATSAPP_ACCESS_TOKEN="test-token",
+        WHATSAPP_PHONE_NUMBER_ID="1111222233334444",
+        WHATSAPP_BUSINESS_ACCOUNT_ID="5555666677778888",
+        META_APP_ID="", META_APP_SECRET="", WHATSAPP_APP_SECRET="")
+    def test_healthz_debug_management_reads(self):
+        # App review needs a recognised whatsapp_business_management
+        # call: staging diagnostics read WABA + list templates.
+        import io
+        import json
+        from unittest.mock import patch
+
+        seen = []
+
+        def fake_urlopen(request, timeout=15):
+            url = request.full_url
+            seen.append(url)
+            self.assertEqual(request.headers.get("Authorization"),
+                             "Bearer test-token")
+            self.assertNotIn("test-token", url)
+            if "/message_templates" in url:
+                payload = {"data": [{
+                    "name": "annalakshmi_otp", "status": "APPROVED",
+                    "category": "AUTHENTICATION", "language": "en_US"}]}
+            else:
+                payload = {"id": "5555666677778888", "name": "Annalakshmi"}
+            return io.BytesIO(json.dumps(payload).encode())
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            resp = self.client.get("/healthz/?debug=whatsapp")
+        self.assertEqual(resp.status_code, 200)
+        mgmt = resp.json()["whatsapp"]["management_api"]
+        self.assertTrue(mgmt["waba_read"]["ok"])
+        self.assertEqual(mgmt["waba_read"]["id_suffix"], "8888")
+        self.assertTrue(mgmt["template_list"]["ok"])
+        self.assertEqual(mgmt["template_list"]["count"], 1)
+        self.assertEqual(
+            mgmt["template_list"]["templates"][0]["name"],
+            "annalakshmi_otp")
+        self.assertEqual(len(seen), 2)
+        self.assertNotIn("test-token", resp.content.decode())
+
     def test_production_validation_accepts_railway_wildcard_host(self):
         from config.settings import production_config_errors
         cfg = {

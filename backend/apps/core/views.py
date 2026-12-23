@@ -162,6 +162,12 @@ def _whatsapp_debug(config):
         "token_length": len(config.access_token or ""),
         "logs": logs,
     }
+    # whatsapp_business_management API test calls (app review needs
+    # at least one recognised management call): read the WABA and
+    # list its message templates with the system-user token. Read
+    # only, Bearer header (token never in URL/logs/response).
+    if config.access_token and settings.WHATSAPP_BUSINESS_ACCOUNT_ID:
+        debug["management_api"] = _whatsapp_management_reads(config)
     app_secret = settings.META_APP_SECRET or settings.WHATSAPP_APP_SECRET
     if config.access_token and settings.META_APP_ID and app_secret:
         query = urllib.parse.urlencode({
@@ -195,3 +201,66 @@ def _whatsapp_debug(config):
                     detail = ""
             debug["debug_token_error"] = f"{exc} {detail}".strip()[:1000]
     return debug
+
+
+def _meta_error(exc):
+    """Sanitised Meta error: code/message/type only, IDs masked."""
+    import json
+
+    detail = ""
+    if hasattr(exc, "read"):
+        try:
+            detail = exc.read().decode()
+        except Exception:
+            detail = ""
+    try:
+        error = json.loads(detail).get("error", {})
+    except Exception:
+        error = {}
+    message = str(error.get("message") or exc)
+    for value in (settings.WHATSAPP_BUSINESS_ACCOUNT_ID,
+                  settings.WHATSAPP_PHONE_NUMBER_ID):
+        if value:
+            message = message.replace(str(value), "***" + _suffix(value))
+    return {"code": error.get("code"),
+            "subcode": error.get("error_subcode"),
+            "type": error.get("type"),
+            "message": message[:500]}
+
+
+def _whatsapp_management_reads(config):
+    """WABA read + template list (whatsapp_business_management)."""
+    import json
+    import urllib.parse
+    import urllib.request
+
+    waba = settings.WHATSAPP_BUSINESS_ACCOUNT_ID
+    base = f"https://graph.facebook.com/{config.api_version}/{waba}"
+
+    def get(path, params):
+        url = f"{base}{path}?{urllib.parse.urlencode(params)}"
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {config.access_token}"})
+        with urllib.request.urlopen(request, timeout=15) as resp:
+            return json.loads(resp.read().decode())
+
+    result = {}
+    try:
+        data = get("", {"fields": "id,name"})
+        result["waba_read"] = {
+            "ok": True, "id_suffix": _suffix(data.get("id")),
+            "name": data.get("name")}
+    except Exception as exc:
+        result["waba_read"] = {"ok": False, "error": _meta_error(exc)}
+    try:
+        data = get("/message_templates", {
+            "fields": "name,status,category,language", "limit": 50})
+        templates = [{
+            "name": t.get("name"), "status": t.get("status"),
+            "category": t.get("category"), "language": t.get("language"),
+        } for t in data.get("data", [])]
+        result["template_list"] = {
+            "ok": True, "count": len(templates), "templates": templates}
+    except Exception as exc:
+        result["template_list"] = {"ok": False, "error": _meta_error(exc)}
+    return result
