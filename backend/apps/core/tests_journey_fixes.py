@@ -86,7 +86,9 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
             {"guest_count": 2}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
 
-    def test_program_join_with_shelter_creates_mapping(self):
+    def test_program_join_with_shelter_slug_creates_no_mapping(self):
+        # Signup never maps a family to a shelter; a legacy
+        # shelter_slug is accepted and ignored.
         other_program = Program.objects.create(
             name="Other", slug="other-journey", brand_name="Annalakshmi")
         shelter = Shelter.objects.create(
@@ -96,22 +98,24 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
             f"/api/v1/programs/{other_program.slug}/join/",
             {"shelter_slug": "other-shelter"}, format="json")
         self.assertIn(resp.status_code, (200, 201), resp.data)
-        mapping = ShelterVolunteer.objects.get(
-            shelter=shelter, family=self.my_family)
-        self.assertTrue(mapping.is_active)
-        self.assertTrue(mapping.eligible)
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            shelter=shelter, family=self.my_family).exists())
+        self.my_family.refresh_from_db()
+        self.assertIsNone(self.my_family.preferred_shelter)
+        self.assertIsNone(resp.data["main_shelter_id"])
 
-    def test_family_create_with_shelter_slug_creates_mapping(self):
+    def test_family_create_with_shelter_slug_creates_no_mapping(self):
         new_user = make_user("+14255550604", "New")
         auth(self.client, new_user)
         resp = self.client.post("/api/v1/families/", {
             "name": "New Family", "program_slug": self.program.slug,
-            "shelter_slug": "journey-shelter"}, format="json")
+            "shelter_slug": "journey-shelter",
+            "preferred_shelter": str(self.shelter.id)}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         family = Family.objects.get(name="New Family")
-        self.assertTrue(ShelterVolunteer.objects.filter(
-            shelter=self.shelter, family=family, is_active=True).exists())
-        self.assertEqual(family.preferred_shelter, self.shelter)
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            shelter=self.shelter, family=family).exists())
+        self.assertIsNone(family.preferred_shelter)
 
     def test_merge_requires_confirm_flag(self):
         other, _ = make_family("Other Family", phone="+14255550605")

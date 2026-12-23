@@ -191,7 +191,8 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         party = CookingParty.objects.get(shift=shift)
         _, raw_link, _ = create_action_link(family, party=party)
         # Claim via program B's signup link: A record claimed, B
-        # membership + shelter mapping added to the SAME family.
+        # membership added to the SAME family. Signup shelter_slug
+        # creates no shelter mapping.
         resp = self.login_via_api("+14255553099", program_slug="program-b",
                                   shelter_slug="b-one")
         self.assertTrue(resp.data["claimed_volunteer_record"])
@@ -205,8 +206,8 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
             set(ProgramMembership.objects.filter(family=family, status="active")
                 .values_list("program__slug", flat=True)),
             {"program-a", "program-b"})
-        self.assertTrue(ShelterVolunteer.objects.filter(
-            shelter=self.shelter_b1, family=family, is_active=True).exists())
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            shelter=self.shelter_b1, family=family).exists())
         # Own history across programs (A history preserved, B joined).
         history = self.client.get("/api/v1/me/history/").data
         self.assertEqual(history["family_id"], str(family.id))

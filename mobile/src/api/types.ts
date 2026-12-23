@@ -78,6 +78,8 @@ export interface ProgramMemberShelterMapping {
   id: string; shelter_id: string; shelter_name: string;
   shelter_slug?: string; eligible: boolean; preferred: boolean;
   is_active: boolean; source?: string;
+  /** The organizer-set main shelter for auto-scheduling. */
+  is_main_shelter?: boolean; is_main?: boolean;
 }
 
 /** Assign-time fairness, one shape on pool / asks / shelter
@@ -112,6 +114,9 @@ export interface ProgramMembership {
   whatsapp_scheduling_mode?: SchedulingMode;
   /** Present only if the API sends the full payload on a list row. */
   whatsapp_opt_in?: WhatsAppOptIn;
+  auto_scheduling?: AutoSchedulingInfo | null;
+  main_shelter_id?: Id | null; main_shelter_name?: string | null;
+  offered_sunday?: OfferedSunday | null;
   joined_via?: string; created_at?: string; updated_at?: string;
   /** Assign-time fairness (nested object from the API); flat
    * fields kept defensive. Absent both: computed from awards +
@@ -130,6 +135,15 @@ export interface SupervisorFamily {
   membership_status?: string | null; joined_via?: string | null;
   is_active?: boolean;
   whatsapp_opt_in?: WhatsAppOptIn;
+  auto_scheduling?: AutoSchedulingInfo | null;
+  main_shelter_id?: Id | null; main_shelter_name?: string | null;
+  main_shelter?: { id: Id; name: string } | null;
+  offered_sunday?: OfferedSunday | null;
+  next_offered_sunday?: OfferedSunday | null;
+  last_successful_cooking_party_date?: string | null;
+  auto_scheduling_eligible_from?: string | null;
+  eligible_from?: string | null;
+  shelter_mappings?: ProgramMemberShelterMapping[];
 }
 
 /* --- WhatsApp guardrails (docs/roles.md, docs/api.md) --- */
@@ -143,6 +157,29 @@ export type WhatsAppOptInStatus =
  * no auto-scheduling offers; manual picking + confirmations kept).
  * Program opt-out is status opted_out + inactive membership. */
 export type SchedulingMode = 'auto' | 'manual_only';
+/** The Sunday currently offered to a family by auto-scheduling. */
+export interface OfferedSunday {
+  shift_id?: Id; date?: string; start_time?: string | null;
+  shelter_id?: Id; shelter_name?: string; status?: string;
+}
+/** Auto-scheduling state. The organizer sets the mode and the main
+ * shelter; volunteers only read this. Eligibility: no offer before
+ * one week after the last successful cooking party, so
+ * eligible_from is that party date + 7 days when the API sends it. */
+export interface AutoSchedulingInfo {
+  scheduling_mode?: SchedulingMode;
+  auto_scheduling_opted_out?: boolean;
+  main_shelter_id?: Id | null;
+  main_shelter_name?: string | null;
+  main_shelter?: { id: Id; name: string } | null;
+  offered_sunday?: OfferedSunday | null;
+  next_offered_sunday?: OfferedSunday | null;
+  last_successful_cooking_party_date?: string | null;
+  last_cooking_party_date?: string | null;
+  auto_scheduling_eligible_from?: string | null;
+  eligible_from?: string | null;
+  eligibility_date?: string | null;
+}
 export type OptInStrictness = 'attestation_allowed' | 'confirmation_required';
 /** What a supervisor may record via whatsapp-opt-in/ (basis mandatory). */
 export type RecordableOptInStatus =
@@ -163,6 +200,14 @@ export interface WhatsAppOptIn {
   scheduling_mode?: SchedulingMode;
   auto_scheduling_changed_at?: string | null;
   auto_scheduling_source?: string;
+  main_shelter_id?: Id | null;
+  main_shelter_name?: string | null;
+  main_shelter?: { id: Id; name: string } | null;
+  offered_sunday?: OfferedSunday | null;
+  next_offered_sunday?: OfferedSunday | null;
+  last_successful_cooking_party_date?: string | null;
+  auto_scheduling_eligible_from?: string | null;
+  eligible_from?: string | null;
   welcome_batch?: WelcomeBatchState | null;
   strictness?: OptInStrictness;
 }
@@ -364,6 +409,10 @@ export interface MyShelterMapping {
   program_id: string; program_slug: string; program_name: string;
   joined: boolean; eligible: boolean; preferred: boolean;
   is_active: boolean; source?: string;
+  /** The organizer-set main shelter for auto-scheduling
+   * (read-only for the volunteer). */
+  is_main_shelter?: boolean; is_main?: boolean;
+  main_shelter?: boolean;
   created_at?: string; updated_at?: string;
 }
 export interface ShelterVolunteer {
@@ -557,6 +606,8 @@ export interface Family {
   home_address?: string; contact_email?: string;
   city?: string; area?: string;
   preferred_shelter?: Id | null; target_services_per_year?: number;
+  main_shelter_id?: Id | null; main_shelter_name?: string | null;
+  auto_scheduling?: AutoSchedulingInfo | null;
   program_slug?: string; shelter_slug?: string;
   primary_name?: string;
   members?: FamilyMember[];
@@ -827,6 +878,9 @@ export interface HomePartyPending {
 }
 export interface HomeVolunteer {
   family_name: string; next_shift: HomeShiftRef | null;
+  /** Read-only for the volunteer: mode + main shelter are set by
+   * an organizer. */
+  auto_scheduling?: AutoSchedulingInfo | null;
   pending_offers_count: number; pending_offers: HomeShiftRef[];
   history: { total_services: number; services_last_12m: number;
     meals_served: number; last_served?: string | null;

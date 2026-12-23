@@ -359,6 +359,9 @@ def supervisor_family_payload(family, program):
     membership = family.program_memberships.filter(program=program).first()
     from apps.communications.optin import opt_in_payload
     from apps.shifts.fairness import fairness_for_family
+    from apps.shifts.services import auto_scheduling_payload
+
+    auto = auto_scheduling_payload(program, family)
 
     # Distance vs the family's preferred shelter when one is set
     # (and in this program); the assign pool endpoint takes an
@@ -382,6 +385,33 @@ def supervisor_family_payload(family, program):
         # WhatsApp opt-in status/basis/attester: opted-out and
         # unknown volunteers receive no shift messages (see optin.py).
         "whatsapp_opt_in": opt_in_payload(program, family),
+        # Auto-scheduling mode/main shelter/offered Sunday/one-week
+        # eligibility, flat aliases plus the nested shape.
+        "auto_scheduling": auto,
+        "main_shelter_id": auto["main_shelter_id"],
+        "main_shelter_name": auto["main_shelter_name"],
+        "main_shelter": auto["main_shelter"],
+        "offered_sunday": auto["offered_sunday"],
+        "next_offered_sunday": auto["next_offered_sunday"],
+        "last_successful_cooking_party_date":
+            auto["last_successful_cooking_party_date"],
+        "auto_scheduling_eligible_from":
+            auto["auto_scheduling_eligible_from"],
+        "eligible_from": auto["eligible_from"],
+        "shelter_mappings": [{
+            "id": str(m.id),
+            "shelter_id": str(m.shelter_id),
+            "shelter_name": m.shelter.name,
+            "shelter_slug": m.shelter.slug,
+            "eligible": m.eligible,
+            "preferred": m.preferred,
+            "is_main_shelter":
+                str(m.shelter_id) == auto["main_shelter_id"],
+            "is_main": str(m.shelter_id) == auto["main_shelter_id"],
+            "is_active": m.is_active,
+            "source": m.source,
+        } for m in family.shelter_mappings.select_related("shelter")
+            if m.shelter.program_id == program.id],
         "fairness": fairness_for_family(family, shelter=preferred),
     }
 

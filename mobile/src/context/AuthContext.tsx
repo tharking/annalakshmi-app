@@ -25,19 +25,17 @@ export const ROLE_LABELS: Record<Role, string> = {
 };
 
 /** Where an interrupted signup left off. `step` is the next thing
- * they still owe: register the family, add family members, or pick
- * a shelter. Home shows a "Finish setting up" card from this until
- * onboarding finishes or the person dismisses it. */
-export type OnboardingStep = 'family' | 'members' | 'shelter';
+ * they still owe: register the family or add family members.
+ * Joining a shelter is not a signup step; it happens later from
+ * Home, Profile or My shelters. Home shows a "Finish setting up"
+ * card from this until onboarding finishes or it is dismissed. */
+export type OnboardingStep = 'family' | 'members';
 export interface OnboardingResume {
   step: OnboardingStep;
-  /** Shelter chosen once (signup link or an earlier step). Carried
-   * through every later step so it is never asked again. */
+  /** Shelter carried by a signup link, if any. Signup never asks
+   * for one; a link shelter is joined as part of joining. */
   shelterSlug?: string;
   programSlug?: string;
-  /** Set once the waitlist join succeeded, so the confirmation is
-   * still there if they come back instead of being lost. */
-  waitlistShelterSlug?: string;
   updatedAt?: string;
 }
 interface StoredOnboarding extends OnboardingResume { dismissed?: boolean }
@@ -93,9 +91,8 @@ interface AuthState {
   recordOnboardingProgress: (
     step: OnboardingStep, extra?: Partial<OnboardingResume>) => void;
   /** Home's resume card calls this, then navigates by `step`
-   * (members -> AddMembers; family/shelter need a main-stack route
-   * to FamilyRegistration/ShelterPick or their JoinProgram/
-   * MyShelters equivalents). Returns the resume info (or null). */
+   * (members -> AddMembers; family -> its JoinProgram/FamilyProfile
+   * equivalent). Returns the resume info (or null). */
   resumeOnboarding: () => OnboardingResume | null;
   /** True after resumeOnboarding() until finish/dismiss. */
   onboardingResumeRequested: boolean;
@@ -241,7 +238,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (resume.step === 'family' && (me.has_family ?? me.family_id)) {
           resume.step = 'members';
         }
-        setOnboardingResume(resume);
+        // Older builds stored a 'shelter' step; that step no longer
+        // exists, so such a signup is simply finished.
+        if ((resume.step as string) === 'shelter') {
+          setOnboardingResume(null);
+          void persistResume(me.phone, null);
+        } else {
+          setOnboardingResume(resume);
+        }
       } else {
         setOnboardingResume(null);
       }

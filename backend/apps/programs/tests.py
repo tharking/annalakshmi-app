@@ -15,7 +15,7 @@ from apps.communications.resolution import resolve_social, resolve_whatsapp
 from apps.core.tests import AnnalakshmiAPITestCase, make_family, make_user
 from apps.recognition.models import RecognitionPost
 from apps.recognition.services import publish_recognition_post
-from apps.shelters.models import Shelter
+from apps.shelters.models import Shelter, ShelterVolunteer
 
 from .models import (
     ChannelConfigAuditLog,
@@ -229,6 +229,11 @@ class SignupLinkTests(AnnalakshmiAPITestCase):
         family = user.family_member.family
         self.assertTrue(ProgramMembership.objects.filter(
             program=self.other, family=family, status="active").exists())
+        # Signup preferred_shelter/shelter_slug create no mapping
+        # and set no preferred/main shelter.
+        self.assertIsNone(family.preferred_shelter)
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            family=family).exists())
         # Explicit join endpoint is idempotent.
         resp = self.client.post(f"/api/v1/programs/{self.other.slug}/join/",
                                 {"shelter_slug": self.shelter_b.slug},
@@ -236,6 +241,8 @@ class SignupLinkTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(ProgramMembership.objects.filter(
             program=self.other, family=family).count(), 1)
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            family=family).exists())
 
 
 class ProviderResolutionTests(AnnalakshmiAPITestCase):

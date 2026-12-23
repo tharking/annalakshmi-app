@@ -11,6 +11,9 @@ import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
   Notice, RecipeDetails, Screen, TextField, TextLink, ToggleRow,
 } from '../components/ui';
+import {
+  AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
+} from '../components/guardrails';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -57,14 +60,24 @@ export function MySheltersScreen() {
     () => (slug ? api.shelters(slug) : Promise.resolve([])), [slug]);
   const mappings = useAsync(
     () => (slug ? api.myShelterMappings(slug) : Promise.resolve([])), [slug]);
+  const history = useAsync(
+    () => (isVolunteer ? api.myHistory(slug) : Promise.resolve(undefined)),
+    [slug, isVolunteer]);
+  const family = useAsync(
+    () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
+    [hasFamily]);
   const [busyId, setBusyId] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
   const byShelter = new Map(
     (mappings.data ?? []).map((m) => [String(m.shelter_id), m]));
-  const joinedCount = (mappings.data ?? [])
-    .filter((m) => m.joined ?? m.is_active).length;
+  const joinedMappings = (mappings.data ?? [])
+    .filter((m) => m.joined ?? m.is_active);
+  const joinedCount = joinedMappings.length;
+  const mainMapping = joinedMappings.find(
+    (m) => m.is_main_shelter || m.is_main || m.main_shelter
+      || m.preferred);
   const toggle = async (shelterId: Id, name: string, join: boolean) => {
     setBusyId(String(shelterId)); setError(undefined); setNotice(undefined);
     try {
@@ -72,8 +85,10 @@ export function MySheltersScreen() {
       else await api.leaveShelter(shelterId);
       await mappings.reload();
       setNotice(join
-        ? `Joined ${name}. Sundays there can now be offered to your family.`
-        : `Left ${name}. You can rejoin any time.`);
+        ? `Joined ${name}. Sundays there can now be offered to your `
+          + 'family, and you can pick open Sundays there yourself.'
+        : `Left ${name}. Sundays there will no longer be offered `
+          + 'to your family. You can rejoin any time.');
     } catch (e) { setError(errText(e, 'That did not go through.')); }
     finally { setBusyId(undefined); }
   };
@@ -84,12 +99,28 @@ export function MySheltersScreen() {
       <Text style={typography.body}>
         Join the shelters your family wants to serve at with{' '}
         {currentProgram?.brand_name ?? currentProgram?.name ?? 'Annalakshmi'}.
+        Joining is your choice and you can leave any time. An
+        organizer sets your main shelter and whether Sundays are
+        offered automatically.
       </Text>
+      {isVolunteer && !mappings.loading ? (
+        <AutoSchedulingStatusCard
+          info={family.data?.auto_scheduling}
+          mainShelterName={mainMapping?.shelter_name
+            ?? family.data?.main_shelter_name ?? undefined}
+          joinedShelterNames={joinedMappings.map((m) => m.shelter_name)}
+          lastCookingPartyDate={lastSuccessfulCookingPartyDate({
+            serviceRecords: (history.data?.programs ?? [])
+              .flatMap((entry) => entry.service_records),
+            pastOffers: (history.data?.programs ?? [])
+              .flatMap((entry) => entry.past_shifts),
+          })} />
+      ) : null}
       {!isVolunteer ? (
         <Card>
           <Text style={typography.heading}>Register your family first</Text>
           <Text style={typography.body}>
-            Shelters are picked by a volunteer family. Registering
+            A volunteer family joins shelters here. Registering
             takes a minute, then come back here to join a shelter.
           </Text>
           <Button title={hasFamily ? 'Join Annalakshmi' : 'Register your family'}
@@ -116,6 +147,9 @@ export function MySheltersScreen() {
           : (shelters.data ?? []).map((s) => {
             const mapping = byShelter.get(String(s.id));
             const isJoined = Boolean(mapping?.joined ?? mapping?.is_active);
+            const isMain = isJoined && Boolean(
+              mapping?.is_main_shelter || mapping?.is_main
+              || mapping?.main_shelter || mapping?.preferred);
             return (
               <Card key={String(s.id)}>
                 <Text style={typography.heading}>{s.name}</Text>
@@ -124,12 +158,15 @@ export function MySheltersScreen() {
                   {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
                 </Text>
                 {isJoined ? <Chip label="Joined" selected /> : null}
+                {isMain ? (
+                  <Chip label="Main shelter (set by an organizer)" selected />
+                ) : null}
                 {isJoined ? (
                   <Button title={`See Sundays at ${s.name}`} variant="ghost"
                     onPress={() => navigation.navigate('Tabs',
                       { screen: 'Shifts', params: { filter: 'open' } })} />
                 ) : null}
-                {isJoined && mapping?.preferred
+                {isJoined && mapping?.preferred && !isMain
                   ? <Chip label="Ask us first" selected /> : null}
                 <Button
                   title={isJoined ? `Leave ${s.name}` : `Join ${s.name}`}
@@ -139,7 +176,12 @@ export function MySheltersScreen() {
                   onPress={async () => {
                     if (isJoined) {
                       const ok = await confirmAction(`Leave ${s.name}?`,
-                        'Sundays there will no longer be offered to your family. You can rejoin any time.',
+                        isMain
+                          ? 'This is your main shelter. Leaving stops '
+                            + 'automatic Sunday offers until an '
+                            + 'organizer sets another main shelter. '
+                            + 'You can rejoin any time.'
+                          : 'Sundays there will no longer be offered to your family. You can rejoin any time.',
                         'Leave shelter');
                       if (!ok) return;
                     }

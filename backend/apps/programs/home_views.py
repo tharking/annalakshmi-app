@@ -346,8 +346,15 @@ def _volunteer_section(program, family, today):
     open_shifts = [s for s in _upcoming_shifts(program, today=today)
                    if _open_roles(s)][:5]
 
+    from apps.shifts.services import auto_scheduling_payload
+
     return {
         "family_name": family.name,
+        # Read-only for the volunteer: mode + main shelter are set
+        # by an organizer; eligibility is one week after the last
+        # successful cooking party.
+        "auto_scheduling": auto_scheduling_payload(
+            program, family, today=today),
         "next_shift": next_shift,
         "pending_offers_count": len(pending),
         "pending_offers": [_shift_ref(o.shift, role=o.role, offer_id=o.id)

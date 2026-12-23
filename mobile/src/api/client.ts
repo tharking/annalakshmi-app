@@ -13,7 +13,7 @@ import type {
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterClosureResult,
   ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftQueue, ShiftRole,
-  SundayExceptionKind, SundayExceptionResult,
+  AutoSchedulingInfo, OfferedSunday, SundayExceptionKind, SundayExceptionResult,
   SimulationLink, SimulationLinkCreate,
   SupervisorFamily, UnlinkShiftResult, User, VolunteerHistory,
   WaitlistEntry, WhatsAppOptIn,
@@ -256,11 +256,26 @@ export const api = {
    * auto-scheduling level. Basis mandatory, audit-logged. Overriding
    * a STOP opt-out is 409 opted_out_cannot_override: only the
    * volunteer re-opts-in (START / confirm link / claim+consent). */
+  /** Choosing auto-scheduling also requires the main shelter:
+   * main_shelter_id is sent with status 'auto' and the response
+   * carries the Sunday offered from it, when one was offered. */
   recordWhatsAppOptIn: (slug: string, familyId: Id,
-    status: RecordableOptInStatus, basis: string) =>
-    request<{ family_id: string; whatsapp_opt_in: WhatsAppOptIn }>(
+    status: RecordableOptInStatus, basis: string, mainShelterId?: Id) =>
+    request<{
+      family_id: string; whatsapp_opt_in: WhatsAppOptIn;
+      auto_scheduling?: AutoSchedulingInfo;
+      offer_created?: boolean; offer_reason?: string | null;
+      main_shelter_id?: Id | null; main_shelter_name?: string | null;
+      offered_sunday?: OfferedSunday | null;
+      next_offered_sunday?: OfferedSunday | null;
+      last_successful_cooking_party_date?: string | null;
+      auto_scheduling_eligible_from?: string | null;
+      eligible_from?: string | null;
+    }>(
       `programs/${enc(slug)}/members/${familyId}/whatsapp-opt-in/`,
-      { method: 'POST', body: { status, basis } }),
+      { method: 'POST', body: { status, basis,
+        ...(mainShelterId !== undefined && mainShelterId !== null
+          ? { main_shelter_id: mainShelterId } : {}) } }),
   duplicateReviews: (slug: string, status: 'open' | 'all' = 'open') =>
     list<DuplicatePhoneReview>(
       `programs/${enc(slug)}/duplicate-reviews/${qs({ status })}`),

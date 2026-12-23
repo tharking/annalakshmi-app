@@ -307,9 +307,13 @@ def _claim_volunteer_record(user, phone, signup_name="",
 
 def _join_program_from_signup(user, program, shelter_slug=None):
     """Signup-link join for a claimed/existing family: add this
-    program's membership (and shelter mapping) to the SAME family,
-    preserving history in every other program. No family yet -> no-op
-    (family registration with program_slug creates the membership)."""
+    program's membership to the SAME family, preserving history in
+    every other program. Signup never maps the family to a shelter:
+    a legacy shelter_slug is accepted for compatibility and ignored
+    (no shelter mapping, no preferred shelter change; an organizer
+    sets the main shelter for auto-scheduling). No family yet ->
+    no-op (family registration with program_slug creates the
+    membership)."""
     from apps.core.permissions import get_user_family
     from apps.programs.models import ProgramMembership
 
@@ -327,19 +331,6 @@ def _join_program_from_signup(user, program, shelter_slug=None):
                   basis="Joined via signup link after WhatsApp OTP "
                         "verification",
                   source="signup", recorded_by=user)
-    if shelter_slug:
-        from apps.shelters.models import Shelter, ShelterVolunteer
-
-        shelter = Shelter.objects.filter(
-            program=program, slug=shelter_slug, is_active=True).first()
-        if shelter is not None:
-            ShelterVolunteer.objects.update_or_create(
-                shelter=shelter, family=family,
-                defaults={"is_active": True, "eligible": True,
-                          "source": ShelterVolunteer.Source.SELF,
-                          "added_by": user})
-            family.preferred_shelter = shelter
-            family.save(update_fields=["preferred_shelter", "updated_at"])
     return membership
 
 

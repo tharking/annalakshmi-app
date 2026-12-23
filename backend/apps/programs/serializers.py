@@ -164,13 +164,29 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     fairness = serializers.SerializerMethodField()
     whatsapp_opt_in_status = serializers.SerializerMethodField()
     whatsapp_scheduling_mode = serializers.SerializerMethodField()
+    # Auto-scheduling: organizer-set mode + main shelter, the Sunday
+    # currently offered, and the one-week eligibility date. Visible
+    # to organizers on the members list and to the volunteer on
+    # their own join response.
+    auto_scheduling = serializers.SerializerMethodField()
+    main_shelter_id = serializers.SerializerMethodField()
+    main_shelter_name = serializers.SerializerMethodField()
+    offered_sunday = serializers.SerializerMethodField()
+    last_successful_cooking_party_date = \
+        serializers.SerializerMethodField()
+    auto_scheduling_eligible_from = serializers.SerializerMethodField()
+    eligible_from = serializers.SerializerMethodField()
 
     class Meta:
         model = ProgramMembership
         fields = ["id", "program", "program_slug", "family", "family_id",
                   "family_name", "role", "status", "membership_status",
                   "shelter_mappings", "fairness", "whatsapp_opt_in_status",
-                  "whatsapp_scheduling_mode",
+                  "whatsapp_scheduling_mode", "auto_scheduling",
+                  "main_shelter_id", "main_shelter_name",
+                  "offered_sunday",
+                  "last_successful_cooking_party_date",
+                  "auto_scheduling_eligible_from", "eligible_from",
                   "joined_via", "created_at", "updated_at"]
         read_only_fields = fields
 
@@ -212,11 +228,66 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         return ("manual_only" if record and record.auto_scheduling_opted_out
                 else "auto")
 
+    def _auto_payload(self, obj):
+        cache = getattr(self, "_auto_cache", None)
+        if cache is None:
+            cache = self._auto_cache = {}
+        if obj.pk not in cache:
+            from apps.shifts.services import (
+                auto_scheduling_payload,
+                last_successful_cooking_party_date,
+                pending_offer_for_family,
+            )
+
+            # List views pass bulk eligibility / pending-offer maps
+            # in context so 400 rows do not query per family; a
+            # missing key there means "none", while no map at all
+            # (single join response) computes directly.
+            if "auto_eligibility_by_family" in self.context:
+                last_date = (self.context[
+                    "auto_eligibility_by_family"] or {}).get(obj.family_id)
+            else:
+                last_date = last_successful_cooking_party_date(
+                    obj.program, obj.family)
+            if "auto_offered_by_family" in self.context:
+                offered_offer = (self.context[
+                    "auto_offered_by_family"] or {}).get(obj.family_id)
+            else:
+                offered_offer = pending_offer_for_family(
+                    obj.program, obj.family)
+            cache[obj.pk] = auto_scheduling_payload(
+                obj.program, obj.family, last_date=last_date,
+                offered_offer=offered_offer)
+        return cache[obj.pk]
+
+    def get_auto_scheduling(self, obj) -> dict:
+        return self._auto_payload(obj)
+
+    def get_main_shelter_id(self, obj) -> str | None:
+        return self._auto_payload(obj)["main_shelter_id"]
+
+    def get_main_shelter_name(self, obj) -> str | None:
+        return self._auto_payload(obj)["main_shelter_name"]
+
+    def get_offered_sunday(self, obj) -> dict | None:
+        return self._auto_payload(obj)["offered_sunday"]
+
+    def get_last_successful_cooking_party_date(self, obj) -> str | None:
+        return self._auto_payload(
+            obj)["last_successful_cooking_party_date"]
+
+    def get_auto_scheduling_eligible_from(self, obj) -> str | None:
+        return self._auto_payload(obj)["auto_scheduling_eligible_from"]
+
+    def get_eligible_from(self, obj) -> str | None:
+        return self._auto_payload(obj)["eligible_from"]
+
     @extend_schema_field(serializers.ListField(child=serializers.DictField()))
     def get_shelter_mappings(self, obj) -> list:
         """This family's shelter mappings within this program only
         (inactive/left rows included, flagged by is_active; coordinator
         notes are not exposed here)."""
+        main_shelter_id = self._auto_payload(obj)["main_shelter_id"]
         return [{
             "id": str(m.id),
             "shelter_id": str(m.shelter_id),
@@ -224,6 +295,8 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
             "shelter_slug": m.shelter.slug,
             "eligible": m.eligible,
             "preferred": m.preferred,
+            "is_main_shelter": str(m.shelter_id) == main_shelter_id,
+            "is_main": str(m.shelter_id) == main_shelter_id,
             "is_active": m.is_active,
             "source": m.source,
         } for m in obj.family.shelter_mappings.all()

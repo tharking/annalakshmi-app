@@ -7,7 +7,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AppIcon } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { OtpVerifyScreen, PublicSignupScreen, SignInScreen } from '../screens/AuthScreens';
-import { AddMembersScreen, FamilyRegistrationScreen, ShelterPickScreen } from '../screens/OnboardingScreens';
+import { AddMembersScreen, FamilyRegistrationScreen } from '../screens/OnboardingScreens';
 import {
   HomeScreen, MenuPartyCardScreen, ProfilePrivacyScreen, ShiftsScreen,
   WaitlistScreen,
@@ -156,13 +156,15 @@ export function RootNavigator() {
           <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
             {() => <JoinProgramScreen onFinish={finishOnboarding} />}
           </OnboardingStack.Screen>
-          <OnboardingStack.Screen name="FamilyRegistration" component={FamilyRegistrationScreen}
-            options={{ title: 'Your family' }} />
-          <OnboardingStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
-            {({ navigation }) => <AddMembersScreen onDone={() => navigation.navigate('ShelterPick')} />}
+          <OnboardingStack.Screen name="FamilyRegistration" options={{ title: 'Your family' }}>
+            {({ navigation }) => (
+              <FamilyRegistrationScreen navigation={navigation}
+                onFinish={finishOnboarding} />)}
           </OnboardingStack.Screen>
-          <OnboardingStack.Screen name="ShelterPick" options={{ title: 'Pick a shelter' }}>
-            {() => <ShelterPickScreen onFinish={finishOnboarding} />}
+          {/* No shelter-pick step: after family members, signup is
+              done and Home prompts the family to join a shelter. */}
+          <OnboardingStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
+            {() => <AddMembersScreen onDone={finishOnboarding} />}
           </OnboardingStack.Screen>
         </OnboardingStack.Navigator>
       ) : (

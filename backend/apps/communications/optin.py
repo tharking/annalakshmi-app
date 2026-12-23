@@ -271,7 +271,15 @@ def _welcome_batch_state(program, family):
 
 
 def opt_in_payload(program, family):
-    """Supervisor-visible opt-in fields for volunteer lists."""
+    """Supervisor-visible opt-in fields for volunteer lists.
+
+    Also carries the auto-scheduling state (mode, organizer-set main
+    shelter, currently offered Sunday, one-week eligibility date)
+    so organizer detail and the auto/manual endpoint read one shape.
+    """
+    from apps.shifts.services import auto_scheduling_payload
+
+    auto = auto_scheduling_payload(program, family)
     record = get_opt_in(program, family)
     if record is None:
         status = ("confirmed" if family_has_login(family) else "unknown")
@@ -282,7 +290,7 @@ def opt_in_payload(program, family):
                 "auto_scheduling_opted_out": False,
                 "scheduling_mode": "auto",
                 "welcome_batch": _welcome_batch_state(program, family),
-                "strictness": strictness_for(program)}
+                "strictness": strictness_for(program), **auto}
     return {
         "status": record.status, "basis": record.basis,
         "source": record.source,
@@ -307,6 +315,7 @@ def opt_in_payload(program, family):
         "auto_scheduling_source": record.auto_scheduling_source,
         "welcome_batch": _welcome_batch_state(program, family),
         "strictness": strictness_for(program),
+        **auto,
     }
 
 

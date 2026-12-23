@@ -14,12 +14,13 @@ export type AuthStackParamList = {
   OtpVerify: { phone: string; devCode?: string } & SignupParams;
 };
 /** Join-program path for a signed-in user with no roles/memberships.
- * Supervisor/coordinator users never see this as a wall. */
+ * Supervisor/coordinator users never see this as a wall. There is
+ * no shelter-pick step in signup: families join shelters later
+ * from Home, Profile or My shelters. */
 export type OnboardingStackParamList = {
   JoinProgram: undefined;
   FamilyRegistration: undefined;
   AddMembers: undefined;
-  ShelterPick: undefined;
 };
 /** Detail screens reachable from the tabs. */
 export type MainStackParamList = {

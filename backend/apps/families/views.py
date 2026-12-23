@@ -54,35 +54,6 @@ def _phone_clash_response(phone, family, exclude_member=None):
 _DETAIL_FIELDS = {"date_of_birth": "date_of_birth_verified"}
 
 
-def _join_shelter_from_signup(request, family, program):
-    """shelter_slug/shelter_id on family registration joins that
-    shelter (mapping + preferred). Returns an error Response for an
-    unknown shelter, else None. No shelter given = no-op."""
-    shelter_slug = request.data.get("shelter_slug")
-    shelter_id = request.data.get("shelter_id")
-    if not shelter_slug and not shelter_id:
-        return None
-    from apps.shelters.models import Shelter, ShelterVolunteer
-
-    qs = Shelter.objects.filter(program=program, is_active=True)
-    shelter = (qs.filter(pk=shelter_id).first() if shelter_id
-               else qs.filter(slug=shelter_slug).first())
-    if shelter is None:
-        return Response(
-            {"detail": "We could not find that shelter. Check the "
-                       "signup link and try again.",
-             "code": "unknown_shelter"}, status=400)
-    ShelterVolunteer.objects.update_or_create(
-        shelter=shelter, family=family,
-        defaults={"is_active": True, "eligible": True,
-                  "preferred": True,
-                  "source": ShelterVolunteer.Source.SELF,
-                  "added_by": request.user})
-    family.preferred_shelter = shelter
-    family.save(update_fields=["preferred_shelter", "updated_at"])
-    return None
-
-
 def _payload_is_minor(data, instance=None):
     """True when the payload (or existing member) marks a child
     under 18: explicit flag, or a date of birth under 18."""
@@ -205,10 +176,9 @@ class FamilyCreateView(APIView):
                     defaults={"status": ProgramMembership.Status.ACTIVE,
                               "joined_via": "signup_link",
                               "added_by": request.user})
-                shelter_err = _join_shelter_from_signup(
-                    request, existing, program)
-                if shelter_err is not None:
-                    return shelter_err
+                # Legacy shelter_slug/shelter_id/preferred_shelter
+                # on signup are ignored: signup never maps a family
+                # to a shelter (organizer sets the main shelter).
                 data = FamilySerializer(
                     existing, context={"request": request}).data
                 data["joined_program_slug"] = program.slug
@@ -223,15 +193,17 @@ class FamilyCreateView(APIView):
                     {"detail": "We could not find the Annalakshmi group in "
                                "that signup link. Check the link and try again.",
                      "code": "unknown_program"}, status=400)
+        # Signup never maps a family to a shelter: legacy
+        # shelter_slug/shelter_id/preferred_shelter are accepted
+        # for compatibility and ignored. An organizer sets the
+        # main shelter when switching the family to auto-scheduling.
         data = {k: v for k, v in request.data.items()
                 if k not in ("program_slug", "shelter_slug",
-                             "shelter_id")}
+                             "shelter_id", "preferred_shelter")}
         serializer = FamilySerializer(data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         family = serializer.save(created_by=request.user)
-        # Signup links carry the program: joining a shelter joins its
-        # program. Explicit program_slug wins; preferred shelter's
-        # program is next; otherwise the default program.
+        # Signup links carry the program; otherwise the default.
         from apps.programs.models import (
             Program,
             ProgramMembership,
@@ -242,8 +214,6 @@ class FamilyCreateView(APIView):
         if request.data.get("program_slug"):
             program = Program.objects.filter(
                 slug=request.data["program_slug"], is_active=True).first()
-        if program is None and family.preferred_shelter_id:
-            program = family.preferred_shelter.program
         program = program or get_default_program()
         ProgramMembership.objects.update_or_create(
             program=program, family=family,
@@ -253,22 +223,6 @@ class FamilyCreateView(APIView):
         from apps.communications.models import WhatsAppOptIn
         from apps.communications.optin import ensure_opt_in
 
-        shelter_err = _join_shelter_from_signup(request, family, program)
-        if shelter_err is not None:
-            return shelter_err
-        if family.preferred_shelter_id and not (
-                request.data.get("shelter_slug")
-                or request.data.get("shelter_id")):
-            # Preferred shelter picked during registration is also a
-            # shelter join (mapping), not just a hint.
-            from apps.shelters.models import ShelterVolunteer
-
-            ShelterVolunteer.objects.update_or_create(
-                shelter=family.preferred_shelter, family=family,
-                defaults={"is_active": True, "eligible": True,
-                          "preferred": True,
-                          "source": ShelterVolunteer.Source.SELF,
-                          "added_by": request.user})
         ensure_opt_in(
             program, family, status=WhatsAppOptIn.Status.CONFIRMED,
             basis="Registered via the app after WhatsApp OTP verification",

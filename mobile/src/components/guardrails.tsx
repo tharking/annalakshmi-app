@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type {
-  SchedulingMode, WhatsAppBatchStatus, WhatsAppOptIn, WhatsAppOptInStatus,
+  AutoSchedulingInfo, Offer, OfferedSunday, SchedulingMode, ServiceRecord,
+  WhatsAppBatchStatus, WhatsAppOptIn, WhatsAppOptInStatus,
   WhatsAppSendBatch,
 } from '../api/types';
+import { formatDate, localTodayISO, parseApiDate } from '../utils/format';
 import { colors, radius, spacing, typography } from '../theme';
-import { Chip } from './ui';
+import { Button, Card, Chip } from './ui';
 
 /** Shared WhatsApp-guardrail labels/display (docs/roles.md). Copy is
  * plain about the two opt-out levels so organizers never confuse
@@ -53,6 +55,227 @@ export function OptInChips({ status, mode }: {
         : null}
       {status === 'unknown' ? <Chip label="No Sunday messages" /> : null}
     </View>
+  );
+}
+
+/* --- Auto-scheduling: organizer-set mode + main shelter --- */
+
+/** Explicit mode only: absent data means "not shown", never a
+ * guessed "auto". (schedulingModeOf above keeps the organizer
+ * list's older default; volunteer-facing copy uses this.) */
+export function explicitSchedulingMode(
+  info?: AutoSchedulingInfo | WhatsAppOptIn | null,
+): SchedulingMode | undefined {
+  if (!info) return undefined;
+  if (info.scheduling_mode) return info.scheduling_mode;
+  if (info.auto_scheduling_opted_out !== undefined) {
+    return info.auto_scheduling_opted_out ? 'manual_only' : 'auto';
+  }
+  return undefined;
+}
+
+export function mainShelterOf(
+  ...sources: (AutoSchedulingInfo | WhatsAppOptIn | {
+    main_shelter_id?: unknown; main_shelter_name?: string | null;
+    main_shelter?: { id: unknown; name: string } | null;
+  } | null | undefined)[]
+): { id?: string; name?: string } {
+  for (const src of sources) {
+    if (!src) continue;
+    const nested = 'main_shelter' in src ? src.main_shelter : undefined;
+    const id = ('main_shelter_id' in src ? src.main_shelter_id : undefined)
+      ?? nested?.id;
+    const name = ('main_shelter_name' in src
+      ? src.main_shelter_name : undefined) ?? nested?.name;
+    if (id !== undefined && id !== null || name) {
+      return {
+        id: id === undefined || id === null ? undefined : String(id),
+        name: name ?? undefined,
+      };
+    }
+  }
+  return {};
+}
+
+export function offeredSundayOf(
+  ...sources: (AutoSchedulingInfo | WhatsAppOptIn | {
+    offered_sunday?: OfferedSunday | null;
+    next_offered_sunday?: OfferedSunday | null;
+  } | null | undefined)[]
+): OfferedSunday | undefined {
+  for (const src of sources) {
+    const offered = src?.offered_sunday ?? src?.next_offered_sunday;
+    if (offered?.date || offered?.shelter_name) return offered;
+  }
+  return undefined;
+}
+
+export function offeredSundayText(offered?: OfferedSunday | null): string {
+  if (!offered) return '';
+  return [offered.date ? formatDate(offered.date) : '',
+    offered.shelter_name ?? ''].filter(Boolean).join(' at ');
+}
+
+/** Date-only ISO shifted by whole days, in local calendar terms. */
+export function addDaysISO(dateISO: string, days: number): string {
+  const d = parseApiDate(dateISO.slice(0, 10));
+  d.setDate(d.getDate() + days);
+  return localTodayISO(d);
+}
+
+/** Latest successful cooking party on or before today: a served
+ * record that involved cooking (delivery-only does not count), or
+ * a past accepted/completed Sunday the family cooked for. */
+export function lastSuccessfulCookingPartyDate(input: {
+  serviceRecords?: ServiceRecord[];
+  pastOffers?: Offer[];
+  fallback?: string | null;
+}): string | undefined {
+  const today = localTodayISO();
+  const dates: string[] = [];
+  for (const r of input.serviceRecords ?? []) {
+    const kind = (r.kind ?? '').toLowerCase();
+    const cooked = !kind || kind.includes('cook') || kind === 'service'
+      || kind === 'party';
+    if (cooked && r.verified !== false && r.service_date) {
+      dates.push(r.service_date.slice(0, 10));
+    }
+  }
+  for (const o of input.pastOffers ?? []) {
+    const status = (o.status ?? '').toLowerCase();
+    const role = (o.role ?? '').toLowerCase();
+    if (['accepted', 'confirmed', 'completed'].includes(status)
+      && role.includes('cook') && o.shift?.date) {
+      dates.push(o.shift.date.slice(0, 10));
+    }
+  }
+  if (input.fallback) dates.push(input.fallback.slice(0, 10));
+  return dates.filter((d) => d <= today).sort().pop();
+}
+
+/** No auto-scheduling offer before one week after the last
+ * successful cooking party. The API's date wins when it sends one;
+ * otherwise it is that party date + 7 days. */
+export function autoSchedulingEligibleFrom(input: {
+  info?: AutoSchedulingInfo | WhatsAppOptIn | null;
+  lastCookingPartyDate?: string | null;
+}): string | undefined {
+  const fromApi = input.info?.auto_scheduling_eligible_from
+    ?? input.info?.eligible_from
+    ?? (input.info && 'eligibility_date' in input.info
+      ? input.info.eligibility_date : undefined);
+  if (fromApi) return fromApi.slice(0, 10);
+  const last = input.lastCookingPartyDate
+    ?? input.info?.last_successful_cooking_party_date
+    ?? (input.info && 'last_cooking_party_date' in input.info
+      ? input.info.last_cooking_party_date : undefined);
+  return last ? addDaysISO(last, 7) : undefined;
+}
+
+/** Plain eligibility line shared by the volunteer and organizer
+ * views, so both say the same date and the same rule. */
+export function eligibilityText(input: {
+  eligibleFrom?: string;
+  lastCookingPartyDate?: string | null;
+  /** "your family" for volunteers, the family name for organizers. */
+  subject?: string;
+}): string {
+  const subject = input.subject ?? 'your family';
+  const last = input.lastCookingPartyDate
+    ? ` Last successful cooking party: ${formatDate(input.lastCookingPartyDate)}.`
+    : '';
+  if (!input.eligibleFrom) {
+    return `No successful cooking party yet, so there is no `
+      + `one-week wait before an offer for ${subject}.`;
+  }
+  if (input.eligibleFrom > localTodayISO()) {
+    return `Eligible for an auto-scheduling offer from `
+      + `${formatDate(input.eligibleFrom)} — one week after the last `
+      + `successful cooking party. No offer before that date.${last}`;
+  }
+  return `Eligible for auto-scheduling offers since `
+    + `${formatDate(input.eligibleFrom)} — one week after the last `
+    + `successful cooking party.${last}`;
+}
+
+/** Read-only auto-scheduling status for volunteers. The mode and
+ * the main shelter are set by an organizer; joining/leaving
+ * shelters stays the family's own choice (My shelters). */
+export function AutoSchedulingStatusCard({ info, mainShelterName,
+  joinedShelterNames, offeredSunday, lastCookingPartyDate,
+  onJoinShelter }: {
+  info?: AutoSchedulingInfo | WhatsAppOptIn | null;
+  mainShelterName?: string;
+  joinedShelterNames: string[];
+  offeredSunday?: OfferedSunday;
+  lastCookingPartyDate?: string | null;
+  onJoinShelter?: () => void;
+}) {
+  const mode = explicitSchedulingMode(info);
+  const offered = offeredSunday ?? offeredSundayOf(info);
+  const eligibleFrom = autoSchedulingEligibleFrom(
+    { info, lastCookingPartyDate });
+  return (
+    <Card>
+      <Text style={typography.heading}>Auto-scheduling</Text>
+      {joinedShelterNames.length === 0 ? (
+        <>
+          <Text style={typography.body}>
+            Your family has not joined a shelter yet. Join one and
+            Sundays there can be offered to you, or pick an open
+            Sunday yourself any time.
+          </Text>
+          {onJoinShelter ? (
+            <Button title="Join a shelter" onPress={onJoinShelter} />
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Text style={typography.body}>
+            {mode === 'manual_only'
+              ? 'Manual-only: no Sundays are offered automatically. '
+                + 'Your family picks Sundays itself, and still gets '
+                + 'confirmations and reminders for Sundays you chose.'
+              : mode === 'auto' && mainShelterName
+                ? `On, for your main shelter, ${mainShelterName}. `
+                  + 'When a Sunday there needs a family, it may be '
+                  + 'offered to your family on WhatsApp. Reply to '
+                  + 'accept or pass — nothing is booked without '
+                  + 'your reply.'
+                : mode === 'auto'
+                  ? 'On, but no main shelter is set yet, so no '
+                    + 'Sundays can be offered automatically. An '
+                    + 'organizer sets the main shelter.'
+                  : mainShelterName
+                    ? `Your main shelter is ${mainShelterName}. An `
+                      + 'organizer sets whether Sundays there are '
+                      + 'offered automatically.'
+                    : 'No main shelter is set yet. An organizer '
+                      + 'sets your main shelter and whether Sundays '
+                      + 'are offered automatically; joining shelters '
+                      + 'below is your own choice.'}
+          </Text>
+          <Text style={typography.small}>
+            Joined: {joinedShelterNames.join(', ')}
+            {mainShelterName ? ` · Main shelter: ${mainShelterName}` : ''}
+          </Text>
+          {offered ? (
+            <Text style={typography.body}>
+              Offered Sunday: {offeredSundayText(offered)} — waiting
+              for your family&apos;s reply.
+            </Text>
+          ) : null}
+          <Text style={typography.small}>
+            {eligibilityText({ eligibleFrom, lastCookingPartyDate })}
+          </Text>
+          <Text style={typography.small}>
+            This is set by an organizer, so it cannot be changed
+            here. To change it, reply MANUAL on WhatsApp to only
+            pick Sundays yourselves, or ask an organizer.
+          </Text>
+        </>
+      )}
+    </Card>
   );
 }
 

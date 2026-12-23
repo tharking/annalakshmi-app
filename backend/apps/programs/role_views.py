@@ -361,14 +361,43 @@ class DuplicateReviewResolveView(APIView):
         return Response(DuplicatePhoneReviewSerializer(review).data)
 
 
+def _set_main_shelter(program, family, shelter, actor):
+    """Organizer-set main shelter for auto-scheduling, stored in the
+    existing compatible fields: family.preferred_shelter plus the
+    preferred (eligible, active) shelter mapping. Other preferred
+    mappings in this program are demoted, never deleted."""
+    from apps.shelters.models import ShelterVolunteer
+
+    ShelterVolunteer.objects.filter(
+        family=family, shelter__program=program, preferred=True,
+    ).exclude(shelter=shelter).update(preferred=False)
+    mapping, _ = ShelterVolunteer.objects.update_or_create(
+        shelter=shelter, family=family,
+        defaults={"is_active": True, "eligible": True,
+                  "preferred": True,
+                  "source": ShelterVolunteer.Source.SUPERVISOR,
+                  "added_by": actor})
+    if family.preferred_shelter_id != shelter.id:
+        family.preferred_shelter = shelter
+        family.save(update_fields=["preferred_shelter", "updated_at"])
+    return mapping
+
+
 class MemberWhatsAppOptInView(APIView):
     """POST programs/{slug}/members/{family_id}/whatsapp-opt-in/
-    {status: attested|confirmed|opted_out|manual_only|auto, basis}
-    (supervisor).
+    {status: attested|confirmed|opted_out|manual_only|auto, basis,
+     main_shelter_id} (supervisor).
 
     Records an attestation or a volunteer-confirmed opt-in with a
     mandatory basis and audit event. manual_only/auto record the
-    auto-scheduling opt-out level. A STOP opt-out can never be
+    auto-scheduling level. Choosing auto requires main_shelter_id:
+    it becomes the family's preferred/main shelter mapping, and the
+    next open Sunday at that shelter (never before one week after
+    the last successful cooking party, WhatsApp opt-in checked) is
+    offered to the family; accepting it groups nearby unassigned
+    shelters that Sunday through the existing accept path.
+    main_shelter_id may also be sent with manual_only to update the
+    main shelter without offering. A STOP opt-out can never be
     overridden here (409): only the volunteer re-opts-in (START
     reply, confirm link, or claim + explicit consent). A LEAVE
     program opt-out may be reversed by supervisor re-add with
@@ -379,44 +408,129 @@ class MemberWhatsAppOptInView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, slug, family_id):
+        from django.core.exceptions import ValidationError
+        from django.db import transaction
+
         from apps.communications.optin import (
             OptInError,
             opt_in_payload,
             record_supervisor_opt_in,
+        )
+        from apps.shifts.services import (
+            auto_scheduling_payload,
+            offered_sunday_payload,
         )
 
         program = _program_or_404(request, slug, manage=True)
         membership = get_object_or_404(
             ProgramMembership.objects.select_related("family"),
             program=program, family_id=family_id)
+        family = membership.family
         status_value = str(request.data.get("status", ""))
         basis = str(request.data.get("basis", ""))
+        main_shelter = None
+        mapping = None
+        offer_result = None
         try:
             if status_value in ("manual_only", "auto"):
                 if not basis.strip():
                     raise OptInError("A basis is required.",
                                      code="basis_required")
+                main_shelter_id = (
+                    request.data.get("main_shelter_id")
+                    or request.data.get("preferred_shelter_id")
+                    or request.data.get("shelter_id"))
+                if status_value == "auto" and not main_shelter_id:
+                    raise OptInError(
+                        "Choose the main shelter for auto-scheduling.",
+                        code="main_shelter_required")
+                if main_shelter_id:
+                    try:
+                        main_shelter = Shelter.objects.filter(
+                            pk=main_shelter_id, program=program,
+                            is_active=True).first()
+                    except (ValidationError, ValueError, TypeError):
+                        main_shelter = None
+                    if main_shelter is None:
+                        raise OptInError(
+                            "main_shelter_id must be an active shelter "
+                            "in this program.",
+                            code="invalid_main_shelter")
                 from apps.communications.optin import (
                     set_auto_scheduling_opt_out,
                 )
 
-                set_auto_scheduling_opt_out(
-                    program, membership.family,
-                    status_value == "manual_only",
-                    "supervisor_record", recorded_by=request.user,
-                    basis=basis.strip())
+                with transaction.atomic():
+                    set_auto_scheduling_opt_out(
+                        program, family,
+                        status_value == "manual_only",
+                        "supervisor_record", recorded_by=request.user,
+                        basis=basis.strip())
+                    if main_shelter is not None:
+                        mapping = _set_main_shelter(
+                            program, family, main_shelter, request.user)
+                    if status_value == "auto":
+                        from apps.shifts.services import (
+                            offer_next_open_sunday_to_family,
+                        )
+
+                        offer_result = offer_next_open_sunday_to_family(
+                            program, family, main_shelter,
+                            actor=request.user)
             else:
                 record_supervisor_opt_in(
-                    program, membership.family, status_value, basis,
-                    request.user)
+                    program, family, status_value, basis, request.user)
         except OptInError as exc:
             data = {"detail": exc.message}
             if exc.code:
                 data["code"] = exc.code
             return Response(data, status=exc.status)
+
+        family.refresh_from_db()
+        auto = auto_scheduling_payload(program, family)
+        offer = offer_result["offer"] if offer_result else None
+        if status_value == "auto":
+            # The Sunday this action offered (or already had live at
+            # the main shelter); null when none could be offered.
+            offered = offered_sunday_payload(offer)
+            auto["offered_sunday"] = offered
+            auto["next_offered_sunday"] = offered
+        else:
+            offered = auto["offered_sunday"]
+        from apps.shifts.serializers import ShiftOfferSerializer
+
         return Response({
             "family_id": str(membership.family_id),
-            "whatsapp_opt_in": opt_in_payload(program, membership.family)})
+            "whatsapp_opt_in": opt_in_payload(program, family),
+            "auto_scheduling": auto,
+            "main_shelter_id": auto["main_shelter_id"],
+            "main_shelter_name": auto["main_shelter_name"],
+            "main_shelter": auto["main_shelter"],
+            "preferred_shelter_id": auto["main_shelter_id"],
+            "shelter_mapping": ({
+                "id": str(mapping.id),
+                "shelter_id": str(mapping.shelter_id),
+                "shelter_name": main_shelter.name,
+                "eligible": mapping.eligible,
+                "preferred": mapping.preferred,
+                "is_main_shelter": True,
+                "is_main": True,
+                "is_active": mapping.is_active,
+                "source": mapping.source,
+            } if mapping is not None else None),
+            "offered_sunday": offered,
+            "next_offered_sunday": offered,
+            "offer": (ShiftOfferSerializer(offer).data
+                      if offer is not None else None),
+            "offer_created": bool(offer_result and offer_result["created"]),
+            "offer_reason": (offer_result["reason"]
+                             if offer_result else None),
+            "last_successful_cooking_party_date":
+                auto["last_successful_cooking_party_date"],
+            "auto_scheduling_eligible_from":
+                auto["auto_scheduling_eligible_from"],
+            "eligible_from": auto["eligible_from"],
+        })
 
 
 class ClaimEventsView(APIView):

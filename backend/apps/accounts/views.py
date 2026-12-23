@@ -77,9 +77,11 @@ class OTPRequestView(APIView):
 class OTPVerifyView(APIView):
     """Verify OTP; claim a phone-only volunteer record with this phone.
 
-    Optional program_slug/shelter_slug (signup link): a claimed or
-    existing family also joins that program (same family, history
-    preserved). Response flags: claimed_volunteer_record (record was
+    Optional program_slug (signup link): a claimed or existing
+    family also joins that program (same family, history
+    preserved). A legacy shelter_slug is accepted and ignored:
+    signup never maps a family to a shelter. Response flags:
+    claimed_volunteer_record (record was
     linked by this sign-in), claim_conflict (record exists but could
     not be safely claimed; flagged for a supervisor, no merge),
     family_id, joined_program_slug.

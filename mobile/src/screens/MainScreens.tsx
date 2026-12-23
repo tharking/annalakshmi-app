@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type {
@@ -12,6 +12,9 @@ import {
   ListRow, Loading, Notice, RecipeDetails, Screen, ShelterPicker,
   TextField, TextLink,
 } from '../components/ui';
+import {
+  AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
+} from '../components/guardrails';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -1242,7 +1245,19 @@ export function ProfilePrivacyScreen() {
   const history = useAsync(
     () => (hasFamily ? api.myHistory() : Promise.resolve(undefined)),
     [hasFamily]);
+  // Returning from My shelters must show the shelter just joined.
+  const mappingsLoaded = useRef(false);
+  useEffect(() => {
+    if (mappings.data) mappingsLoaded.current = true;
+  }, [mappings.data]);
+  useFocusEffect(useCallback(() => {
+    if (mappingsLoaded.current) void mappings.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, isVolunteer]));
   const joined = (mappings.data ?? []).filter((m) => m.joined ?? m.is_active);
+  const mainMapping = joined.find(
+    (m) => m.is_main_shelter || m.is_main || m.main_shelter
+      || m.preferred);
   const totals = history.data?.totals;
   const recent = groupOffers((history.data?.programs ?? [])
     .flatMap((p) => p.past_shifts)).slice(0, 3);
@@ -1321,35 +1336,55 @@ export function ProfilePrivacyScreen() {
         </Card>
       ) : null}
       {section === 'shelters' ? (
-        <Card>
-          <Text style={typography.heading}>Shelters</Text>
-          {!isVolunteer ? (
-            <Text style={typography.small}>
-              Add your family as volunteers first, then pick shelters
-              to serve at.
-            </Text>
-          ) : mappings.loading ? <Loading />
-            : mappings.error
-              ? <Text style={typography.small}>{mappings.error}</Text>
-              : joined.length === 0
-                ? <Text style={typography.small}>
-                    No shelter joined yet. Join one so Sundays there can
-                    be offered to your family.
-                  </Text>
-                : joined.map((m) => (
-                  <ListRow key={String(m.id)} title={m.shelter_name}
-                    subtitle={[m.shelter_city, m.shelter_area]
-                      .filter(Boolean).join(' · ')
-                      + (m.preferred ? ' · ask us first' : '')} />
-                ))}
-          <Button title={joined.length ? 'Join or leave shelters' : 'Pick a shelter'}
-            onPress={() => navigation.navigate(
-              isVolunteer ? 'MyShelters' : 'JoinProgram')} />
-          <TextLink title="Join Annalakshmi at another shelter"
-            onPress={() => navigation.navigate('JoinProgram')} />
-          <TextLink title="Shelter waitlist"
-            onPress={() => navigation.navigate('Waitlist')} />
-        </Card>
+        <>
+          <Card>
+            <Text style={typography.heading}>Shelters</Text>
+            {!isVolunteer ? (
+              <Text style={typography.small}>
+                Add your family as volunteers first, then join
+                shelters to serve at.
+              </Text>
+            ) : mappings.loading ? <Loading />
+              : mappings.error
+                ? <Text style={typography.small}>{mappings.error}</Text>
+                : joined.length === 0
+                  ? <Text style={typography.small}>
+                      No shelter joined yet. Join one so Sundays
+                      there can be offered to your family, or pick
+                      an open Sunday yourself.
+                    </Text>
+                  : joined.map((m) => (
+                    <ListRow key={String(m.id)} title={m.shelter_name}
+                      subtitle={[m.shelter_city, m.shelter_area]
+                        .filter(Boolean).join(' · ')
+                        + ((m.is_main_shelter || m.is_main
+                            || m.main_shelter || m.preferred)
+                          ? ' · main shelter (set by an organizer)'
+                          : '')} />
+                  ))}
+            <Button title={joined.length
+                ? 'Join or leave shelters' : 'Join a shelter'}
+              onPress={() => navigation.navigate(
+                isVolunteer ? 'MyShelters' : 'JoinProgram')} />
+            <TextLink title="Shelter waitlist"
+              onPress={() => navigation.navigate('Waitlist')} />
+          </Card>
+          {isVolunteer ? (
+            <AutoSchedulingStatusCard
+              info={family.data?.auto_scheduling}
+              mainShelterName={mainMapping?.shelter_name
+                ?? mainShelterOf(family.data?.auto_scheduling,
+                  family.data).name}
+              joinedShelterNames={joined.map((m) => m.shelter_name)}
+              lastCookingPartyDate={lastSuccessfulCookingPartyDate({
+                serviceRecords: (history.data?.programs ?? [])
+                  .flatMap((entry) => entry.service_records),
+                pastOffers: (history.data?.programs ?? [])
+                  .flatMap((entry) => entry.past_shifts),
+              })}
+              onJoinShelter={() => navigation.navigate('MyShelters')} />
+          ) : null}
+        </>
       ) : null}
       {section === 'history' ? (
         <Card>

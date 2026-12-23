@@ -10,12 +10,14 @@ import type {
   Id, ImportConfirm, ImportPreview, RecordableOptInStatus, Shelter,
 } from '../api/types';
 import {
-  BatchSummary, OPT_IN_HELP, OPT_IN_LABEL, OptInChips, schedulingModeOf,
-  welcomeBatchText,
+  autoSchedulingEligibleFrom, BatchSummary, eligibilityText,
+  lastSuccessfulCookingPartyDate, mainShelterOf, offeredSundayOf,
+  offeredSundayText, OPT_IN_HELP, OPT_IN_LABEL, OptInChips,
+  schedulingModeOf, welcomeBatchText,
 } from '../components/guardrails';
 import {
   Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, FilterRow, ListRow,
-  Loading, LogoHeader, Notice, Screen, TextField, ToggleRow,
+  Loading, LogoHeader, Notice, Screen, ShelterPicker, TextField, ToggleRow,
 } from '../components/ui';
 import { GenerateSundaysButton } from '../components/GenerateSundays';
 import { roleSummary, useAuth } from '../context/AuthContext';
@@ -103,7 +105,9 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   } = useAuth();
   const [slug, setSlug] = useState(
     pendingSignup.programSlug ?? currentProgram?.slug ?? '');
-  const [shelterSlug, setShelterSlug] = useState(pendingSignup.shelterSlug ?? '');
+  // Signup does not ask for a shelter; only a shelter-specific
+  // signup link carries one, and joining then joins that shelter.
+  const shelterSlug = pendingSignup.shelterSlug ?? '';
   const [familyName, setFamilyName] = useState(pendingSignup.familyName ?? '');
   const [yourName, setYourName] = useState(pendingSignup.yourName ?? '');
   const needsFamilyName = Boolean(
@@ -183,9 +187,10 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       <Text style={typography.body}>
         {user?.phone
           ? `Signed in as •••${user.phone.slice(-4)}. ` : ''}
-        Pick a shelter to serve. If an organizer added you by phone
-        before, signing in with that number brings back your past
-        Sundays.
+        Join as a volunteer family. After signup, join a shelter
+        from Home so Sundays there can be offered to your family.
+        If an organizer added you by phone before, signing in with
+        that number brings back your past Sundays.
       </Text>
       <Card>
         <Text style={typography.heading}>Join as a volunteer family</Text>
@@ -193,7 +198,8 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
           <Text style={typography.body}>
             Joining {programInfo.data?.brand_name ?? programInfo.data?.name
               ?? 'Annalakshmi'}
-            {selectedShelter ? ` · serving ${selectedShelter.name}` : ''}
+            {selectedShelter
+              ? ` · your link joins ${selectedShelter.name}` : ''}
           </Text>
         ) : (
           <TextField label="Signup code (from your signup link)" value={slug}
@@ -204,16 +210,6 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
               ?? (slug.trim() && programInfo.loading
                 ? 'Checking that code…' : undefined)} />
         )}
-        {shelterOptions.length ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {shelterOptions.map((s) => (
-              <Chip key={s.slug ?? s.name} label={s.name}
-                selected={shelterSlug === s.slug}
-                onPress={() => setShelterSlug(
-                  shelterSlug === s.slug ? '' : (s.slug ?? ''))} />
-            ))}
-          </View>
-        ) : null}
         {!hasFamily || needsFamilyName ? (
           <>
             <TextField label="Family name" value={familyName}
@@ -699,6 +695,18 @@ export function VolunteersScreen() {
                   status={m.whatsapp_opt_in_status ?? m.whatsapp_opt_in?.status}
                   mode={m.whatsapp_scheduling_mode
                     ?? schedulingModeOf(m.whatsapp_opt_in)} />
+                {mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name
+                  ? <Text style={typography.small}>
+                      Main shelter:{' '}
+                      {mainShelterOf(m.auto_scheduling,
+                        m.whatsapp_opt_in, m).name}
+                      {offeredSundayOf(m.auto_scheduling,
+                        m.whatsapp_opt_in, m)
+                        ? ` · offered ${offeredSundayText(
+                          offeredSundayOf(m.auto_scheduling,
+                            m.whatsapp_opt_in, m))}`
+                        : ''}
+                    </Text> : null}
                 {welcomeBatchText(m.whatsapp_opt_in) ? (
                   <Text style={typography.small}>
                     {welcomeBatchText(m.whatsapp_opt_in)}
@@ -775,6 +783,11 @@ export function VolunteerDetailScreen(
   const [optInBusy, setOptInBusy] = useState(false);
   const [optInNotice, setOptInNotice] = useState<string | undefined>();
   const [optInError, setOptInError] = useState<string | undefined>();
+  // Auto-scheduling needs a main shelter: the picker below is
+  // required for the 'auto' choice and its id is sent along.
+  const shelters = useAsync(
+    () => (slug ? api.shelters(slug) : Promise.resolve([])), [slug]);
+  const [mainShelter, setMainShelter] = useState<Shelter | undefined>();
 
   useEffect(() => {
     const d = detail.data;
@@ -786,6 +799,15 @@ export function VolunteerDetailScreen(
       });
     }
   }, [detail.data]);
+
+  useEffect(() => {
+    if (mainShelter || !detail.data || !shelters.data?.length) return;
+    const existingId = mainShelterOf(detail.data.auto_scheduling,
+      detail.data.whatsapp_opt_in, detail.data).id;
+    const existing = shelters.data.find(
+      (sh) => String(sh.id) === existingId);
+    if (existing) setMainShelter(existing);
+  }, [detail.data, shelters.data, mainShelter]);
 
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const save = async () => {
@@ -827,6 +849,12 @@ export function VolunteerDetailScreen(
       setOptInError('A basis is required — say how this was agreed or confirmed. It is recorded with your name.');
       return;
     }
+    if (optInChoice === 'auto' && !mainShelter) {
+      setOptInError('Pick the main shelter first. Auto-scheduling '
+        + 'offers Sundays at the main shelter, so it cannot be '
+        + 'turned on without one.');
+      return;
+    }
     if (optInChoice === 'opted_out') {
       const ok = await confirmAction(
         'Record a program opt-out?',
@@ -839,16 +867,61 @@ export function VolunteerDetailScreen(
     setOptInBusy(true); setOptInError(undefined); setOptInNotice(undefined);
     try {
       const result = await api.recordWhatsAppOptIn(
-        slug, familyId, optInChoice, optInBasis.trim());
+        slug, familyId, optInChoice, optInBasis.trim(),
+        optInChoice === 'auto' ? mainShelter?.id : undefined);
       const recorded = result.whatsapp_opt_in;
+      const offered = offeredSundayOf(result.auto_scheduling,
+        result, recorded);
+      const offerReason = ({
+        already_accepted: 'They already hold an upcoming Sunday '
+          + 'at the main shelter.',
+        no_open_sunday: 'There is no open Sunday at the main '
+          + 'shelter to offer yet.',
+        no_open_sunday_on_or_after_eligibility_date:
+          'Open Sundays at the main shelter fall inside the '
+          + 'one-week wait, so none was offered.',
+        unknown: 'WhatsApp agreement is still unknown, so no '
+          + 'Sunday message can be sent yet.',
+        opted_out: 'They have opted out of WhatsApp messages, so '
+          + 'no Sunday was offered.',
+        membership_not_active: 'Their membership is not active, '
+          + 'so no Sunday was offered.',
+        no_adult_contact: 'No adult contact number is on file, '
+          + 'so no Sunday was offered.',
+        minor_no_adult_contact: 'No adult contact number is on '
+          + 'file, so no Sunday was offered.',
+      } as Record<string, string>)[result.offer_reason ?? ''];
+      const eligibleFrom = autoSchedulingEligibleFrom({
+        info: recorded,
+        lastCookingPartyDate: result.last_successful_cooking_party_date
+          ?? lastSuccessfulCookingPartyDate({
+            serviceRecords: history.data?.service_records,
+            pastOffers: history.data?.past_shifts,
+          }),
+      });
       setOptInNotice(
         `Recorded: ${OPT_IN_LABEL[recorded.status]}`
         + (recorded.status !== 'opted_out'
           ? ` · ${schedulingModeOf(recorded) === 'manual_only'
             ? 'manual-only (no auto-scheduling Sunday invitations)'
-            : 'auto-scheduling'}`
+            : `auto-scheduling at ${result.main_shelter_name
+              ?? mainShelterOf(recorded).name
+              ?? mainShelter?.name ?? 'the main shelter'}`}`
           : '')
-        + '.');
+        + '.'
+        + (optInChoice === 'auto'
+          ? offered
+            ? ` Offered Sunday: ${offeredSundayText(offered)}.`
+            : ' No Sunday has been offered yet.'
+              + (offerReason ? ` ${offerReason}` : '')
+              + (eligibleFrom
+                && eligibleFrom > new Date().toISOString().slice(0, 10)
+                ? ` No offer before ${formatDate(eligibleFrom)} `
+                  + '(one week after the last successful cooking '
+                  + 'party).'
+                : ' The next open Sunday at the main shelter can '
+                  + 'be offered.')
+          : ''));
       setOptInBasis('');
       await detail.reload();
     } catch (e) {
@@ -892,6 +965,66 @@ export function VolunteerDetailScreen(
                   : 'Auto-scheduling: Sunday invitations may be sent automatically.'}
               </Text>
             ) : null}
+            {(() => {
+              const main = mainShelterOf(detail.data?.auto_scheduling,
+                optIn, detail.data);
+              const offered = offeredSundayOf(
+                detail.data?.auto_scheduling, optIn, detail.data)
+                ?? (() => {
+                  const pending = (history.data?.offers ?? [])
+                    .filter((o) => ['offered', 'pending'].includes(
+                      (o.status ?? '').toLowerCase())
+                      && o.shift?.date)
+                    .sort((a, b) => String(a.shift?.date)
+                      .localeCompare(String(b.shift?.date)))[0];
+                  return pending ? {
+                    date: pending.shift?.date,
+                    shelter_name: pending.shift?.shelter?.name
+                      ?? pending.shift?.shelter_name,
+                  } : undefined;
+                })();
+              const lastParty = lastSuccessfulCookingPartyDate({
+                serviceRecords: history.data?.service_records,
+                pastOffers: history.data?.past_shifts,
+                fallback: detail.data
+                  ?.last_successful_cooking_party_date
+                  ?? optIn.last_successful_cooking_party_date,
+              });
+              const eligibleFrom = autoSchedulingEligibleFrom({
+                info: detail.data?.auto_scheduling ?? optIn,
+                lastCookingPartyDate: lastParty,
+              });
+              return (
+                <>
+                  <Text style={typography.small}>
+                    Main shelter: {main.name
+                      ?? (main.id
+                        ? (shelters.data ?? []).find(
+                          (sh) => String(sh.id) === main.id)?.name
+                          ?? 'set'
+                        : 'not set — pick one below to turn on '
+                          + 'auto-scheduling')}
+                  </Text>
+                  {offered ? (
+                    <Text style={typography.body}>
+                      Offered Sunday: {offeredSundayText(offered)} —
+                      waiting for the family&apos;s reply.
+                    </Text>
+                  ) : schedulingModeOf(optIn) === 'auto' ? (
+                    <Text style={typography.small}>
+                      No Sunday offered yet.
+                    </Text>
+                  ) : null}
+                  <Text style={typography.small}>
+                    {eligibilityText({
+                      eligibleFrom,
+                      lastCookingPartyDate: lastParty,
+                      subject: detail.data?.name ?? 'this family',
+                    })}
+                  </Text>
+                </>
+              );
+            })()}
             {optIn.basis ? (
               <Text style={typography.small}>Basis: {optIn.basis}</Text>
             ) : null}
@@ -947,6 +1080,47 @@ export function VolunteerDetailScreen(
               onPress={() => setOptInChoice(value)} />
           ))}
         </View>
+        {optInChoice === 'auto' ? (
+          <View style={{ gap: 8 }}>
+            <Text style={typography.body}>
+              Main shelter (required for auto-scheduling)
+            </Text>
+            <Text style={typography.small}>
+              Sundays at this shelter are the ones offered
+              automatically. No offer goes out before one week
+              after the family&apos;s last successful cooking
+              party.
+            </Text>
+            {shelters.loading ? <Loading />
+              : shelters.error
+                ? <ErrorState message={shelters.error}
+                    onRetry={shelters.reload} />
+                : (shelters.data ?? []).length === 0
+                  ? <Text style={typography.small}>
+                      No shelters yet. Add a shelter first, then
+                      turn on auto-scheduling.
+                    </Text>
+                  : (
+                    <ShelterPicker shelters={shelters.data ?? []}
+                      selectedId={mainShelter?.id}
+                      onSelect={(sh) => {
+                        setMainShelter(sh);
+                        setOptInError(undefined);
+                      }} />
+                  )}
+            {mainShelter ? (
+              <Text style={typography.small}>
+                Main shelter: {mainShelter.name}
+                {mainShelter.city ? `, ${mainShelter.city}` : ''}
+              </Text>
+            ) : (
+              <Text style={typography.small}>
+                Pick a shelter above — auto-scheduling cannot be
+                recorded without a main shelter.
+              </Text>
+            )}
+          </View>
+        ) : null}
         <TextField label="Basis (required, recorded with your name)"
           value={optInBasis} onChangeText={setOptInBasis} multiline
           placeholder="e.g. Existing volunteer agreed to WhatsApp coordination; confirmed at the shelter on Sunday" />

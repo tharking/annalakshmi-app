@@ -1,0 +1,434 @@
+"""Organizer auto-scheduling: main shelter required for auto,
+preferred mapping = main, next open Sunday offered (opt-in and
+one-week-after-cooking-party eligibility checked), accept groups
+nearby shelters. Signup shelter slug creates no mapping.
+Fictional 555 numbers only."""
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework.authtoken.models import Token
+
+from apps.communications.models import NotificationLog, WhatsAppOptIn
+from apps.programs.models import Program, ProgramMembership, ProgramSupervisor
+from apps.shelters.models import Shelter, ShelterVolunteer
+from apps.shifts.models import (
+    CookingParty,
+    JoinRequest,
+    ServiceRecord,
+    Shift,
+    ShiftOffer,
+)
+from apps.shifts.services import (
+    last_successful_cooking_party_date,
+    next_sundays,
+    offer_shift_with_report,
+)
+
+from .tests import AnnalakshmiAPITestCase, join_program, make_family, make_user
+
+
+def auth(client, user):
+    token, _ = Token.objects.get_or_create(user=user)
+    client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+
+class AutoSchedulingTests(AnnalakshmiAPITestCase):
+    def setUp(self):
+        self.today = timezone.localdate()
+        self.sundays = next_sundays(self.today, 6)
+        self.program = Program.objects.create(
+            name="Auto Program", slug="auto-program",
+            brand_name="Annalakshmi")
+        self.main = Shelter.objects.create(
+            program=self.program, name="Main Shelter", slug="main-shelter",
+            city="Bellevue", area="Bellevue", meals_needed=30,
+            latitude=47.6101, longitude=-122.2007)
+        self.nearby = Shelter.objects.create(
+            program=self.program, name="Nearby Shelter",
+            slug="nearby-shelter", city="Bellevue", area="Bellevue",
+            meals_needed=20, latitude=47.6200, longitude=-122.2100)
+        self.other_shelter = Shelter.objects.create(
+            program=self.program, name="Other Shelter",
+            slug="other-shelter", city="Auburn", area="Auburn",
+            meals_needed=10, latitude=47.3239, longitude=-122.2270)
+        self.organizer = make_user("+14255550701", "Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=self.organizer)
+        self.family_user = make_user("+14255550702", "Auto Parent")
+        self.family, _ = make_family(
+            "Auto Family", phone="+14255550702", user=self.family_user)
+        join_program(self.family, self.program)
+        WhatsAppOptIn.objects.create(
+            program=self.program, family=self.family,
+            status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Confirmed on WhatsApp", source="inbound_yes")
+        auth(self.client, self.organizer)
+
+    def set_mode(self, family, status, main_shelter_id=None,
+                 basis="Organizer recorded the family's choice"):
+        body = {"status": status, "basis": basis}
+        if main_shelter_id is not None:
+            body["main_shelter_id"] = str(main_shelter_id)
+        return self.client.post(
+            f"/api/v1/programs/{self.program.slug}/members/"
+            f"{family.id}/whatsapp-opt-in/", body, format="json")
+
+    def test_auto_requires_main_shelter_in_program(self):
+        resp = self.set_mode(self.family, "auto")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "main_shelter_required")
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            family=self.family).exists())
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family).exists())
+
+        other_program = Program.objects.create(
+            name="Elsewhere", slug="elsewhere", brand_name="Annalakshmi")
+        foreign = Shelter.objects.create(
+            program=other_program, name="Foreign Shelter")
+        resp = self.set_mode(self.family, "auto", foreign.id)
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "invalid_main_shelter")
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            family=self.family).exists())
+
+    def test_auto_sets_preferred_main_and_offers_next_open_sunday(self):
+        # An earlier preferred mapping is demoted, not deleted.
+        old_mapping = ShelterVolunteer.objects.create(
+            shelter=self.other_shelter, family=self.family,
+            eligible=True, preferred=True,
+            source=ShelterVolunteer.Source.COORDINATOR)
+        self.family.preferred_shelter = self.other_shelter
+        self.family.save(update_fields=["preferred_shelter"])
+        # Earlier Sundays that are not open are skipped.
+        Shift.objects.create(shelter=self.main, date=self.sundays[0],
+                             status=Shift.Status.ASSIGNED)
+        Shift.objects.create(shelter=self.main, date=self.sundays[1],
+                             status=Shift.Status.OFFERED)
+        target = Shift.objects.create(
+            shelter=self.main, date=self.sundays[2],
+            meals_needed=self.main.meals_needed)
+        nearby_shift = Shift.objects.create(
+            shelter=self.nearby, date=self.sundays[2],
+            meals_needed=self.nearby.meals_needed)
+
+        resp = self.set_mode(self.family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["main_shelter_id"], str(self.main.id))
+        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
+        self.assertTrue(resp.data["offer_created"])
+        self.assertEqual(resp.data["offer_reason"], "offered")
+        self.assertEqual(resp.data["offered_sunday"]["shift_id"],
+                         str(target.id))
+        self.assertEqual(resp.data["offered_sunday"]["date"],
+                         self.sundays[2].isoformat())
+        self.assertIsNone(
+            resp.data["last_successful_cooking_party_date"])
+        self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
+
+        self.family.refresh_from_db()
+        self.assertEqual(self.family.preferred_shelter, self.main)
+        mapping = ShelterVolunteer.objects.get(
+            shelter=self.main, family=self.family)
+        self.assertTrue(mapping.is_active)
+        self.assertTrue(mapping.eligible)
+        self.assertTrue(mapping.preferred)
+        self.assertEqual(mapping.source,
+                         ShelterVolunteer.Source.SUPERVISOR)
+        old_mapping.refresh_from_db()
+        self.assertFalse(old_mapping.preferred)
+        self.assertTrue(old_mapping.is_active)
+
+        offer = ShiftOffer.objects.get(family=self.family, shift=target)
+        self.assertEqual(offer.status, ShiftOffer.Status.OFFERED)
+        target.refresh_from_db()
+        self.assertEqual(target.status, Shift.Status.OFFERED)
+        self.assertTrue(NotificationLog.objects.filter(
+            phone="+14255550702", reference_id=str(offer.id),
+            body__contains="Main Shelter").exists())
+
+        # Re-choosing auto is idempotent: same live offer, no second.
+        resp = self.set_mode(self.family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["offer_created"])
+        self.assertEqual(resp.data["offer_reason"], "already_offered")
+        self.assertEqual(ShiftOffer.objects.filter(
+            family=self.family, shift=target,
+            status=ShiftOffer.Status.OFFERED).count(), 1)
+
+        # Accepting groups the nearby unassigned shelter that Sunday
+        # through the existing accept path.
+        auth(self.client, self.family_user)
+        resp = self.client.post(f"/api/v1/offers/{offer.id}/accept/",
+                                {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        nearby_shift.refresh_from_db()
+        self.assertEqual(nearby_shift.primary_shift_id, target.id)
+        self.assertEqual(ShiftOffer.objects.filter(
+            family=self.family, status=ShiftOffer.Status.ACCEPTED,
+            shift__date=self.sundays[2]).count(), 2)
+        party = CookingParty.objects.get(shift=target)
+        self.assertEqual(party.total_meals, 50)
+
+    def test_manual_only_with_main_sets_mapping_without_offer(self):
+        Shift.objects.create(shelter=self.main, date=self.sundays[1])
+        resp = self.set_mode(self.family, "manual_only", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(
+            resp.data["auto_scheduling"]["scheduling_mode"], "manual_only")
+        self.assertEqual(resp.data["main_shelter_id"], str(self.main.id))
+        self.assertIsNone(resp.data["offered_sunday"])
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family).exists())
+        mapping = ShelterVolunteer.objects.get(
+            shelter=self.main, family=self.family)
+        self.assertTrue(mapping.preferred)
+
+    def test_auto_offer_checks_whatsapp_opt_in(self):
+        Shift.objects.create(shelter=self.main, date=self.sundays[1])
+        # Phone-only family, opt-in unknown: main/mode are recorded,
+        # but no unreachable Sunday is offered.
+        unknown_family, _ = make_family(
+            "Unknown Family", phone="+14255550703")
+        join_program(unknown_family, self.program)
+        resp = self.set_mode(unknown_family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["offer_reason"], "unknown")
+        self.assertIsNone(resp.data["offered_sunday"])
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=unknown_family).exists())
+        self.assertTrue(ShelterVolunteer.objects.filter(
+            shelter=self.main, family=unknown_family,
+            preferred=True).exists())
+
+        # Once attested, choosing auto again offers the Sunday.
+        resp = self.set_mode(unknown_family, "attested")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.set_mode(unknown_family, "auto", self.main.id)
+        self.assertEqual(resp.data["offer_reason"], "offered")
+        self.assertTrue(ShiftOffer.objects.filter(
+            family=unknown_family,
+            status=ShiftOffer.Status.OFFERED).exists())
+
+        # Opted out: never offered.
+        opted_family, _ = make_family(
+            "Opted Family", phone="+14255550704")
+        join_program(opted_family, self.program)
+        WhatsAppOptIn.objects.create(
+            program=self.program, family=opted_family,
+            status=WhatsAppOptIn.Status.OPTED_OUT,
+            basis="Replied STOP", source="inbound_stop")
+        resp = self.set_mode(opted_family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["offer_reason"], "opted_out")
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=opted_family).exists())
+
+    def test_no_offer_before_one_week_after_cooking_party(self):
+        # Last successful cooking party yesterday: eligible in 6
+        # days. The offered Sunday is the first open Sunday on or
+        # after the eligibility date, never an earlier one.
+        last_party = self.today - timedelta(days=1)
+        eligible_from = last_party + timedelta(days=7)
+        CookingParty.objects.create(
+            host_family=self.family, program=self.program,
+            title="Last party", date=last_party,
+            status=CookingParty.Status.COMPLETED)
+        for sunday in self.sundays[:3]:
+            Shift.objects.create(shelter=self.main, date=sunday)
+        expected = next(s for s in self.sundays if s >= eligible_from)
+
+        resp = self.set_mode(self.family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(
+            resp.data["last_successful_cooking_party_date"],
+            last_party.isoformat())
+        self.assertEqual(resp.data["auto_scheduling_eligible_from"],
+                         eligible_from.isoformat())
+        self.assertEqual(resp.data["eligible_from"],
+                         eligible_from.isoformat())
+        self.assertEqual(resp.data["offered_sunday"]["date"],
+                         expected.isoformat())
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family, shift__date__lt=eligible_from).exists())
+
+    def test_eligible_exactly_one_week_after_last_party(self):
+        sunday = self.sundays[0]
+        ServiceRecord.objects.create(
+            family=self.family, shelter=self.main,
+            service_date=sunday - timedelta(days=7),
+            kind=ServiceRecord.Kind.COOK_DELIVERY, meals_served=30)
+        Shift.objects.create(shelter=self.main, date=sunday)
+        resp = self.set_mode(self.family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["auto_scheduling_eligible_from"],
+                         sunday.isoformat())
+        self.assertEqual(resp.data["offered_sunday"]["date"],
+                         sunday.isoformat())
+
+    def test_no_open_sunday_on_or_after_eligibility_reason(self):
+        sunday = self.sundays[0]
+        # Eligibility lands after the only open Sunday.
+        last_party = (sunday - timedelta(days=3)
+                      if sunday <= self.today + timedelta(days=3)
+                      else self.today)
+        ServiceRecord.objects.create(
+            family=self.family, shelter=self.main,
+            service_date=last_party,
+            kind=ServiceRecord.Kind.COOKING_PARTY_HOST, meals_served=30)
+        Shift.objects.create(shelter=self.main, date=sunday)
+        resp = self.set_mode(self.family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(
+            resp.data["offer_reason"],
+            "no_open_sunday_on_or_after_eligibility_date")
+        self.assertIsNone(resp.data["offered_sunday"])
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family).exists())
+
+    def test_general_auto_offer_skips_recent_cooking_family(self):
+        sunday = self.sundays[0]
+        last_party = (sunday - timedelta(days=3)
+                      if sunday <= self.today + timedelta(days=3)
+                      else self.today)
+        ServiceRecord.objects.create(
+            family=self.family, shelter=self.main,
+            service_date=last_party,
+            kind=ServiceRecord.Kind.COOK_DELIVERY, meals_served=30)
+        ShelterVolunteer.objects.create(
+            shelter=self.main, family=self.family, eligible=True,
+            preferred=True, source=ShelterVolunteer.Source.SUPERVISOR)
+        other_user = make_user("+14255550705", "Other Parent")
+        other_family, _ = make_family(
+            "Other Family", phone="+14255550705", user=other_user)
+        join_program(other_family, self.program)
+        WhatsAppOptIn.objects.create(
+            program=self.program, family=other_family,
+            status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Confirmed", source="inbound_yes")
+        shift = Shift.objects.create(shelter=self.main, date=sunday)
+
+        offer, report = offer_shift_with_report(shift)
+        self.assertIsNotNone(offer)
+        self.assertEqual(offer.family, other_family)
+        skipped = {row["family_name"]: row for row in report["skipped"]}
+        self.assertEqual(skipped["Auto Family"]["reason"],
+                         "recent_cooking_party")
+
+    def test_eligibility_sources_delivery_only_and_future_join(self):
+        # Delivery-only service does not start the one-week wait.
+        past_shift = Shift.objects.create(
+            shelter=self.main, date=self.today - timedelta(days=2),
+            status=Shift.Status.COMPLETED)
+        ShiftOffer.objects.create(
+            shift=past_shift, family=self.family,
+            role=ShiftOffer.Role.DELIVERY,
+            status=ShiftOffer.Status.COMPLETED)
+        ServiceRecord.objects.create(
+            family=self.family, shelter=self.main, shift=past_shift,
+            service_date=past_shift.date,
+            kind=ServiceRecord.Kind.COOK_DELIVERY, meals_served=30)
+        self.assertIsNone(last_successful_cooking_party_date(
+            self.program, self.family))
+
+        # A completed party the family was accepted into counts; a
+        # future party-join record does not count until its date.
+        host, _ = make_family("Host Family", phone="+14255550706")
+        party = CookingParty.objects.create(
+            host_family=host, program=self.program, title="Done party",
+            date=self.today - timedelta(days=1),
+            status=CookingParty.Status.COMPLETED)
+        JoinRequest.objects.create(
+            party=party, family=self.family,
+            status=JoinRequest.Status.ACCEPTED)
+        future_family, _ = make_family(
+            "Future Family", phone="+14255550707")
+        ServiceRecord.objects.create(
+            family=future_family, shelter=self.main,
+            service_date=self.today + timedelta(days=3),
+            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN, meals_served=30)
+        self.assertEqual(
+            last_successful_cooking_party_date(
+                self.program, self.family),
+            self.today - timedelta(days=1))
+        self.assertIsNone(last_successful_cooking_party_date(
+            self.program, future_family))
+
+    def test_eligibility_exposed_to_organizer_and_volunteer(self):
+        last_party = self.today - timedelta(days=2)
+        eligible_from = last_party + timedelta(days=7)
+        ServiceRecord.objects.create(
+            family=self.family, shelter=self.main,
+            service_date=last_party,
+            kind=ServiceRecord.Kind.COOK_DELIVERY, meals_served=30)
+        self.set_mode(self.family, "manual_only", self.main.id)
+
+        # Organizer list + detail.
+        listing = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/members/")
+        row = [r for r in listing.data
+               if r["family_id"] == str(self.family.id)][0]
+        self.assertEqual(row["main_shelter_id"], str(self.main.id))
+        self.assertEqual(
+            row["last_successful_cooking_party_date"],
+            last_party.isoformat())
+        self.assertEqual(row["auto_scheduling_eligible_from"],
+                         eligible_from.isoformat())
+        self.assertEqual(
+            row["auto_scheduling"]["eligible_from"],
+            eligible_from.isoformat())
+        mapping = [m for m in row["shelter_mappings"]
+                   if m["shelter_id"] == str(self.main.id)][0]
+        self.assertTrue(mapping["is_main_shelter"])
+
+        detail = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/members/"
+            f"{self.family.id}/")
+        self.assertEqual(detail.data["main_shelter_id"],
+                         str(self.main.id))
+        self.assertEqual(detail.data["auto_scheduling_eligible_from"],
+                         eligible_from.isoformat())
+        self.assertEqual(
+            detail.data["whatsapp_opt_in"]
+            ["auto_scheduling_eligible_from"],
+            eligible_from.isoformat())
+
+        # Volunteer home summary + own family.
+        auth(self.client, self.family_user)
+        home = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/home-summary/")
+        auto = home.data["volunteer"]["auto_scheduling"]
+        self.assertEqual(auto["scheduling_mode"], "manual_only")
+        self.assertEqual(auto["main_shelter_id"], str(self.main.id))
+        self.assertEqual(auto["last_successful_cooking_party_date"],
+                         last_party.isoformat())
+        self.assertEqual(auto["auto_scheduling_eligible_from"],
+                         eligible_from.isoformat())
+
+        mine = self.client.get("/api/v1/families/me/")
+        self.assertEqual(mine.data["main_shelter_id"], str(self.main.id))
+        self.assertEqual(
+            mine.data["auto_scheduling"]
+            ["auto_scheduling_eligible_from"],
+            eligible_from.isoformat())
+
+    def test_signup_join_shelter_slug_ignored_no_mapping(self):
+        user = make_user("+14255550708", "Joiner")
+        family, _ = make_family(
+            "Joiner Family", phone="+14255550708", user=user)
+        auth(self.client, user)
+        # Even an unknown legacy slug does not break signup.
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/join/",
+            {"shelter_slug": "no-such-shelter"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertTrue(ProgramMembership.objects.filter(
+            program=self.program, family=family,
+            status=ProgramMembership.Status.ACTIVE).exists())
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            family=family).exists())
+        family.refresh_from_db()
+        self.assertIsNone(family.preferred_shelter)
+        self.assertIsNone(resp.data["main_shelter_id"])
+        self.assertEqual(
+            resp.data["auto_scheduling"]["scheduling_mode"], "auto")

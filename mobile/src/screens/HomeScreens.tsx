@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type {
@@ -11,6 +11,9 @@ import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, IconLabel, Loading,
   Notice, Screen, TextLink,
 } from '../components/ui';
+import {
+  AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
+} from '../components/guardrails';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -111,8 +114,10 @@ function ShiftLine({ shift }: { shift: HomeShiftRef }) {
   );
 }
 
-function VolunteerSection({ vol, reload }: {
+function VolunteerSection({ vol, reload, joinedShelterNames,
+  mainShelterName }: {
   vol: HomeVolunteer; reload: () => void;
+  joinedShelterNames: string[]; mainShelterName?: string;
 }) {
   const navigation = useNav();
   const [busy, setBusy] = useState(false);
@@ -136,6 +141,20 @@ function VolunteerSection({ vol, reload }: {
   };
   return (
     <>
+      {/* Joining a shelter is the family's choice; the
+          auto-scheduling mode and main shelter are read-only
+          here, set by an organizer. */}
+      <AutoSchedulingStatusCard
+        info={vol.auto_scheduling}
+        mainShelterName={mainShelterName
+          ?? mainShelterOf(vol.auto_scheduling).name}
+        joinedShelterNames={joinedShelterNames}
+        lastCookingPartyDate={lastSuccessfulCookingPartyDate({
+          fallback: vol.auto_scheduling
+            ?.last_successful_cooking_party_date
+            ?? vol.history.last_served,
+        })}
+        onJoinShelter={() => navigation.navigate('MyShelters')} />
       <SectionTitle>Your next service</SectionTitle>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -476,8 +495,21 @@ export function HomeScreen() {
   const family = useAsync(
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
-  const joinedShelters = (mappings.data ?? [])
-    .filter((m) => m.joined ?? m.is_active).length;
+  // Returning from My shelters must show the shelter just joined.
+  const mappingsLoaded = useRef(false);
+  useEffect(() => {
+    if (mappings.data) mappingsLoaded.current = true;
+  }, [mappings.data]);
+  useFocusEffect(useCallback(() => {
+    if (mappingsLoaded.current) void mappings.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, isVolunteer]));
+  const joinedMappings = (mappings.data ?? [])
+    .filter((m) => m.joined ?? m.is_active);
+  const joinedShelters = joinedMappings.length;
+  const mainMapping = joinedMappings.find(
+    (m) => m.is_main_shelter || m.is_main || m.main_shelter
+      || m.preferred);
   const needsFamilyName = Boolean(
     user?.profile_setup_reasons?.includes('family_name')
     || family.data?.needs_family_name
@@ -490,9 +522,6 @@ export function HomeScreen() {
   }
   if (hasFamily && family.data && !(family.data.members?.length)) {
     setupSteps.push('add your family members');
-  }
-  if (isVolunteer && mappings.data && joinedShelters === 0) {
-    setupSteps.push('pick a shelter');
   }
   // Imported/claimed record, first login: prompt (skippable) to
   // confirm name/family and permission choices. History and
@@ -656,7 +685,12 @@ export function HomeScreen() {
                 ) : null}
               </Card>
             ) : null}
-            {vol ? <VolunteerSection vol={vol} reload={summary.reload} /> : null}
+            {vol ? (
+              <VolunteerSection vol={vol} reload={summary.reload}
+                joinedShelterNames={joinedMappings.map(
+                  (m) => m.shelter_name)}
+                mainShelterName={mainMapping?.shelter_name} />
+            ) : null}
             {coord || sup ? (
               <>
                 <SectionTitle>Organizer</SectionTitle>
@@ -719,10 +753,6 @@ export function HomeScreen() {
                     variant="secondary"
                     onPress={() => navigation.navigate('FamilyProfile')} />
                 ) : null}
-                {isVolunteer && joinedShelters === 0 ? (
-                  <Button title="Pick a shelter" variant="secondary"
-                    onPress={() => navigation.navigate('MyShelters')} />
-                ) : null}
                 {!needsFamilyName ? (
                   <Button title="Not now" variant="ghost"
                     onPress={() => {
@@ -735,9 +765,9 @@ export function HomeScreen() {
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
                 message={hasFamily
-                  ? 'Join a shelter to start being offered Sundays.'
+                  ? 'Join a shelter so Sundays there can be offered to your family. You can also pick an open Sunday yourself.'
                   : 'Add your family to volunteer, or ask an organizer about organizing a shelter.'}
-                actionTitle={hasFamily ? 'Pick a shelter' : 'Add your family'}
+                actionTitle={hasFamily ? 'Join a shelter' : 'Add your family'}
                 onAction={() => navigation.navigate(
                   hasFamily ? 'MyShelters' : 'FamilyProfile')} />
             ) : null}

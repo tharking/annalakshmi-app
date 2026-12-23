@@ -19,6 +19,7 @@
 Cross-program access returns 404 so other programs stay invisible.
 """
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -158,10 +159,15 @@ class PublicProgramSignupView(APIView):
 
 
 class ProgramJoinView(APIView):
-    """POST programs/{slug}/join/ {shelter_id?|shelter_slug?}
+    """POST programs/{slug}/join/
 
     Joining via a signup link: my family becomes a member of this
-    program; picking a shelter also sets it as preferred shelter.
+    program only. Signup never maps the family to a shelter: a
+    legacy shelter_id/shelter_slug in the body is accepted for
+    compatibility and ignored (no shelter mapping, no preferred
+    shelter change). An organizer sets the main shelter later when
+    switching the family to auto-scheduling; joining a shelter
+    explicitly stays available via shelters/{id}/join/.
     """
 
     serializer_class = ProgramMembershipSerializer
@@ -174,16 +180,6 @@ class ProgramJoinView(APIView):
             return Response(
                 {"detail": "Register your family first, then join Annalakshmi."},
                 status=400)
-        shelter = None
-        shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
-        shelter_slug = request.data.get("shelter_slug")
-        if shelter_id or shelter_slug:
-            from apps.shelters.models import Shelter
-
-            qs = Shelter.objects.filter(program=program, is_active=True)
-            shelter = get_object_or_404(
-                qs, pk=shelter_id) if shelter_id else get_object_or_404(
-                qs, slug=shelter_slug)
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -202,20 +198,6 @@ class ProgramJoinView(APIView):
             source="signup", recorded_by=request.user,
             volunteer_action=bool(
                 request.data.get("whatsapp_opt_in_consent")))
-        if shelter is not None:
-            # Picking a shelter joins it: create the mapping, not
-            # just a preferred-shelter hint, so rotation/My shelters
-            # see the family right away.
-            from apps.shelters.models import ShelterVolunteer
-
-            ShelterVolunteer.objects.update_or_create(
-                shelter=shelter, family=family,
-                defaults={"is_active": True, "eligible": True,
-                          "preferred": True,
-                          "source": ShelterVolunteer.Source.SELF,
-                          "added_by": request.user})
-            family.preferred_shelter = shelter
-            family.save(update_fields=["preferred_shelter", "updated_at"])
         data = ProgramMembershipSerializer(membership).data
         data["program"] = ProgramSerializer(
             program, context={"request": request}).data
@@ -247,7 +229,8 @@ class ProgramMembersView(APIView):
         if q:
             qs = qs.filter(family__name__icontains=q)
         qs = qs.select_related(
-            "family", "program").prefetch_related(
+            "family", "family__preferred_shelter", "program"
+        ).prefetch_related(
             "family__members", "family__shelter_mappings__shelter",
             "family__whatsapp_opt_ins")
         rows = list(qs)
@@ -271,12 +254,30 @@ class ProgramMembersView(APIView):
                     {"detail": "shelter must be a shelter in this program."},
                     status=400)
         from apps.shifts.fairness import fairness_for_families
+        from apps.shifts.models import ShiftOffer
+        from apps.shifts.services import (
+            last_successful_cooking_party_dates,
+        )
 
+        family_ids = [r.family_id for r in rows]
+        # Bulk auto-scheduling eligibility + live offered Sunday.
+        offered_by_family = {}
+        for offer in ShiftOffer.objects.filter(
+                family_id__in=family_ids,
+                status=ShiftOffer.Status.OFFERED,
+                shift__shelter__program=program,
+                shift__date__gte=timezone.localdate(),
+        ).select_related("shift", "shift__shelter").order_by(
+                "shift__date", "offered_at"):
+            offered_by_family.setdefault(offer.family_id, offer)
         context = {
             "request": request,
             "fairness_shelter": shelter,
             "fairness_by_family": fairness_for_families(
                 [r.family for r in rows], shelter=shelter),
+            "auto_eligibility_by_family":
+                last_successful_cooking_party_dates(program, family_ids),
+            "auto_offered_by_family": offered_by_family,
         }
         return Response(ProgramMembershipSerializer(
             rows, many=True, context=context).data)

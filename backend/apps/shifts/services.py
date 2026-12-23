@@ -34,6 +34,227 @@ from .models import (
 
 DECLINE_COOLDOWN_DAYS = 30
 TARGET_MIN, TARGET_MAX = 2, 3
+# A family is eligible for an auto-scheduling offer for a Sunday on
+# or after one week after its last successful cooking party.
+AUTO_SCHEDULING_ELIGIBILITY_DAYS = 7
+
+_UNSET = object()
+
+
+def last_successful_cooking_party_dates(program, family_ids, today=None):
+    """{family_id: date} of each family's last successful cooking
+    party in this program, on/before today.
+
+    Successful means completed service/party evidence, not merely a
+    future signup: a verified cooking service record (cook+delivery,
+    hosted/joined cooking party, or an imported past meal), a
+    completed cooking party the family hosted or was accepted into,
+    or a past Sunday the family cooked for that reached the
+    confirmed/waiting-for-pics/ready/completed stage. Delivery-only
+    service does not start the one-week wait. Future-dated records
+    (a party-join record is written when the join is accepted,
+    before the party) never count until their date arrives.
+    """
+    today = today or timezone.localdate()
+    family_ids = list(dict.fromkeys(family_ids or []))
+    result = {}
+    if program is None or not family_ids:
+        return result
+
+    def note(family_id, when):
+        if when is not None and when <= today and (
+                family_id not in result or when > result[family_id]):
+            result[family_id] = when
+
+    records = list(ServiceRecord.objects.filter(
+        family_id__in=family_ids, verified=True,
+        service_date__lte=today,
+        kind__in=[ServiceRecord.Kind.COOK_DELIVERY,
+                  ServiceRecord.Kind.COOKING_PARTY_HOST,
+                  ServiceRecord.Kind.COOKING_PARTY_JOIN,
+                  ServiceRecord.Kind.IMPORTED],
+    ).filter(
+        Q(shelter__program=program) | Q(party__program=program)
+        | Q(shift__shelter__program=program)
+    ).values("family_id", "service_date", "kind", "shift_id",
+             "party__status"))
+    # A cook_delivery record is also written for a delivery-only
+    # family; that family did not cook, so it does not count.
+    shift_ids = [r["shift_id"] for r in records if r["shift_id"]]
+    delivery_only = set()
+    if shift_ids:
+        delivery_only = set(ShiftOffer.objects.filter(
+            family_id__in=family_ids, shift_id__in=shift_ids,
+            role=ShiftOffer.Role.DELIVERY,
+            status__in=[ShiftOffer.Status.ACCEPTED,
+                        ShiftOffer.Status.COMPLETED],
+        ).values_list("family_id", "shift_id"))
+    for record in records:
+        if record["party__status"] == CookingParty.Status.CANCELLED:
+            continue
+        if (record["family_id"], record["shift_id"]) in delivery_only:
+            continue
+        note(record["family_id"], record["service_date"])
+
+    parties = CookingParty.objects.filter(
+        status=CookingParty.Status.COMPLETED, date__lte=today,
+    ).filter(Q(program=program)
+             | Q(shift__shelter__program=program))
+    for family_id, when in parties.filter(
+            host_family_id__in=family_ids).values_list(
+                "host_family_id", "date"):
+        note(family_id, when)
+    for family_id, when in parties.filter(
+            join_requests__family_id__in=family_ids,
+            join_requests__status=JoinRequest.Status.ACCEPTED,
+    ).values_list("join_requests__family_id", "date"):
+        note(family_id, when)
+
+    for family_id, when in ShiftOffer.objects.filter(
+            family_id__in=family_ids,
+            status__in=[ShiftOffer.Status.ACCEPTED,
+                        ShiftOffer.Status.COMPLETED],
+            role__in=[ShiftOffer.Role.COOK,
+                      ShiftOffer.Role.COOK_DELIVERY],
+            shift__shelter__program=program,
+            shift__date__lte=today,
+            shift__status__in=[Shift.Status.ASSIGNED,
+                               Shift.Status.WAITING_FOR_PICS,
+                               Shift.Status.READY_FOR_POST,
+                               Shift.Status.COMPLETED],
+    ).values_list("family_id", "shift__date"):
+        note(family_id, when)
+    return result
+
+
+def last_successful_cooking_party_date(program, family, today=None):
+    if program is None or family is None:
+        return None
+    return last_successful_cooking_party_dates(
+        program, [family.id], today=today).get(family.id)
+
+
+def auto_scheduling_eligible_from_date(last_cooking_party_date):
+    if last_cooking_party_date is None:
+        return None
+    return last_cooking_party_date + timedelta(
+        days=AUTO_SCHEDULING_ELIGIBILITY_DAYS)
+
+
+def auto_scheduling_eligibility(program, family, today=None,
+                                last_date=_UNSET):
+    """Eligibility fields (ISO dates) for organizer/volunteer APIs.
+
+    ``auto_scheduling_eligible_from`` is the earliest Sunday date an
+    auto-scheduling offer may be for: last successful cooking party
+    + 7 days, or null when the family has not cooked yet (no wait).
+    ``is_eligible`` says whether that date has arrived as of today.
+    """
+    today = today or timezone.localdate()
+    if last_date is _UNSET:
+        last_date = last_successful_cooking_party_date(
+            program, family, today=today)
+    eligible_from = auto_scheduling_eligible_from_date(last_date)
+    last_iso = last_date.isoformat() if last_date else None
+    eligible_iso = eligible_from.isoformat() if eligible_from else None
+    is_eligible = eligible_from is None or today >= eligible_from
+    return {
+        "last_successful_cooking_party_date": last_iso,
+        "last_cooking_party_date": last_iso,
+        "last_successful_service_date": last_iso,
+        "auto_scheduling_eligible_from": eligible_iso,
+        "eligible_from": eligible_iso,
+        "eligibility_date": eligible_iso,
+        "is_eligible": is_eligible,
+        "auto_scheduling_is_eligible": is_eligible,
+    }
+
+
+def main_shelter_for_family(program, family):
+    """The organizer-set main shelter for auto-scheduling.
+
+    Stored compatibly in the existing fields: the family's
+    preferred shelter (when it is in this program), else its active
+    preferred shelter mapping in this program (legacy rows)."""
+    if family is None:
+        return None
+    preferred_id = getattr(family, "preferred_shelter_id", None)
+    if preferred_id:
+        preferred = family.preferred_shelter
+        if program is None or preferred.program_id == program.id:
+            return preferred
+    if program is None:
+        return None
+    from apps.shelters.models import ShelterVolunteer
+
+    mapping = (ShelterVolunteer.objects.filter(
+        family=family, shelter__program=program, is_active=True,
+        preferred=True).select_related("shelter")
+        .order_by("-updated_at").first())
+    return mapping.shelter if mapping else None
+
+
+def offered_sunday_payload(offer):
+    if offer is None:
+        return None
+    shift = offer.shift
+    return {
+        "offer_id": str(offer.id),
+        "shift_id": str(shift.id),
+        "date": shift.date.isoformat(),
+        "start_time": (shift.start_time.isoformat()
+                       if shift.start_time else None),
+        "shelter_id": str(shift.shelter_id),
+        "shelter_name": shift.shelter.name,
+        "status": offer.status,
+        "role": offer.role,
+    }
+
+
+def pending_offer_for_family(program, family, today=None):
+    """Earliest live (offered, not yet answered) future Sunday."""
+    if program is None or family is None:
+        return None
+    today = today or timezone.localdate()
+    return (ShiftOffer.objects.filter(
+        family=family, status=ShiftOffer.Status.OFFERED,
+        shift__shelter__program=program, shift__date__gte=today)
+        .select_related("shift", "shift__shelter")
+        .order_by("shift__date", "offered_at").first())
+
+
+def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
+                            offered_offer=_UNSET, main_shelter=_UNSET):
+    """One auto-scheduling shape for organizer and volunteer APIs:
+    mode, main shelter, currently offered Sunday, and the one-week
+    eligibility date. Read-only; only an organizer changes mode or
+    main shelter (whatsapp-opt-in endpoint)."""
+    today = today or timezone.localdate()
+    if main_shelter is _UNSET:
+        main_shelter = main_shelter_for_family(program, family)
+    if offered_offer is _UNSET:
+        offered_offer = pending_offer_for_family(program, family, today)
+    opted_out = False
+    if program is not None and family is not None:
+        from apps.communications.optin import is_manual_only
+
+        opted_out = is_manual_only(program, family)
+    offered = offered_sunday_payload(offered_offer)
+    payload = {
+        "scheduling_mode": "manual_only" if opted_out else "auto",
+        "auto_scheduling_opted_out": opted_out,
+        "main_shelter_id": str(main_shelter.id) if main_shelter else None,
+        "main_shelter_name": main_shelter.name if main_shelter else None,
+        "main_shelter": ({"id": str(main_shelter.id),
+                          "name": main_shelter.name,
+                          "slug": main_shelter.slug}
+                         if main_shelter else None),
+        "offered_sunday": offered,
+        "next_offered_sunday": offered,
+    }
+    payload.update(auto_scheduling_eligibility(
+        program, family, today=today, last_date=last_date))
+    return payload
 
 
 def _family_stats(family_ids, today):
@@ -72,6 +293,9 @@ def rank_families(shelter=None, today=None, families=None):
         families = [f for f in families
                     if not (f.id in mappings and not mappings[f.id].eligible)]
     stats = _family_stats([f.id for f in families], today)
+    last_cooking = (last_successful_cooking_party_dates(
+        shelter.program, [f.id for f in families], today=today)
+        if shelter is not None else {})
     cooldown_since = timezone.now() - timedelta(days=DECLINE_COOLDOWN_DAYS)
     recent_declines = set(ShiftOffer.objects.filter(
         family_id__in=[f.id for f in families], status=ShiftOffer.Status.DECLINED,
@@ -126,9 +350,18 @@ def rank_families(shelter=None, today=None, families=None):
                     "manual-only (auto-scheduling opt-out): never "
                     "auto-offered, can manually pick shifts")
         mapping = mappings.get(fam.id) if shelter is not None else None
+        last_party = last_cooking.get(fam.id)
+        eligible_from = auto_scheduling_eligible_from_date(last_party)
+        if eligible_from is not None and eligible_from > today:
+            reasons.append(
+                "auto-scheduling eligible from "
+                f"{eligible_from.isoformat()} (one week after the "
+                "last successful cooking party)")
         ranked.append({"family": fam, "score": round(score, 2), "reasons": reasons,
                        "services_last_12m": services, "last_served": last,
                        "manual_only": manual_only,
+                       "last_successful_cooking_party_date": last_party,
+                       "auto_scheduling_eligible_from": eligible_from,
                        "mapped_here": bool(mapping and mapping.eligible),
                        "preferred_here": bool(mapping and mapping.preferred)})
     return sorted(ranked, key=lambda r: (-r["score"], r["family"].name))
@@ -253,6 +486,14 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
             skip(cand, "manual_only",
                  "manual-only (picks Sundays themselves)")
             continue
+        eligible_from = cand.get("auto_scheduling_eligible_from")
+        if eligible_from is not None and shift.date < eligible_from:
+            # No auto-scheduling offer for a Sunday before one week
+            # after the family's last successful cooking party.
+            skip(cand, "recent_cooking_party",
+                 "cooked recently; auto-scheduling eligible from "
+                 f"{eligible_from.isoformat()}")
+            continue
         allowed, reason, _record = can_send_business_message(
             shift.shelter.program, fam)
         if not allowed:
@@ -283,6 +524,133 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
         }
         return offer, report
     return None, report
+
+
+@transaction.atomic
+def offer_next_open_sunday_to_family(program, family, main_shelter,
+                                     actor=None, today=None):
+    """Offer this family the next open Sunday at its main shelter.
+
+    Used when an organizer switches a family to auto-scheduling:
+    the earliest future Sunday at the main shelter that still needs
+    a family, is not before the family's one-week eligibility date
+    (last successful cooking party + 7 days), and does not clash
+    with a Sunday the family already holds or declined. WhatsApp
+    opt-in policy is checked first: unknown/opted-out/manual-only
+    families are never offered an unreachable Sunday. Accepting the
+    offer groups nearby unassigned shelters that Sunday through the
+    existing accept path (accept_offer -> assign_family).
+
+    Returns {offer, created, reason, eligibility...}; ``offer`` is
+    the live pending offer when one exists or was created.
+    """
+    from apps.communications.optin import (
+        adult_contact,
+        can_send_business_message,
+        is_manual_only,
+    )
+    from apps.programs.models import ProgramMembership
+
+    today = today or timezone.localdate()
+    eligibility = auto_scheduling_eligibility(program, family, today=today)
+    result = {"offer": None, "created": False, "reason": "",
+              **eligibility}
+
+    def done(reason, offer=None, created=False):
+        result.update(reason=reason, offer=offer, created=created)
+        return result
+
+    if not ProgramMembership.objects.filter(
+            program=program, family=family,
+            status=ProgramMembership.Status.ACTIVE).exists():
+        return done("membership_not_active")
+    if is_manual_only(program, family):
+        return done("manual_only")
+    member, minor_only = adult_contact(family)
+    if member is None:
+        return done("minor_no_adult_contact" if minor_only
+                    else "no_adult_contact")
+    allowed, reason, _record = can_send_business_message(
+        program, family, phone=member.phone)
+    if not allowed:
+        # Organizer UI wording for the unknown-opt-in case.
+        return done("unknown" if reason == "opt_in_unknown" else reason)
+
+    existing = (ShiftOffer.objects.filter(
+        family=family, shift__shelter=main_shelter,
+        shift__date__gte=today,
+        status__in=[ShiftOffer.Status.OFFERED,
+                    ShiftOffer.Status.ACCEPTED])
+        .select_related("shift", "shift__shelter")
+        .order_by("shift__date").first())
+    if existing is not None:
+        if existing.status == ShiftOffer.Status.OFFERED:
+            return done("already_offered", offer=existing)
+        return done("already_accepted")
+
+    eligible_from = auto_scheduling_eligible_from_date(
+        last_successful_cooking_party_date(program, family, today=today))
+    earliest = max(today, eligible_from) if eligible_from else today
+    # Dates the family already holds (any shelter) or declined at
+    # the main shelter are never re-offered.
+    held_dates = set(ShiftOffer.objects.filter(
+        family=family, shift__date__gte=today,
+        status__in=[ShiftOffer.Status.OFFERED,
+                    ShiftOffer.Status.ACCEPTED],
+    ).values_list("shift__date", flat=True))
+    declined_shift_ids = set(ShiftOffer.objects.filter(
+        family=family, shift__shelter=main_shelter,
+        status=ShiftOffer.Status.DECLINED,
+    ).values_list("shift_id", flat=True))
+
+    candidates = (Shift.objects.select_for_update(of=("self",))
+                  .select_related("shelter", "shelter__program")
+                  .filter(shelter=main_shelter,
+                          status=Shift.Status.OPEN,
+                          primary_shift__isnull=True,
+                          date__gte=earliest, date__week_day=1)
+                  .exclude(pk__in=declined_shift_ids)
+                  .exclude(offers__status__in=[
+                      ShiftOffer.Status.ACCEPTED,
+                      ShiftOffer.Status.COMPLETED])
+                  .order_by("date"))
+    shift = None
+    seen = set()
+    for candidate in candidates:
+        if candidate.pk in seen or candidate.date in held_dates:
+            continue
+        seen.add(candidate.pk)
+        shift = candidate
+        break
+    if shift is None:
+        # Say plainly when Sundays exist but all sit inside the
+        # one-week wait, so the organizer is not left guessing.
+        if eligible_from is not None and eligible_from > today and \
+                Shift.objects.filter(
+                    shelter=main_shelter, status=Shift.Status.OPEN,
+                    primary_shift__isnull=True, date__gte=today,
+                    date__lt=eligible_from, date__week_day=1).exists():
+            return done(
+                "no_open_sunday_on_or_after_eligibility_date")
+        return done("no_open_sunday")
+
+    offer = ShiftOffer.objects.create(
+        shift=shift, family=family,
+        role=ShiftOffer.Role.COOK_DELIVERY)
+    shift.status = Shift.Status.OFFERED
+    shift.save(update_fields=["status", "updated_at"])
+    _notify_family(
+        family, settings.WHATSAPP_OFFER_TEMPLATE,
+        f"Namaste {family.name}! Would your family like to cook + "
+        f"deliver for {main_shelter.name} on Sunday "
+        f"{shift.date:%b %d}? Nearby shelters that still need a "
+        f"family that Sunday will be grouped with it when you "
+        f"accept, so you cook for them in one go. Reply YES to "
+        f"accept or NO and we will suggest 3 other Sundays.",
+        reference_id=offer.id, program=program,
+        template_kind="offer", shift=shift)
+    return done("offered", offer=offer, created=True)
+
 
 def alternate_shifts(offer, limit=3):
     """Three other open Sundays to offer after a decline (same shelter first)."""
