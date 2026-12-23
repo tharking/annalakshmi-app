@@ -186,9 +186,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       <Text style={typography.body}>
         {user?.phone
           ? `Signed in as •••${user.phone.slice(-4)}. ` : ''}
-        Join as a volunteer family. After signup, you can join a
-        shelter from Home if you like; an organizer sets your main
-        shelter for automatic Sunday offers.
+        Join as a volunteer family.
         If an organizer added you by phone before, signing in with
         that number brings back your past Sundays.
       </Text>
@@ -198,7 +196,6 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
           <Text style={typography.body}>
             Joining {programInfo.data?.brand_name ?? programInfo.data?.name
               ?? 'Annalakshmi'}
-            {' · no shelter to pick now'}
           </Text>
         ) : (
           <TextField label="Signup code (from your signup link)" value={slug}
