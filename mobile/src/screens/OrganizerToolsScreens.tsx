@@ -380,11 +380,15 @@ export function FamilyCleanupScreen() {
           <>
             <Text style={typography.body}>
               Keep {mergePreview.surviving.family_name}:{' '}
-              {mergePreview.surviving.members} member(s),{' '}
-              {mergePreview.surviving.service_records} service(s).
+              {mergePreview.surviving.members}{' '}
+              {mergePreview.surviving.members === 1 ? 'member' : 'members'},{' '}
+              {mergePreview.surviving.service_records}{' '}
+              {mergePreview.surviving.service_records === 1 ? 'service' : 'services'}.
               Merge in {mergePreview.absorbed.family_name}:{' '}
-              {mergePreview.absorbed.members} member(s),{' '}
-              {mergePreview.absorbed.service_records} service(s).
+              {mergePreview.absorbed.members}{' '}
+              {mergePreview.absorbed.members === 1 ? 'member' : 'members'},{' '}
+              {mergePreview.absorbed.service_records}{' '}
+              {mergePreview.absorbed.service_records === 1 ? 'service' : 'services'}.
             </Text>
             {mergePreview.mode === 'preview' ? (
               <Button title="Confirm merge" loading={busy}
@@ -396,19 +400,21 @@ export function FamilyCleanupScreen() {
       <Card>
         <Text style={typography.heading}>Name-only families</Text>
         <Text style={typography.body}>
-          Every family needs at least one phone number. Dry run counts
-          records in this program with no phone and no login; families
-          another program still uses are never removed here.
+          Every family needs at least one phone number. Preview counts
+          records here with no phone and no login; families another
+          group still uses are never removed here.
         </Text>
-        <Button title="Dry run (deletes nothing)" variant="secondary"
+        <Button title="Preview (deletes nothing)" variant="secondary"
           loading={busy} onPress={() => void runOrphan('dry-run')} />
         {orphan ? (
           <>
             <Text style={typography.body}>
-              {orphan.counts.orphan_families} name-only family
-              record(s), {orphan.counts.members_removed} member(s),{' '}
-              {orphan.counts.service_records_removed} service
-              record(s) would be removed
+              {orphan.counts.orphan_families} name-only family{' '}
+              {orphan.counts.orphan_families === 1 ? 'record' : 'records'},{' '}
+              {orphan.counts.members_removed}{' '}
+              {orphan.counts.members_removed === 1 ? 'member' : 'members'},{' '}
+              {orphan.counts.service_records_removed} service{' '}
+              {orphan.counts.service_records_removed === 1 ? 'record' : 'records'} would be removed
               {orphan.mode === 'run'
                 ? ` · ${orphan.counts.families_removed} removed` : ''}.
             </Text>

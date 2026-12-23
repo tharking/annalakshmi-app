@@ -463,22 +463,24 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
 
   return (
     <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Shelter volunteers (scheduling mapping)</Text>
+      <Text style={typography.heading}>Families who serve here</Text>
       <Text style={typography.small}>
-        Mapped eligible families rank ahead in scheduling; preferred
-        families rank first. Ineligible families are excluded.
+        Regulars here are offered Sundays first, and &ldquo;ask us
+        first&rdquo; families before other regulars. Turn off
+        &ldquo;can be offered Sundays&rdquo; to pause offers to a
+        family without removing them.
       </Text>
       {mappings.loading ? <Loading />
         : mappings.error ? <ErrorState message={mappings.error} onRetry={mappings.reload} />
         : (mappings.data ?? []).length === 0
-          ? <EmptyState title="No families mapped yet"
-              message="Next: map program volunteer families below, or families can join this shelter themselves." />
+          ? <EmptyState title="No regular families here yet"
+              message="Next: add a volunteer family below, or families can join this shelter themselves from My shelters." />
           : (mappings.data ?? []).map((m) => (
             <Card key={String(m.id)}>
               <Text style={typography.body}>{displayName(m.family_name)}</Text>
               <Text style={typography.small}>
                 {[m.family_area, m.primary_phone].filter(Boolean).join(' · ')}
-                {m.source ? ` · via ${m.source}` : ''}
+                {m.source ? ` · ${{ self: 'joined themselves', supervisor: 'added by an organizer', import: 'from past records' }[m.source] ?? m.source.replace(/_/g, ' ')}` : ''}
               </Text>
               {m.fairness ? (
                 <Text style={typography.small}>
@@ -491,41 +493,48 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
                       prefers: m.fairness.distance?.prefers_this_shelter })}
                 </Text>
               ) : null}
-              <ToggleRow label="Eligible for scheduling" value={m.eligible}
+              <ToggleRow label="Can be offered Sundays here" value={m.eligible}
                 onChange={(v) => void act(String(m.id),
                   () => api.updateShelterVolunteer(shelterId, m.family,
                     { eligible: v }))} />
-              <ToggleRow label="Preferred" value={m.preferred}
+              <ToggleRow label="Ask this family first" value={m.preferred}
                 onChange={(v) => void act(String(m.id),
                   () => api.updateShelterVolunteer(shelterId, m.family,
                     { preferred: v }))} />
-              <Button title="Remove mapping" variant="danger"
+              <Button title="Remove from this shelter" variant="danger"
                 disabled={busyId === String(m.id)}
-                onPress={() => void act(String(m.id),
-                  () => api.removeShelterVolunteer(shelterId, m.family),
-                  'Mapping removed.')} />
+                onPress={async () => {
+                  const ok = await confirmAction(
+                    `Remove ${displayName(m.family_name)} from this shelter?`,
+                    'Sundays here will no longer be offered to them. Their family and history stay, and they can rejoin any time.',
+                    'Remove');
+                  if (!ok) return;
+                  void act(String(m.id),
+                    () => api.removeShelterVolunteer(shelterId, m.family),
+                    'Removed from this shelter.');
+                }} />
             </Card>))}
       <Card>
-        <Text style={typography.heading}>Map a family to this shelter</Text>
+        <Text style={typography.heading}>Add a family to this shelter</Text>
         <Text style={typography.small}>
-          Program volunteer families not yet mapped here.
+          Volunteer families who are not regulars here yet.
         </Text>
         {pool.loading ? <Loading />
           : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
           : unmapped.length === 0
             ? <Text style={typography.small}>
-                Every program volunteer family is already mapped here.
+                Every volunteer family is already a regular here.
               </Text>
             : unmapped.map((f) => (
               <Button key={String(f.id)} variant="secondary"
                 title={f.placeholder
                   ? `Name not added yet (${f.distinguish}) — add name first`
-                  : `Map ${displayName(f.name)}${f.distinguish ? ` · ${f.distinguish}` : ''}${f.detail ? ` (${f.detail})` : ''}`}
+                  : `Add ${displayName(f.name)}${f.distinguish ? ` · ${f.distinguish}` : ''}${f.detail ? ` (${f.detail})` : ''}`}
                 disabled={busyId === String(f.id) || f.placeholder}
                 onPress={() => void act(String(f.id),
                   () => api.addShelterVolunteer(shelterId,
                     { family_id: f.id, eligible: true }),
-                  `${f.name} mapped to this shelter.`)} />
+                  `${f.name} added to this shelter.`)} />
             ))}
       </Card>
       {notice ? <Notice message={notice} tone="success" /> : null}
@@ -887,7 +896,7 @@ export function ShiftManageScreen(
           : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
           : (pool.data ?? []).length === 0
             ? <EmptyState title="No families to assign"
-                message="No volunteer families in this program yet. Next: add volunteers, then assign here."
+                message="No volunteer families yet. Next: add volunteers, then assign here."
                 actionTitle="Add volunteers"
                 onAction={() => navigation.navigate('Volunteers')} />
             : (<>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Text } from 'react-native';
-import { api, IS_STAGING } from '../api/client';
+import { api, ApiError, IS_STAGING } from '../api/client';
 import { Button, Card, LogoHeader, Notice, Screen, TextField } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { FALLBACK_SHELTERS } from '../data/shelters';
@@ -22,11 +22,18 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   const shelterSlug = route.params?.shelterSlug;
   const [program, setProgram] = useState<Program | undefined>();
   const [resolvedShelter, setResolvedShelter] = useState<string | undefined>(shelterSlug);
+  // A link that matches nothing must say so, not silently fall back
+  // to a generic list as if the link worked.
+  const [linkFailed, setLinkFailed] = useState(false);
+  const [linkOffline, setLinkOffline] = useState(false);
+  const [linkDismissed, setLinkDismissed] = useState(false);
+  const [resolveTick, setResolveTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!first) return;
+      if (!first || linkDismissed) return;
+      setLinkFailed(false); setLinkOffline(false);
       try {
         // Two segments (or a known program slug): program signup link.
         const info = await api.publicProgram(first);
@@ -46,17 +53,36 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
               shelterSlug: info.selected_shelter_slug ?? first,
             });
           }
-        } catch { /* offline: fall back to the starting list below */ }
+        } catch (legacyError) {
+          if (cancelled) return;
+          // 404 from both lookups: the link itself does not match.
+          // Anything else (network/server): say we could not check.
+          const notFound = legacyError instanceof ApiError
+            && legacyError.status === 404;
+          if (notFound) { setLinkFailed(true); setPendingSignup({}); }
+          else setLinkOffline(true);
+        }
       }
     })();
     return () => { cancelled = true; };
-  }, [first, shelterSlug, setPendingSignup]);
+  }, [first, shelterSlug, setPendingSignup, linkDismissed, resolveTick]);
 
   const shelters = program?.shelters?.length ? program.shelters : FALLBACK_SHELTERS;
-  const shelter = shelters.find((sh) => sh.slug === resolvedShelter);
-  const params = {
-    programSlug: program?.slug ?? (shelterSlug ? first : undefined),
-    shelterSlug: resolvedShelter,
+  const shelter = linkDismissed
+    ? undefined : shelters.find((sh) => sh.slug === resolvedShelter);
+  const shelterMismatch = Boolean(
+    !linkDismissed && program && resolvedShelter && !shelter);
+  const params = linkDismissed || linkFailed
+    ? { programSlug: undefined, shelterSlug: undefined }
+    : {
+      programSlug: program?.slug ?? (shelterSlug ? first : undefined),
+      shelterSlug: shelterMismatch ? undefined : resolvedShelter,
+    };
+  const changeLink = () => {
+    setLinkDismissed(true);
+    setLinkFailed(false); setLinkOffline(false);
+    setProgram(undefined); setResolvedShelter(undefined);
+    setPendingSignup({});
   };
   // One entry for everyone (Kamal, Dec 22): no sign-in/sign-up
   // choice. Phone + WhatsApp code only; after verify, role/family
@@ -93,6 +119,46 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
             + (shelter ? ` — you came for ${shelter.name}` : '');
         })()}
       </Text>
+      {linkFailed ? (
+        <Card>
+          <Text style={typography.heading}>This signup link did not match</Text>
+          <Text style={typography.body}>
+            The link may be old or mistyped, so we have not picked a
+            shelter for you. You can still continue below and choose
+            your shelter after signing in, or ask whoever shared the
+            link for a fresh one.
+          </Text>
+          <Button title="Change — continue without this link"
+            variant="secondary" onPress={changeLink} />
+        </Card>
+      ) : null}
+      {linkOffline ? (
+        <Card>
+          <Text style={typography.heading}>We could not check this link</Text>
+          <Text style={typography.body}>
+            Check your connection, then try again. Continuing below
+            still works; you can choose your shelter after signing in.
+          </Text>
+          <Button title="Try checking the link again" variant="secondary"
+            onPress={() => setResolveTick((t) => t + 1)} />
+          <Button title="Change — continue without this link"
+            variant="ghost" onPress={changeLink} />
+        </Card>
+      ) : null}
+      {shelterMismatch ? (
+        <Card>
+          <Text style={typography.heading}>That shelter is not on this link</Text>
+          <Text style={typography.body}>
+            Joining {program?.brand_name ?? program?.name ?? 'Annalakshmi'} still
+            works — pick your shelter after signing in instead.
+          </Text>
+          <Button title="Change shelter later" variant="secondary"
+            onPress={() => {
+              setResolvedShelter(undefined);
+              setPendingSignup({ programSlug: program?.slug });
+            }} />
+        </Card>
+      ) : null}
       <TextField label="Mobile number (WhatsApp)" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
         hint="New or returning, same number. We send a one-time code on WhatsApp." />
@@ -179,17 +245,38 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const verify = async () => {
-    if (code.trim().length < 4) { setError('Enter the code from WhatsApp.'); return; }
+  // Codes are 6 digits; the server allows a new code every 60s.
+  // Show that wait instead of letting Resend fail with an error.
+  const [resendIn, setResendIn] = useState(IS_STAGING || __DEV__ ? 0 : 60);
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = setTimeout(() => setResendIn((n) => n - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
+  const verify = async (value = code) => {
+    if (value.trim().length !== 6) {
+      setError('Enter the 6-digit code from WhatsApp.');
+      return;
+    }
     setBusy(true); setError(undefined);
     // On success the root navigator swaps to onboarding (new user) or the app.
-    try { await signInWithOtp(phone, code.trim()); }
+    try { await signInWithOtp(phone, value.trim()); }
     catch (e) { setError(e instanceof Error ? e.message : 'That code did not work.'); setBusy(false); }
   };
+  const onCodeChange = (value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, 6);
+    setCode(digits);
+    setError(undefined);
+    // Typing/pasting the full code verifies it; no extra tap.
+    // (A prefilled preview code does not auto-verify on arrival.)
+    if (digits.length === 6 && !busy) void verify(digits);
+  };
   const resend = async () => {
+    if (resendIn > 0) return;
     setError(undefined);
     try {
       const result = await api.requestOtp(phone, route.params.programSlug);
+      setResendIn(IS_STAGING || __DEV__ ? 0 : 60);
       const demo = __DEV__ ? result.dev_code
         : IS_STAGING ? result.staging_demo_code : undefined;
       if (demo) {
@@ -202,7 +289,12 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
           : 'A new code was sent on WhatsApp.');
       }
     }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not resend the code.'); }
+    catch (e) {
+      const message = e instanceof Error ? e.message : 'Could not resend the code.';
+      const wait = /wait (\d+)s/.exec(message);
+      if (wait) setResendIn(Number(wait[1]));
+      setError(message);
+    }
   };
   return (
     <Screen>
@@ -216,12 +308,18 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       {showDemoCode && devCode ? (
         <Notice message="Code filled in below." />
       ) : null}
-      <TextField label="One-time code" value={code} onChangeText={setCode}
-        keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456" />
+      <TextField label="6-digit code" value={code} onChangeText={onCodeChange}
+        keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456"
+        maxLength={6}
+        hint={busy ? 'Checking your code…'
+          : 'Enter all 6 digits and we check it right away.'} />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Verify and continue" onPress={verify} loading={busy} />
-      <Button title="Resend code" variant="secondary" onPress={resend} />
+      <Button title="Verify and continue" onPress={() => void verify()}
+        loading={busy} disabled={code.length !== 6} />
+      <Button title={resendIn > 0
+          ? `Resend code in ${resendIn}s` : 'Resend code'}
+        variant="secondary" onPress={resend} disabled={resendIn > 0} />
       <Button title="Use a different number" variant="ghost" onPress={() => navigation.goBack()} />
     </Screen>
   );

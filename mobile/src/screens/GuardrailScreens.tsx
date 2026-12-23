@@ -300,8 +300,8 @@ export function WhatsAppTrialBatchesScreen() {
   }, [batchesAsync.data]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected"
-      message="Choose where you serve first, then this queue appears here."
+    return <Screen><EmptyState title="Choose where you serve first"
+      message="Pick your group, then this appears here."
       actionTitle="Choose where you serve"
       onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
@@ -311,12 +311,12 @@ export function WhatsAppTrialBatchesScreen() {
     <Screen>
       <Text style={typography.title}>Welcome messages</Text>
       <Text style={typography.body}>
-        Welcome messages for uploaded volunteers send in staged trial
-        batches to protect the WhatsApp account: the first batch sends,
-        then sending pauses while you review replies and opt-outs. The
-        next batch never auto-sends.
+        Welcome messages for uploaded volunteers send in small groups
+        to protect the WhatsApp account: the first group sends, then
+        sending pauses while you check replies and anyone who asked
+        to stop. The next group never sends on its own.
       </Text>
-      <Button title="Refresh batches" variant="ghost"
+      <Button title="Refresh" variant="ghost"
         onPress={() => void batchesAsync.reload()} />
       {batchesAsync.loading && batches.length === 0 ? <Loading />
         : batchesAsync.error && batches.length === 0
@@ -346,7 +346,7 @@ export function WhatsAppTrialBatchesScreen() {
 /* ------------------------------------------------------------------ */
 
 const REASON_LABEL: Record<string, string> = {
-  already_in_program: 'Phone already a volunteer in this program',
+  already_in_program: 'Phone already belongs to a volunteer here',
   other_family: 'Phone belongs to another family',
   duplicate_in_file: 'Duplicate phone earlier in the uploaded file',
 };
@@ -461,8 +461,8 @@ export function DuplicateReviewsScreen() {
   }, [reviewsAsync.data]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected"
-      message="Choose where you serve first, then this queue appears here."
+    return <Screen><EmptyState title="Choose where you serve first"
+      message="Pick your group, then this appears here."
       actionTitle="Choose where you serve"
       onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
@@ -492,8 +492,8 @@ export function DuplicateReviewsScreen() {
           : reviews.length === 0
             ? <EmptyState
                 title={filter === 'open'
-                  ? 'No open duplicate reviews' : 'No duplicate reviews'}
-                message="Duplicate-phone upload rows will appear here for your decision. Next: upload volunteers or check the volunteer list."
+                  ? 'Nothing waiting here' : 'No checks yet'}
+                message="Uploads where the same phone number appears twice will wait here for your decision. Next: upload volunteers or check the volunteer list."
                 actionTitle="See volunteers"
                 onAction={() => navigation.navigate('Volunteers')} />
             : reviews.map((review) => (
@@ -509,8 +509,8 @@ export function DuplicateReviewsScreen() {
 /* ------------------------------------------------------------------ */
 
 const CLAIM_STATUS_LABEL: Record<string, string> = {
-  claimed: 'Claimed', flagged: 'Flagged for review',
-  link_revoked: 'Claim link revoked', cleared: 'Reviewed and cleared',
+  claimed: 'Matched', flagged: 'Needs a check',
+  link_revoked: 'Sign-in link turned off', cleared: 'Checked — fine',
 };
 
 function ClaimCard({ slug, event, onUpdated }: {
@@ -617,8 +617,8 @@ export function ClaimEventsScreen() {
   }, [eventsAsync.data]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected"
-      message="Choose where you serve first, then this queue appears here."
+    return <Screen><EmptyState title="Choose where you serve first"
+      message="Pick your group, then this appears here."
       actionTitle="Choose where you serve"
       onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
@@ -654,8 +654,8 @@ export function ClaimEventsScreen() {
           ? <ErrorState message={eventsAsync.error}
               onRetry={eventsAsync.reload} />
           : visible.length === 0
-            ? <EmptyState title="No claims here"
-                message="Matched volunteer records will appear here when a phone-only volunteer signs in. Next: check volunteers."
+            ? <EmptyState title="No matched records here"
+                message="When a phone-only volunteer signs in and matches their old record, it appears here. Next: check volunteers."
                 actionTitle="See volunteers"
                 onAction={() => navigation.navigate('Volunteers')} />
             : visible.map((event) => (

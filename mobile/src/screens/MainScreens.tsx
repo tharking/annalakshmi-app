@@ -456,6 +456,16 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
             <TextLink title="Invite card and who asked to join"
               onPress={() => navigation.navigate('PartyDetail',
                 { partyId: party.id })} />
+            {party && !party.my_join_status && !isHost && isPast ? (
+              <Text style={typography.small}>
+                This cook-together Sunday has passed, so asking to join is closed.
+              </Text>
+            ) : party && !party.my_join_status && !isHost
+              && spotsLeft !== undefined && spotsLeft <= 0 ? (
+              <Text style={typography.small}>
+                This cook-together is full — no guest spots are open.
+              </Text>
+            ) : null}
             {canJoinParty && primary && canAsk ? (
               <TextLink title="Ask to join cook-together instead" disabled={busy}
                 onPress={() => void act(() => api.requestToJoinParty(party.id),
@@ -565,6 +575,12 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {isVolunteer && !party.my_join_status && !party.invite_card?.is_host
+        && String(party.date ?? '') < localTodayISO() ? (
+        <Notice message="This cook-together Sunday has passed, so asking to join is closed." />
+      ) : isVolunteer && !party.my_join_status && !party.invite_card?.is_host
+        && spotsLeft !== undefined && spotsLeft <= 0 ? (
+        <Notice message="This cook-together is full — no guest spots are open." />
+      ) : isVolunteer && !party.my_join_status && !party.invite_card?.is_host
         && (spotsLeft === undefined || spotsLeft > 0) ? (
         <Button title="Ask to join cook-together" loading={busy}
           onPress={() => void (async () => {

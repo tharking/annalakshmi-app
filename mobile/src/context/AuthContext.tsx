@@ -8,6 +8,10 @@ import type { Program, Role, User } from '../api/types';
 export interface PendingSignup {
   programSlug?: string;
   shelterSlug?: string;
+  /** Typed on JoinProgram before bridging to the fuller family
+   * registration flow, so the bridge never loses them. */
+  familyName?: string;
+  yourName?: string;
 }
 
 /** Two levels only: supervisor/coordinator/admin all present as
@@ -155,7 +159,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // app being closed before sign-in, so the shelter is asked once.
   const setPendingSignup = useCallback((pending: PendingSignup) => {
     setPendingSignupState(pending);
-    if (pending.programSlug || pending.shelterSlug) {
+    if (pending.programSlug || pending.shelterSlug
+      || pending.familyName || pending.yourName) {
       void storage.setItemAsync(PENDING_SIGNUP_KEY, JSON.stringify(pending));
     } else {
       void storage.deleteItemAsync(PENDING_SIGNUP_KEY);

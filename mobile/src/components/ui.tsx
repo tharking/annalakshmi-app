@@ -279,7 +279,11 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
         </Pressable>
       ))}
       {matches.length === 0 ? (
-        <Text style={typography.small}>No shelter matches that search.</Text>
+        <Text style={typography.small}>
+          {q ? 'No shelter matches that search. Try another name or city.'
+            : 'No shelters to pick yet. An organizer adds shelters here; '
+              + 'you can finish signing up and pick one later.'}
+        </Text>
       ) : null}
       {!showAll && !q && matches.length > 5 ? (
         <TextLink title={`Show all ${matches.length} shelters`}

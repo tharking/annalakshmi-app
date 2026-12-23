@@ -18,6 +18,7 @@ import { roleSummary, rolesOf, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
+import { shareOrCopy } from '../utils/share';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -91,8 +92,8 @@ export function ProgramSettingsScreen() {
   }, [currentProgram]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="Nothing selected yet"
-      message="Join Annalakshmi first, then settings appear here."
+    return <Screen><EmptyState title="Join Annalakshmi first"
+      message="Settings appear here once you have joined."
       actionTitle="Join Annalakshmi"
       onAction={() => navigation.navigate('JoinProgram')} /></Screen>;
   }
@@ -102,19 +103,36 @@ export function ProgramSettingsScreen() {
     try {
       await api.updateProgram(currentProgram.slug, form);
       await refreshPrograms();
-      setNotice('Program settings saved. Signup links now show the update.');
+      setNotice('Settings saved. Signup links now show the update.');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save program settings.');
+      setError(e instanceof Error ? e.message : 'Could not save settings.');
     } finally { setBusy(false); }
   };
   return (
     <Screen>
-      <Text style={typography.title}>Program settings</Text>
-      <Text style={typography.small}>
-        Signup link for this program: {currentProgram.signup_url
-          ?? `/signup/${currentProgram.slug}`}
-      </Text>
-      <TextField label="Program name" value={form.name}
+      <Text style={typography.title}>Annalakshmi settings</Text>
+      <Card>
+        <Text style={typography.heading}>Signup link for new families</Text>
+        <Text style={typography.small} selectable>
+          {currentProgram.signup_url ?? `/signup/${currentProgram.slug}`}
+        </Text>
+        <Text style={typography.small}>
+          Share this link and families join themselves — no account
+          needed before they start.
+        </Text>
+        <Button title="Share signup link" variant="secondary"
+          onPress={() => {
+            const url = currentProgram.signup_url
+              ?? `/signup/${currentProgram.slug}`;
+            void shareOrCopy(
+              `Join Annalakshmi and cook a meal for a local shelter: ${url}`)
+              .then((r) => setNotice(r === 'copied'
+                ? 'Signup link copied — paste it anywhere to share.'
+                : r === 'shared' ? 'Signup link shared.'
+                  : `Copy this signup link: ${url}`));
+          }} />
+      </Card>
+      <TextField label="Group name" value={form.name}
         onChangeText={(v) => set({ name: v })} />
       <TextField label="Brand name (shown to volunteers)" value={form.brand_name}
         onChangeText={(v) => set({ brand_name: v })} />
@@ -130,7 +148,7 @@ export function ProgramSettingsScreen() {
         onChangeText={(v) => set({ logo_url: v })} autoCapitalize="none" />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Save program settings" onPress={save} loading={busy} />
+      <Button title="Save settings" onPress={save} loading={busy} />
     </Screen>
   );
 }

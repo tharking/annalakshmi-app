@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { api, ApiError } from '../api/client';
 import type { FamilyMember, Shelter } from '../api/types';
 import {
@@ -11,7 +11,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { OnboardingScreenProps } from '../navigation/types';
 import { colors, typography } from '../theme';
-import { formatDate } from '../utils/format';
+import { formatDate, localTodayISO } from '../utils/format';
 
 /** Load shelters for Annalakshmi (or the signup-link group) from the
  * API; fall back to the labelled starting list offline. */
@@ -78,9 +78,10 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
   } = useAuth();
   const needsFamilyName = Boolean(
     user?.profile_setup_reasons?.includes('family_name'));
-  const { shelters, offline, loading } = useShelters();
-  const [name, setName] = useState('');
-  const [yourName, setYourName] = useState('');
+  const { shelters, offline, loading, error: shelterError, reload: reloadShelters } = useShelters();
+  // Names typed on JoinProgram before bridging here are kept.
+  const [name, setName] = useState(pendingSignup.familyName ?? '');
+  const [yourName, setYourName] = useState(pendingSignup.yourName ?? '');
   const [picked, setPicked] = useState<Shelter | undefined>();
   const [changingShelter, setChangingShelter] = useState(false);
   const [consent, setConsent] = useState({
@@ -196,7 +197,11 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
         placeholder="e.g. Sharma family" hint={fields.name} />
       <TextField label="Your name" value={yourName}
         onChangeText={setYourName} placeholder="e.g. Priya Sharma" />
-      {loading ? <Loading /> : shelter && !changingShelter ? (
+      {loading ? <Loading />
+        : shelterError && !shelter ? (
+          <ErrorState message={`We could not load shelters. ${shelterError}`}
+            onRetry={reloadShelters} />
+        ) : shelter && !changingShelter ? (
         <Card>
           <Text style={typography.heading}>Your shelter: {shelter.name}</Text>
           <Text style={typography.body}>
@@ -216,7 +221,8 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
         <Text style={typography.heading}>Your permissions (optional)</Text>
         <Text style={typography.body}>
           Skip this if you like — everything stays off, and you can
-          change your mind any time in your profile. Children under 18
+          change your mind any time in your profile. Choices here save
+          when you tap Save below. Children under 18
           are always kept private and are never asked for these.
         </Text>
         <ToggleRow label="Use my photo in thank-you posts"
@@ -253,7 +259,7 @@ export function FamilyRegistrationScreen({ navigation }: OnboardingScreenProps<'
 }
 
 const EMPTY_MEMBER: FamilyMember = { name: '', relationship: '', phone: '', date_of_birth: '',
-  whatsapp_id: '', is_minor_override: false };
+  is_minor_override: false };
 
 const RELATIONSHIPS: { value: string; label: string }[] = [
   { value: 'spouse', label: 'Spouse' },
@@ -284,7 +290,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
   // an interrupted signup) records progress for the resume card.
   const inOnboarding = !hasAnyRole || onboardingResume !== null;
   const [member, setMember] = useState<FamilyMember>(EMPTY_MEMBER);
-  const [added, setAdded] = useState<string[]>([]);
+  const [added, setAdded] = useState<{ id?: string | number; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | undefined>();
@@ -306,7 +312,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
 
   const setChildUnder18 = (v: boolean) => set(v
     // Children under 18 are kept private: no phone or usernames.
-    ? { is_minor_override: true, phone: '', whatsapp_id: '' }
+    ? { is_minor_override: true, phone: '' }
     : { is_minor_override: false });
 
   const add = async (confirmMerge = false) => {
@@ -341,8 +347,6 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         ...(member.date_of_birth?.trim()
           ? { date_of_birth: member.date_of_birth.trim() } : {}),
         ...(isChildUnder18 ? { is_minor_override: true } : {}),
-        ...(!isChildUnder18 && member.whatsapp_id?.trim()
-          ? { whatsapp_id: member.whatsapp_id.trim() } : {}),
         ...(confirmMerge ? { confirm_merge: true } : {}),
       };
       const saved = await api.addMember(body);
@@ -351,7 +355,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         : saved.phone_stripped_for_minor
           ? `${member.name.trim()} added. Children under 18 are kept private, so no phone number was stored.`
           : `${member.name.trim()} added to your family.`);
-      setAdded((a) => [...a, member.name.trim()]);
+      setAdded((a) => [...a, { id: saved.id, name: member.name.trim() }]);
       setMember(EMPTY_MEMBER);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'needs_merge_confirm'
@@ -386,8 +390,36 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         Adults verify their own phone number; children under 18 are
         kept private and their details are never shared publicly.
       </Text>
-      {added.length ? <Card><Text style={typography.heading}>Added</Text>
-        {added.map((n) => <Text key={n} style={typography.body}>• {n}</Text>)}</Card> : null}
+      {added.length ? (
+        <Card>
+          <Text style={typography.heading}>Added</Text>
+          {added.map((n) => (
+            <View key={String(n.id ?? n.name)} style={{ gap: 2 }}>
+              <Text style={typography.body}>• {n.name}</Text>
+              {n.id ? (
+                <Button title={`Remove ${n.name}`} variant="danger"
+                  disabled={busy}
+                  onPress={async () => {
+                    const ok = await confirmAction(
+                      `Remove ${n.name}?`,
+                      'They will be removed from your family. You can add them again later.',
+                      'Remove');
+                    if (!ok) return;
+                    setBusy(true); setError(undefined);
+                    try {
+                      await api.removeMember(n.id!);
+                      setAdded((a) => a.filter((x) => x.id !== n.id));
+                      setSavedMsg(`${n.name} removed.`);
+                    } catch (e) {
+                      setError(fieldErrorsFrom(e).general
+                        ?? `Could not remove ${n.name}.`);
+                    } finally { setBusy(false); }
+                  }} />
+              ) : null}
+            </View>
+          ))}
+        </Card>
+      ) : null}
       <TextField label="Full name" value={member.name}
         onChangeText={(v) => set({ name: v })} hint={fields.name} />
       <View style={{ gap: 6 }}>
@@ -411,10 +443,12 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
           + 'username is asked for or stored.'} />
       ) : (
         <>
-          <TextField label="Mobile / WhatsApp number (optional)" value={member.phone}
+          <TextField label="Their mobile number — also their WhatsApp (optional)"
+            value={member.phone}
             onChangeText={(v) => set({ phone: v })} keyboardType="phone-pad"
+            placeholder="+1 425 555 0123"
             hint={fields.phone
-              ?? 'Leave blank if they do not have one. Adults verify their own number with a WhatsApp code.'} />
+              ?? 'One number only: the mobile they use for WhatsApp. Leave blank if they do not have one; adults verify their own number with a WhatsApp code.'} />
         </>
       )}
       <TextField label="Date of birth (optional, finish later)" value={member.date_of_birth}
@@ -435,12 +469,15 @@ export function ShelterPickScreen({ onFinish }: { onFinish: () => void }) {
     recordOnboardingProgress,
   } = useAuth();
   const programSlug = pendingSignup.programSlug ?? currentProgram?.slug;
-  const { shelters, offline, loading } = useShelters();
+  const { shelters, offline, loading, error: shelterError, reload: reloadShelters } = useShelters();
   const sundays = useAsync(() => api.shifts(programSlug), [programSlug]);
   const [picked, setPicked] = useState<Shelter | undefined>();
   const [changingShelter, setChangingShelter] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const [showAllSundays, setShowAllSundays] = useState(false);
+  const [askedIds, setAskedIds] = useState<string[]>([]);
   // Waitlist confirmation lives in state (and in the persisted resume
   // info), so joining shows a success screen instead of dropping the
   // person back on a form with the confirmation lost.
@@ -469,8 +506,42 @@ export function ShelterPickScreen({ onFinish }: { onFinish: () => void }) {
     recordOnboardingProgress('shelter', { shelterSlug: sh.slug });
   };
 
-  const openSundays = (sundays.data ?? []).filter(
-    (s) => !selected || String(s.shelter?.id) === String(selected.id) || s.shelter?.name === selected.name);
+  const today = localTodayISO();
+  const openSundays = (sundays.data ?? [])
+    .filter((s) => !selected || String(s.shelter?.id) === String(selected.id)
+      || s.shelter?.name === selected.name)
+    .filter((s) => String(s.date ?? '') >= today
+      && !['completed', 'cancelled', 'canceled'].includes(
+        String(s.status ?? '').toLowerCase())
+      && !s.primary_shift_id)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const visibleSundays = showAllSundays ? openSundays : openSundays.slice(0, 5);
+  // A Sunday that still needs a cook and/or delivery family can be
+  // asked for right here; a filled Sunday explains itself instead
+  // of looking tappable and doing nothing.
+  const askForSunday = async (s: (typeof openSundays)[number]) => {
+    const role = !s.cook_family && !s.delivery_family ? 'cook_delivery'
+      : !s.cook_family ? 'cook' : 'delivery';
+    const ok = await confirmAction(
+      `Ask to serve on ${formatDate(s.date)}?`,
+      `Your family would ${role === 'cook_delivery' ? 'cook and deliver'
+        : role === 'cook' ? 'cook' : 'deliver'} at ${selected?.name ?? 'this shelter'}. `
+        + 'The organizer confirms on WhatsApp — asking does not lock you in yet.',
+      'Ask to serve');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      if (programSlug) await api.joinProgram(programSlug, selected?.slug);
+      await api.applyForShift(s.id, role);
+      setAskedIds((ids) => [...ids, String(s.id)]);
+      setNotice(`Thank you — you asked to serve on ${formatDate(s.date)}. `
+        + 'The organizer will confirm on WhatsApp.');
+    } catch (e) {
+      setError((fieldErrorsFrom(e).general
+        ?? 'That ask did not go through.')
+        + ' You can join the waitlist below instead.');
+    } finally { setBusy(false); }
+  };
   const joinWaitlist = async () => {
     const shelter = selected;
     if (!shelter) { setError('Pick a shelter first.'); return; }
@@ -517,7 +588,11 @@ export function ShelterPickScreen({ onFinish }: { onFinish: () => void }) {
           </Text>
         </Card>
       ) : null}
-      {loading ? <Loading /> : selected && !changingShelter ? (
+      {loading ? <Loading />
+        : shelterError && !selected ? (
+          <ErrorState message={`We could not load shelters. ${shelterError}`}
+            onRetry={reloadShelters} />
+        ) : selected && !changingShelter ? (
         <Card>
           <Text style={typography.heading}>Your shelter: {selected.name}</Text>
           <Text style={typography.body}>
@@ -534,16 +609,57 @@ export function ShelterPickScreen({ onFinish }: { onFinish: () => void }) {
       {selected && !joinedWaitlist ? (
         <View style={{ gap: 8 }}>
           <Text style={typography.heading}>Upcoming Sundays at {selected.name}</Text>
+          <Text style={typography.small}>
+            Tap a Sunday that needs a family to ask to serve that day.
+          </Text>
+          {notice ? <Notice message={notice} tone="success" /> : null}
           {sundays.loading ? <Loading />
             : sundays.error ? <ErrorState message={sundays.error} onRetry={sundays.reload} />
             : openSundays.length === 0
               ? <EmptyState title="No open Sundays shown"
                   message="Next: join the waitlist below and we will message your family when a Sunday opens, with other Sundays to choose from." />
-              : openSundays.slice(0, 5).map((s) => (
-                  <Card key={String(s.id)}>
-                    <Text style={typography.body}>{formatDate(s.date)}</Text>
-                    {s.status ? <Chip label={sundayStatusLabel(s.status) ?? ''} /> : null}
-                  </Card>))}
+              : (<>
+                  {visibleSundays.map((s) => {
+                    const needsFamily = !s.cook_family || !s.delivery_family;
+                    const asked = askedIds.includes(String(s.id));
+                    const label = asked
+                      ? 'You asked — waiting for the organizer'
+                      : needsFamily
+                        ? (!s.cook_family && !s.delivery_family
+                          ? 'Needs a family to cook and deliver — tap to ask'
+                          : !s.cook_family
+                            ? 'Needs a family to cook — tap to ask'
+                            : 'Needs a family to deliver — tap to ask')
+                        : (sundayStatusLabel(s.status) ?? 'Family confirmed');
+                    const card = (
+                      <Card>
+                        <Text style={typography.body}>
+                          {formatDate(s.date)}
+                          {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
+                          {needsFamily && !asked ? '  ›' : ''}
+                        </Text>
+                        <Chip label={label} selected={asked} />
+                      </Card>
+                    );
+                    return needsFamily && !asked ? (
+                      <Pressable key={String(s.id)} accessibilityRole="button"
+                        accessibilityLabel={`${formatDate(s.date)}. ${label}`}
+                        disabled={busy}
+                        onPress={() => void askForSunday(s)}>
+                        {card}
+                      </Pressable>
+                    ) : <View key={String(s.id)}>{card}</View>;
+                  })}
+                  {!showAllSundays && openSundays.length > 5 ? (
+                    <Button variant="secondary"
+                      title={`Show all ${openSundays.length} upcoming Sundays`}
+                      onPress={() => setShowAllSundays(true)} />
+                  ) : null}
+                  {showAllSundays && openSundays.length > 5 ? (
+                    <Button variant="ghost" title="Show fewer Sundays"
+                      onPress={() => setShowAllSundays(false)} />
+                  ) : null}
+                </>)}
           <Button title={`Join waitlist for ${selected.name}`} variant="secondary"
             onPress={joinWaitlist} loading={busy} />
         </View>

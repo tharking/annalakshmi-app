@@ -25,6 +25,7 @@ import { typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
 import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
 import { roleLabel, statusLabel } from '../utils/labels';
+import { shareOrCopy } from '../utils/share';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -38,7 +39,12 @@ const errText = (e: unknown, fallback: string) =>
  */
 export function ProgramSelectScreen() {
   const navigation = useNavigation();
-  const { rolePrograms, currentProgram, setCurrentProgram, user, signOut } = useAuth();
+  const {
+    rolePrograms, currentProgram, setCurrentProgram, user, signOut,
+    refreshSession,
+  } = useAuth();
+  const canJoin = (navigation.getState()?.routeNames ?? [])
+    .includes('JoinProgram');
   const choose = (slug: string) => {
     const program = rolePrograms.find((p) => p.slug === slug);
     if (!program) return;
@@ -48,13 +54,22 @@ export function ProgramSelectScreen() {
   return (
     <Screen>
       <LogoHeader compact />
-      <Text style={typography.title}>Choose a program</Text>
+      <Text style={typography.title}>Where are you serving?</Text>
       <Text style={typography.body}>
         {user?.name ? `Namaste, ${user.name}. ` : ''}
-        You have a role in more than one program. Pick the program to work
-        in — your capabilities follow your role in that program, and you
-        can switch any time.
+        {rolePrograms.length > 1
+          ? 'You serve with more than one group. Pick the one you want '
+            + 'to see now — you can switch any time.'
+          : 'Pick your group to continue, or join Annalakshmi below.'}
       </Text>
+      {rolePrograms.length === 0 ? (
+        <EmptyState title="You have not joined yet"
+          message="Join Annalakshmi as a volunteer family, or refresh if an organizer just added you."
+          actionTitle={canJoin ? 'Join Annalakshmi' : 'Refresh'}
+          onAction={() => (canJoin
+            ? (navigation as Nav).navigate('JoinProgram')
+            : void refreshSession())} />
+      ) : null}
       {rolePrograms.map((p) => (
         <Pressable key={p.slug} onPress={() => choose(p.slug)}
           accessibilityRole="button">
@@ -63,7 +78,7 @@ export function ProgramSelectScreen() {
               {p.brand_name ?? p.name}{p.city ? ` · ${p.city}` : ''}
             </Text>
             {p.tagline ? <Text style={typography.small}>{p.tagline}</Text> : null}
-            <Text style={typography.body}>Your role: {roleSummary(p)}</Text>
+            <Text style={typography.body}>You are: {roleSummary(p)}</Text>
             {p.slug === currentProgram?.slug
               ? <Chip label="Last used" selected /> : null}
           </Card>
@@ -83,23 +98,32 @@ export function ProgramSelectScreen() {
 export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   const navigation = useNavigation();
   const {
-    pendingSignup, currentProgram, hasFamily, refreshSession, signOut, user,
-    markJoinedOptimistic,
+    pendingSignup, setPendingSignup, currentProgram, hasFamily,
+    refreshSession, signOut, user, markJoinedOptimistic,
   } = useAuth();
   const [slug, setSlug] = useState(
     pendingSignup.programSlug ?? currentProgram?.slug ?? '');
   const [shelterSlug, setShelterSlug] = useState(pendingSignup.shelterSlug ?? '');
-  const [familyName, setFamilyName] = useState('');
-  const [yourName, setYourName] = useState('');
+  const [familyName, setFamilyName] = useState(pendingSignup.familyName ?? '');
+  const [yourName, setYourName] = useState(pendingSignup.yourName ?? '');
   const needsFamilyName = Boolean(
     user?.profile_setup_reasons?.includes('family_name'));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [joined, setJoined] = useState(false);
+  // No silent catch: a mistyped signup code shows inline under the
+  // field instead of looking like nothing happened.
   const programInfo = useAsync(
-    () => (slug.trim() ? api.publicProgram(slug.trim()).catch(() => undefined)
+    () => (slug.trim() ? api.publicProgram(slug.trim())
       : Promise.resolve(undefined)), [slug]);
+  const codeError = slug.trim()
+    && slug.trim() !== currentProgram?.slug
+    && !programInfo.loading && programInfo.error
+    ? 'That signup code did not match. Check the code in your signup '
+      + 'link (it looks like sewa-annalakshmi), or ask whoever shared '
+      + 'it for a fresh link.'
+    : undefined;
   const shelterOptions = programInfo.data?.shelters ?? [];
   const selectedShelter = shelterOptions.find((s) => s.slug === shelterSlug);
   const fromLink = Boolean(pendingSignup.programSlug);
@@ -120,6 +144,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   const join = async () => {
     const programSlug = slug.trim();
     if (!programSlug) { setError('Enter the code from your signup link.'); return; }
+    if (codeError) { setError(codeError); return; }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       if (!hasFamily || needsFamilyName) {
@@ -172,8 +197,12 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
           </Text>
         ) : (
           <TextField label="Signup code (from your signup link)" value={slug}
-            onChangeText={setSlug} autoCapitalize="none"
-            placeholder="e.g. sewa-annalakshmi" />
+            onChangeText={(v) => { setSlug(v); setError(undefined); }}
+            autoCapitalize="none"
+            placeholder="e.g. sewa-annalakshmi"
+            hint={codeError
+              ?? (slug.trim() && programInfo.loading
+                ? 'Checking that code…' : undefined)} />
         )}
         {shelterOptions.length ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -199,14 +228,23 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
         <Button title={joined ? 'Joined ✓'
             : hasFamily && !needsFamilyName ? 'Join Annalakshmi'
             : 'Register family and join'}
-          onPress={join} loading={busy} disabled={joined} />
+          onPress={join} loading={busy} disabled={joined || Boolean(codeError)} />
         {joined ? (
           <Button title="Go to home" variant="secondary" onPress={goHome} />
         ) : null}
         {canRegisterFlow && !hasFamily ? (
           <Button title="Add family members now instead" variant="ghost"
-            onPress={() => (navigation as Nav).navigate(
-              'FamilyRegistration' as never)} />
+            onPress={() => {
+              // Carry what was typed across the bridge; the fuller
+              // registration flow starts with it filled in.
+              setPendingSignup({
+                programSlug: slug.trim() || pendingSignup.programSlug,
+                shelterSlug: shelterSlug.trim() || pendingSignup.shelterSlug,
+                familyName: familyName.trim() || undefined,
+                yourName: yourName.trim() || undefined,
+              });
+              (navigation as Nav).navigate('FamilyRegistration' as never);
+            }} />
         ) : null}
       </Card>
       <Card>
@@ -258,8 +296,8 @@ export function ManageHubScreen() {
   }, [slug, isSupervisor]);
 
   if (!currentProgram) {
-    return <Screen><EmptyState title="No program selected"
-      message="Choose where you serve first, then Manage appears here."
+    return <Screen><EmptyState title="Choose where you serve first"
+      message="Pick your group, then Manage appears here."
       actionTitle="Choose where you serve"
       onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
@@ -269,11 +307,6 @@ export function ManageHubScreen() {
       <Text style={typography.body}>
         {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
       </Text>
-      {IS_SIMULATION_ENV ? (
-        <ListRow icon="logo-whatsapp" title="WhatsApp preview links"
-          subtitle="Preview WhatsApp replies"
-          onPress={() => navigation.navigate('SimulationLinks')} />
-      ) : null}
       {isSupervisor ? (<>
         <ListRow icon="calendar" title="Sundays"
           subtitle="One list — needs action, open, cook together"
@@ -290,11 +323,15 @@ export function ManageHubScreen() {
           onPress={() => navigation.navigate('SetupHub')} />
         <GenerateSundaysButton onDone={() => shelters.reload()} />
       </>) : null}
-      {!isSupervisor && isCoordinator ? (
+      {!isSupervisor && isCoordinator ? (<>
+        <ListRow icon="calendar" title="Sundays"
+          subtitle="One list — needs action, open, cook together"
+          onPress={() => navigation.navigate('Tabs',
+            { screen: 'Shifts', params: { filter: 'needs' } })} />
         <ListRow icon="camera" title="Ready / waiting queue"
           subtitle="Ready, waiting for pics, and drafts for your shelters"
           onPress={() => navigation.navigate('RecognitionQueue')} />
-      ) : null}
+      </>) : null}
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}
       </Text>
@@ -310,8 +347,8 @@ export function ManageHubScreen() {
         : myShelters.length === 0
           ? <EmptyState title="No shelters to manage"
               message={isSupervisor
-                ? 'Add the first shelter for this program.'
-                : 'No shelter is assigned to you in this program yet. Ask an organizer, then check Sundays.'}
+                ? 'Add the first shelter to start scheduling Sundays.'
+                : 'No shelter is assigned to you yet. Ask an organizer, then check Sundays.'}
               actionTitle={isSupervisor ? 'Add a shelter' : 'See Sundays'}
               onAction={() => (isSupervisor
                 ? navigation.navigate('ShelterEdit', {})
@@ -335,22 +372,44 @@ export function SetupHubScreen() {
   return (
     <Screen>
       <Text style={typography.title}>Setup</Text>
-      <ListRow icon="cloud-upload" title="Upload volunteers" onPress={() => navigation.navigate('VolunteerImport')} />
-      <ListRow icon="cloud-upload" title="Import past meals" onPress={() => navigation.navigate('HistoryImport')} />
-      <ListRow icon="people" title="Family cleanup" onPress={() => navigation.navigate('FamilyCleanup')} />
-      <ListRow icon="logo-whatsapp" title="Welcome messages" onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
+      <Text style={typography.body}>
+        Occasional jobs, kept out of day-to-day Manage.
+      </Text>
+      <ListRow icon="cloud-upload" title="Upload volunteers"
+        subtitle="Add many families from a list"
+        onPress={() => navigation.navigate('VolunteerImport')} />
+      <ListRow icon="cloud-upload" title="Import past meals"
+        subtitle="Sundays served before this app"
+        onPress={() => navigation.navigate('HistoryImport')} />
+      <ListRow icon="people" title="Family cleanup"
+        subtitle="Merge duplicates, remove name-only records"
+        onPress={() => navigation.navigate('FamilyCleanup')} />
+      <ListRow icon="logo-whatsapp" title="Welcome messages"
+        subtitle="First WhatsApp messages, sent in small groups"
+        onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
       {IS_SIMULATION_ENV ? (
         <ListRow icon="flask" title="WhatsApp preview links"
-          subtitle="Preview only"
+          subtitle="Preview only — see replies without sending"
           onPress={() => navigation.navigate('SimulationLinks')} />
       ) : null}
-      <ListRow icon="copy" title="Duplicate phones" onPress={() => navigation.navigate('DuplicateReviews')} />
-      <ListRow icon="link" title="Matched records" onPress={() => navigation.navigate('ClaimEvents')} />
-      <ListRow icon="people-circle" title="Organizers" onPress={() => navigation.navigate('Supervisors')} />
-      <ListRow icon="add-circle" title="Add shelter" onPress={() => navigation.navigate('ShelterEdit', {})} />
-      <ListRow icon="options" title="Settings" onPress={() => navigation.navigate('ProgramSettings')} />
-      <ListRow icon="share-social" title="Social accounts" onPress={() => navigation.navigate('ChannelSettings')} />
-      <GenerateSundaysButton />
+      <ListRow icon="copy" title="Same phone number twice"
+        subtitle="Uploads that need your decision"
+        onPress={() => navigation.navigate('DuplicateReviews')} />
+      <ListRow icon="link" title="Matched records"
+        subtitle="Volunteers who signed in and matched their old record"
+        onPress={() => navigation.navigate('ClaimEvents')} />
+      <ListRow icon="people-circle" title="Organizers"
+        subtitle="Who can organize, and for which shelters"
+        onPress={() => navigation.navigate('Supervisors')} />
+      <ListRow icon="add-circle" title="Add shelter"
+        subtitle="A new place your families serve"
+        onPress={() => navigation.navigate('ShelterEdit', {})} />
+      <ListRow icon="options" title="Annalakshmi settings"
+        subtitle="Name, city and the signup link families see"
+        onPress={() => navigation.navigate('ProgramSettings')} />
+      <ListRow icon="share-social" title="WhatsApp / Facebook / Instagram"
+        subtitle="Accounts used for messages and thank-you posts"
+        onPress={() => navigation.navigate('ChannelSettings')} />
     </Screen>
   );
 }
@@ -576,10 +635,23 @@ export function VolunteersScreen() {
       {members.loading ? <Loading />
         : members.error ? <ErrorState message={members.error} onRetry={members.reload} />
         : allMembers.length === 0
-          ? <EmptyState title="No volunteer families yet"
-              message="Share the program signup link, add one below, or upload a CSV."
-              actionTitle="Upload volunteers"
-              onAction={() => navigation.navigate('VolunteerImport')} />
+          ? (<>
+              <EmptyState title="No volunteer families yet"
+                message="Share the signup link so families can join themselves, add one below, or upload a list."
+                actionTitle="Share signup link"
+                onAction={() => {
+                  const url = currentProgram?.signup_url
+                    ?? `/signup/${slug ?? ''}`;
+                  void shareOrCopy(
+                    `Join Annalakshmi and cook a meal for a local shelter: ${url}`)
+                    .then((r) => setNotice(r === 'copied'
+                      ? 'Signup link copied — paste it anywhere to share.'
+                      : r === 'shared' ? 'Signup link shared.'
+                        : `Copy this signup link: ${url}`));
+                }} />
+              <Button title="Upload volunteers" variant="secondary"
+                onPress={() => navigation.navigate('VolunteerImport')} />
+            </>)
           : visibleMembers.length === 0
             ? <EmptyState
                 title={query.trim() ? 'No volunteers match that search'
@@ -609,15 +681,15 @@ export function VolunteersScreen() {
                 <Text style={typography.small}>
                   {[m.family?.city, m.family?.area].filter(Boolean).join(' · ')}
                   {m.family?.member_count ? ` · ${m.family.member_count} members` : ''}
-                  {m.joined_via && !['import_real_data', 'seed', 'import'].includes(m.joined_via) ? ` · joined via ${m.joined_via.replace(/_/g, ' ')}` : ''}
-                  {m.status && m.status !== 'active' ? ` · ${m.status}` : ''}
+                  {m.joined_via && !['import_real_data', 'seed', 'import'].includes(m.joined_via) ? ` · ${{ signup_link: 'joined from a signup link', supervisor: 'added by an organizer', self: 'joined themselves' }[m.joined_via] ?? `joined via ${m.joined_via.replace(/_/g, ' ')}`}` : ''}
+                  {m.status && m.status !== 'active' ? ` · ${statusLabel(m.status)}` : ''}
                 </Text>
                 {(m.shelter_mappings ?? []).some(s => s.is_active) ? (
                   <Text style={typography.small}>
                     Shelters:{' '}
                     {(m.shelter_mappings ?? []).filter(s => s.is_active)
                       .map(s => s.preferred
-                        ? `${s.shelter_name} (preferred)` : s.shelter_name)
+                        ? `${s.shelter_name} (ask us first)` : s.shelter_name)
                       .join(', ')}
                   </Text>
                 ) : null}
