@@ -407,6 +407,10 @@ api = [
 
 urlpatterns = [
     path("healthz/", web.healthz, name="healthz"),
+    path("privacy/", web.privacy_policy, name="privacy-policy"),
+    path("privacy-policy/", web.privacy_policy),
+    path("terms/", web.terms_of_use, name="terms-of-use"),
+    path("terms-of-use/", web.terms_of_use),
     # Public secure action links for phone-only volunteers (no login).
     path("party/<str:raw_token>/", PartyActionLinkView.as_view(),
          name="party-action-link"),

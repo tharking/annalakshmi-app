@@ -720,3 +720,16 @@ class DisplayNameTests(TestCase):
         self.assertEqual(display_name("Asha Kumar, Raj Kumar"),
                          "Asha Kumar & Raj Kumar")
         self.assertEqual(display_name(""), "Volunteer family")
+
+
+class PublicLegalPagesTests(TestCase):
+    def test_privacy_and_terms_are_public(self):
+        for url, text in [
+            ("/privacy/", "Annalakshmi by Sewa Seattle"),
+            ("/privacy-policy/", "seattle@sewausa.org"),
+            ("/terms/", "Terms of Use"),
+            ("/terms-of-use/", "STOP"),
+        ]:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, text)

@@ -76,6 +76,14 @@ def family_list(request):
     return render(request, "core/families.html", {"families": families})
 
 
+def privacy_policy(request):
+    return render(request, "core/privacy.html")
+
+
+def terms_of_use(request):
+    return render(request, "core/terms.html")
+
+
 def healthz(request):
     """Unauthenticated liveness/readiness probe for Railway healthchecks.
 
