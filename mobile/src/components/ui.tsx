@@ -108,10 +108,10 @@ export function FilterRow<T extends string>({ options, value, onChange }: {
   );
 }
 
-export function TextField({ label, hint, ...props }: { label: string; hint?: string } & TextInputProps) {
+export function TextField({ label, hint, ...props }: { label?: string; hint?: string } & TextInputProps) {
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      {label ? <Text style={styles.label}>{label}</Text> : null}
       <TextInput {...props} accessibilityLabel={props.accessibilityLabel ?? label}
         placeholderTextColor={colors.muted} style={styles.input} />
       {hint ? <Text style={typography.small}>{hint}</Text> : null}
