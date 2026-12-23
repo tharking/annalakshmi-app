@@ -504,13 +504,6 @@ function DuplicateCard({ slug, review, onResolved }: {
           ? `Uploaded by ${review.uploaded_by_phone}. ` : ''}
         {review.created_at ? formatDate(review.created_at) : ''}
       </Text>
-      <Text style={typography.small}>
-        {review.opt_in_basis
-          ? `WhatsApp messages: they agreed. How we know: ${review.opt_in_basis}`
-          : 'WhatsApp messages: no record that they agreed on this '
-            + 'row, so no welcome or Sunday messages will be sent '
-            + 'until that is recorded.'}
-      </Text>
       {open ? (
         <>
           <TextField label="Decision note (optional, recorded)"
