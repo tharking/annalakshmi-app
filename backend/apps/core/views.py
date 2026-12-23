@@ -130,22 +130,8 @@ def healthz(request):
     if (request.GET.get("debug") == "whatsapp"
             and settings.APP_ENVIRONMENT == "staging"):
         whatsapp.update(_whatsapp_debug(config))
-    payload = {"status": "ok", "database": "ok", "whatsapp": whatsapp}
-    # Staging-only cleanup report (counts + public shelter names
-    # only): lets operators review the real-only cleanup dry-run
-    # and result without shell/staff-token access.
-    if (request.GET.get("debug") == "cleanup"
-            and settings.APP_ENVIRONMENT == "staging"):
-        from apps.core.real_only_cleanup import (
-            current_counts,
-            last_cleanup_report,
-        )
-
-        payload["cleanup"] = {
-            "last_report": last_cleanup_report(),
-            "current": current_counts(),
-        }
-    return JsonResponse(payload)
+    return JsonResponse({"status": "ok", "database": "ok",
+                         "whatsapp": whatsapp})
 
 
 def _suffix(value):
