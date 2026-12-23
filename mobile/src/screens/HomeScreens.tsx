@@ -445,7 +445,7 @@ function LeadOrganizerSection({ sup }: {
           {' · '}Posting: {sup.channels.posting_mode === 'live' ? 'live' : 'preview mode'}
         </Text>
         <Text style={typography.small}>
-          Agreed to WhatsApp messages: {opt.confirmed ?? 0} agreed ·{' '}
+          WhatsApp: {opt.confirmed ?? 0} agreed ·{' '}
           {opt.attested ?? 0} confirmed by an organizer ·{' '}
           {opt.unknown ?? 0} not asked yet ·{' '}
           {opt.opted_out ?? 0} asked to stop ·{' '}
