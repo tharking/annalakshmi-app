@@ -90,11 +90,18 @@ class WhatsAppOptIn(TimeStampedUUIDModel):
     # introduction (program name, why, STOP to opt out), sent once.
     intro_sent_at = models.DateTimeField(null=True, blank=True)
     # Auto-scheduling is OFF by default for every volunteer
-    # (Kamal, Dec 22 2026): an organizer explicitly enables it for
-    # a few families (with a main shelter) before any Sunday is
-    # offered automatically. Signup/login/YES never enable it.
+    # (Kamal, Dec 22 2026). An organizer or the family explicitly
+    # enables it (an organizer-set main shelter is required)
+    # before any Sunday is offered automatically.
+    # Signup/login/YES never enable it.
     auto_scheduling_enabled = models.BooleanField(default=False,
                                                   db_index=True)
+    # Family asked to turn auto-scheduling on before an organizer
+    # had set a main shelter. Organizers see this request; it
+    # clears when auto-scheduling is turned on or the family
+    # cancels/turns it off.
+    auto_scheduling_requested_at = models.DateTimeField(
+        null=True, blank=True, db_index=True)
     # Two-level opt-out, level 1: auto-scheduling opt-out ("manual
     # only", e.g. MANUAL reply or organizer turns it off). No
     # auto-scheduling/offer messages, but the volunteer stays in
