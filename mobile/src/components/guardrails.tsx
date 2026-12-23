@@ -26,8 +26,8 @@ export const OPT_IN_HELP: Record<WhatsAppOptInStatus, string> = {
   opted_out: 'Program opt-out (LEAVE/STOP). No program messages. An organizer cannot override a STOP; only the volunteer can re-agreed to WhatsApp messages.',
 };
 export const SCHEDULING_LABEL: Record<SchedulingMode, string> = {
-  auto: 'Auto-scheduling',
-  manual_only: 'Manual-only',
+  auto: 'Auto-scheduling on',
+  manual_only: 'Auto-scheduling off',
 };
 export const BATCH_STATUS_LABEL: Record<WhatsAppBatchStatus, string> = {
   awaiting_review: 'Trial sent — awaiting your review',
@@ -37,8 +37,11 @@ export const BATCH_STATUS_LABEL: Record<WhatsAppBatchStatus, string> = {
 };
 
 export function schedulingModeOf(optIn?: WhatsAppOptIn | null): SchedulingMode {
-  return optIn?.scheduling_mode
-    ?? (optIn?.auto_scheduling_opted_out ? 'manual_only' : 'auto');
+  // Off by default: auto only when the API says an organizer
+  // enabled it. Absent data is off, never a guessed "auto".
+  if (optIn?.scheduling_mode) return optIn.scheduling_mode;
+  return optIn?.auto_scheduling_enabled
+    && !optIn?.auto_scheduling_opted_out ? 'auto' : 'manual_only';
 }
 
 /** Agreed to WhatsApp messages + scheduling chips for list rows and detail. Program
@@ -68,9 +71,11 @@ export function explicitSchedulingMode(
 ): SchedulingMode | undefined {
   if (!info) return undefined;
   if (info.scheduling_mode) return info.scheduling_mode;
-  if (info.auto_scheduling_opted_out !== undefined) {
-    return info.auto_scheduling_opted_out ? 'manual_only' : 'auto';
+  if (info.auto_scheduling_enabled !== undefined) {
+    return info.auto_scheduling_enabled
+      && !info.auto_scheduling_opted_out ? 'auto' : 'manual_only';
   }
+  if (info.auto_scheduling_opted_out) return 'manual_only';
   return undefined;
 }
 
@@ -234,9 +239,11 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         <>
           <Text style={typography.body}>
             {mode === 'manual_only'
-              ? 'Manual-only: no Sundays are offered automatically. '
+              ? 'Off: no Sundays are offered automatically. '
                 + 'Your family picks Sundays itself, and still gets '
-                + 'confirmations and reminders for Sundays you chose.'
+                + 'confirmations and reminders for Sundays you chose. '
+                + 'An organizer can turn auto-scheduling on for '
+                + 'your family.'
               : mode === 'auto' && mainShelterName
                 ? `On, for your main shelter, ${mainShelterName}. `
                   + 'When a Sunday there needs a family, it may be '
@@ -266,9 +273,11 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
               for your family&apos;s reply.
             </Text>
           ) : null}
-          <Text style={typography.small}>
-            {eligibilityText({ eligibleFrom, lastCookingPartyDate })}
-          </Text>
+          {mode === 'auto' ? (
+            <Text style={typography.small}>
+              {eligibilityText({ eligibleFrom, lastCookingPartyDate })}
+            </Text>
+          ) : null}
           <Text style={typography.small}>
             This is set by an organizer, so it cannot be changed
             here. To change it, reply MANUAL on WhatsApp to only
