@@ -777,6 +777,9 @@ export function VolunteerDetailScreen(
     useState<RecordableOptInStatus>('attested');
   const [optInBasis, setOptInBasis] = useState('');
   const [optInBusy, setOptInBusy] = useState(false);
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoNotice, setAutoNotice] = useState<string | undefined>();
+  const [autoError, setAutoError] = useState<string | undefined>();
   const [optInNotice, setOptInNotice] = useState<string | undefined>();
   const [optInError, setOptInError] = useState<string | undefined>();
   // Auto-scheduling needs a main shelter: the picker below is
@@ -839,6 +842,109 @@ export function VolunteerDetailScreen(
     finally { setBusy(false); }
   };
 
+
+  /** Explicit organizer switch for auto-scheduling (off by
+   * default). Turning on requires picking the main shelter first
+   * and confirming a summary; turning off keeps manual picking. */
+  const toggleAutoScheduling = async (turnOn: boolean) => {
+    if (!slug) return;
+    const familyName = detail.data?.name ?? 'this family';
+    const existingMain = mainShelterOf(
+      detail.data?.auto_scheduling, detail.data?.whatsapp_opt_in,
+      detail.data);
+    const shelter = mainShelter
+      ?? (shelters.data ?? []).find(
+        (sh) => String(sh.id) === existingMain.id);
+    if (turnOn && !shelter) {
+      setAutoError('Pick the main shelter first — Sundays there '
+        + 'are the ones offered automatically.');
+      return;
+    }
+    const lastParty = lastSuccessfulCookingPartyDate({
+      serviceRecords: history.data?.service_records,
+      pastOffers: history.data?.past_shifts,
+      fallback: detail.data?.last_successful_cooking_party_date
+        ?? detail.data?.whatsapp_opt_in
+          ?.last_successful_cooking_party_date,
+    });
+    const eligibleFrom = autoSchedulingEligibleFrom({
+      info: detail.data?.auto_scheduling
+        ?? detail.data?.whatsapp_opt_in,
+      lastCookingPartyDate: lastParty,
+    });
+    const ok = await confirmAction(
+      turnOn ? 'Turn on auto-scheduling?' : 'Turn off auto-scheduling?',
+      turnOn
+        ? `Family: ${familyName}\n`
+          + `Main shelter: ${shelter?.name}\n\n`
+          + 'Sundays at the main shelter may be offered to this '
+          + 'family automatically on WhatsApp, starting with the '
+          + 'next open Sunday. Nearby shelters that still need a '
+          + 'family that Sunday are grouped into the same cooking '
+          + 'party when they accept.\n'
+          + (eligibleFrom
+            && eligibleFrom > new Date().toISOString().slice(0, 10)
+            ? `No offer before ${formatDate(eligibleFrom)} — one `
+              + 'week after their last successful cooking party.\n'
+            : 'No offer goes out before one week after their '
+              + 'last successful cooking party.\n')
+          + 'Nothing is booked without their reply. You can turn '
+          + 'this off any time.'
+        : `Family: ${familyName}\n`
+          + `Main shelter: ${shelter?.name ?? existingMain.name
+            ?? 'not set'}\n\n`
+          + 'No Sundays will be offered automatically. They can '
+          + 'still pick Sundays themselves and will still get '
+          + 'confirmations and reminders for Sundays they chose. '
+          + 'You can turn auto-scheduling back on any time.',
+      turnOn ? 'Turn on' : 'Turn off');
+    if (!ok) return;
+    setAutoBusy(true); setAutoError(undefined); setAutoNotice(undefined);
+    try {
+      const result = await api.recordWhatsAppOptIn(
+        slug, familyId, turnOn ? 'auto' : 'manual_only',
+        turnOn
+          ? `Organizer turned on auto-scheduling in the app `
+            + `(main shelter: ${shelter?.name}).`
+          : 'Organizer turned off auto-scheduling in the app.',
+        shelter?.id ?? existingMain.id);
+      const offered = offeredSundayOf(
+        result.auto_scheduling, result, result.whatsapp_opt_in);
+      const reason = ({
+        already_accepted: 'They already hold an upcoming Sunday '
+          + 'at the main shelter.',
+        no_open_sunday: 'There is no open Sunday at the main '
+          + 'shelter to offer yet.',
+        no_open_sunday_on_or_after_eligibility_date:
+          'Open Sundays fall inside the one-week wait, so none '
+          + 'was offered yet.',
+        unknown: 'WhatsApp agreement is still unknown, so no '
+          + 'Sunday message can be sent yet.',
+        opted_out: 'They have opted out of WhatsApp messages, so '
+          + 'no Sunday was offered.',
+        membership_not_active: 'Their membership is not active, '
+          + 'so no Sunday was offered.',
+        no_adult_contact: 'No adult contact number is on file, '
+          + 'so no Sunday was offered.',
+        minor_no_adult_contact: 'No adult contact number is on '
+          + 'file, so no Sunday was offered.',
+      } as Record<string, string>)[result.offer_reason ?? ''];
+      setAutoNotice(turnOn
+        ? `Auto-scheduling is on for ${familyName} `
+          + `(main shelter: ${result.main_shelter_name
+            ?? shelter?.name}).`
+          + (offered
+            ? ` Offered Sunday: ${offeredSundayText(offered)}.`
+            : ` No Sunday offered yet.${reason ? ` ${reason}` : ''}`)
+        : `Auto-scheduling is off for ${familyName}. `
+          + 'They can still pick Sundays themselves.');
+      await detail.reload();
+    } catch (e) {
+      setAutoError(errText(e,
+        'Auto-scheduling was not changed. Nothing was changed.'));
+    } finally { setAutoBusy(false); }
+  };
+
   const recordOptIn = async () => {
     if (!slug) return;
     if (!optInBasis.trim()) {
@@ -899,7 +1005,7 @@ export function VolunteerDetailScreen(
         `Recorded: ${OPT_IN_LABEL[recorded.status]}`
         + (recorded.status !== 'opted_out'
           ? ` · ${schedulingModeOf(recorded) === 'manual_only'
-            ? 'manual-only (no auto-scheduling Sunday invitations)'
+            ? 'auto-scheduling off (no Sunday invitations)'
             : `auto-scheduling at ${result.main_shelter_name
               ?? mainShelterOf(recorded).name
               ?? mainShelter?.name ?? 'the main shelter'}`}`
@@ -940,6 +1046,26 @@ export function VolunteerDetailScreen(
   }
   const counts = history.data?.counts;
   const optIn = detail.data?.whatsapp_opt_in;
+  const autoOn = schedulingModeOf(optIn) === 'auto';
+  const autoMain = mainShelterOf(
+    detail.data?.auto_scheduling, optIn, detail.data);
+  const autoMainName = autoMain.name
+    ?? (autoMain.id
+      ? (shelters.data ?? []).find(
+        (sh) => String(sh.id) === autoMain.id)?.name
+      : undefined);
+  const autoOffered = offeredSundayOf(
+    detail.data?.auto_scheduling, optIn, detail.data);
+  const autoLastParty = lastSuccessfulCookingPartyDate({
+    serviceRecords: history.data?.service_records,
+    pastOffers: history.data?.past_shifts,
+    fallback: detail.data?.last_successful_cooking_party_date
+      ?? optIn?.last_successful_cooking_party_date,
+  });
+  const autoEligibleFrom = autoSchedulingEligibleFrom({
+    info: detail.data?.auto_scheduling ?? optIn,
+    lastCookingPartyDate: autoLastParty,
+  });
   return (
     <Screen>
       <Text style={typography.title}>{detail.data?.name ?? 'Volunteer'}</Text>
@@ -954,73 +1080,6 @@ export function VolunteerDetailScreen(
           <>
             <OptInChips status={optIn.status} mode={schedulingModeOf(optIn)} />
             <Text style={typography.body}>{OPT_IN_HELP[optIn.status]}</Text>
-            {optIn.status !== 'opted_out' ? (
-              <Text style={typography.small}>
-                {schedulingModeOf(optIn) === 'manual_only'
-                  ? 'Manual-only: no auto-scheduling/Sunday invitation messages; they can still pick Sundays manually and get confirmations/reminders for Sundays they chose.'
-                  : 'Auto-scheduling: Sunday invitations may be sent automatically.'}
-              </Text>
-            ) : null}
-            {(() => {
-              const main = mainShelterOf(detail.data?.auto_scheduling,
-                optIn, detail.data);
-              const offered = offeredSundayOf(
-                detail.data?.auto_scheduling, optIn, detail.data)
-                ?? (() => {
-                  const pending = (history.data?.offers ?? [])
-                    .filter((o) => ['offered', 'pending'].includes(
-                      (o.status ?? '').toLowerCase())
-                      && o.shift?.date)
-                    .sort((a, b) => String(a.shift?.date)
-                      .localeCompare(String(b.shift?.date)))[0];
-                  return pending ? {
-                    date: pending.shift?.date,
-                    shelter_name: pending.shift?.shelter?.name
-                      ?? pending.shift?.shelter_name,
-                  } : undefined;
-                })();
-              const lastParty = lastSuccessfulCookingPartyDate({
-                serviceRecords: history.data?.service_records,
-                pastOffers: history.data?.past_shifts,
-                fallback: detail.data
-                  ?.last_successful_cooking_party_date
-                  ?? optIn.last_successful_cooking_party_date,
-              });
-              const eligibleFrom = autoSchedulingEligibleFrom({
-                info: detail.data?.auto_scheduling ?? optIn,
-                lastCookingPartyDate: lastParty,
-              });
-              return (
-                <>
-                  <Text style={typography.small}>
-                    Main shelter: {main.name
-                      ?? (main.id
-                        ? (shelters.data ?? []).find(
-                          (sh) => String(sh.id) === main.id)?.name
-                          ?? 'set'
-                        : 'not set — pick one below to turn on '
-                          + 'auto-scheduling')}
-                  </Text>
-                  {offered ? (
-                    <Text style={typography.body}>
-                      Offered Sunday: {offeredSundayText(offered)} —
-                      waiting for the family&apos;s reply.
-                    </Text>
-                  ) : schedulingModeOf(optIn) === 'auto' ? (
-                    <Text style={typography.small}>
-                      No Sunday offered yet.
-                    </Text>
-                  ) : null}
-                  <Text style={typography.small}>
-                    {eligibilityText({
-                      eligibleFrom,
-                      lastCookingPartyDate: lastParty,
-                      subject: detail.data?.name ?? 'this family',
-                    })}
-                  </Text>
-                </>
-              );
-            })()}
             {optIn.basis ? (
               <Text style={typography.small}>Basis: {optIn.basis}</Text>
             ) : null}
@@ -1062,13 +1121,11 @@ export function VolunteerDetailScreen(
             recorded.
           </Text>
         )}
-        <Text style={typography.body}>Record agreed to WhatsApp messages / scheduling choice</Text>
+        <Text style={typography.body}>Record agreed to WhatsApp messages</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {([
             ['attested', 'Attested (existing volunteer agreed)'],
             ['confirmed', 'Confirmed by volunteer'],
-            ['manual_only', 'Manual-only'],
-            ['auto', 'Auto-scheduling'],
             ['opted_out', 'Program opt-out'],
           ] as [RecordableOptInStatus, string][]).map(([value, label]) => (
             <Chip key={value} label={label}
@@ -1076,16 +1133,70 @@ export function VolunteerDetailScreen(
               onPress={() => setOptInChoice(value)} />
           ))}
         </View>
-        {optInChoice === 'auto' ? (
-          <View style={{ gap: 8 }}>
-            <Text style={typography.body}>
-              Main shelter (required for auto-scheduling)
+        <TextField label="Basis (required, recorded with your name)"
+          value={optInBasis} onChangeText={setOptInBasis} multiline
+          placeholder="e.g. Existing volunteer agreed to WhatsApp coordination; confirmed at the shelter on Sunday" />
+        {optInNotice ? <Notice message={optInNotice} tone="success" /> : null}
+        {optInError ? <Notice message={optInError} tone="error" /> : null}
+        <Button title="Record agreed to WhatsApp messages choice"
+          variant="secondary" loading={optInBusy}
+          onPress={() => void recordOptIn()} />
+      </Card>
+      <Card>
+        <Text style={typography.heading}>Auto-scheduling</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8,
+          alignItems: 'center' }}>
+          <Chip label={autoOn ? 'On' : 'Off'} selected={autoOn} />
+          <Text style={typography.body}>
+            {autoOn
+              ? 'Sundays may be offered automatically.'
+              : 'Off by default — no Sundays are offered '
+                + 'automatically.'}
+          </Text>
+        </View>
+        <Text style={typography.body}>
+          Main shelter: {autoMainName ?? 'not set'}
+        </Text>
+        {autoOn ? (
+          <>
+            {autoOffered ? (
+              <Text style={typography.body}>
+                Offered Sunday: {offeredSundayText(autoOffered)} —
+                waiting for the family&apos;s reply.
+              </Text>
+            ) : (
+              <Text style={typography.small}>
+                No Sunday offered yet.
+              </Text>
+            )}
+            <Text style={typography.small}>
+              {eligibilityText({
+                eligibleFrom: autoEligibleFrom,
+                lastCookingPartyDate: autoLastParty,
+                subject: detail.data?.name ?? 'this family',
+              })}
             </Text>
             <Text style={typography.small}>
-              Sundays at this shelter are the ones offered
-              automatically. No offer goes out before one week
-              after the family&apos;s last successful cooking
-              party.
+              To change the main shelter, turn auto-scheduling
+              off, pick the new main shelter, and turn it back on.
+            </Text>
+            {autoNotice ? <Notice message={autoNotice} tone="success" /> : null}
+            {autoError ? <Notice message={autoError} tone="error" /> : null}
+            <Button title="Turn off auto-scheduling" variant="secondary"
+              loading={autoBusy}
+              onPress={() => void toggleAutoScheduling(false)} />
+          </>
+        ) : (
+          <>
+            <Text style={typography.small}>
+              Turn this on only for families you choose. Pick
+              their main shelter first — Sundays there are the
+              ones offered automatically, with nearby shelters
+              grouped into the same cooking party. They can
+              still pick Sundays themselves either way.
+            </Text>
+            <Text style={typography.body}>
+              Main shelter (pick before turning on)
             </Text>
             {shelters.loading ? <Loading />
               : shelters.error
@@ -1098,33 +1209,30 @@ export function VolunteerDetailScreen(
                     </Text>
                   : (
                     <ShelterPicker shelters={shelters.data ?? []}
-                      selectedId={mainShelter?.id}
+                      selectedId={mainShelter?.id ?? autoMain.id}
                       onSelect={(sh) => {
                         setMainShelter(sh);
-                        setOptInError(undefined);
+                        setAutoError(undefined);
                       }} />
                   )}
-            {mainShelter ? (
-              <Text style={typography.small}>
-                Main shelter: {mainShelter.name}
-                {mainShelter.city ? `, ${mainShelter.city}` : ''}
-              </Text>
-            ) : (
-              <Text style={typography.small}>
-                Pick a shelter above — auto-scheduling cannot be
-                recorded without a main shelter.
-              </Text>
-            )}
-          </View>
-        ) : null}
-        <TextField label="Basis (required, recorded with your name)"
-          value={optInBasis} onChangeText={setOptInBasis} multiline
-          placeholder="e.g. Existing volunteer agreed to WhatsApp coordination; confirmed at the shelter on Sunday" />
-        {optInNotice ? <Notice message={optInNotice} tone="success" /> : null}
-        {optInError ? <Notice message={optInError} tone="error" /> : null}
-        <Button title="Record agreed to WhatsApp messages choice"
-          variant="secondary" loading={optInBusy}
-          onPress={() => void recordOptIn()} />
+            <Text style={typography.small}>
+              {mainShelter
+                ? `Selected main shelter: ${mainShelter.name}`
+                  + (mainShelter.city ? `, ${mainShelter.city}` : '')
+                : autoMainName
+                  ? `Main shelter on record: ${autoMainName}. `
+                    + 'Pick a different shelter above to change it '
+                    + 'when you turn auto-scheduling on.'
+                  : 'No main shelter picked yet.'}
+            </Text>
+            {autoNotice ? <Notice message={autoNotice} tone="success" /> : null}
+            {autoError ? <Notice message={autoError} tone="error" /> : null}
+            <Button title="Turn on auto-scheduling"
+              disabled={!mainShelter && !autoMain.id}
+              loading={autoBusy}
+              onPress={() => void toggleAutoScheduling(true)} />
+          </>
+        )}
       </Card>
       <Card>
         <Text style={typography.heading}>Edit volunteer</Text>
@@ -1380,7 +1488,7 @@ export function VolunteerImportScreen() {
           }}
           multiline autoCapitalize="none"
           placeholder="Preview fills in the suggested wording"
-          hint="Each added volunteer gets a WhatsApp welcome (approved list, reply YES to stay on auto-scheduling, MANUAL for manual-only, LEAVE to leave the program, STOP to stop all messages), sent in staged welcome message groups." />
+          hint="Each added volunteer gets a WhatsApp welcome (approved list, reply YES to stay in the program, MANUAL for manual-only, LEAVE to leave the program, STOP to stop all messages), sent in staged welcome message groups. Auto-scheduling stays off unless an organizer turns it on for a family." />
       </Card>
       {notice ? <Notice message={notice} /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
