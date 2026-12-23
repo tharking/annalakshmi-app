@@ -1047,7 +1047,7 @@ export function FamilyProfileScreen() {
       <Screen>
         <Text style={typography.title}>Family profile</Text>
         <EmptyState title="No family profile yet"
-          message="A family profile is only needed to volunteer. Organizers do not need one. Next: enter your family name below." />
+          message="Enter your family name below to start volunteering." />
         <TextField label="Family name" value={form.name}
           onChangeText={(v) => setForm((f) => ({ ...f, name: v }))}
           placeholder="e.g. Sharma family" />
