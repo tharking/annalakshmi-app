@@ -49,10 +49,11 @@ DEFAULT_ATTESTATION_BASIS = (
 STOP_KEYWORDS = {"STOP", "UNSUBSCRIBE", "OPT OUT", "OPTOUT", "END", "QUIT"}
 START_KEYWORDS = {"START", "UNSTOP", "OPT IN", "OPTIN"}
 # Welcome-message reply keywords (also offered as template buttons):
-# YES = stay on the auto-scheduling list, MANUAL = auto-scheduling
-# opt-out only (manual shift picking, confirmations/reminders kept),
-# LEAVE = program opt-out entirely. STOP = program opt-out + no
-# business messages (WhatsApp policy).
+# YES = stay in the program (auto-scheduling stays off unless an
+# organizer enabled it), MANUAL = auto-scheduling off/opt-out only
+# (manual shift picking, confirmations/reminders kept), LEAVE =
+# program opt-out entirely. STOP = program opt-out + no business
+# messages (WhatsApp policy).
 YES_KEYWORDS = {"YES", "STAY"}
 MANUAL_KEYWORDS = {"MANUAL", "MANUAL ONLY", "MANUAL-ONLY"}
 LEAVE_KEYWORDS = {"LEAVE", "LEAVE PROGRAM"}
@@ -287,8 +288,10 @@ def opt_in_payload(program, family):
                 "recorded_by_name": None,
                 "recorded_by_phone": None, "recorded_at": None,
                 "opted_out_at": None, "intro_sent_at": None,
-                "auto_scheduling_opted_out": False,
-                "scheduling_mode": "auto",
+                # No record = never enabled by an organizer: off.
+                "auto_scheduling_enabled": False,
+                "auto_scheduling_opted_out": True,
+                "scheduling_mode": "manual_only",
                 "welcome_batch": _welcome_batch_state(program, family),
                 "strictness": strictness_for(program), **auto}
     return {
@@ -306,9 +309,18 @@ def opt_in_payload(program, family):
         if record.opted_out_at else None,
         "intro_sent_at": record.intro_sent_at.isoformat()
         if record.intro_sent_at else None,
-        "auto_scheduling_opted_out": record.auto_scheduling_opted_out,
-        "scheduling_mode": ("manual_only"
-                            if record.auto_scheduling_opted_out else "auto"),
+        "auto_scheduling_enabled": bool(
+            record.auto_scheduling_enabled
+            and not record.auto_scheduling_opted_out),
+        # Effective off state (not enabled, or opted out) so older
+        # clients never display a default-off family as "auto".
+        "auto_scheduling_opted_out": not (
+            record.auto_scheduling_enabled
+            and not record.auto_scheduling_opted_out),
+        "scheduling_mode": (
+            "auto" if record.auto_scheduling_enabled
+            and not record.auto_scheduling_opted_out
+            else "manual_only"),
         "auto_scheduling_changed_at":
         record.auto_scheduling_changed_at.isoformat()
         if record.auto_scheduling_changed_at else None,
@@ -351,31 +363,66 @@ def _set_membership_active(program, family, active, actor, source):
 
 def set_auto_scheduling_opt_out(program, family, opted_out, source,
                                 recorded_by=None, basis=""):
-    """Level-1 opt-out toggle (manual-only), timestamped + audited.
-    Never touches WhatsApp opt-in status or program membership."""
+    """Scheduling toggle, timestamped + audited.
+
+    Auto-scheduling is off by default. Only an organizer action
+    (source="supervisor_record", opted_out=False, via the
+    whatsapp-opt-in endpoint with a main shelter) enables it.
+    A volunteer YES/START (opted_out=False, inbound source) only
+    clears a MANUAL opt-out; it never enables auto-scheduling.
+    opted_out=True (MANUAL reply or organizer off) disables it.
+    Never touches WhatsApp opt-in status or program membership.
+    """
     record = get_opt_in(program, family)
     if record is None:
         record, _ = ensure_opt_in(program, family, status=None,
                                   source=source, recorded_by=recorded_by)
-    if record.auto_scheduling_opted_out != opted_out:
-        record.auto_scheduling_opted_out = opted_out
+    was_enabled = bool(record.auto_scheduling_enabled
+                       and not record.auto_scheduling_opted_out)
+    before = (record.auto_scheduling_enabled,
+              record.auto_scheduling_opted_out)
+    if opted_out:
+        record.auto_scheduling_enabled = False
+        record.auto_scheduling_opted_out = True
+    else:
+        record.auto_scheduling_opted_out = False
+        if source == "supervisor_record":
+            record.auto_scheduling_enabled = True
+    is_enabled = bool(record.auto_scheduling_enabled
+                      and not record.auto_scheduling_opted_out)
+    # Persist on any stored-flag change (including YES clearing a
+    # MANUAL opt-out while staying off); audit effective changes.
+    if before != (record.auto_scheduling_enabled,
+                  record.auto_scheduling_opted_out):
         record.auto_scheduling_changed_at = timezone.now()
         record.auto_scheduling_source = source
-        record.save(update_fields=["auto_scheduling_opted_out",
+        record.save(update_fields=["auto_scheduling_enabled",
+                                   "auto_scheduling_opted_out",
                                    "auto_scheduling_changed_at",
-                                   "auto_scheduling_source", "updated_at"])
+                                   "auto_scheduling_source",
+                                   "updated_at"])
+    if was_enabled != is_enabled:
         WhatsAppOptInEvent.objects.create(
             opt_in=record, kind=WhatsAppOptInEvent.Kind.SCHEDULING,
-            from_status="manual_only" if not opted_out else "auto",
-            to_status="manual_only" if opted_out else "auto",
+            from_status="auto" if was_enabled else "manual_only",
+            to_status="auto" if is_enabled else "manual_only",
             basis=basis or source, source=source,
             recorded_by=recorded_by)
     return record
 
 
-def is_manual_only(program, family):
+def is_auto_scheduling_enabled(program, family):
+    """True only when an organizer explicitly enabled it (and the
+    family has not opted out since). Default: False for everyone."""
     record = get_opt_in(program, family)
-    return bool(record and record.auto_scheduling_opted_out)
+    return bool(record and record.auto_scheduling_enabled
+                and not record.auto_scheduling_opted_out)
+
+
+def is_manual_only(program, family):
+    """Effective off state: not organizer-enabled, or opted out.
+    No record at all is off, never auto."""
+    return not is_auto_scheduling_enabled(program, family)
 
 
 def _is_minor_for_messaging(member):
@@ -404,8 +451,8 @@ def welcome_body(program):
     return (
         f"Namaste! You have been added to {program_name}'s approved "
         f"volunteers list. You will receive WhatsApp messages to sign "
-        f"up for volunteering shifts. Reply YES to stay on the "
-        f"auto-scheduling list, MANUAL to opt out of auto-scheduling "
+        f"up for volunteering shifts. Reply YES to stay in the "
+        f"program, MANUAL to opt out of auto-scheduling "
         f"(no offer messages; you can still manually pick shifts "
         f"occasionally via link/app, and will still get confirmations "
         f"and reminders for shifts you choose), or LEAVE to opt out "
@@ -478,8 +525,9 @@ def handle_inbound_keyword(phone, text, program=None):
     communications/views.py); it is also directly testable without
     Meta. Keywords (welcome message + WhatsApp policy):
 
-    - YES: stay — confirmed opt-in, auto-scheduling on. Never
-      overrides a STOP opt-out (that needs START).
+    - YES: stay — confirmed opt-in. Auto-scheduling stays off
+      unless an organizer enabled it; YES only clears a MANUAL
+      opt-out. Never overrides a STOP opt-out (that needs START).
     - MANUAL: auto-scheduling opt-out only. Stays in the program,
       can manually pick shifts, confirmations/reminders kept.
     - LEAVE: program opt-out — membership removed/inactive, no
@@ -488,7 +536,8 @@ def handle_inbound_keyword(phone, text, program=None):
     - STOP: program opt-out plus phone-level suppression (no
       business messages at all); only START / claim+consent clears.
     - START: rejoin/reactivate — confirmed, membership active,
-      auto-scheduling on, welcome sent again.
+      MANUAL opt-out cleared (auto-scheduling still only on if an
+      organizer enabled it), welcome sent again.
 
     Offer Yes/No replies remain a separate webhook concern (a bare
     YES here means "stay", per the welcome message). Returns
