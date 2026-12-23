@@ -634,7 +634,7 @@ export function VolunteersScreen() {
           accessibilityLabel={`Show ${needsNameCount} volunteers who need a name`}
           onPress={() => { setAlertFilter('needs_name'); setShowAll(false); }}>
           <Notice tone="error"
-            message={`⚠ ${needsNameCount} volunteer${needsNameCount === 1 ? '' : 's'} need a name — tap to show`} />
+            message={`⚠ ${needsNameCount} volunteer${needsNameCount === 1 ? ' needs' : 's need'} a name — tap to show`} />
         </Pressable>
       ) : null}
       {inactiveCount ? (
@@ -707,18 +707,18 @@ export function VolunteersScreen() {
                 <View style={{ flexDirection: 'row',
                   flexWrap: 'wrap', gap: 14 }}>
                   <IconLabel icon="time-outline"
-                    label={m.fairness?.days_since_last_served !== null
+                    label={`◷ ${m.fairness?.days_since_last_served !== null
                       && m.fairness?.days_since_last_served !== undefined
                       ? `${m.fairness.days_since_last_served}d ago`
-                      : 'never'} />
+                      : 'never'}`} />
                   <IconLabel icon="restaurant-outline"
-                    label={`${m.fairness?.services_last_12m
+                    label={`🍽 ${m.fairness?.services_last_12m
                       ?? m.fairness?.services_12m ?? 0} · 12 mo`} />
                   {mainShelterOf(m.auto_scheduling,
                     m.whatsapp_opt_in, m).name ? (
                     <IconLabel icon="home-outline"
-                      label={mainShelterOf(m.auto_scheduling,
-                        m.whatsapp_opt_in, m).name!} />
+                      label={`⌂ ${mainShelterOf(m.auto_scheduling,
+                        m.whatsapp_opt_in, m).name!}`} />
                   ) : null}
                 </View>
                 <PastCookPhotos photos={m.past_cook_photos} />
