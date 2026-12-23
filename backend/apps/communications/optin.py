@@ -288,8 +288,10 @@ def opt_in_payload(program, family):
                 "recorded_by_name": None,
                 "recorded_by_phone": None, "recorded_at": None,
                 "opted_out_at": None, "intro_sent_at": None,
-                # No record = never enabled by an organizer: off.
+                # No record = never explicitly enabled: off.
                 "auto_scheduling_enabled": False,
+                "auto_scheduling_requested": False,
+                "auto_scheduling_requested_at": None,
                 "auto_scheduling_opted_out": True,
                 "scheduling_mode": "manual_only",
                 "welcome_batch": _welcome_batch_state(program, family),
@@ -312,6 +314,13 @@ def opt_in_payload(program, family):
         "auto_scheduling_enabled": bool(
             record.auto_scheduling_enabled
             and not record.auto_scheduling_opted_out),
+        "auto_scheduling_requested": bool(
+            record.auto_scheduling_requested_at
+            and not (record.auto_scheduling_enabled
+                     and not record.auto_scheduling_opted_out)),
+        "auto_scheduling_requested_at": (
+            record.auto_scheduling_requested_at.isoformat()
+            if record.auto_scheduling_requested_at else None),
         # Effective off state (not enabled, or opted out) so older
         # clients never display a default-off family as "auto".
         "auto_scheduling_opted_out": not (
@@ -365,13 +374,16 @@ def set_auto_scheduling_opt_out(program, family, opted_out, source,
                                 recorded_by=None, basis=""):
     """Scheduling toggle, timestamped + audited.
 
-    Auto-scheduling is off by default. Only an organizer action
-    (source="supervisor_record", opted_out=False, via the
-    whatsapp-opt-in endpoint with a main shelter) enables it.
-    A volunteer YES/START (opted_out=False, inbound source) only
-    clears a MANUAL opt-out; it never enables auto-scheduling.
-    opted_out=True (MANUAL reply or organizer off) disables it.
-    Never touches WhatsApp opt-in status or program membership.
+    Auto-scheduling is off by default. An organizer action
+    (source="supervisor_record", with a main shelter) or the
+    family itself (source="family_self", only when an
+    organizer-set main shelter already exists; enforced by the
+    endpoint) enables it. A volunteer YES/START
+    (opted_out=False, inbound source) only clears a MANUAL
+    opt-out; it never enables auto-scheduling. opted_out=True
+    (MANUAL reply, organizer off, or family off) disables it
+    and clears any pending main-shelter request. Never touches
+    WhatsApp opt-in status or program membership.
     """
     record = get_opt_in(program, family)
     if record is None:
@@ -380,24 +392,29 @@ def set_auto_scheduling_opt_out(program, family, opted_out, source,
     was_enabled = bool(record.auto_scheduling_enabled
                        and not record.auto_scheduling_opted_out)
     before = (record.auto_scheduling_enabled,
-              record.auto_scheduling_opted_out)
+              record.auto_scheduling_opted_out,
+              record.auto_scheduling_requested_at)
     if opted_out:
         record.auto_scheduling_enabled = False
         record.auto_scheduling_opted_out = True
+        record.auto_scheduling_requested_at = None
     else:
         record.auto_scheduling_opted_out = False
-        if source == "supervisor_record":
+        if source in ("supervisor_record", "family_self"):
             record.auto_scheduling_enabled = True
+            record.auto_scheduling_requested_at = None
     is_enabled = bool(record.auto_scheduling_enabled
                       and not record.auto_scheduling_opted_out)
     # Persist on any stored-flag change (including YES clearing a
     # MANUAL opt-out while staying off); audit effective changes.
     if before != (record.auto_scheduling_enabled,
-                  record.auto_scheduling_opted_out):
+                  record.auto_scheduling_opted_out,
+                  record.auto_scheduling_requested_at):
         record.auto_scheduling_changed_at = timezone.now()
         record.auto_scheduling_source = source
         record.save(update_fields=["auto_scheduling_enabled",
                                    "auto_scheduling_opted_out",
+                                   "auto_scheduling_requested_at",
                                    "auto_scheduling_changed_at",
                                    "auto_scheduling_source",
                                    "updated_at"])
@@ -411,16 +428,44 @@ def set_auto_scheduling_opt_out(program, family, opted_out, source,
     return record
 
 
+def request_auto_scheduling(program, family, recorded_by=None):
+    """Record a family's request to turn auto-scheduling on when
+    no organizer-set main shelter exists yet. Idempotent: a
+    repeat request keeps the original timestamp and writes no
+    second audit event. Does not enable auto-scheduling."""
+    record = get_opt_in(program, family)
+    if record is None:
+        record, _ = ensure_opt_in(
+            program, family, status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Family asked to turn on auto-scheduling in the app",
+            source="family_self", recorded_by=recorded_by)
+    if record.auto_scheduling_requested_at is None:
+        record.auto_scheduling_requested_at = timezone.now()
+        record.auto_scheduling_source = "family_self"
+        record.save(update_fields=["auto_scheduling_requested_at",
+                                   "auto_scheduling_source",
+                                   "updated_at"])
+        WhatsAppOptInEvent.objects.create(
+            opt_in=record, kind=WhatsAppOptInEvent.Kind.SCHEDULING,
+            from_status="manual_only",
+            to_status="requested_main_shelter",
+            basis="Family asked an organizer to set a main shelter "
+                  "so auto-scheduling can be turned on",
+            source="family_self", recorded_by=recorded_by)
+    return record
+
+
 def is_auto_scheduling_enabled(program, family):
-    """True only when an organizer explicitly enabled it (and the
-    family has not opted out since). Default: False for everyone."""
+    """True only when an organizer or the family explicitly
+    enabled it (and it has not been turned off since).
+    Default: False for everyone."""
     record = get_opt_in(program, family)
     return bool(record and record.auto_scheduling_enabled
                 and not record.auto_scheduling_opted_out)
 
 
 def is_manual_only(program, family):
-    """Effective off state: not organizer-enabled, or opted out.
+    """Effective off state: not explicitly enabled, or opted out.
     No record at all is off, never auto."""
     return not is_auto_scheduling_enabled(program, family)
 
