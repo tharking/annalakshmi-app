@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { displayName, isUnnamed } from '../utils/displayName';
 import { Image, Share, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -200,11 +200,18 @@ type Section = 'Sundays' | 'asks to serve' | 'volunteers' | 'menus' | 'closure';
 
 /** Organizer (own shelter) / organizer shelter management. */
 export function ShelterManageScreen(
-  { route }: { route: { params: { shelterId: Id; shelterName?: string } } },
+  { route }: { route: { params: { shelterId: Id; shelterName?: string;
+    section?: Section } } },
 ) {
   const navigation = useNav();
   const { shelterId, shelterName } = route.params;
-  const [section, setSection] = useState<Section>('Sundays');
+  const [section, setSection] = useState<Section>(
+    route.params.section ?? 'Sundays');
+  // A deep link (e.g. Home attention) can land here while the screen
+  // is already mounted: follow its exact section.
+  useEffect(() => {
+    if (route.params.section) setSection(route.params.section);
+  }, [route.params.section]);
   const sections: [Section, string][] = [
     ['Sundays', 'Sundays'], ['asks to serve', 'Asks to serve'],
     ['volunteers', 'Volunteers'], ['menus', 'Menus'],
@@ -648,6 +655,17 @@ export function ShiftManageScreen(
   const applications = useAsync(
     () => api.shiftApplications(shiftId), [shiftId]);
   const [role, setRole] = useState<ShiftRole>('cook_delivery');
+  const [roleTouched, setRoleTouched] = useState(false);
+  // Default to the job that is actually open: cook filled means the
+  // organizer came to fill delivery (and vice versa), not to replace
+  // both. Never override a job the organizer picked themselves.
+  const loadedCook = shift.data?.cook_family?.id;
+  const loadedDelivery = shift.data?.delivery_family?.id;
+  useEffect(() => {
+    if (roleTouched || !shift.data) return;
+    setRole(loadedCook && !loadedDelivery ? 'delivery'
+      : loadedDelivery && !loadedCook ? 'cook' : 'cook_delivery');
+  }, [roleTouched, shift.data, loadedCook, loadedDelivery]);
   const [groupNearby, setGroupNearby] = useState(true);
   const [familyId, setFamilyId] = useState<Id | undefined>();
   const [poolQuery, setPoolQuery] = useState('');
@@ -675,8 +693,22 @@ export function ShiftManageScreen(
       onRetry={shift.reload} /></Screen>;
   }
   const s = shift.data;
+  const sameFamilyBothJobs = Boolean(s.cook_family && s.delivery_family
+    && String(s.cook_family.id) === String(s.delivery_family.id));
+  const jobLabel = (job: string, family?: { name?: string } | null) => (
+    family ? `${job} — ${displayName(family.name, 'family assigned')}`
+      : `${job} — open`);
   const roleOptions: [ShiftRole, string][] = [
-    ['cook', 'Cook'], ['delivery', 'Delivery'], ['cook_delivery', 'Cook + delivery'],
+    ['cook', jobLabel('Cook', s.cook_family)],
+    ['delivery', jobLabel('Delivery', s.delivery_family)],
+    ['cook_delivery',
+      s.cook_family && s.delivery_family
+        ? (sameFamilyBothJobs
+          ? `Cook + delivery — ${displayName(s.cook_family.name, 'family assigned')}`
+          : 'Cook + delivery — both jobs filled')
+        : s.cook_family || s.delivery_family
+          ? 'Cook + delivery — one job filled'
+          : 'Cook + delivery — both open'],
   ];
   // Nearby-group preview (shift detail): what grouping would add
   // on top of this shelter alone, so the toggle and the confirm
@@ -723,6 +755,38 @@ export function ShiftManageScreen(
   const selectedFamily = familyId
     ? (pool.data ?? []).find((f) => String(f.id) === String(familyId))
     : undefined;
+  // Who this assignment replaces, per job, so the confirm never
+  // silently displaces a family: displaced families are messaged
+  // on WhatsApp that they are no longer assigned (a family losing
+  // only one of two jobs keeps the other).
+  const replacedLine = (): string => {
+    const jobs: [string, typeof s.cook_family][] = [];
+    if (role !== 'delivery' && s.cook_family
+      && String(s.cook_family.id) !== String(familyId)) {
+      jobs.push(['cook', s.cook_family]);
+    }
+    if (role !== 'cook' && s.delivery_family
+      && String(s.delivery_family.id) !== String(familyId)) {
+      jobs.push(['delivery', s.delivery_family]);
+    }
+    if (!jobs.length) return '';
+    const parts = jobs.map(([job, family]) => {
+      const name = displayName(family?.name, 'the assigned family');
+      const keepsOther = sameFamilyBothJobs && role !== 'cook_delivery';
+      // Delivery on a grouped Sunday is one run for the whole group.
+      const scope = job === 'delivery' && s.linked_shifts?.length
+        ? 'for this grouped Sunday' : `for ${shelterName}`;
+      return keepsOther
+        ? `${name} will no longer ${job === 'cook' ? 'cook' : 'deliver'} ${scope} `
+          + `but keeps the ${job === 'cook' ? 'delivery' : 'cook'} job`
+        : `${name} will no longer ${job === 'cook' ? 'cook' : 'deliver'} ${scope}`;
+    });
+    const names = [...new Set(jobs.map(([, f]) => displayName(
+      f?.name, 'the assigned family')))];
+    return ` This replaces ${names.join(' and ')}: ${parts.join('; ')}. `
+      + `${names.length === 1 ? 'They' : 'Each of them'} will be `
+      + 'messaged on WhatsApp about the change.';
+  };
   const assignConfirm = (): [string, string, string] => {
     const who = selectedFamily
       ? displayName(selectedFamily.name) : 'This family';
@@ -734,7 +798,7 @@ export function ShiftManageScreen(
         + `${shelterName} on ${when} (${soloMeals} meals). Nearby `
         + 'shelters are only grouped on a cook + delivery '
         + 'assignment, so no other shelter is added. They will be '
-        + 'messaged on WhatsApp about this Sunday.',
+        + 'messaged on WhatsApp about this Sunday.' + replacedLine(),
         'Assign',
       ];
     }
@@ -750,7 +814,7 @@ export function ShiftManageScreen(
         + `${shelterName} alone (+${addedMeals} meals added). `
         + 'One cooking, one cook-together Sunday, one delivery '
         + 'pickup at their place. They will be messaged on '
-        + 'WhatsApp about this Sunday.',
+        + 'WhatsApp about this Sunday.' + replacedLine(),
         `Assign ${groupedMeals} meals`,
       ];
     }
@@ -766,12 +830,11 @@ export function ShiftManageScreen(
             + `${groupedMeals} meals across ${groupedCount} shelters. `
             + 'Turn the nearby-shelters switch on if you want that. '
           : 'No nearby shelter is being added to this Sunday. ')
-      + 'They will be messaged on WhatsApp about this Sunday.',
+      + 'They will be messaged on WhatsApp about this Sunday.'
+      + replacedLine(),
       `Assign ${soloMeals} meals`,
     ];
   };
-  const sameFamilyBothJobs = Boolean(s.cook_family && s.delivery_family
-    && String(s.cook_family.id) === String(s.delivery_family.id));
   return (
     <Screen>
       <Text style={typography.title}>{s.shelter?.name ?? 'Sunday'}</Text>
@@ -864,12 +927,19 @@ export function ShiftManageScreen(
         <Text style={typography.heading}>Assign / reassign</Text>
         <Text style={typography.small}>
           Cook and delivery are separate jobs; one family may hold both.
-          Assigning syncs the Sunday invitation, delivery and cook-together Sunday.
+          {s.cook_family && !s.delivery_family
+            ? ' Delivery is the open job, so it is picked below.'
+            : s.delivery_family && !s.cook_family
+              ? ' Cook is the open job, so it is picked below.'
+              : s.cook_family && s.delivery_family
+                ? ' Both jobs are filled; assigning replaces the family named in the confirm.'
+                : ' Both jobs are open.'}
+          {' '}Assigning syncs the Sunday invitation, delivery and cook-together Sunday.
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {roleOptions.map(([value, label]) => (
             <Chip key={value} label={label} selected={role === value}
-              onPress={() => setRole(value)} />
+              onPress={() => { setRole(value); setRoleTouched(true); }} />
           ))}
         </View>
         {role === 'cook_delivery' ? (<>
@@ -1216,14 +1286,21 @@ type QueueTab = 'ready' | 'waiting' | 'approve';
  * never hides waiting or approve work behind it.
  */
 export function RecognitionQueueScreen(
-  { route }: { route: { params?: { shelterId?: Id; shelterName?: string } } },
+  { route }: { route: { params?: { shelterId?: Id; shelterName?: string;
+    tab?: QueueTab } } },
 ) {
   const navigation = useNav();
   const shelterId = route.params?.shelterId;
   // Null until the organizer picks a tab: until then the screen
   // opens on the first tab with work (Ready, then Waiting, then
   // Approve). Once picked, their tab stays put across reloads.
-  const [chosenTab, setChosenTab] = useState<QueueTab | null>(null);
+  const [chosenTab, setChosenTab] = useState<QueueTab | null>(
+    route.params?.tab ?? null);
+  // Deep links name the exact tab; follow them even when this
+  // screen is already mounted under another tab.
+  useEffect(() => {
+    if (route.params?.tab) setChosenTab(route.params.tab);
+  }, [route.params?.tab]);
   const queue = useAsync(
     () => api.recognitionQueue({ shelter: shelterId }),
     [shelterId]);

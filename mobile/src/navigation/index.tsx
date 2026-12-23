@@ -76,8 +76,10 @@ const linking: LinkingOptions<AuthStackParamList> = {
  */
 function MainTabs() {
   const insets = useSafeAreaInsets();
-  const { currentProgram, isSupervisor, isCoordinator } = useAuth();
-  const showManage = isSupervisor || isCoordinator;
+  const { currentProgram, isSupervisor, isCoordinator, isOrganizer } = useAuth();
+  // Any organizer sees Manage, even when the program flags them as
+  // organizer without a supervisor/coordinator role row.
+  const showManage = isOrganizer || isSupervisor || isCoordinator;
   return (
     <Tabs.Navigator screenOptions={({ route }) => ({
       ...headerOptions,

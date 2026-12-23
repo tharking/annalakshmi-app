@@ -14,7 +14,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
-import { colors, radius, spacing, typography } from '../theme';
+import { colors, spacing, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { storage } from '../utils/storage';
 import { isPlaceholderFamilyName } from '../utils/displayName';
@@ -279,18 +279,7 @@ function VolunteerSection({ vol, reload }: {
 
 function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
   const navigation = useNav();
-  const [busyId, setBusyId] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-  const approve = async (id: string) => {
-    setBusyId(id); setError(undefined);
-    try {
-      await api.approveRecognition(id);
-      setNotice('Approved. It can now be published from Thank-you posts to approve.');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not approve.');
-    } finally { setBusyId(undefined); }
-  };
+  const partyItems = row.party_host_pending.items ?? [];
   return (
     <Card>
       <Text style={typography.heading}>{row.shelter.name}</Text>
@@ -321,54 +310,44 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
         </Text>
       )}
       {row.queue.applications_pending ? (
-        <Pressable accessibilityRole="button"
-          onPress={() => navigation.navigate('ShelterManage',
-            { shelterId: row.shelter.id, shelterName: row.shelter.name })}
-          style={styles.rowBetween}>
-          <Text style={[typography.body, styles.flex]}>
-            {row.queue.applications_pending}{' '}
-            {plural(row.queue.applications_pending, 'family', 'families')} asked
-            to serve and {plural(row.queue.applications_pending, 'is', 'are')} waiting for your reply.
-          </Text>
-          <Text style={typography.body}>›</Text>
-        </Pressable>
+        <AttentionLine onPress={() => navigation.navigate('ShelterManage',
+          { shelterId: row.shelter.id, shelterName: row.shelter.name,
+            section: 'asks to serve' })}>
+          {row.queue.applications_pending}{' '}
+          {plural(row.queue.applications_pending, 'family', 'families')} asked
+          to serve at {row.shelter.name} and{' '}
+          {plural(row.queue.applications_pending, 'is', 'are')} waiting for
+          your reply.
+        </AttentionLine>
       ) : null}
-      {row.party_host_pending.join_requests_pending
-        || row.party_host_pending.parties_needing_menu ? (
-        <Pressable accessibilityRole="button"
-          onPress={() => navigation.navigate('ShelterManage',
-            { shelterId: row.shelter.id, shelterName: row.shelter.name })}
-          style={styles.rowBetween}>
-          <Text style={[typography.body, styles.flex]}>
-            Host families: {row.party_host_pending.join_requests_pending}{' '}
-            {plural(row.party_host_pending.join_requests_pending, 'family', 'families')}{' '}
-            waiting for a host family to reply
-            {row.party_host_pending.parties_needing_menu
-              ? ` · ${row.party_host_pending.parties_needing_menu} cook-together ${plural(row.party_host_pending.parties_needing_menu, 'Sunday', 'Sundays')} without a menu`
-              : ''}.
-          </Text>
-          <Text style={typography.body}>›</Text>
-        </Pressable>
+      {partyItems.filter((item) => item.pending_join_requests > 0)
+        .map((item) => (
+          <AttentionLine key={item.party_id}
+            onPress={() => navigation.navigate('PartyDetail',
+              { partyId: item.party_id })}>
+            {item.pending_join_requests}{' '}
+            {plural(item.pending_join_requests, 'family', 'families')}{' '}
+            waiting for {item.host_family_name} to reply — {item.title},{' '}
+            {formatDate(item.date)}.
+          </AttentionLine>
+        ))}
+      {row.party_host_pending.parties_needing_menu ? (
+        <AttentionLine onPress={() => sundays(navigation, 'cook', 'together')}>
+          {row.party_host_pending.parties_needing_menu} cook-together{' '}
+          {plural(row.party_host_pending.parties_needing_menu,
+            'Sunday', 'Sundays')} at {row.shelter.name} without a menu.
+        </AttentionLine>
       ) : null}
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      {row.recognition_pending.length ? (
-        <>
-          <Text style={styles.cardLabel}>
-            Thank-you posts to approve ({row.recognition_pending_count})
-          </Text>
-          {row.recognition_pending.map((p) => (
-            <View key={p.id} style={styles.rowBetween}>
-              <Text style={[typography.body, styles.flex]}>{p.title}</Text>
-              <Pressable accessibilityRole="button" disabled={busyId === p.id}
-                onPress={() => void approve(p.id)} style={styles.approveBtn}>
-                <Text style={styles.approveText}>
-                  {busyId === p.id ? 'Approving…' : 'Approve'}
-                </Text>
-              </Pressable>
-            </View>
-          ))}
-        </>
+      {row.recognition_pending_count ? (
+        <AttentionLine onPress={() => navigation.navigate(
+          'RecognitionQueue',
+          { shelterId: row.shelter.id, shelterName: row.shelter.name,
+            tab: 'approve' })}>
+          {row.recognition_pending_count} thank-you{' '}
+          {plural(row.recognition_pending_count, 'post', 'posts')} to
+          approve for {row.shelter.name} — open the Approve queue to read
+          each post before approving.
+        </AttentionLine>
       ) : null}
       <Button title={`Manage ${row.shelter.name}`} variant="secondary"
         onPress={() => navigation.navigate('ShelterManage',
@@ -407,6 +386,9 @@ function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
             <Text style={styles.attention}>›</Text>
           </View>
         ))}
+        <Text style={[typography.body, styles.manageLink]}>
+          Manage {row.shelter.name} ›
+        </Text>
       </Card>
     </Pressable>
   );
@@ -526,6 +508,13 @@ export function HomeScreen() {
   // their own cards below, so they are not repeated here.
   const attentionCount = (coord?.totals.pending_actions ?? 0)
     + (sup && !coord ? sup.pending.pending_actions : 0);
+  // Party items are capped per shelter in the summary; any join
+  // requests beyond the named parties get one fallback line.
+  const partyJoinShown = (coord?.shelters ?? []).reduce(
+    (sum, row) => sum + (row.party_host_pending.items ?? [])
+      .reduce((n, item) => n + item.pending_join_requests, 0), 0);
+  const partyJoinHidden = Math.max(0,
+    (coord?.totals.party_join_pending ?? 0) - partyJoinShown);
   return (
     <Screen>
       <Text style={typography.title}>
@@ -556,42 +545,113 @@ export function HomeScreen() {
                 <Text style={typography.heading}>
                   Needs your attention ({attentionCount})
                 </Text>
-                {coord?.totals.applications_pending ? (
-                  <AttentionLine onPress={() => navigation.navigate('Tabs', { screen: 'Manage' })}>
-                    {coord.totals.applications_pending}{' '}
-                    {plural(coord.totals.applications_pending, 'family', 'families')}{' '}
-                    asked to serve and{' '}
-                    {plural(coord.totals.applications_pending, 'is', 'are')} waiting.
+                {/* One line per job, each landing on the exact
+                    section/queue where that job is done. */}
+                {(coord?.shelters ?? [])
+                  .filter((row) => row.queue.applications_pending > 0)
+                  .map((row) => (
+                    <AttentionLine key={`asks-${row.shelter.id}`}
+                      onPress={() => navigation.navigate('ShelterManage',
+                        { shelterId: row.shelter.id,
+                          shelterName: row.shelter.name,
+                          section: 'asks to serve' })}>
+                      {row.queue.applications_pending}{' '}
+                      {plural(row.queue.applications_pending,
+                        'family', 'families')} asked to serve at{' '}
+                      {row.shelter.name} and{' '}
+                      {plural(row.queue.applications_pending,
+                        'is', 'are')} waiting.
+                    </AttentionLine>
+                  ))}
+                {!coord && sup ? sup.shelters
+                  .filter((row) => row.queue.applications_pending > 0)
+                  .map((row) => (
+                    <AttentionLine key={`asks-${row.shelter.id}`}
+                      onPress={() => navigation.navigate('ShelterManage',
+                        { shelterId: row.shelter.id,
+                          shelterName: row.shelter.name,
+                          section: 'asks to serve' })}>
+                      {row.queue.applications_pending}{' '}
+                      {plural(row.queue.applications_pending,
+                        'family', 'families')} asked to serve at{' '}
+                      {row.shelter.name} and{' '}
+                      {plural(row.queue.applications_pending,
+                        'is', 'are')} waiting.
+                    </AttentionLine>
+                  )) : null}
+                {(coord?.totals.ready_for_post
+                  ?? sup?.pending.ready_for_post ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'RecognitionQueue', { tab: 'ready' })}>
+                    {coord?.totals.ready_for_post
+                      ?? sup?.pending.ready_for_post}{' '}
+                    {plural(coord?.totals.ready_for_post
+                      ?? sup?.pending.ready_for_post ?? 0,
+                    'Sunday', 'Sundays')} ready to post.
                   </AttentionLine>
                 ) : null}
-                {((coord?.totals.ready_for_post ?? sup?.pending.ready_for_post ?? 0)
-                  + (coord?.totals.waiting_for_pics ?? sup?.pending.waiting_for_pics ?? 0)
-                  + (coord?.totals.recognition_pending ?? 0)) > 0 ? (
-                  <AttentionLine onPress={() => navigation.navigate('RecognitionQueue')}>
-                    Ready / waiting queue: {coord?.totals.ready_for_post
-                      ?? sup?.pending.ready_for_post ?? 0} ready for post ·{' '}
+                {(coord?.totals.waiting_for_pics
+                  ?? sup?.pending.waiting_for_pics ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'RecognitionQueue', { tab: 'waiting' })}>
                     {coord?.totals.waiting_for_pics
-                      ?? sup?.pending.waiting_for_pics ?? 0} waiting for pics
+                      ?? sup?.pending.waiting_for_pics}{' '}
+                    {plural(coord?.totals.waiting_for_pics
+                      ?? sup?.pending.waiting_for_pics ?? 0,
+                    'Sunday', 'Sundays')} waiting for pics.
+                  </AttentionLine>
+                ) : null}
+                {(coord?.totals.recognition_pending
+                  ?? (coord ? 0 : sup?.pending.recognition_drafts)
+                  ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'RecognitionQueue', { tab: 'approve' })}>
                     {coord?.totals.recognition_pending
-                      ? ` · ${coord.totals.recognition_pending} thank-you ${plural(coord.totals.recognition_pending, 'post', 'posts')} to approve`
-                      : ''} — tap to work the queue.
+                      ?? sup?.pending.recognition_drafts} thank-you{' '}
+                    {plural(coord?.totals.recognition_pending
+                      ?? sup?.pending.recognition_drafts ?? 0,
+                    'post', 'posts')} to approve.
                   </AttentionLine>
                 ) : null}
-                {(coord?.totals.party_join_pending ?? 0) > 0 ? (
-                  <AttentionLine onPress={() => sundays(navigation, 'cook', 'together')}>
-                    {coord?.totals.party_join_pending}{' '}
-                    {plural(coord?.totals.party_join_pending ?? 0,
-                    'family', 'families')} waiting for a host family to reply.
+                {(coord?.shelters ?? []).flatMap((row) => (
+                  row.party_host_pending.items ?? [])
+                  .filter((item) => item.pending_join_requests > 0)
+                  .map((item) => ({ row, item })))
+                  .map(({ item }) => (
+                    <AttentionLine key={`party-${item.party_id}`}
+                      onPress={() => navigation.navigate('PartyDetail',
+                        { partyId: item.party_id })}>
+                      {item.pending_join_requests}{' '}
+                      {plural(item.pending_join_requests,
+                        'family', 'families')} waiting for{' '}
+                      {item.host_family_name} to reply — {item.title},{' '}
+                      {formatDate(item.date)}.
+                    </AttentionLine>
+                  ))}
+                {partyJoinHidden > 0 ? (
+                  <AttentionLine onPress={() => sundays(
+                    navigation, 'cook', 'together')}>
+                    {partyJoinHidden} more{' '}
+                    {plural(partyJoinHidden, 'family', 'families')}{' '}
+                    waiting for a host family to reply.
                   </AttentionLine>
                 ) : null}
-                {sup && !coord && sup.pending.pending_actions ? (
-                  <AttentionLine onPress={() => navigation.navigate('Tabs', { screen: 'Manage' })}>
-                    {sup.pending.recognition_drafts} thank-you{' '}
-                    {plural(sup.pending.recognition_drafts, 'post', 'posts')} to approve ·{' '}
-                    {sup.pending.applications_pending}{' '}
-                    {plural(sup.pending.applications_pending, 'family', 'families')} asked to serve ·{' '}
-                    {sup.pending.duplicate_reviews_open} same phone number{' '}
-                    {plural(sup.pending.duplicate_reviews_open, 'check', 'checks')}.
+                {!coord && sup && sup.pending.party_join_pending ? (
+                  <AttentionLine onPress={() => sundays(
+                    navigation, 'cook', 'together')}>
+                    {sup.pending.party_join_pending}{' '}
+                    {plural(sup.pending.party_join_pending,
+                      'family', 'families')} waiting for a host family
+                    to reply.
+                  </AttentionLine>
+                ) : null}
+                {sup && !coord && sup.pending.duplicate_reviews_open ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'DuplicateReviews')}>
+                    {sup.pending.duplicate_reviews_open} same phone
+                    number{' '}
+                    {plural(sup.pending.duplicate_reviews_open,
+                      'check', 'checks')} waiting for your decision.
                   </AttentionLine>
                 ) : null}
               </Card>
@@ -698,11 +758,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },
   flex: { flex: 1 },
-  approveBtn: {
-    backgroundColor: colors.purple, borderRadius: radius.md,
-    paddingVertical: 12, paddingHorizontal: spacing.md, minHeight: 48,
-    justifyContent: 'center',
-  },
-  approveText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  manageLink: { color: colors.purple, fontWeight: '700' },
   attention: { fontSize: 14, fontWeight: '600', color: colors.warning },
 });

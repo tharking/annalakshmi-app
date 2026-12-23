@@ -49,9 +49,14 @@ export type MainStackParamList = {
   ClaimEvents: undefined;
   Supervisors: undefined;
   Coordinators: { shelterId: Id; shelterName?: string };
-  ShelterManage: { shelterId: Id; shelterName?: string };
+  ShelterManage: { shelterId: Id; shelterName?: string;
+    /** Deep link to the exact section the work lives in. */
+    section?: 'Sundays' | 'asks to serve' | 'volunteers' | 'menus'
+      | 'closure' };
   ShiftManage: { shiftId: Id };
-  RecognitionQueue: { shelterId?: Id; shelterName?: string } | undefined;
+  RecognitionQueue: { shelterId?: Id; shelterName?: string;
+    /** Deep link to the exact queue tab. */
+    tab?: 'ready' | 'waiting' | 'approve' } | undefined;
   ProgramSettings: undefined;
   ChannelSettings: undefined;
   SetupHub: undefined;

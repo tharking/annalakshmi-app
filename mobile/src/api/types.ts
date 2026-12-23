@@ -192,6 +192,9 @@ export interface WhatsAppSendBatch {
   created_at?: string; updated_at?: string;
   /** Only on the cleanup response. */
   cleanup_affected_family_ids?: string[];
+  /** Families actually in this welcome group (cleanup scope). */
+  items?: { family_id: string; family_name: string; status: string;
+    outcome?: string; cleanup_marked?: boolean }[];
   /* Trial-batch gates (docs/api.md): observation window +
    * per-chunk warnings, snapshotted at batch creation. */
   chunks?: WhatsAppBatchChunk[];

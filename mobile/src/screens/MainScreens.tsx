@@ -615,6 +615,7 @@ export function ShiftsScreen({ route }: {
   const navigation = useNav();
   const {
     currentProgram, isSupervisor, isCoordinator, isVolunteer,
+    isOrganizer, organizerShelterIds,
     coordinatorShelterIds, user, hasFamily,
   } = useAuth();
   const slug = currentProgram?.slug;
@@ -682,9 +683,9 @@ export function ShiftsScreen({ route }: {
   }, [route?.params?.filter, route?.params?.role, route?.params?.shelterId]);
 
   const canManage = (id?: string | number) => isSupervisor
-    || (isCoordinator && id !== undefined
-      && coordinatorShelterIds.includes(String(id)));
-  const isOrganizer = isSupervisor || isCoordinator;
+    || (id !== undefined && (coordinatorShelterIds.includes(String(id))
+      || organizerShelterIds.includes(String(id))));
+  const organizer = isOrganizer || isSupervisor || isCoordinator;
   const today = localTodayISO();
   const data = bundle.data;
   // One card per grouped Sunday: linked shifts never list separately
@@ -769,7 +770,7 @@ export function ShiftsScreen({ route }: {
       && (ex.replacement.can_confirm
         || ex.replacement.is_mine
         || ex.replacement.is_claimed_by_me)) return true;
-    if (isOrganizer && canManage(s.shelter?.id)
+    if (organizer && canManage(s.shelter?.id)
       && (stage === 'unassigned' || !s.cook_family || !s.delivery_family)) return true;
     return mine(s);
   };
@@ -778,9 +779,9 @@ export function ShiftsScreen({ route }: {
     || extrasFor(s).offer?.status === 'offered'
     || Boolean(extrasFor(s).replacement?.is_mine)
     || Boolean(extrasFor(s).replacement?.is_claimed_by_me);
-  const matchesState = (s: Shift) => {
+  const matchesStateFor = (s: Shift, f: SundayFilter) => {
     const stage = stageOf(s);
-    switch (filter) {
+    switch (f) {
       case 'needs': return needsAction(s);
       case 'mine': return isMineState(s);
       case 'open': return String(s.date) >= today
@@ -792,10 +793,10 @@ export function ShiftsScreen({ route }: {
       default: return true;
     }
   };
-  const matchesRole = (s: Shift) => {
+  const matchesRoleFor = (s: Shift, f: SundayFilter) => {
     if (role === 'all') return true;
     if (role === 'together') {
-      return filter !== 'cook' || Boolean(s.party_id || extrasFor(s).party);
+      return f !== 'cook' || Boolean(s.party_id || extrasFor(s).party);
     }
     // A live substitute request for this role stays visible under
     // the role filter (the slot looks filled — that family is the
@@ -826,7 +827,8 @@ export function ShiftsScreen({ route }: {
     // The substitute request's own shelter, in case it is the
     // linked one the organizer filtered to.
     || String(extrasFor(s).replacement?.shelter?.id ?? '') === shelterId;
-  const visible = sorted.filter((s) => matchesState(s) && matchesRole(s)
+  const visible = sorted.filter((s) => matchesStateFor(s, filter)
+    && matchesRoleFor(s, filter)
     && matchesShelter(s))
     .sort((a, b) => {
       if (filter !== 'needs') return String(a.date).localeCompare(String(b.date));
@@ -848,23 +850,17 @@ export function ShiftsScreen({ route }: {
     || p.invite_card?.shelter?.name === shelterId
     || (p.linked_shifts ?? p.group_shelters ?? []).some(
       (g) => String(g.shelter_id) === shelterId || g.name === shelterId);
-  const visibleParties = (filter === 'cook' || filter === 'needs'
-    || filter === 'open' || filter === 'upcoming')
+  const partyVisibleFor = (f: SundayFilter) => (
+    (f === 'cook' || f === 'needs' || f === 'open' || f === 'upcoming')
     && (role === 'all' || role === 'together')
     ? partyOnly.filter((p) => String(p.date ?? '') >= today
-      && partyMatchesShelter(p)) : [];
-  const countFor = (f: SundayFilter) => sorted.filter((s) => {
-    const stage = stageOf(s);
-    return f === 'needs' ? needsAction(s)
-      : f === 'mine' ? isMineState(s)
-      : f === 'open' ? String(s.date) >= today && stage !== 'completed'
-        && stage !== 'cancelled' && (!s.cook_family || !s.delivery_family
-          || extrasFor(s).replacement?.status === 'open')
-      : f === 'cook' ? Boolean(s.party_id || extrasFor(s).party)
-      : f === 'upcoming' ? String(s.date) >= today && stage !== 'cancelled'
-      : true;
-  }).length + (f === 'cook'
-    ? partyOnly.filter((p) => String(p.date ?? '') >= today).length : 0);
+      && partyMatchesShelter(p)) : []);
+  const visibleParties = partyVisibleFor(filter);
+  // Counts are under the active role + shelter filters, so a chip
+  // never promises Sundays the filtered list will not show.
+  const countFor = (f: SundayFilter) => sorted.filter(
+    (s) => matchesStateFor(s, f) && matchesRoleFor(s, f)
+      && matchesShelter(s)).length + partyVisibleFor(f).length;
   const memberNames = (data?.family?.members ?? [])
     .map((m) => m.name).filter(Boolean);
 
@@ -882,7 +878,7 @@ export function ShiftsScreen({ route }: {
         ['open', `Open (${countFor('open')})`],
         ['cook', `Cook together (${countFor('cook')})`],
         ['upcoming', `Upcoming (${countFor('upcoming')})`],
-        ['all', 'All'],
+        ['all', `All (${countFor('all')})`],
       ]} />
       <TextLink
         title={`${moreFiltersOpen ? 'Hide' : 'More'} filters`
@@ -905,7 +901,29 @@ export function ShiftsScreen({ route }: {
       {bundle.loading ? <Loading />
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
-          ? <EmptyState
+          ? (organizer && !isVolunteer ? (
+            <EmptyState
+              title={filter === 'needs' ? 'Nothing needs you right now'
+                : filter === 'open' ? 'No open Sundays right now'
+                : filter === 'cook' ? 'No cook-together Sundays here'
+                : 'No Sundays match these filters'}
+              message={filter === 'needs'
+                ? 'Every Sunday here has a family, or is waiting on '
+                  + 'someone else. Check Manage for asks to serve, '
+                  + 'thank-you posts and shelter setup.'
+                : filter === 'open'
+                  ? 'Every published Sunday has a family. Add more '
+                    + 'Sundays from Manage shelter, or clear the '
+                    + 'role/shelter filters above.'
+                  : 'Try another filter above, or open Manage to add '
+                    + 'Sundays and shelters.'}
+              actionTitle={filter === 'needs' || filter === 'open'
+                ? 'Open Manage' : 'See Sundays that need action'}
+              onAction={() => (filter === 'needs' || filter === 'open'
+                ? navigation.navigate('Tabs', { screen: 'Manage' })
+                : setFilter('needs'))} />
+          ) : (
+            <EmptyState
               title={filter === 'needs' ? 'Nothing needs you right now'
                 : filter === 'cook' ? 'No cook-together Sundays here'
                 : filter === 'open' ? 'No open Sundays right now'
@@ -917,6 +935,7 @@ export function ShiftsScreen({ route }: {
               onAction={() => (filter === 'open'
                 ? navigation.navigate('Waitlist')
                 : setFilter('open'))} />
+          ))
           : (<>
               {visible.slice(0, showCount).map((s) => (
                 <SundayCard key={String(s.id)} s={s} extras={extrasFor(s)}

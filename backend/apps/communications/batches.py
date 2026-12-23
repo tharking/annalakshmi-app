@@ -689,6 +689,17 @@ def batch_payload(batch):
             "invalid_numbers": batch.invalid_count,
             "negative_rate_percent": batch.negative_rate_percent,
         },
+        # Who is actually in this group, so cleanup can be scoped
+        # to the batch instead of the whole program list. No phone
+        # numbers: name + welcome state is enough to pick.
+        "items": [{
+            "family_id": str(item.family_id),
+            "family_name": item.family.name,
+            "status": item.status,
+            "outcome": item.outcome,
+            "cleanup_marked": item.cleanup_marked,
+        } for item in batch.items.select_related("family")
+            .order_by("family__name")],
         "chunks": chunks,
         "latest_chunk_number": chunks[-1]["number"] if chunks else None,
         "warning_active": bool(batch.warning_active or warning_reasons),

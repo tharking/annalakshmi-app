@@ -700,6 +700,13 @@ class StagedTrialBatchTests(GuardrailFixture):
         self.assertTrue(listing.data[0]["observation_unlock_at"])
         self.assertEqual(listing.data[0]["chunks"][0]["number"], 1)
         self.assertFalse(listing.data[0]["chunks"][0]["warning_active"])
+        # Cleanup scope: the payload names who is in the group
+        # (no phone numbers), so the picker cannot offer the
+        # whole program list.
+        item_names = [i["family_name"] for i in listing.data[0]["items"]]
+        self.assertEqual(len(item_names), 12)
+        self.assertIn("Trial Parent 11", item_names)
+        self.assertNotIn("phone", listing.data[0]["items"][0])
         queued_family = Family.objects.get(name="Trial Parent 11")
         detail = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/"

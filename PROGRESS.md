@@ -1,5 +1,48 @@
 # Progress
 
+## 2026-12-22 — Organizer H issues + M14/M15
+
+- Home attention: one line per job, each deep-linking to the exact
+  place (ShelterManage "asks to serve" per shelter, RecognitionQueue
+  ready/waiting/approve tab, PartyDetail per party, DuplicateReviews);
+  the bundled lead-organizer line is split. Blind inline thank-you
+  Approve on Home removed — the line opens the Approve queue so the
+  full post is read first. Lead shelter cards show a visible
+  "Manage <shelter>" affordance.
+- Family cleanup picker: rich identifying rows (city/area, members,
+  joined, mapped shelters, service count), "Showing N of M (first
+  15)" cap label, picked family pinned, missing-selection hint, and
+  the merge confirm names both families with their details.
+- Assign: defaults to the open job (cook filled -> delivery and
+  vice versa) until the organizer picks a job; job chips name who
+  holds each job or "open"; the confirm names who is replaced, what
+  they keep, and that they are messaged on WhatsApp.
+- Matched records: opens on Needs a check; actions are state-gated
+  (normal match needs nothing, checked is done, link-off cannot be
+  "cleared" back on, marked records never push Clear as primary);
+  plain language throughout, screen-level success notice.
+- Welcome messages: cleanup is scoped to the actual group
+  (`batch_payload` now sends `items`: family id/name/status/outcome/
+  cleanup flag, no phone numbers; picker falls back with a warning
+  on an older API), cap label "Showing N of M (first 30)", groups
+  labelled by start time/size/status/queued, completed groups
+  collapsed behind a toggle, cleanup available on paused/completed
+  groups too.
+- Same phone number twice: garbled consent copy fixed (also on the
+  upload/add-volunteer screens), three resolutions equal weight,
+  success notice on the screen (survives the card leaving the
+  waiting list), plain status labels.
+- M14 Sundays: filter counts honour the active role + shelter
+  filters (party-only cards included consistently), All shows its
+  count, organizer-only empty state points at Manage instead of a
+  waitlist. M15: any organizer (including `is_organizer` without a
+  supervisor/coordinator role row) sees the Manage tab, Manage hub
+  sections/shelters, and Sunday manage rights for their shelters.
+- Tests: mobile `tsc --noEmit` clean; backend guardrails +
+  home-summary 36 tests OK (new assertion: batch payload items name
+  the 12 group members, no phone key).
+- Local commit only, not pushed.
+
 ## 2026-12-22 — Host unlink of a linked shelter
 
 - `POST /api/v1/shifts/<linked_id>/unlink/` (host family or organizer:

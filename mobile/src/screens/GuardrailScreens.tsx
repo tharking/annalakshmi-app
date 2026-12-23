@@ -28,6 +28,21 @@ const errText = (e: unknown, fallback: string) =>
 /* Welcome messages                                               */
 /* ------------------------------------------------------------------ */
 
+const BATCH_STATUS_PLAIN: Record<string, string> = {
+  awaiting_review: 'waiting for your review',
+  warning: 'warning — check replies first',
+  paused: 'paused',
+  completed: 'completed',
+};
+const batchLabel = (batch: WhatsAppSendBatch) => (
+  `Welcome group started ${batch.created_at
+    ? new Date(batch.created_at).toLocaleString() : 'earlier'}`
+  + ` · ${batch.metrics.total} ${batch.metrics.total === 1
+    ? 'volunteer' : 'volunteers'}`
+  + ` · ${BATCH_STATUS_PLAIN[batch.status] ?? batch.status.replace(/_/g, ' ')}`
+  + (batch.metrics.queued
+    ? ` · ${batch.metrics.queued} still queued` : ''));
+
 function CleanupSection({ slug, batch, members, onBatch }: {
   slug: string; batch: WhatsAppSendBatch;
   members: ProgramMembership[];
@@ -41,23 +56,57 @@ function CleanupSection({ slug, batch, members, onBatch }: {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
-  const familyIdOf = (m: ProgramMembership) =>
-    String(m.family_id ?? m.family?.id ?? '');
-  const visible = members.filter((m) => {
-    const name = (m.family_name ?? m.family?.name ?? '').toLowerCase();
-    return familyIdOf(m) && name.includes(filter.trim().toLowerCase());
-  }).slice(0, 30);
+  // Scope is this welcome group only. The API names its members;
+  // fall back to the program list only if an older API does not,
+  // and say so — the server still only affects group members.
+  const memberByFamily = new Map(members.map((m) => [
+    String(m.family_id ?? m.family?.id ?? ''), m]));
+  const scoped = batch.items !== undefined;
+  const rows = scoped
+    ? (batch.items ?? []).map((item) => ({
+      familyId: item.family_id,
+      name: item.family_name,
+      detail: [
+        item.status === 'queued' ? 'welcome still queued'
+          : `welcome ${item.status.replace(/_/g, ' ')}`,
+        item.outcome ? `replied ${item.outcome.replace(/_/g, ' ')}` : '',
+        item.cleanup_marked ? 'already marked for cleanup' : '',
+        memberByFamily.get(item.family_id)?.whatsapp_scheduling_mode
+          === 'manual_only' ? 'manual-only' : '',
+      ].filter(Boolean).join(' · '),
+    }))
+    : members.flatMap((m) => {
+      const fid = String(m.family_id ?? m.family?.id ?? '');
+      return fid ? [{
+        familyId: fid,
+        name: m.family_name ?? m.family?.name ?? 'Family',
+        detail: m.whatsapp_scheduling_mode === 'manual_only'
+          ? 'manual-only' : '',
+      }] : [];
+    });
+  const matching = rows.filter((r) => r.name.toLowerCase()
+    .includes(filter.trim().toLowerCase()));
+  const CAP = 30;
+  const visible = matching.slice(0, CAP);
 
   const run = async (action: 'remove' | 'mark') => {
     if (!selected.length) {
       setError('Select at least one volunteer first.');
       return;
     }
+    const names = rows.filter((r) => selected.includes(r.familyId))
+      .map((r) => r.name);
     const ok = await confirmAction(
-      action === 'remove' ? 'Remove selected volunteers?' : 'Mark selected volunteers?',
       action === 'remove'
-        ? `${selected.length} selected volunteers will be removed from this program and any queued welcome cancelled. Only volunteers actually in this batch are affected; the result says how many were.`
-        : `${selected.length} selected volunteers will be marked for cleanup review. Nobody is removed. Only volunteers actually in this batch are affected.`,
+        ? `Remove ${selected.length} from the program?`
+        : `Mark ${selected.length} for cleanup review?`,
+      `${names.join(', ')} will be `
+      + (action === 'remove'
+        ? 'removed from this program and any queued welcome '
+          + 'cancelled. '
+        : 'marked for cleanup review. Nobody is removed. ')
+      + `Only volunteers in this welcome group (${batchLabel(batch)}) `
+      + 'are affected; the result says how many were.',
       action === 'remove' ? 'Remove' : 'Mark');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -67,10 +116,13 @@ function CleanupSection({ slug, batch, members, onBatch }: {
       onBatch(updated);
       const affected = updated.cleanup_affected_family_ids?.length;
       setNotice(affected === undefined
-        ? 'Cleanup recorded. Refresh to see the updated batch.'
+        ? 'Cleanup recorded. Refresh to see the updated group.'
         : affected === 0
-          ? 'No selected volunteer was in this batch, so nothing changed.'
-          : `${affected} volunteers ${action === 'remove' ? 'removed from the program; queued welcomes cancelled' : 'marked for cleanup review'}.`);
+          ? 'No selected volunteer was in this group, so nothing changed.'
+          : `${affected} ${affected === 1 ? 'volunteer' : 'volunteers'} `
+            + (action === 'remove'
+              ? 'removed from the program; queued welcomes cancelled.'
+              : 'marked for cleanup review.'));
       if (affected) setSelected([]);
     } catch (e) {
       setError(errText(e, 'Cleanup did not go through. Nothing was changed.'));
@@ -79,50 +131,50 @@ function CleanupSection({ slug, batch, members, onBatch }: {
 
   if (!open) {
     return (
-      <Button title="Clean up this list (remove / mark volunteers)"
+      <Button title="Clean up this group (remove / mark volunteers)"
         variant="secondary" onPress={() => setOpen(true)} />
     );
   }
   return (
     <View style={{ gap: 8 }}>
-      <Text style={typography.heading}>Clean up before resuming</Text>
+      <Text style={typography.heading}>Clean up this welcome group</Text>
       <Text style={typography.small}>
-        Select volunteers to remove from the program (queued welcomes
-        cancelled) or mark for cleanup review. Only volunteers in this
-        batch are affected — the result reports the real count.
+        Scope: only the {rows.length}{' '}
+        {rows.length === 1 ? 'volunteer' : 'volunteers'} in this group
+        ({batchLabel(batch)}). Removing takes them out of the program
+        and cancels any queued welcome; marking only flags them for
+        cleanup review.
+        {scoped ? '' : ' This list could not be narrowed to the group, '
+          + 'so it shows every volunteer — only group members are '
+          + 'actually affected, and the result reports the real count.'}
       </Text>
       <TextField label="Filter volunteers by name" value={filter}
         onChangeText={setFilter} autoCapitalize="none" />
+      <Text style={typography.small}>
+        Showing {visible.length} of {matching.length} matching
+        {matching.length > CAP
+          ? ` (first ${CAP}) — filter by name to find the rest` : ''}
+        {selected.length ? ` · ${selected.length} selected` : ''}.
+      </Text>
       {visible.length === 0
         ? <Text style={typography.small}>No volunteers match.</Text>
-        : visible.map((m) => {
-          const fid = familyIdOf(m);
-          const name = m.family_name ?? m.family?.name ?? 'Family';
-          return (
-            <CheckboxRow key={fid} label={name}
-              description={[
-                m.whatsapp_opt_in_status
-                  ? `agreed to WhatsApp messages: ${m.whatsapp_opt_in_status.replace(/_/g, ' ')}` : '',
-                m.whatsapp_scheduling_mode === 'manual_only'
-                  ? 'manual-only' : '',
-                m.membership_status && m.membership_status !== 'active'
-                  ? m.membership_status : '',
-              ].filter(Boolean).join(' · ') || undefined}
-              value={selected.includes(fid)}
-              onChange={(v) => setSelected(s => (v
-                ? [...s, fid] : s.filter((x) => x !== fid)))} />
-          );
-        })}
-      {members.length > visible.length ? (
-        <Text style={typography.small}>
-          Showing {visible.length} of {members.length} — filter by name
-          to find the rest.
-        </Text>
-      ) : null}
+        : visible.map((r) => (
+          <CheckboxRow key={r.familyId} label={r.name}
+            description={r.detail || undefined}
+            value={selected.includes(r.familyId)}
+            onChange={(v) => setSelected((cur) => (v
+              ? [...cur, r.familyId]
+              : cur.filter((x) => x !== r.familyId)))} />
+        ))}
       <TextField label="Cleanup note (optional, recorded)" value={note}
         onChangeText={setNote} multiline />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {!selected.length ? (
+        <Text style={typography.small}>
+          Select at least one volunteer above to mark or remove.
+        </Text>
+      ) : null}
       <Button title={`Mark ${selected.length} for cleanup review`}
         variant="secondary" loading={busy} disabled={!selected.length}
         onPress={() => void run('mark')} />
@@ -230,12 +282,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
 
   return (
     <Card>
-      <Text style={typography.heading}>Welcome message group</Text>
-      {batch.created_at ? (
-        <Text style={typography.small}>
-          Started {formatDate(batch.created_at)}
-        </Text>
-      ) : null}
+      <Text style={typography.heading}>{batchLabel(batch)}</Text>
       <BatchSummary batch={batch} onRefreshUnlock={onRefresh} />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -269,16 +316,19 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
             <Button title="Pause sending" variant="secondary"
               loading={busy} onPress={() => void pause()} />
           ) : null}
-          <CleanupSection slug={slug} batch={batch} members={members}
-            onBatch={onBatch} />
         </>
       ) : (
         <Text style={typography.small}>
           {batch.status === 'completed' || queued === 0
-            ? 'No queued welcomes left in this batch.'
-            : 'This batch cannot be continued right now.'}
+            ? 'No queued welcomes left in this group.'
+            : 'This group cannot be continued right now.'}
         </Text>
       )}
+      {/* Cleanup stays available on paused/completed groups too:
+          marking or removing a stale volunteer is still useful
+          after the welcomes have gone out. */}
+      <CleanupSection slug={slug} batch={batch} members={members}
+        onBatch={onBatch} />
     </Card>
   );
 }
@@ -295,6 +345,7 @@ export function WhatsAppTrialBatchesScreen() {
   const membersAsync = useAsync(
     () => (slug ? api.programMembers(slug) : Promise.resolve([])), [slug]);
   const [batches, setBatches] = useState<WhatsAppSendBatch[]>([]);
+  const [showCompleted, setShowCompleted] = useState(false);
   useEffect(() => {
     if (batchesAsync.data) setBatches(batchesAsync.data);
   }, [batchesAsync.data]);
@@ -307,6 +358,11 @@ export function WhatsAppTrialBatchesScreen() {
   }
   const replace = (updated: WhatsAppSendBatch) => setBatches(
     (all) => all.map((b) => (b.id === updated.id ? updated : b)));
+  const byNewest = [...batches].sort((a, b) => String(
+    b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+  const activeBatches = byNewest.filter((b) => b.status !== 'completed');
+  const completedBatches = byNewest.filter(
+    (b) => b.status === 'completed');
   return (
     <Screen>
       <Text style={typography.title}>Welcome messages</Text>
@@ -327,12 +383,32 @@ export function WhatsAppTrialBatchesScreen() {
                 message="Upload volunteers who agreed to WhatsApp messages and the first welcome message group will appear here."
                 actionTitle="Upload volunteers"
                 onAction={() => navigation.navigate('VolunteerImport')} />
-            : batches.map((batch) => (
-              <BatchCard key={batch.id} slug={currentProgram.slug}
-                batch={batch} members={membersAsync.data ?? []}
-                onBatch={replace}
-                onRefresh={() => void batchesAsync.reload()} />
-            ))}
+            : (<>
+              {activeBatches.length === 0 ? (
+                <Text style={typography.body}>
+                  No welcome group is waiting on you. Completed groups
+                  are below.
+                </Text>
+              ) : activeBatches.map((batch) => (
+                <BatchCard key={batch.id} slug={currentProgram.slug}
+                  batch={batch} members={membersAsync.data ?? []}
+                  onBatch={replace}
+                  onRefresh={() => void batchesAsync.reload()} />
+              ))}
+              {completedBatches.length ? (<>
+                <Button variant="ghost"
+                  title={showCompleted
+                    ? `Hide completed groups (${completedBatches.length})`
+                    : `Completed groups (${completedBatches.length}) — show`}
+                  onPress={() => setShowCompleted(!showCompleted)} />
+                {showCompleted ? completedBatches.map((batch) => (
+                  <BatchCard key={batch.id} slug={currentProgram.slug}
+                    batch={batch} members={membersAsync.data ?? []}
+                    onBatch={replace}
+                    onRefresh={() => void batchesAsync.reload()} />
+                )) : null}
+              </>) : null}
+            </>)}
       {membersAsync.error ? (
         <Notice tone="error"
           message={`Volunteer list for cleanup could not load: ${membersAsync.error}`} />
@@ -346,48 +422,63 @@ export function WhatsAppTrialBatchesScreen() {
 /* ------------------------------------------------------------------ */
 
 const REASON_LABEL: Record<string, string> = {
-  already_in_program: 'Phone already belongs to a volunteer here',
-  other_family: 'Phone belongs to another family',
-  duplicate_in_file: 'Duplicate phone earlier in the uploaded file',
+  already_in_program: 'This phone already belongs to a volunteer here',
+  other_family: 'This phone belongs to another family',
+  duplicate_in_file: 'This phone appears twice in the uploaded file',
 };
+const RESOLUTION_LABEL: Record<string, string> = {
+  merge_into_existing: 'merged into the existing family',
+  create_separate: 'kept as a separate family sharing the phone',
+  discard: 'uploaded row discarded',
+};
+const duplicateStatus = (review: DuplicatePhoneReview) => (
+  review.status === 'open' ? 'Waiting for your decision'
+    : `Done — ${RESOLUTION_LABEL[review.resolution_action ?? '']
+      ?? (review.status === 'discarded'
+        ? 'uploaded row discarded' : 'resolved')}`);
 
 function DuplicateCard({ slug, review, onResolved }: {
   slug: string; review: DuplicatePhoneReview;
-  onResolved: (review: DuplicatePhoneReview) => void;
+  onResolved: (review: DuplicatePhoneReview, message: string) => void;
 }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
+  const incoming = review.incoming_name || review.incoming_family_name
+    || 'the uploaded row';
+  const existing = review.existing_family_name || 'the existing family';
 
   const resolve = async (action: DuplicateReviewAction) => {
     const copy: Record<DuplicateReviewAction, [string, string, string]> = {
       merge_into_existing: [
-        'Merge into the existing family?',
-        'The existing family keeps its memberships and history; this '
-        + 'program membership, shelter mapping and agreed to WhatsApp messages confirmation they agreed '
-        + 'are applied to it. Nothing is deleted.',
+        `Merge ${incoming} into ${existing}?`,
+        `${existing} keeps its memberships and history. This `
+        + 'program membership, shelter mapping and the record that '
+        + 'they agreed to WhatsApp messages are applied to it. '
+        + 'Nothing is deleted.',
         'Merge'],
       create_separate: [
-        'Create a separate family?',
-        'Both families will share this phone number. If that phone '
-        + 'later signs up, the claim will be flagged for review '
-        + 'instead of silently merged.',
+        `Keep ${incoming} as a separate family?`,
+        `Both families will share ${review.phone}. If that phone `
+        + 'later signs up, it will be flagged for your review '
+        + 'instead of being merged automatically.',
         'Create separate'],
       discard: [
-        'Discard this uploaded row?',
-        'The uploaded row is discarded. The existing family is '
-        + 'unchanged and nothing is deleted.',
+        `Discard the uploaded row for ${incoming}?`,
+        `The uploaded row is discarded. ${existing} is unchanged `
+        + 'and nothing is deleted.',
         'Discard'],
     };
     const [title, message, label] = copy[action];
     if (!(await confirmAction(title, message, label))) return;
-    setBusy(true); setError(undefined); setNotice(undefined);
+    setBusy(true); setError(undefined);
     try {
       const updated = await api.resolveDuplicateReview(
         slug, review.id, action, note.trim() || undefined);
-      setNotice(`Resolved: ${label.toLowerCase()} recorded.`);
-      onResolved(updated);
+      // The card leaves the waiting list, so the success notice
+      // lives on the screen, not inside this card.
+      onResolved(updated,
+        `Done: ${incoming} — ${RESOLUTION_LABEL[action]}.`);
     } catch (e) {
       setError(errText(e, 'That resolution did not go through.'));
     } finally { setBusy(false); }
@@ -397,11 +488,11 @@ function DuplicateCard({ slug, review, onResolved }: {
   return (
     <Card>
       <Text style={typography.heading}>
-        {review.incoming_name || review.incoming_family_name || 'Uploaded row'}
-        {' · '}{review.phone}
+        {incoming} · {review.phone}
       </Text>
+      <Chip label={duplicateStatus(review)} selected={open} />
       <Text style={typography.body}>
-        {REASON_LABEL[review.reason] ?? review.reason}
+        {REASON_LABEL[review.reason] ?? review.reason.replace(/_/g, ' ')}
       </Text>
       <Text style={typography.small}>
         {review.existing_family_name
@@ -415,27 +506,28 @@ function DuplicateCard({ slug, review, onResolved }: {
       </Text>
       <Text style={typography.small}>
         {review.opt_in_basis
-          ? `WhatsApp agreed to WhatsApp messages confirmation they agreed on the row: ${review.opt_in_basis}`
-          : 'No WhatsApp agreed to WhatsApp messages confirmation they agreed on this row (agreed to WhatsApp messages stays unknown).'}
+          ? `WhatsApp messages: they agreed. How we know: ${review.opt_in_basis}`
+          : 'WhatsApp messages: no record that they agreed on this '
+            + 'row, so no welcome or Sunday messages will be sent '
+            + 'until that is recorded.'}
       </Text>
       {open ? (
         <>
-          <TextField label="Resolution note (optional, recorded)"
+          <TextField label="Decision note (optional, recorded)"
             value={note} onChangeText={setNote} multiline />
-          {notice ? <Notice message={notice} tone="success" /> : null}
           {error ? <Notice message={error} tone="error" /> : null}
-          <Button title="Merge into existing family" loading={busy}
+          {/* Equal weight: no resolution is pushed as the default. */}
+          <Button title={`Merge into ${existing}`} variant="secondary"
+            loading={busy}
             onPress={() => void resolve('merge_into_existing')} />
-          <Button title="Create separate family" variant="secondary"
+          <Button title="Create a separate family" variant="secondary"
             loading={busy} onPress={() => void resolve('create_separate')} />
-          <Button title="Discard uploaded row" variant="danger"
+          <Button title="Discard the uploaded row" variant="secondary"
             loading={busy} onPress={() => void resolve('discard')} />
         </>
       ) : (
         <Text style={typography.small}>
-          {review.status}
-          {review.resolution_action
-            ? ` · ${review.resolution_action.replace(/_/g, ' ')}` : ''}
+          {duplicateStatus(review)}
           {review.resolved_by_phone ? ` · by ${review.resolved_by_phone}` : ''}
           {review.resolved_at ? ` · ${formatDate(review.resolved_at)}` : ''}
           {review.resolution_note ? ` — ${review.resolution_note}` : ''}
@@ -451,6 +543,7 @@ export function DuplicateReviewsScreen() {
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   const [filter, setFilter] = useState<'open' | 'all'>('open');
+  const [notice, setNotice] = useState<string | undefined>();
   const reviewsAsync = useAsync(
     () => (slug ? api.duplicateReviews(slug, filter) : Promise.resolve([])),
     [slug, filter]);
@@ -466,21 +559,24 @@ export function DuplicateReviewsScreen() {
       actionTitle="Choose where you serve"
       onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
-  const onResolved = (updated: DuplicatePhoneReview) => setReviews(
-    (all) => (filter === 'open'
+  const onResolved = (updated: DuplicatePhoneReview, message: string) => {
+    setNotice(message);
+    setReviews((all) => (filter === 'open'
       ? all.filter((r) => r.id !== updated.id)
       : all.map((r) => (r.id === updated.id ? updated : r))));
+  };
   return (
     <Screen>
       <Text style={typography.title}>Same phone number twice</Text>
       <Text style={typography.body}>
-        Uploaded rows whose phone already belongs to a volunteer are
-        queued here — never silently skipped, merged, or duplicated.
-        Merge keeps the existing family and its history; nothing is
-        deleted by a merge.
+        Uploaded rows whose phone already belongs to a volunteer wait
+        here for your decision — they are never skipped, merged, or
+        duplicated on their own. Merging keeps the existing family
+        and its history; nothing is deleted by a merge.
       </Text>
+      {notice ? <Notice message={notice} tone="success" /> : null}
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Chip label="Open" selected={filter === 'open'}
+        <Chip label="Waiting for your decision" selected={filter === 'open'}
           onPress={() => setFilter('open')} />
         <Chip label="All" selected={filter === 'all'}
           onPress={() => setFilter('all')} />
@@ -509,101 +605,143 @@ export function DuplicateReviewsScreen() {
 /* ------------------------------------------------------------------ */
 
 const CLAIM_STATUS_LABEL: Record<string, string> = {
-  claimed: 'Matched', flagged: 'Needs a check',
-  link_revoked: 'Sign-in link turned off', cleared: 'Checked — fine',
+  claimed: 'Signed in and matched',
+  flagged: 'Marked for a check',
+  link_revoked: 'Sign-in link turned off',
+  cleared: 'Checked — fine',
 };
 
 function ClaimCard({ slug, event, onUpdated }: {
   slug: string; event: ClaimEvent;
-  onUpdated: (event: ClaimEvent) => void;
+  onUpdated: (event: ClaimEvent, message: string) => void;
 }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
+  const who = event.record_name || event.family_name
+    || 'this volunteer record';
 
   const act = async (action: ClaimEventAction) => {
     const copy: Record<ClaimEventAction, [string, string, string]> = {
-      flag: ['Flag this claim?',
-        'The claim stays in place; it is marked for organizer review.',
-        'Flag'],
-      clear: ['Clear this claim?',
-        'Marks the claim reviewed and fine. The volunteer keeps their record and history.',
-        'Clear'],
-      revoke_link: ['Revoke the claim link?',
-        'The login is unlinked from the volunteer record pending '
-        + 'review. History stays with the family, nothing is deleted, '
-        + 'and the volunteer can re-claim once this is resolved.',
-        'Revoke link'],
+      flag: [`Mark ${who} for a check?`,
+        'They keep their record and can still sign in. This only '
+        + 'marks it so an organizer looks again.',
+        'Mark for a check'],
+      clear: [`Mark ${who} as checked and fine?`,
+        'This says you looked and it is the same person. They keep '
+        + 'their record, history and sign-in.',
+        'Checked — fine'],
+      revoke_link: [`Turn off the sign-in link for ${who}?`,
+        'Their login is unlinked from this volunteer record while '
+        + 'you check. History stays with the family, nothing is '
+        + 'deleted, and they can sign in again once this is sorted.',
+        'Turn off sign-in link'],
     };
     const [title, message, label] = copy[action];
     if (!(await confirmAction(title, message, label))) return;
-    setBusy(true); setError(undefined); setNotice(undefined);
+    setBusy(true); setError(undefined);
     try {
       const updated = await api.claimEventAction(
         slug, event.id, action, note.trim() || undefined);
-      setNotice(`Recorded: ${CLAIM_STATUS_LABEL[updated.status] ?? updated.status}.`);
-      onUpdated(updated);
+      onUpdated(updated,
+        `${who}: ${CLAIM_STATUS_LABEL[updated.status] ?? updated.status}.`);
     } catch (e) {
       setError(errText(e, 'That action did not go through.'));
     } finally { setBusy(false); }
   };
 
+  // Actions follow the state: a normal match needs nothing, a
+  // checked record is done, and a turned-off link cannot be
+  // "cleared" back on from here. For a marked record, clearing is
+  // never the pushed primary action.
+  const needsCheck = event.needs_review && event.status === 'claimed';
+  const marked = event.status === 'flagged';
+  const done = event.status === 'cleared';
+  const linkOff = event.status === 'link_revoked';
   return (
     <Card>
       <Text style={typography.heading}>
-        {event.record_name || event.family_name || 'Volunteer record'}
-        {' · '}{event.phone}
+        {who} · {event.phone}
       </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label={CLAIM_STATUS_LABEL[event.status] ?? event.status}
-          selected={event.status === 'flagged'
-            || event.status === 'link_revoked'} />
-        {event.needs_review ? <Chip label="Needs review" selected /> : null}
-        {event.name_mismatch ? <Chip label="Name mismatch" /> : null}
+        <Chip label={CLAIM_STATUS_LABEL[event.status]
+          ?? event.status.replace(/_/g, ' ')}
+          selected={marked || linkOff} />
+        {event.needs_review && !marked
+          ? <Chip label="Needs a check" selected /> : null}
+        {event.name_mismatch ? <Chip label="Name does not match" /> : null}
         {event.has_sensitive_history
-          ? <Chip label="Sensitive history" /> : null}
+          ? <Chip label="Has past service to check" /> : null}
       </View>
       <Text style={typography.small}>
         {event.signup_name
-          ? `Name given at signup: ${event.signup_name}. ` : ''}
-        {event.record_name ? `Record name: ${event.record_name}. ` : ''}
+          ? `Name given at sign-up: ${event.signup_name}. ` : ''}
+        {event.record_name ? `Name on the old record: ${event.record_name}. ` : ''}
         {event.family_name ? `Family: ${event.family_name}. ` : ''}
-        {event.user_name ? `Claimed by: ${event.user_name}. ` : ''}
+        {event.user_name ? `Signed in as: ${event.user_name}. ` : ''}
         {event.created_at ? formatDate(event.created_at) : ''}
       </Text>
       {event.name_mismatch ? (
         <Text style={typography.body}>
-          The signup name does not match the volunteer record name.
-          OTP proved the phone; check this is the same person before
-          clearing.
+          The sign-up name does not match the name on the old record.
+          The WhatsApp code proved they hold this phone; check this
+          is the same person before marking it fine.
         </Text>
       ) : null}
       {event.has_sensitive_history ? (
         <Text style={typography.body}>
-          This record carries service/profile history worth a second
-          look. History contents are not shown here.
+          This record has past service and profile details worth a
+          second look. Those details are not shown here.
         </Text>
       ) : null}
       {event.review_note ? (
-        <Text style={typography.small}>Review note: {event.review_note}</Text>
+        <Text style={typography.small}>Check note: {event.review_note}</Text>
       ) : null}
-      <TextField label="Review note (optional, recorded)" value={note}
-        onChangeText={setNote} multiline />
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Clear — reviewed and fine" loading={busy}
-        onPress={() => void act('clear')} />
-      <Button title="Flag for review" variant="secondary" loading={busy}
-        onPress={() => void act('flag')} />
-      <Button title="Revoke claim link" variant="danger" loading={busy}
-        onPress={() => void act('revoke_link')} />
+      {done ? (
+        <Text style={typography.body}>
+          Checked and fine. Nothing more to do here.
+        </Text>
+      ) : linkOff ? (
+        <Text style={typography.body}>
+          Sign-in link is turned off. Their history stays with the
+          family; they can sign in again with this phone once you
+          have checked who they are. Marking this fine here would
+          not turn the link back on, so there is no button for that.
+        </Text>
+      ) : (
+        <>
+          {!needsCheck && !marked ? (
+            <Text style={typography.body}>
+              Normal match — no action needed. Only mark it if
+              something looks wrong.
+            </Text>
+          ) : null}
+          <TextField label="Check note (optional, recorded)" value={note}
+            onChangeText={setNote} multiline />
+          {error ? <Notice message={error} tone="error" /> : null}
+          {needsCheck ? (
+            <Button title="Mark for a check" loading={busy}
+              onPress={() => void act('flag')} />
+          ) : null}
+          {needsCheck || marked ? (
+            <Button title="Checked — this is fine" variant="secondary"
+              loading={busy} onPress={() => void act('clear')} />
+          ) : null}
+          {!marked && !needsCheck ? (
+            <Button title="Mark for a check" variant="secondary"
+              loading={busy} onPress={() => void act('flag')} />
+          ) : null}
+          <Button title="Turn off sign-in link" variant="danger"
+            loading={busy} onPress={() => void act('revoke_link')} />
+        </>
+      )}
     </Card>
   );
 }
 
-/** Organizer: phone-only records claimed via OTP. Normal claims
- * need no action; mismatch/sensitive-history flags are reviewable. */
+/** Organizer: volunteers who signed in and matched an old record.
+ * Normal matches need no action; only name mismatches with past
+ * service to check are queued by default. */
 export function ClaimEventsScreen() {
   const navigation = useNavigation<Nav>();
   const { currentProgram } = useAuth();
@@ -611,7 +749,9 @@ export function ClaimEventsScreen() {
   const eventsAsync = useAsync(
     () => (slug ? api.claimEvents(slug) : Promise.resolve([])), [slug]);
   const [events, setEvents] = useState<ClaimEvent[]>([]);
-  const [filter, setFilter] = useState('all');
+  // Open on what needs a check, not the whole history.
+  const [filter, setFilter] = useState('needs_review');
+  const [notice, setNotice] = useState<string | undefined>();
   useEffect(() => {
     if (eventsAsync.data) setEvents(eventsAsync.data);
   }, [eventsAsync.data]);
@@ -627,22 +767,27 @@ export function ClaimEventsScreen() {
     if (filter === 'needs_review') return e.needs_review;
     return e.status === filter;
   });
+  const count = (f: string) => events.filter((e) => (
+    f === 'all' ? true
+      : f === 'needs_review' ? e.needs_review : e.status === f)).length;
   const filters: [string, string][] = [
-    ['all', `All (${events.length})`],
-    ['needs_review',
-      `Needs review (${events.filter((e) => e.needs_review).length})`],
-    ['flagged', 'Flagged'], ['cleared', 'Cleared'],
-    ['link_revoked', 'Link revoked'],
+    ['needs_review', `Needs a check (${count('needs_review')})`],
+    ['all', `All (${count('all')})`],
+    ['flagged', `Marked for a check (${count('flagged')})`],
+    ['cleared', `Checked — fine (${count('cleared')})`],
+    ['link_revoked', `Sign-in link off (${count('link_revoked')})`],
   ];
   return (
     <Screen>
       <Text style={typography.title}>Matched volunteer records</Text>
       <Text style={typography.body}>
-        Phone-only volunteers who signed in with their phone claimed
-        their existing record and history. Signing in proves the
-        phone, so normal claims need no action — review only name
-        mismatches or sensitive-history flags.
+        Volunteers who signed in with their phone and matched their
+        old record and history. The WhatsApp code proves they hold
+        the phone, so a normal match needs no action — only check a
+        name that does not match, or a record with past service to
+        look at.
       </Text>
+      {notice ? <Notice message={notice} tone="success" /> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {filters.map(([value, label]) => (
           <Chip key={value} label={label} selected={filter === value}
@@ -654,15 +799,28 @@ export function ClaimEventsScreen() {
           ? <ErrorState message={eventsAsync.error}
               onRetry={eventsAsync.reload} />
           : visible.length === 0
-            ? <EmptyState title="No matched records here"
-                message="When a phone-only volunteer signs in and matches their old record, it appears here. Next: check volunteers."
-                actionTitle="See volunteers"
-                onAction={() => navigation.navigate('Volunteers')} />
+            ? <EmptyState
+                title={filter === 'needs_review'
+                  ? 'Nothing needs a check'
+                  : 'No matched records here'}
+                message={filter === 'needs_review'
+                  ? 'Every match so far looks fine. See All for the '
+                    + 'full list, or check the volunteer list.'
+                  : 'When a volunteer signs in and matches their old '
+                    + 'record, it appears here. Next: check volunteers.'}
+                actionTitle={filter === 'needs_review'
+                  ? 'See all matched records' : 'See volunteers'}
+                onAction={() => (filter === 'needs_review'
+                  ? setFilter('all')
+                  : navigation.navigate('Volunteers'))} />
             : visible.map((event) => (
               <ClaimCard key={event.id} slug={currentProgram.slug}
                 event={event}
-                onUpdated={(updated) => setEvents((all) => all.map(
-                  (e) => (e.id === updated.id ? updated : e)))} />
+                onUpdated={(updated, message) => {
+                  setNotice(message);
+                  setEvents((all) => all.map(
+                    (e) => (e.id === updated.id ? updated : e)));
+                }} />
             ))}
     </Screen>
   );

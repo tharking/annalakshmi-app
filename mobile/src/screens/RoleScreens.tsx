@@ -267,13 +267,15 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
 export function ManageHubScreen() {
   const navigation = useNav();
   const {
-    currentProgram, isSupervisor, isCoordinator, coordinatorShelterIds,
+    currentProgram, isSupervisor, isCoordinator, isOrganizer,
+    coordinatorShelterIds, organizerShelterIds,
   } = useAuth();
   const slug = currentProgram?.slug;
   const shelters = useAsync(
     () => (slug ? api.shelters(slug) : Promise.resolve([])), [slug]);
   const myShelters = (shelters.data ?? []).filter(s => isSupervisor
-    || coordinatorShelterIds.includes(String(s.id)));
+    || coordinatorShelterIds.includes(String(s.id))
+    || organizerShelterIds.includes(String(s.id)));
   // Waiting-work badges so Manage shows where action is needed.
   const waiting = useAsync(async () => {
     if (!slug || !isSupervisor) return {};
@@ -323,7 +325,7 @@ export function ManageHubScreen() {
           onPress={() => navigation.navigate('SetupHub')} />
         <GenerateSundaysButton onDone={() => shelters.reload()} />
       </>) : null}
-      {!isSupervisor && isCoordinator ? (<>
+      {!isSupervisor && (isCoordinator || isOrganizer) ? (<>
         <ListRow icon="calendar" title="Sundays"
           subtitle="One list — needs action, open, cook together"
           onPress={() => navigation.navigate('Tabs',
@@ -335,7 +337,7 @@ export function ManageHubScreen() {
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}
       </Text>
-      {isCoordinator && !isSupervisor ? (
+      {!isSupervisor && (isCoordinator || isOrganizer) ? (
         <Text style={typography.small}>
           You organize {myShelters.length} {myShelters.length === 1 ? 'shelter' : 'shelters'}.
           Sunday assignments, asks to serve, shelter regulars, menus and
@@ -584,7 +586,7 @@ export function VolunteersScreen() {
     if (!slug) return;
     if (!looksLikePhone(phone)) { setError('Enter a valid mobile number with country code.'); return; }
     if (attest && !attestBasis.trim()) {
-      setError('Write the confirmation they agreed basis, or untick the confirmation they agreed. Without a basis the agreed to WhatsApp messages stays unknown and no Sunday messages are sent.');
+      setError('Write how you know they agreed, or untick the box. Without that, we do not know if they agreed to WhatsApp messages and no Sunday messages are sent.');
       return;
     }
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -724,19 +726,19 @@ export function VolunteersScreen() {
           keyboardType="email-address" autoCapitalize="none" />
         <CheckboxRow
           label="This existing volunteer agreed to WhatsApp coordination"
-          description="Your confirmation they agreed is recorded with your name and the basis below. Without it, agreed to WhatsApp messages stays unknown and no Sunday messages are sent."
+          description="Your confirmation is recorded with your name and how you know, below. Without it, we do not know if they agreed to WhatsApp messages and no Sunday messages are sent."
           value={attest} onChange={(v) => {
             setAttest(v);
             if (v && !attestBasis.trim()) {
               setAttestBasis(
                 'Existing volunteer agreed to WhatsApp coordination '
-                + '(organizer confirmation they agreed)');
+                + '(confirmed by an organizer)');
             }
           }} />
         {attest ? (
-          <TextField label="Confirmation they agreed basis" value={attestBasis}
+          <TextField label="How do you know they agreed?" value={attestBasis}
             onChangeText={setAttestBasis} multiline
-            placeholder="Existing volunteer agreed to WhatsApp coordination (organizer confirmation they agreed)" />
+            placeholder="Existing volunteer agreed to WhatsApp coordination (confirmed by an organizer)" />
         ) : null}
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
@@ -1055,7 +1057,7 @@ const IMPORT_STATUS_LABEL: Record<string, string> = {
 };
 
 /** Organizer: CSV upload — paste or pick a file, attest WhatsApp
- * agreed to WhatsApp messages for existing volunteers, preview, confirm. Duplicate phones
+ * consent for existing volunteers, preview, confirm. Duplicate phones
  * waiting list for merge review; welcomes send as a staged welcome message group. */
 export function VolunteerImportScreen() {
   const navigation = useNav();
@@ -1124,7 +1126,7 @@ export function VolunteerImportScreen() {
   const confirm = async () => {
     if (!slug || !preview) return;
     if (attest && !basis.trim()) {
-      setError('The confirmation they agreed basis is empty. Preview fills in the suggested wording — check it, or untick the confirmation they agreed.');
+      setError('How you know they agreed is empty. Preview fills in suggested wording — check it, or untick the box.');
       return;
     }
     const ok = await confirmAction(
@@ -1134,11 +1136,12 @@ export function VolunteerImportScreen() {
       + 'queued for merge review (not skipped, not merged). '
       + `${preview.summary.error} error rows will not be created. `
       + (attest
-        ? 'Your WhatsApp agreed to WhatsApp messages confirmation they agreed will be recorded for rows '
-          + 'without their own basis. Welcome messages send as a staged '
+        ? 'Your confirmation that they agreed to WhatsApp messages '
+          + 'will be recorded for rows without their own basis. '
+          + 'Welcome messages send as a staged '
           + 'welcome message group: the first batch sends, then sending pauses '
           + 'for your review.'
-        : 'No confirmation they agreed: agreed to WhatsApp messages stays unknown and no Sunday or '
+        : 'No confirmation that they agreed: we do not know if they agreed to WhatsApp messages, and no Sunday or '
           + 'welcome messages are sent until a basis is recorded.'),
       'Confirm upload');
     if (!ok) return;
@@ -1190,20 +1193,20 @@ export function VolunteerImportScreen() {
       }} multiline autoCapitalize="none"
         placeholder={'name,phone,email,shelter\nPriya Sharma,+14255550123,priya@example.com,Sophia\'s Way'} />
       <Card>
-        <Text style={typography.heading}>WhatsApp agreed to WhatsApp messages confirmation they agreed</Text>
+        <Text style={typography.heading}>Did they agree to WhatsApp messages?</Text>
         <CheckboxRow
           label="These are existing volunteers who agreed to WhatsApp coordination"
-          description="You are recorded as the attester, with the basis below. Rows with their own whatsapp_opt_in_basis column keep theirs. Without confirmation they agreed, agreed to WhatsApp messages stays unknown and no welcome or Sunday messages are sent."
+          description="You are recorded as confirming this, with how you know below. Rows with their own whatsapp_opt_in_basis column keep theirs. Without this confirmation, we do not know if they agreed to WhatsApp messages and no welcome or Sunday messages are sent."
           value={attest}
           onChange={(v) => {
             setAttest(v);
-            invalidatePreview('Confirmation they agreed changed.');
+            invalidatePreview('WhatsApp agreement confirmation changed.');
           }} />
-        <TextField label="Confirmation they agreed basis (pre-filled from preview; edit if needed)"
+        <TextField label="How do you know they agreed? (pre-filled from preview; edit if needed)"
           value={basis}
           onChangeText={(v) => {
             setBasis(v);
-            invalidatePreview('Confirmation they agreed basis changed.');
+            invalidatePreview('How you know they agreed changed.');
           }}
           multiline autoCapitalize="none"
           placeholder="Preview fills in the suggested wording"

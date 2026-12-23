@@ -9,8 +9,8 @@ import type {
   Award, FamilyMergeResult, HistoryImportBatch, Id, OrphanCleanupResult,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
-  Notice, Screen, TextField,
+  Button, Card, CheckboxRow, confirmAction, EmptyState, ErrorState,
+  Loading, Notice, Screen, TextField,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -263,21 +263,50 @@ export function FamilyCleanupScreen() {
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
 
-  const families = (members.data ?? []).flatMap((m) => {
+  // Rich, identifying rows: same-named (or unnamed) families must
+  // be tellable apart before anyone merges them — city/area,
+  // members, joined date, mapped shelters, service count.
+  const allFamilies = [...new Map((members.data ?? []).flatMap((m) => {
     const id = m.family_id ?? m.family?.id;
-    return id ? [{ id, name: m.family_name ?? m.family?.name ?? 'Family' }]
-      : [];
-  }).filter((f) => !query.trim()
-    || f.name.toLowerCase().includes(query.trim().toLowerCase()));
+    if (!id) return [];
+    const name = m.family_name ?? m.family?.name ?? 'Family';
+    const mapped = (m.shelter_mappings ?? [])
+      .filter((x) => x.is_active).map((x) => x.shelter_name);
+    const detail = [
+      [m.family?.city, m.family?.area].filter(Boolean).join(', '),
+      m.family?.member_count
+        ? `${m.family.member_count} member${m.family.member_count === 1 ? '' : 's'}`
+        : '',
+      m.created_at ? `joined ${formatDate(m.created_at.slice(0, 10))}` : '',
+      mapped.length ? `serves at ${mapped.join(', ')}`
+        : 'not mapped to a shelter',
+      m.services_last_12m !== undefined
+        ? `${m.services_last_12m} served in 12 mo` : '',
+      m.last_served ? `last served ${formatDate(m.last_served)}` : '',
+      m.membership_status && m.membership_status !== 'active'
+        ? m.membership_status.replace(/_/g, ' ') : '',
+      m.role && m.role !== 'volunteer' ? m.role : '',
+    ].filter(Boolean).join(' · ');
+    return [[String(id), { id, name, detail }] as const];
+  })).values()];
+  const families = allFamilies.filter((f) => !query.trim()
+    || f.name.toLowerCase().includes(query.trim().toLowerCase())
+    || f.detail.toLowerCase().includes(query.trim().toLowerCase()));
 
   const runMerge = async (confirm: boolean) => {
     if (!slug || !survivingId || !absorbedId) return;
     if (confirm) {
+      const keep = allFamilies.find(
+        (f) => String(f.id) === String(survivingId));
+      const gone = allFamilies.find(
+        (f) => String(f.id) === String(absorbedId));
       const ok = await confirmAction(
-        'Merge these families?',
-        'Members, history, Sundays and memberships move into the '
-        + 'family you keep. The other record is deleted. This cannot '
-        + 'be undone from the app.',
+        `Merge ${displayName(gone?.name)} into ${displayName(keep?.name)}?`,
+        `Members, history, Sundays and memberships of `
+        + `${displayName(gone?.name)} (${gone?.detail ?? ''}) move into `
+        + `${displayName(keep?.name)} (${keep?.detail ?? ''}). `
+        + 'The duplicate record is deleted. This cannot be undone '
+        + 'from the app.',
         'Merge families');
       if (!ok) return;
     }
@@ -326,22 +355,48 @@ export function FamilyCleanupScreen() {
     } finally { setBusy(false); }
   };
 
+  const PICKER_CAP = 15;
   const picker = (
     label: string, selected: Id | undefined,
     onPick: (id: Id) => void, exclude?: Id,
-  ) => (
-    <>
-      <Text style={typography.heading}>{label}</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {families.filter((f) => String(f.id) !== String(exclude))
-          .slice(0, 40).map((f) => (
-            <Chip key={String(f.id)} label={displayName(f.name)}
-              selected={String(selected) === String(f.id)}
-              onPress={() => { onPick(f.id); setMergePreview(undefined); }} />
-          ))}
-      </View>
-    </>
-  );
+  ) => {
+    const choices = families.filter(
+      (f) => String(f.id) !== String(exclude));
+    const shown = choices.slice(0, PICKER_CAP);
+    // The picked family stays visible even past the cap / search.
+    const picked = allFamilies.find(
+      (f) => String(f.id) === String(selected));
+    const rows = picked && !shown.some(
+      (f) => String(f.id) === String(picked.id))
+      ? [picked, ...shown] : shown;
+    return (
+      <>
+        <Text style={typography.heading}>{label}</Text>
+        <Text style={typography.small}>
+          Showing {shown.length} of {choices.length} matching{' '}
+          {choices.length === 1 ? 'family' : 'families'}
+          {choices.length > PICKER_CAP
+            ? ` (first ${PICKER_CAP}) — search above to narrow the list`
+            : ''}
+          {picked ? `. Picked: ${displayName(picked.name)}` : ''}.
+        </Text>
+        {rows.map((f) => (
+          <CheckboxRow key={String(f.id)}
+            label={displayName(f.name)}
+            description={f.detail || undefined}
+            value={String(selected) === String(f.id)}
+            onChange={() => {
+              onPick(f.id); setMergePreview(undefined);
+            }} />
+        ))}
+      </>
+    );
+  };
+  const missingPick = !survivingId && !absorbedId
+    ? 'Pick the family to keep and the duplicate to merge into it.'
+    : !survivingId ? 'Now pick the family to keep.'
+    : !absorbedId ? 'Now pick the duplicate to merge into it.'
+    : undefined;
 
   return (
     <Screen>
@@ -373,7 +428,11 @@ export function FamilyCleanupScreen() {
                 {picker('Merge this duplicate into it', absorbedId,
                   setAbsorbedId, survivingId)}
               </>)}
-        <Button title="Preview merge" variant="secondary" loading={busy}
+        {missingPick ? (
+          <Text style={typography.small}>{missingPick}</Text>
+        ) : null}
+        <Button title={missingPick ?? 'Preview merge'}
+          variant="secondary" loading={busy}
           disabled={!survivingId || !absorbedId}
           onPress={() => void runMerge(false)} />
         {mergePreview ? (
