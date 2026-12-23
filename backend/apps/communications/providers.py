@@ -179,10 +179,10 @@ class WhatsAppCloudProvider:
             detail = ""
             if hasattr(exc, "read"):
                 try:
-                    detail = exc.read().decode()[:400]
+                    detail = exc.read().decode()[:1000]
                 except Exception:
                     detail = ""
-            log.error = f"{exc} {detail}".strip()[:500]
+            log.error = f"{exc} {detail}".strip()[:1000]
         log.save(update_fields=["status", "provider_message_id", "error", "updated_at"])
         return log
 

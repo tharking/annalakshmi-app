@@ -1,5 +1,6 @@
 """Branded coordinator/admin web pages (server-rendered, staff only)."""
 from django.contrib.admin.views.decorators import staff_member_required
+from django.conf import settings
 from django.db import connection
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
@@ -114,14 +115,83 @@ def healthz(request):
     from apps.communications.resolution import resolve_whatsapp
 
     config = resolve_whatsapp(None)
-    return JsonResponse({
-        "status": "ok", "database": "ok",
-        "whatsapp": {
-            "source": config.source,
-            "configured": bool(config.access_token
-                               and config.phone_number_id),
-            "phone_number_id_set": bool(config.phone_number_id),
-            "template_language": config.template_language,
-            "api_version": config.api_version,
-        },
-    })
+    whatsapp = {
+        "source": config.source,
+        "configured": bool(config.access_token
+                           and config.phone_number_id),
+        "phone_number_id_set": bool(config.phone_number_id),
+        "template_language": config.template_language,
+        "api_version": config.api_version,
+    }
+    # Staging-only deep diagnostics (?debug=whatsapp): ID suffixes,
+    # latest send errors (masked phone, no body/code), and Meta
+    # debug_token app/scopes. Never token/secret values. Needed
+    # Dec 22: Meta 190 and staff log unreachable while OTP fails.
+    if (request.GET.get("debug") == "whatsapp"
+            and settings.APP_ENVIRONMENT == "staging"):
+        whatsapp.update(_whatsapp_debug(config))
+    return JsonResponse({"status": "ok", "database": "ok",
+                         "whatsapp": whatsapp})
+
+
+def _suffix(value):
+    value = str(value or "")
+    return value[-4:] if value else ""
+
+
+def _whatsapp_debug(config):
+    import json
+    import urllib.parse
+    import urllib.request
+
+    from apps.communications.models import NotificationLog
+
+    logs = []
+    for log in NotificationLog.objects.order_by("-created_at")[:5]:
+        digits = "".join(c for c in log.phone if c.isdigit())
+        logs.append({
+            "created_at": log.created_at.isoformat(),
+            "phone_masked": ("***" + digits[-4:]) if digits else "",
+            "template": log.template, "status": log.status,
+            "error": log.error[:1000],
+        })
+    debug = {
+        "phone_number_id_suffix": _suffix(config.phone_number_id),
+        "waba_id_suffix": _suffix(settings.WHATSAPP_BUSINESS_ACCOUNT_ID),
+        "meta_app_id_suffix": _suffix(settings.META_APP_ID),
+        "token_length": len(config.access_token or ""),
+        "logs": logs,
+    }
+    app_secret = settings.META_APP_SECRET or settings.WHATSAPP_APP_SECRET
+    if config.access_token and settings.META_APP_ID and app_secret:
+        query = urllib.parse.urlencode({
+            "input_token": config.access_token,
+            "access_token": f"{settings.META_APP_ID}|{app_secret}",
+        })
+        url = (f"https://graph.facebook.com/{config.api_version}"
+               f"/debug_token?{query}")
+        try:
+            with urllib.request.urlopen(url, timeout=15) as resp:
+                data = json.loads(resp.read().decode()).get("data", {})
+            debug["debug_token"] = {
+                "app_id_suffix": _suffix(data.get("app_id")),
+                "type": data.get("type"),
+                "is_valid": data.get("is_valid"),
+                "expires_at": data.get("expires_at"),
+                "scopes": data.get("scopes"),
+                "granular_scopes": [
+                    {"scope": g.get("scope"),
+                     "target_suffixes": [_suffix(t) for t in
+                                         g.get("target_ids", [])]}
+                    for g in data.get("granular_scopes", [])],
+                "error": data.get("error"),
+            }
+        except Exception as exc:
+            detail = ""
+            if hasattr(exc, "read"):
+                try:
+                    detail = exc.read().decode()[:1000]
+                except Exception:
+                    detail = ""
+            debug["debug_token_error"] = f"{exc} {detail}".strip()[:1000]
+    return debug
