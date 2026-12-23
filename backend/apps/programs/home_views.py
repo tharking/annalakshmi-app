@@ -491,8 +491,11 @@ def _supervisor_section(program, today):
     optins = WhatsAppOptIn.objects.filter(program=program)
     whatsapp = {status: optins.filter(status=status).count()
                 for status in WhatsAppOptIn.Status.values}
-    whatsapp["manual_only"] = optins.filter(
-        auto_scheduling_opted_out=True).count()
+    # Auto-scheduling off (default, organizer has not enabled it,
+    # or opted out) among families with an opt-in record.
+    whatsapp["manual_only"] = optins.exclude(
+        auto_scheduling_enabled=True,
+        auto_scheduling_opted_out=False).count()
 
     shelter_rows = []
     for shelter in shelters:
