@@ -420,7 +420,6 @@ function LeadOrganizerSection({ sup }: {
 }) {
   const navigation = useNav();
   const t = sup.totals;
-  const opt = t.whatsapp_opt_in;
   return (
     <>
       <SectionTitle>Shelters</SectionTitle>
@@ -443,13 +442,6 @@ function LeadOrganizerSection({ sup }: {
           {' · '}Instagram: {sup.channels.instagram_enabled
             ? sup.channels.instagram_handle || 'on' : 'not connected'}
           {' · '}Posting: {sup.channels.posting_mode === 'live' ? 'live' : 'preview mode'}
-        </Text>
-        <Text style={typography.small}>
-          WhatsApp: {opt.confirmed ?? 0} agreed ·{' '}
-          {opt.attested ?? 0} confirmed by an organizer ·{' '}
-          {opt.unknown ?? 0} not asked yet ·{' '}
-          {opt.opted_out ?? 0} asked to stop ·{' '}
-          {opt.manual_only ?? 0} only Sundays they pick
         </Text>
       </Card>
       {sup.recent_service.length ? (
