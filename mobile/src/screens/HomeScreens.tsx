@@ -882,7 +882,7 @@ export function HomeScreen() {
               <EmptyState title="Welcome"
                 message={hasFamily
                   ? 'Join a shelter to serve there, or pick an open Sunday yourself. An organizer sets your main shelter for automatic Sunday offers.'
-                  : 'Add your family to volunteer, or ask an organizer about organizing a shelter.'}
+                  : 'Add your family to volunteer.'}
                 actionTitle={hasFamily ? 'Join a shelter' : 'Add your family'}
                 onAction={() => navigation.navigate(
                   hasFamily ? 'MyShelters' : 'FamilyProfile')} />
