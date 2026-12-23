@@ -225,8 +225,10 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
 
     def get_whatsapp_scheduling_mode(self, obj) -> str:
         record = self._opt_in_record(obj)
-        return ("manual_only" if record and record.auto_scheduling_opted_out
-                else "auto")
+        # Off by default: auto only when an organizer enabled it.
+        return ("auto" if record and record.auto_scheduling_enabled
+                and not record.auto_scheduling_opted_out
+                else "manual_only")
 
     def _auto_payload(self, obj):
         cache = getattr(self, "_auto_cache", None)
