@@ -130,17 +130,30 @@ class ShiftDetailView(APIView):
     def get(self, request, shift_id):
         shift = shift_or_404(request, shift_id)
         data = ShiftSerializer(shift, context={"request": request}).data
+        # Bundle preview for anyone deciding on this Sunday:
+        # organizer assigning, or a family accepting an offer /
+        # asking for an open Sunday. An already-assigned host does
+        # not get the coordinator preview. Names + meals only.
+        from apps.core.permissions import get_user_family
+        fam = get_user_family(request.user)
+        deciding = bool(
+            can_coordinate_shelter(request.user, shift.shelter)
+            or not shift.offers.filter(status="accepted").exists()
+            or (fam and shift.offers.filter(
+                family=fam, status="offered").exists()))
+        if deciding:
+            data["nearby_group_preview"] = \
+                services.nearby_group_preview(shift)
         if can_coordinate_shelter(request.user, shift.shelter):
             data["pending_applications"] = shift.applications.filter(
                 status=ShiftApplication.Status.PENDING).count()
             data["open_replacements"] = shift.replacement_requests.filter(
                 status__in=["open", "claimed"]).count()
-            # Coordinator-only: what a cook + delivery assignment
-            # would group (primary + already linked + unassigned
-            # nearby candidates), so the combined cook is visible
-            # before assigning. Family-independent preview.
-            data["nearby_group_preview"] = \
-                services.nearby_group_preview(shift)
+            from .serializers import ShiftOfferSerializer
+            data["offers"] = ShiftOfferSerializer(
+                shift.offers.filter(status="offered")
+                .select_related("family").order_by("offered_at"),
+                many=True, context={"request": request}).data
         return Response(data)
 
     def delete(self, request, shift_id):

@@ -1,0 +1,423 @@
+"""Dec 23 UX batch: privacy, signup program, delivery, attention,
+grants, shelter auto-grant, photo delete, join withdraw, offers,
+waitlist offer-next, mark ready without pics, menu serves.
+Fictional data only; notifications are console/blocked in tests."""
+from datetime import timedelta
+
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.authtoken.models import Token
+
+from apps.accounts.models import User
+from apps.communications.models import WhatsAppOptIn
+from apps.families.models import Consent
+from apps.programs.models import (
+    Program,
+    ProgramMembership,
+    ProgramSupervisor,
+    get_default_program,
+)
+from apps.recognition.models import RecognitionPost
+from apps.shelters.models import CoordinatorAssignment, Shelter
+from apps.shifts.models import (
+    CookingParty,
+    DeliveryRun,
+    JoinRequest,
+    Photo,
+    Shift,
+    ShiftApplication,
+    ShiftOffer,
+    WaitlistEntry,
+)
+from apps.shifts.services import assign_family
+
+from .tests import AnnalakshmiAPITestCase, join_program, make_family
+
+
+def auth(client, user):
+    token, _ = Token.objects.get_or_create(user=user)
+    client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+
+class Dec23Base(AnnalakshmiAPITestCase):
+    def setUp(self):
+        self.today = timezone.localdate()
+        self.program = get_default_program()
+        self.shelter = Shelter.objects.create(
+            name="Bellevue Shelter", program=self.program,
+            city="Bellevue", area="Bellevue", meals_needed=40,
+            address="100 Shelter Way", contact_name="Sam Shelter",
+            contact_phone="+14255550999")
+        self.organizer = User.objects.create_user(
+            phone="+14255550401", name="Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=self.organizer)
+        CoordinatorAssignment.objects.create(
+            user=self.organizer, shelter=self.shelter)
+        self.host_user = User.objects.create_user(
+            phone="+14255550402", name="Host")
+        self.host, self.host_member = make_family(
+            "Host Family", phone=self.host_user.phone,
+            user=self.host_user, address="42 Secret Street")
+        join_program(self.host, self.program)
+        self.driver_user = User.objects.create_user(
+            phone="+14255550403", name="Driver")
+        self.driver, _ = make_family(
+            "Driver Family", phone=self.driver_user.phone,
+            user=self.driver_user)
+        join_program(self.driver, self.program)
+        self.guest_user = User.objects.create_user(
+            phone="+14255550404", name="Guest")
+        self.guest, _ = make_family(
+            "Guest Family", phone=self.guest_user.phone,
+            user=self.guest_user)
+        join_program(self.guest, self.program)
+
+    def sunday(self, days=7, **kw):
+        return Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=days),
+            meals_needed=40, **kw)
+
+
+class PrivacyDeliveryTests(Dec23Base):
+    def test_party_address_hidden_until_accepted(self):
+        party = CookingParty.objects.create(
+            host_family=self.host, program=self.program,
+            date=self.today + timedelta(days=7),
+            address="42 Secret Street", city="Bellevue",
+            area="Bellevue", capacity_guests=10)
+        auth(self.client, self.guest_user)
+        resp = self.client.get(f"/api/v1/parties/{party.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIsNone(resp.data["address"])
+        JoinRequest.objects.create(
+            party=party, family=self.guest,
+            status=JoinRequest.Status.ACCEPTED)
+        resp = self.client.get(f"/api/v1/parties/{party.id}/")
+        self.assertEqual(resp.data["address"], "42 Secret Street")
+
+    def test_delivery_details_consent_gated_contact(self):
+        shift = self.sunday()
+        assign_family(shift, self.host, "cook")
+        assign_family(shift, self.driver, "delivery")
+        auth(self.client, self.driver_user)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        details = resp.data["delivery_details"]
+        self.assertEqual(details["pickup"]["address"],
+                         "42 Secret Street")
+        self.assertIsNone(details["pickup"]["host_contact"])
+        self.assertEqual(details["dropoffs"][0]["address"],
+                         "100 Shelter Way")
+        self.assertEqual(details["dropoffs"][0]["contact_name"],
+                         "Sam Shelter")
+        self.assertEqual(details["dropoffs"][0]["meals_needed"], 40)
+        Consent.objects.create(
+            member=self.host_member, kind="contact_sharing",
+            granted=True)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        contact = resp.data["delivery_details"]["pickup"]["host_contact"]
+        self.assertEqual(contact["phone"], self.host_user.phone)
+        # A bystander family sees no delivery details at all.
+        auth(self.client, self.guest_user)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertIsNone(resp.data["delivery_details"])
+
+    def test_delivery_run_status_by_delivery_slot_family(self):
+        shift = self.sunday()
+        assign_family(shift, self.host, "cook")
+        assign_family(shift, self.driver, "delivery")
+        run = DeliveryRun.objects.get(shift=shift)
+        run.family = self.host  # run row names the cook
+        run.save(update_fields=["family"])
+        auth(self.client, self.driver_user)
+        resp = self.client.get("/api/v1/delivery-runs/mine/")
+        self.assertEqual([r["id"] for r in resp.data], [str(run.id)])
+        resp = self.client.patch(
+            f"/api/v1/delivery-runs/{run.id}/status/",
+            {"status": "en_route"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["status"], "en_route")
+
+
+class SignupProgramTests(Dec23Base):
+    @override_settings(DEBUG=True)
+    def test_otp_verify_program_slug_joins_that_program(self):
+        other = Program.objects.create(
+            name="Other Group", slug="other-group", is_active=True)
+        resp = self.client.post(
+            "/api/v1/auth/otp/request/",
+            {"phone": "+14255550499", "program_slug": other.slug},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.post(
+            "/api/v1/auth/otp/verify/",
+            {"phone": "+14255550499", "code": resp.data["dev_code"],
+             "program_slug": other.slug}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data.get("joined_program_slug"),
+                         other.slug)
+
+
+class AttentionTests(Dec23Base):
+    def test_attention_counts(self):
+        shift = self.sunday(days=7)
+        ShiftApplication.objects.create(shift=shift, family=self.guest)
+        WaitlistEntry.objects.create(
+            family=self.guest, shelter=self.shelter,
+            program=self.program, status=WaitlistEntry.Status.WAITING)
+        RecognitionPost.objects.create(
+            program=self.program, shelter=self.shelter,
+            title="Thanks", status=RecognitionPost.Status.APPROVED)
+        WhatsAppOptIn.objects.create(
+            program=self.program, family=self.guest,
+            auto_scheduling_requested_at=timezone.now())
+        placeholder, _ = make_family("My family", phone="+14255550450")
+        join_program(placeholder, self.program)
+        auth(self.client, self.organizer)
+        resp = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/home-summary/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        att = resp.data["attention"]
+        self.assertEqual(att["applications_pending"], 1)
+        self.assertEqual(att["waitlist_waiting"], 1)
+        self.assertEqual(att["approved_unpublished"], 1)
+        self.assertEqual(att["auto_scheduling_requests"], 1)
+        self.assertGreaterEqual(att["needs_name"], 1)
+        self.assertGreaterEqual(att["unfilled_14d"], 1)
+        self.assertGreaterEqual(att["inactive"], 1)
+
+    def test_volunteer_waiting_for_pics_items(self):
+        shift = self.sunday(days=-7, status=Shift.Status.WAITING_FOR_PICS)
+        ShiftOffer.objects.create(
+            shift=shift, family=self.host,
+            status=ShiftOffer.Status.ACCEPTED,
+            role=ShiftOffer.Role.COOK_DELIVERY)
+        auth(self.client, self.host_user)
+        resp = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/home-summary/")
+        items = resp.data["volunteer"]["waiting_for_pics_items"]
+        self.assertEqual([i["shift_id"] for i in items], [str(shift.id)])
+
+
+class GrantsShelterTests(Dec23Base):
+    def test_coordinator_remove_takes_both_grants(self):
+        second = User.objects.create_user(
+            phone="+14255550410", name="Second Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=second)
+        CoordinatorAssignment.objects.create(
+            user=second, shelter=self.shelter)
+        auth(self.client, self.organizer)
+        resp = self.client.delete(
+            f"/api/v1/shelters/{self.shelter.id}/coordinators/{second.id}/")
+        self.assertEqual(resp.status_code, 204, resp.data)
+        self.assertFalse(ProgramSupervisor.objects.get(
+            program=self.program, user=second).is_active)
+        self.assertFalse(CoordinatorAssignment.objects.get(
+            shelter=self.shelter, user=second).is_active)
+
+    def test_supervisor_remove_takes_both_and_last_guard(self):
+        admin = User.objects.create_user(
+            phone="+14255550411", name="Admin", is_staff=True,
+            is_superuser=True)
+        auth(self.client, admin)
+        # Last setup organizer cannot be removed.
+        resp = self.client.delete(
+            f"/api/v1/programs/{self.program.slug}/supervisors/"
+            f"{self.organizer.id}/")
+        self.assertEqual(resp.status_code, 409)
+        second = User.objects.create_user(
+            phone="+14255550412", name="Second")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=second)
+        CoordinatorAssignment.objects.create(
+            user=second, shelter=self.shelter)
+        resp = self.client.delete(
+            f"/api/v1/programs/{self.program.slug}/supervisors/"
+            f"{second.id}/")
+        self.assertEqual(resp.status_code, 204, resp.data)
+        self.assertFalse(CoordinatorAssignment.objects.get(
+            shelter=self.shelter, user=second).is_active)
+
+    def test_new_shelter_auto_grants_current_organizers(self):
+        coord_only = User.objects.create_user(
+            phone="+14255550413", name="Shelter Organizer")
+        CoordinatorAssignment.objects.create(
+            user=coord_only, shelter=self.shelter)
+        auth(self.client, self.organizer)
+        resp = self.client.post("/api/v1/shelters/", {
+            "name": "New Shelter", "program_slug": self.program.slug,
+            "city": "Kirkland", "area": "Kirkland",
+            "meals_needed": 30}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        granted = set(CoordinatorAssignment.objects.filter(
+            shelter_id=resp.data["id"], is_active=True
+        ).values_list("user_id", flat=True))
+        self.assertEqual(granted, {self.organizer.id, coord_only.id})
+
+    def test_inactive_shelter_listed_for_organizer_only(self):
+        closed = Shelter.objects.create(
+            name="Closed Shelter", program=self.program,
+            is_active=False)
+        auth(self.client, self.organizer)
+        resp = self.client.get(
+            f"/api/v1/shelters/?program={self.program.slug}"
+            "&include_inactive=true")
+        self.assertIn(str(closed.id), [r["id"] for r in resp.data])
+        auth(self.client, self.guest_user)
+        resp = self.client.get(
+            f"/api/v1/shelters/?program={self.program.slug}"
+            "&include_inactive=true")
+        self.assertNotIn(str(closed.id), [r["id"] for r in resp.data])
+
+
+class QueueOfferWaitlistTests(Dec23Base):
+    def test_mark_ready_without_pics_needs_reason(self):
+        shift = self.sunday(days=-7, status=Shift.Status.WAITING_FOR_PICS)
+        ShiftOffer.objects.create(
+            shift=shift, family=self.host,
+            status=ShiftOffer.Status.ACCEPTED,
+            role=ShiftOffer.Role.COOK_DELIVERY)
+        auth(self.client, self.organizer)
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/post/",
+            {"action": "mark_ready_without_pics"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/post/",
+            {"action": "mark_ready_without_pics",
+             "reason": "Host phone was lost"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, Shift.Status.READY_FOR_POST)
+        self.assertIn("Host phone was lost", shift.notes)
+
+    def test_caption_regenerates_from_typed_name(self):
+        shift = self.sunday(days=-7, status=Shift.Status.READY_FOR_POST)
+        ShiftOffer.objects.create(
+            shift=shift, family=self.host,
+            status=ShiftOffer.Status.ACCEPTED,
+            role=ShiftOffer.Role.COOK_DELIVERY)
+        auth(self.client, self.organizer)
+        resp = self.client.get(
+            f"/api/v1/shifts/{shift.id}/post/?family_name=Sharma+Family")
+        self.assertIn("Sharma Family", resp.data["caption"])
+
+    def test_organizer_offer_nudge_withdraw_and_expiry(self):
+        shift = self.sunday()
+        offer = ShiftOffer.objects.create(
+            shift=shift, family=self.guest,
+            status=ShiftOffer.Status.OFFERED)
+        auth(self.client, self.organizer)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(len(resp.data["offers"]), 1)
+        self.assertTrue(resp.data["offers"][0]["expires_at"])
+        resp = self.client.post(f"/api/v1/offers/{offer.id}/nudge/",
+                                {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.post(f"/api/v1/offers/{offer.id}/withdraw/",
+                                {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        offer.refresh_from_db()
+        self.assertEqual(offer.status, ShiftOffer.Status.CANCELLED)
+
+    def test_waitlist_offer_next(self):
+        shift = self.sunday()
+        entry = WaitlistEntry.objects.create(
+            family=self.guest, shelter=self.shelter,
+            program=self.program, status=WaitlistEntry.Status.WAITING)
+        auth(self.client, self.organizer)
+        resp = self.client.post(
+            f"/api/v1/waitlist/{entry.id}/offer-next/", {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, WaitlistEntry.Status.OFFERED)
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=shift, family=self.guest,
+            status=ShiftOffer.Status.OFFERED).exists())
+
+
+class PhotoJoinMenuTests(Dec23Base):
+    def test_photo_delete_own_host_organizer_only(self):
+        shift = self.sunday(days=-7)
+        assign_family(shift, self.host, "cook")
+        photo = Photo.objects.create(
+            uploaded_by=self.guest_user, shift=shift,
+            image_url="https://example.com/a.jpg",
+            consent_confirmed=True)
+        auth(self.client, self.driver_user)
+        resp = self.client.delete(f"/api/v1/photos/{photo.id}/")
+        self.assertEqual(resp.status_code, 403)
+        auth(self.client, self.host_user)
+        resp = self.client.delete(f"/api/v1/photos/{photo.id}/")
+        self.assertEqual(resp.status_code, 204)
+
+    def test_join_withdraw_notifies_and_cancels(self):
+        party = CookingParty.objects.create(
+            host_family=self.host, program=self.program,
+            date=self.today + timedelta(days=7), capacity_guests=10)
+        join = JoinRequest.objects.create(
+            party=party, family=self.guest, guest_count=3,
+            message="We can bring dessert")
+        auth(self.client, self.guest_user)
+        resp = self.client.post(
+            f"/api/v1/join-requests/{join.id}/withdraw/", {},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        join.refresh_from_db()
+        self.assertEqual(join.status, JoinRequest.Status.CANCELLED)
+
+    def test_menu_item_serves_required(self):
+        auth(self.client, self.organizer)
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "Lemon Rice", "program": self.program.slug},
+            format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        resp = self.client.post("/api/v1/menus/", {
+            "name": "Lemon Rice", "program": self.program.slug,
+            "serves": 25}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["serves"], 25)
+
+
+class FamilyEditChildTests(Dec23Base):
+    def test_family_save_refetch_shows_new_names(self):
+        auth(self.client, self.host_user)
+        resp = self.client.patch("/api/v1/families/me/", {
+            "name": "Renamed Host Family"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.get("/api/v1/families/me/")
+        self.assertEqual(resp.data["name"], "Renamed Host Family")
+
+    def test_child_toggle_clears_phone_and_login(self):
+        from apps.families.models import FamilyMember
+        child = FamilyMember.objects.create(
+            family=self.host, name="Young Host", relationship="child",
+            phone="+14255550999")
+        auth(self.client, self.host_user)
+        resp = self.client.patch(
+            f"/api/v1/families/me/members/{child.id}/",
+            {"name": "Young Host", "is_minor_override": True},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        child.refresh_from_db()
+        self.assertTrue(child.is_minor)
+        self.assertFalse(child.phone)
+        self.assertIsNone(child.user_id)
+
+    def test_organizer_member_child_toggle(self):
+        from apps.families.models import FamilyMember
+        member = FamilyMember.objects.create(
+            family=self.guest, name="Guest Teen", relationship="child",
+            phone="+14255550998")
+        auth(self.client, self.organizer)
+        resp = self.client.patch(
+            f"/api/v1/programs/{self.program.slug}/members/"
+            f"{self.guest.id}/family-members/{member.id}/",
+            {"name": "Guest Teen", "is_minor_override": True},
+            format="json")
+        self.assertIn(resp.status_code, (200, 201), resp.data)
+        member.refresh_from_db()
+        self.assertTrue(member.is_minor)
+        self.assertFalse(member.phone)

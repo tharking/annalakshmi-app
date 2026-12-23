@@ -27,6 +27,8 @@ import {
   displayName, isPlaceholderFamilyName, isPlaceholderPersonName,
 } from '../utils/displayName';
 import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
+import { absoluteSignupUrl } from '../utils/signupLink';
+import { GuestAskForm } from './MainScreens';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -142,7 +144,11 @@ export function MySheltersScreen() {
       ) : joinedCount > 0 ? (
         <Button title={`See Sundays at my ${joinedCount === 1 ? 'shelter' : `${joinedCount} shelters`}`}
           onPress={() => navigation.navigate('Tabs',
-            { screen: 'Shifts', params: { filter: 'open' } })} />
+            { screen: 'Shifts', params: { filter: 'open',
+              shelterId: mainMapping
+                ? String(mainMapping.shelter_id)
+                : joinedMappings[0]
+                  ? String(joinedMappings[0].shelter_id) : undefined } })} />
       ) : (
         <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Sunday yourself. An organizer sets your main shelter; your family turns auto-scheduling on or off above." />
       )}
@@ -177,7 +183,8 @@ export function MySheltersScreen() {
                 {isJoined ? (
                   <Button title={`See Sundays at ${s.name}`} variant="ghost"
                     onPress={() => navigation.navigate('Tabs',
-                      { screen: 'Shifts', params: { filter: 'open' } })} />
+                      { screen: 'Shifts', params: { filter: 'open',
+                        shelterId: String(s.id) } })} />
                 ) : null}
                 {isJoined && mapping?.preferred && !isMain
                   ? <Chip label="Ask us first" selected /> : null}
@@ -250,17 +257,21 @@ export function PartyDetailScreen(
     (card?.area ?? p.area) ? `Area: ${card?.area ?? p.area}` : '',
     `Host family: ${displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}`,
     menu.length
-      ? `Menu: ${menu.map((m) => `${m.name ?? 'item'}${m.batches_needed ? ` × ${m.batches_needed} ${plural(m.batches_needed, 'batch', 'batches')}` : ''}`).join(', ')}`
+      ? `Menu: ${menu.map((m) => `${m.name ?? 'item'}${m.batches_needed ? ` (make it ${m.batches_needed} ${plural(m.batches_needed, 'time', 'times')})` : ''}`).join(', ')}`
       : '',
     card?.meals_needed ? `${card.meals_needed} meals` : '',
     spotsLeft !== undefined
       ? `${spotsLeft} ${plural(spotsLeft, 'guest spot', 'guest spots')} open` : '',
-    // Address only when the API sent it to us (host/accepted/organizer).
-    p.address ? `Address: ${p.address}`
-      : 'Address shared after the host family accepts you.',
+    // Privacy: share text never carries the street address, even
+    // when this viewer can see it. Area/city only; the address is
+    // shared after the host accepts a family.
+    [card?.area ?? p.area, card?.city ?? p.city].filter(Boolean).length
+      ? `Area: ${[card?.area ?? p.area, card?.city ?? p.city]
+          .filter(Boolean).join(', ')}` : '',
+    'Exact address is shared after the host family accepts you.',
     'New here? Join Annalakshmi, then ask to cook together: '
-      + (currentProgram?.signup_url
-        ?? `/signup/${currentProgram?.slug ?? 'sewa-annalakshmi'}`),
+      + absoluteSignupUrl(currentProgram?.signup_url,
+          currentProgram?.slug),
   ].filter(Boolean).join('\n');
 
   const shareInvite = async () => {
@@ -387,19 +398,12 @@ export function PartyDetailScreen(
       </Card>
       {!isHost && isVolunteer ? (
         p.my_join_status
-          ? <Chip label={`You asked to join: ${statusLabel(p.my_join_status)}`} selected />
+          ? <GuestAskForm party={p} onDone={party.reload} />
           : isPastParty
             ? <Notice message="This cook-together Sunday has passed, so asking to join is closed. See Sundays for the next one." />
             : isFullParty
               ? <Notice message="This cook-together is full — no guest spots are open. See Sundays for another family to cook with." />
-              : (
-            <Button title="Ask to join" loading={busy}
-              onPress={() => void act(async () => {
-                const result = await api.requestToJoinParty(partyId);
-                return result.detail
-                  ?? 'Asked to join. The host family replies first; their address is shared only after they accept.';
-              })} />
-              )
+              : <GuestAskForm party={p} onDone={party.reload} />
       ) : null}
       <Text style={typography.heading}>Menu and quantities</Text>
       {menu.length === 0
@@ -446,7 +450,7 @@ export function PhotoUploadScreen(
 ) {
   const navigation = useNav();
   const { partyId, shiftId } = route.params ?? {};
-  const [asset, setAsset] = useState<ImagePicker.ImagePickerAsset | undefined>();
+  const [assets, setAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
   const [caption, setCaption] = useState('');
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -545,44 +549,54 @@ export function PhotoUploadScreen(
     }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'], quality: 0.85,
+      allowsMultipleSelection: true, selectionLimit: 8,
     });
-    if (!result.canceled && result.assets?.[0]) setAsset(result.assets[0]);
+    if (!result.canceled && result.assets?.length) {
+      setAssets(result.assets);
+    }
   };
   const upload = async () => {
-    if (!asset) { setError('Pick a picture first.'); return; }
+    if (!assets.length) { setError('Pick pictures first.'); return; }
     if (!consent) {
       setError('Confirm everyone pictured consented to sharing.');
       return;
     }
     setBusy(true); setError(undefined); setNotice(undefined);
+    let done = 0;
     try {
-      const form = new FormData();
-      const name = asset.fileName ?? `photo-${Date.now()}.jpg`;
-      // Web: image-picker assets carry a real File; the RN
-      // {uri,name,type} shape only works on native.
-      const webFile = (asset as { file?: Blob }).file;
-      if (webFile) {
-        form.append('image', webFile, name);
-      } else if (asset.uri.startsWith('blob:') || asset.uri.startsWith('data:')) {
-        form.append('image', await (await fetch(asset.uri)).blob(), name);
-      } else {
-        form.append('image', {
-          uri: asset.uri, name, type: asset.mimeType ?? 'image/jpeg',
-        } as unknown as Blob);
+      // One consent covers this whole set of photos.
+      for (const asset of assets) {
+        const form = new FormData();
+        const name = asset.fileName ?? `photo-${Date.now()}-${done}.jpg`;
+        const webFile = (asset as { file?: Blob }).file;
+        if (webFile) {
+          form.append('image', webFile, name);
+        } else if (asset.uri.startsWith('blob:') || asset.uri.startsWith('data:')) {
+          form.append('image', await (await fetch(asset.uri)).blob(), name);
+        } else {
+          form.append('image', {
+            uri: asset.uri, name, type: asset.mimeType ?? 'image/jpeg',
+          } as unknown as Blob);
+        }
+        if (partyId) form.append('party', String(partyId));
+        if (shiftId) form.append('shift', String(shiftId));
+        if (caption.trim()) form.append('caption', caption.trim());
+        form.append('consent_confirmed', 'true');
+        await api.uploadPhoto(form);
+        done += 1;
       }
-      if (partyId) form.append('party', String(partyId));
-      if (shiftId) form.append('shift', String(shiftId));
-      if (caption.trim()) form.append('caption', caption.trim());
-      form.append('consent_confirmed', 'true');
-      await api.uploadPhoto(form);
-      setAsset(undefined); setCaption(''); setConsent(false);
+      setAssets([]); setCaption(''); setConsent(false);
       setJustUploaded(true);
-      // Refresh pics + checklist so the counts above include the
-      // photo that just landed.
       await Promise.all([photos.reload(), sunday.reload()]);
-      setNotice('Photo uploaded. Thank you for serving.');
-    } catch (e) { setError(errText(e, 'Upload failed. The photo was not saved.')); }
-    finally { setBusy(false); }
+      setNotice(done === 1
+        ? 'Photo uploaded. Thank you for serving.'
+        : `${done} photos uploaded. Thank you for serving.`);
+    } catch (e) {
+      await Promise.all([photos.reload(), sunday.reload()]);
+      setError(done
+        ? `${done} of ${assets.length} photos uploaded. The rest did not save: ${errText(e, 'upload failed')}`
+        : errText(e, 'Upload failed. No photo was saved.'));
+    } finally { setBusy(false); }
   };
 
   return (
@@ -592,8 +606,10 @@ export function PhotoUploadScreen(
         {shift
           ? `${[shift.shelter?.name, ...(shift.linked_shifts ?? []).map((g) => g.name)].filter(Boolean).join(' + ')} · ${formatDate(shift.date)}. `
           : ''}
-        Cook-together and delivery photos help thank-you posts. Only
-        upload pictures where everyone pictured agreed to sharing.
+        Cook-together and delivery photos help thank-you posts. 2 to
+        4 good pics is plenty. Pick them all at once; one consent
+        covers the set. Only upload pictures where everyone
+        pictured agreed to sharing.
       </Text>
       {shiftId ? (
         <Card>
@@ -629,12 +645,18 @@ export function PhotoUploadScreen(
             onPress={() => setJustUploaded(false)} />
         </Card>
       ) : null}
-      <Button title={asset ? 'Pick a different picture' : 'Pick a picture'}
+      <Button title={assets.length
+          ? `Pick different pictures (${assets.length} picked)`
+          : 'Pick pictures (2 to 4 is plenty)'}
         variant="secondary" onPress={pick} />
-      {asset ? (
-        <Image source={{ uri: asset.uri }}
-          style={{ width: '100%', height: 240, borderRadius: 14 }}
-          resizeMode="cover" accessibilityLabel="Selected photo preview" />
+      {assets.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {assets.map((a) => (
+            <Image key={a.uri} source={{ uri: a.uri }}
+              style={{ width: 96, height: 96, borderRadius: 12 }}
+              resizeMode="cover" accessibilityLabel="Selected photo preview" />
+          ))}
+        </View>
       ) : null}
       <TextField label="Caption for this photo (optional)" value={caption}
         onChangeText={setCaption}
@@ -642,8 +664,10 @@ export function PhotoUploadScreen(
         placeholder="e.g. Packing meals together" />
       <ToggleRow label="Everyone pictured consented to sharing"
         value={consent} onChange={setConsent}
-        description="Required. Children under 18 are never shown publicly." />
-      <Button title="Upload photo" onPress={upload} loading={busy} />
+        description="Required, once for this set of photos. Children under 18 are never shown publicly." />
+      <Button title={assets.length > 1
+          ? `Upload ${assets.length} photos` : 'Upload photo'}
+        onPress={upload} loading={busy} />
       {partyId || shiftId ? (
         <>
           <Text style={typography.heading}>
@@ -663,6 +687,25 @@ export function PhotoUploadScreen(
                   ) : null}
                   {photo.caption
                     ? <Text style={typography.small}>{photo.caption}</Text> : null}
+                  {photo.can_delete ? (
+                    <Button title="Delete this photo" variant="danger"
+                      disabled={busy}
+                      onPress={async () => {
+                        const ok = await confirmAction(
+                          'Delete this photo?',
+                          'It will be removed from this Sunday and its thank-you post. This cannot be undone.',
+                          'Delete photo');
+                        if (!ok) return;
+                        setBusy(true); setError(undefined);
+                        try {
+                          await api.deletePhoto(photo.id);
+                          await Promise.all([photos.reload(), sunday.reload()]);
+                          setNotice('Photo deleted.');
+                        } catch (e) {
+                          setError(errText(e, 'Could not delete that photo.'));
+                        } finally { setBusy(false); }
+                      }} />
+                  ) : null}
                 </Card>))}
         </>
       ) : null}
@@ -901,7 +944,7 @@ export function FamilyProfileScreen() {
   // One number per person: their mobile is their WhatsApp. There is
   // no second "WhatsApp number" field to confuse with it.
   const [memberEdits, setMemberEdits] = useState<Record<string, {
-    name: string; phone: string;
+    name: string; phone: string; is_minor: boolean;
   }>>({});
   const [consentMemberId, setConsentMemberId] = useState<Id | undefined>();
   const [consent, setConsent] = useState({
@@ -928,7 +971,8 @@ export function FamilyProfileScreen() {
       const edits: typeof memberEdits = {};
       for (const m of f.members ?? []) {
         if (m.id) {
-          edits[String(m.id)] = { name: m.name ?? '', phone: '' };
+          edits[String(m.id)] = { name: m.name ?? '', phone: '',
+            is_minor: Boolean(m.is_minor) };
         }
       }
       setMemberEdits(edits);
@@ -1027,6 +1071,43 @@ export function FamilyProfileScreen() {
     <Screen>
       <Text style={typography.title}>Family profile</Text>
       <Card>
+        <Text style={typography.heading}>WhatsApp messages</Text>
+        <ToggleRow label="WhatsApp messages"
+          description={whatsapp.loading
+            ? 'Loading your WhatsApp setting...'
+            : whatsapp.error
+              ? 'Could not load your WhatsApp setting. Tap Try again below.'
+              : 'Sunday offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Sundays in the app.'}
+          value={whatsappEnabled ?? whatsapp.data?.enabled ?? false}
+          disabled={whatsapp.loading || Boolean(whatsapp.error)}
+          onChange={(v) => {
+            if (!slug) return;
+            const before = whatsappEnabled ?? whatsapp.data?.enabled ?? false;
+            setWhatsappEnabled(v);
+            void (async () => {
+              setBusy(true); setError(undefined); setNotice(undefined);
+              setNoticeSection('whatsapp');
+              try {
+                const result = await api.setMyWhatsAppMessages(slug, v);
+                setWhatsappEnabled(result.enabled);
+                setNotice(result.detail
+                  ?? (v ? 'WhatsApp messages are on.'
+                    : 'WhatsApp messages are off.'));
+                await whatsapp.reload();
+              } catch (e) {
+                setWhatsappEnabled(before);
+                setError(errText(e,
+                  'That change did not save. It is back as it was.'));
+              } finally { setBusy(false); }
+            })();
+          }} />
+        {whatsapp.error ? (
+          <Button title="Try again" variant="secondary"
+            onPress={() => void whatsapp.reload()} />
+        ) : null}
+        {sectionNotice('whatsapp')}
+      </Card>
+      <Card>
         <Text style={typography.heading}>Family</Text>
         {family.data.needs_family_name
           || isPlaceholderFamilyName(family.data.name) ? (
@@ -1049,7 +1130,7 @@ export function FamilyProfileScreen() {
         <TextField label="Home address (for hosting; shared only after you accept a family who asked to join)"
           value={form.home_address}
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
-        <Button title="Save family profile" loading={busy}
+        <Button title="Save" loading={busy}
           onPress={() => void act(async () => {
             if (isPlaceholderFamilyName(form.name)) {
               throw new Error('Enter your real family name, so '
@@ -1068,7 +1149,7 @@ export function FamilyProfileScreen() {
               area: form.area.trim(), contact_email: form.contact_email.trim(),
               home_address: form.home_address.trim(),
             });
-            return 'Family profile saved.';
+            return 'Saved. Names updated everywhere.';
           }, 'family')} />
         {sectionNotice('family')}
       </Card>
@@ -1077,7 +1158,7 @@ export function FamilyProfileScreen() {
         ? <EmptyState title="No members yet" message="Next: Add / finish family members below so everyone is thanked." />
         : members.map((m) => {
           const edit = memberEdits[String(m.id)] ?? {
-            name: m.name ?? '', phone: '',
+            name: m.name ?? '', phone: '', is_minor: Boolean(m.is_minor),
           };
           const setEdit = (patch: Partial<typeof edit>) => setMemberEdits(
             (all) => ({ ...all, [String(m.id)]: { ...edit, ...patch } }));
@@ -1121,7 +1202,20 @@ export function FamilyProfileScreen() {
                 <>
                   <TextField label="Name" value={edit.name}
                     onChangeText={(v) => setEdit({ name: v })} />
-                  {!m.is_minor && !m.phone ? (
+                  <ToggleRow label="Child under 18"
+                    description={edit.is_minor
+                      ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
+                      : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'}
+                    value={edit.is_minor}
+                    onChange={(v) => setEdit(
+                      { is_minor: v, phone: v ? '' : edit.phone })} />
+                  {edit.is_minor ? (
+                    <Text style={typography.small}>
+                      Child under 18 is on. No phone or login for
+                      this member. Turn it off only for an adult.
+                    </Text>
+                  ) : null}
+                  {!edit.is_minor && !m.phone ? (
                     <TextField
                       label="Their mobile number — also their WhatsApp (optional)"
                       value={edit.phone}
@@ -1129,7 +1223,7 @@ export function FamilyProfileScreen() {
                       keyboardType="phone-pad" placeholder="+1 425 555 0123"
                       hint="One number only. With it, they can sign in and Sundays can reach them on WhatsApp." />
                   ) : null}
-                  <Button title={`Save ${m.name}`} variant="secondary"
+                  <Button title="Save" variant="secondary"
                     loading={busy}
                     onPress={() => m.id && void act(async () => {
                       if (!edit.name.trim()) {
@@ -1137,7 +1231,8 @@ export function FamilyProfileScreen() {
                       }
                       await api.updateMember(m.id!, {
                         name: edit.name.trim(),
-                        ...(edit.phone.trim()
+                        is_minor_override: edit.is_minor ? true : null,
+                        ...(!edit.is_minor && edit.phone.trim()
                           ? { phone: edit.phone.trim() } : {}),
                       });
                       return `${edit.name.trim()} saved.`;
@@ -1252,34 +1347,6 @@ export function FamilyProfileScreen() {
       })()}
       <Button title="Add / finish family members" variant="secondary"
         onPress={() => navigation.navigate('AddMembers')} />
-      <Card>
-        <Text style={typography.heading}>WhatsApp messages</Text>
-        <ToggleRow label="WhatsApp messages"
-          description="Sunday offers, confirmations and reminders on WhatsApp. Signing in uses WhatsApp too. Turn off to stop program messages; you can still pick Sundays in the app."
-          value={whatsappEnabled ?? whatsapp.data?.enabled ?? true}
-          onChange={(v) => {
-            if (!slug) return;
-            const before = whatsappEnabled ?? whatsapp.data?.enabled ?? true;
-            setWhatsappEnabled(v);
-            void (async () => {
-              setBusy(true); setError(undefined); setNotice(undefined);
-              setNoticeSection('whatsapp');
-              try {
-                const result = await api.setMyWhatsAppMessages(slug, v);
-                setWhatsappEnabled(result.enabled);
-                setNotice(result.detail
-                  ?? (v ? 'WhatsApp messages are on.'
-                    : 'WhatsApp messages are off.'));
-                await whatsapp.reload();
-              } catch (e) {
-                setWhatsappEnabled(before);
-                setError(errText(e,
-                  'That change did not save. It is back as it was.'));
-              } finally { setBusy(false); }
-            })();
-          }} />
-        {sectionNotice('whatsapp')}
-      </Card>
       {consentMember?.id ? (
         <Card>
           <Text style={typography.heading}>Privacy choices</Text>

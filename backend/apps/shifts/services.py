@@ -494,8 +494,7 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
         fam = cand["family"]
         if cand.get("manual_only"):
             skip(cand, "manual_only",
-                 "auto-scheduling off (organizer has not enabled "
-                 "it; picks Sundays themselves)")
+                 "auto-scheduling off or no main shelter set yet")
             continue
         eligible_from = cand.get("auto_scheduling_eligible_from")
         if eligible_from is not None and shift.date < eligible_from:
@@ -509,10 +508,10 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
             shift.shelter.program, fam)
         if not allowed:
             skip(cand, reason, {
-                "opt_in_unknown": "WhatsApp opt-in not recorded",
-                "opted_out": "opted out of WhatsApp messages",
+                "opt_in_unknown": "auto-scheduling not turned on for them yet",
+                "opted_out": "turned off WhatsApp messages",
                 "opt_in_confirmation_required":
-                    "opt-in needs volunteer confirmation",
+                    "auto-scheduling not turned on for them yet",
             }.get(reason, reason))
             continue
         if ShiftOffer.objects.filter(shift=shift, family=fam,
@@ -2055,14 +2054,17 @@ def respond_to_join_request(join, accept):
 
 # --- Sunday lifecycle: Waiting for pics -> Ready for post -> Completed ---
 
-def sunday_post_caption(shift):
+def sunday_post_caption(shift, family_name=""):
     """Copy-paste FB/IG caption from host-submitted details.
     Grouped: one post on the primary, every shelter + its meals."""
     shift = primary_of(shift)
     grouped = grouped_shifts(shift)
     cook = slot_family(shift, "cook")
     from apps.core.utils import display_name
-    family = display_name(cook.name) if cook else "Our volunteers"
+    typed = str(family_name or "").strip()
+    from apps.core.utils import is_placeholder_family_name as _is_ph
+    family = (display_name(typed) if typed and not _is_ph(typed)
+              else display_name(cook.name) if cook else "Our volunteers")
     meals = shift.host_meals_count or sum(
         g.meals_needed for g in grouped)
     places = " and ".join(
@@ -2585,3 +2587,119 @@ def close_shelter(shelter, actor=None, note="", cancel_upcoming=True,
             "is_active": shelter.is_active,
             "cancelled_shift_ids": cancelled,
             "cancelled_count": len(cancelled)}
+
+
+# --- UX batch Dec 23: offer expiry, organizer offer actions, join
+# withdraw, mark ready without pics. ---
+OFFER_EXPIRY_DAYS = 3
+
+
+def offer_expires_at(offer):
+    from datetime import timedelta
+    return offer.offered_at + timedelta(days=OFFER_EXPIRY_DAYS)
+
+
+def withdraw_offer(offer):
+    """Organizer withdraws a pending offer; family is told plainly."""
+    if offer.status != ShiftOffer.Status.OFFERED:
+        raise ValueError("Only a waiting offer can be withdrawn.")
+    offer.status = ShiftOffer.Status.CANCELLED
+    offer.responded_at = timezone.now()
+    offer.save(update_fields=["status", "responded_at", "updated_at"])
+    shift = offer.shift
+    if not shift.offers.filter(status=ShiftOffer.Status.ACCEPTED).exists():
+        shift.status = Shift.Status.OPEN
+        shift.save(update_fields=["status", "updated_at"])
+    try:
+        notify_family(
+            offer.family,
+            f"The Sunday offer for {shift.shelter.name} on "
+            f"{shift.date:%b %d} was withdrawn by an organizer. "
+            "Thank you for being willing to serve.",
+            program=shift.shelter.program, reference_id=offer.id,
+            shift=shift)
+    except Exception:
+        pass
+    return offer
+
+
+def nudge_offer(offer):
+    """Remind the offered family. Policy-checked like every send;
+    on staging/local this is a console/simulation log only."""
+    if offer.status != ShiftOffer.Status.OFFERED:
+        raise ValueError("Only a waiting offer can be nudged.")
+    shift = offer.shift
+    return _notify_family(
+        offer.family, settings.WHATSAPP_OFFER_TEMPLATE,
+        f"Namaste {offer.family.name}! A gentle reminder: would your "
+        f"family like to serve at {shift.shelter.name} on Sunday "
+        f"{shift.date:%b %d}? Reply YES to accept or NO and we will "
+        "suggest other Sundays.",
+        reference_id=offer.id, program=shift.shelter.program,
+        template_kind="offer", shift=shift)
+
+
+def withdraw_join_request(join):
+    """Guest family withdraws/cancels its own ask; host is notified.
+    An accepted guest cancelling also drops the service record made
+    at accept time, so history/awards never count a no-show."""
+    if join.status not in (JoinRequest.Status.PENDING,
+                           JoinRequest.Status.ACCEPTED):
+        raise ValueError("This ask is already closed.")
+    was_accepted = join.status == JoinRequest.Status.ACCEPTED
+    join.status = JoinRequest.Status.CANCELLED
+    join.responded_at = timezone.now()
+    join.save(update_fields=["status", "responded_at", "updated_at"])
+    if was_accepted:
+        ServiceRecord.objects.filter(
+            family=join.family, party=join.party,
+            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN).delete()
+    try:
+        _notify_family(
+            join.party.host_family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
+            f"Update: {join.family.name} withdrew their ask to join "
+            f"the cooking group on Sunday {join.party.date:%b %d}.",
+            reference_id=join.id, program=join.party.program,
+            template_kind="party_join", party=join.party,
+            reference_type="party_join_request")
+    except Exception:
+        pass
+    return join
+
+
+@transaction.atomic
+def mark_ready_without_pics(shift, actor, reason, family_name=""):
+    """Organizer moves Waiting -> Ready for post without pics, with
+    a required reason kept on the Sunday notes for audit."""
+    shift = primary_of(shift)
+    reason = str(reason or "").strip()
+    if not reason:
+        raise ValueError("Give a reason for marking ready without pics.")
+    _apply_family_name(shift, family_name)
+    if _placeholder_family(shift):
+        raise ValueError(
+            "Add the host family's real name first (family_name).")
+    if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
+        raise ValueError("This Sunday is not waiting for pics.")
+    note = f"Ready without pics: {reason}"
+    shift.notes = (f"{shift.notes}\n{note}".strip()
+                   if shift.notes else note)
+    if not (shift.host_attendees or "").strip():
+        cook = slot_family(shift, "cook")
+        from apps.core.utils import display_name
+        shift.host_attendees = display_name(cook.name) if cook else ""
+    if not (shift.host_meal or "").strip():
+        shift.host_meal = ", ".join(
+            m.name for m in shift.menu_items.all()) or "a fresh meal"
+    if not shift.host_meals_count:
+        shift.host_meals_count = sum(
+            g.meals_needed for g in grouped_shifts(shift))
+    shift.host_submitted_at = timezone.now()
+    shift.host_submitted_by = actor
+    shift.status = Shift.Status.READY_FOR_POST
+    shift.save(update_fields=[
+        "notes", "host_attendees", "host_meal", "host_meals_count",
+        "host_submitted_at", "host_submitted_by", "status",
+        "updated_at"])
+    _propagate_status(shift)
+    return shift

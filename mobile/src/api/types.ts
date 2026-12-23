@@ -123,6 +123,10 @@ export interface ProgramMembership {
    * Sundays in useVolunteerPool. */
   fairness?: Fairness;
   member_names?: string[];
+  member_phones?: string[];
+  is_organizer?: boolean;
+  auto_scheduling_on?: boolean;
+  auto_scheduling_requested?: boolean;
   past_cook_photos?: PastCookPhoto[];
   services_last_12m?: number; total_services?: number;
   last_served?: string | null; next_assigned?: string | null;
@@ -713,8 +717,20 @@ export interface Shift {
   /** What grouping nearby shelters would add if this Sunday is
    * assigned cook+delivery with grouping on (shift detail). */
   nearby_group_preview?: NearbyGroupPreview | null;
-  /** Coordinator-only extras on shift detail. */
   pending_applications?: number; open_replacements?: number;
+  /** Organizer-only on shift detail: waiting offers. */
+  offers?: Offer[];
+  delivery_details?: DeliveryDetails | null;
+}
+export interface DeliveryDetails {
+  pickup: { label: string; host_family?: string | null;
+    address?: string | null; city?: string; area?: string;
+    time?: string | null;
+    host_contact?: { name: string; phone: string } | null };
+  dropoffs: { shelter_id: string; name: string; address?: string;
+    city?: string; area?: string; contact_name?: string;
+    contact_phone?: string; meals_needed: number }[];
+  total_meals: number;
 }
 /** GET shifts/<id>/host-submit/ prefill: attendees include accepted
  * cook-together guest families; sources label where each value came
@@ -755,6 +771,7 @@ export interface ShiftQueue {
 }
 export interface Offer {
   id: Id; shift?: Shift; family?: PublicFamily; status?: string; role?: string;
+  offered_at?: string; expires_at?: string | null;
   /** Grouped Sunday this offer folds onto, when the API sends it
    * on the offer as well as on the shift. */
   primary_shift_id?: Id | null;
@@ -788,6 +805,7 @@ export interface Replacement {
 }
 export interface WaitlistEntry {
   id: Id; shelter?: Id; shelter_name?: string; is_mine?: boolean;
+  family?: PublicFamily;
   status?: string; position?: number | null; created_at?: string;
   fairness?: Fairness;
 }
@@ -816,6 +834,7 @@ export interface Party {
   linked_shifts?: LinkedShift[];
   date?: string; start_time?: string; capacity_guests?: number;
   accepted_guest_count?: number; status?: string; my_join_status?: string | null;
+  my_join_request_id?: string | null;
   menu_items?: Menu[];
   // Address is only sent by the API to host / accepted guests / coordinator.
   address?: string | null; city?: string; area?: string; notes?: string;
@@ -865,6 +884,7 @@ export interface Photo {
   id: Id; shift?: Id | null; party?: Id | null; delivery_run?: Id | null;
   image?: string | null; image_url?: string; caption?: string;
   consent_confirmed?: boolean; created_at?: string;
+  uploaded_by?: Id | null; can_delete?: boolean;
 }
 export interface Recognition {
   id?: Id; title?: string; body?: string; family?: Id | null;
@@ -921,6 +941,18 @@ export interface HomeVolunteer {
     waitlist: { shelter_name: string; position: number; status: string }[];
     open_shifts: HomeShiftRef[] };
   party_actions: HomePartyPending;
+  waiting_for_pics_items?: { shift_id: string; date: string;
+    shelter_name: string; shelter_id: string; photo_count: number;
+    total_meals?: number }[];
+}
+export interface AttentionCounts {
+  applications_pending: number; ready_for_post: number;
+  waiting_for_pics: number; recognition_drafts: number;
+  approved_unpublished: number; party_join_pending: number;
+  unfilled_14d: number; waitlist_waiting: number;
+  duplicate_reviews_open: number; auto_scheduling_requests: number;
+  needs_name: number; inactive: number; claim_conflicts_open: number;
+  total: number;
 }
 export interface HomeShelterQueue {
   queue: { waitlist_waiting: number; applications_pending: number;
@@ -1016,6 +1048,7 @@ export interface HomeSummary {
   is_organizer?: boolean; can_manage_setup?: boolean;
   organizer_shelter_ids?: string[];
   volunteer: HomeVolunteer | null;
+  attention?: AttentionCounts | null;
   coordinator: { shelters: HomeCoordinatorShelter[];
     totals: Record<string, number>;
     ready_for_post_items?: HomeLifecycleItem[];

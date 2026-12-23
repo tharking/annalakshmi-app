@@ -178,6 +178,10 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         serializers.SerializerMethodField()
     auto_scheduling_eligible_from = serializers.SerializerMethodField()
     eligible_from = serializers.SerializerMethodField()
+    member_phones = serializers.SerializerMethodField()
+    is_organizer = serializers.SerializerMethodField()
+    auto_scheduling_on = serializers.SerializerMethodField()
+    auto_scheduling_requested = serializers.SerializerMethodField()
 
     class Meta:
         model = ProgramMembership
@@ -191,8 +195,47 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
                   "offered_sunday",
                   "last_successful_cooking_party_date",
                   "auto_scheduling_eligible_from", "eligible_from",
+                  "member_phones", "is_organizer",
+                  "auto_scheduling_on", "auto_scheduling_requested",
                   "joined_via", "created_at", "updated_at"]
         read_only_fields = fields
+
+    def get_member_phones(self, obj) -> list:
+        # Phone search is for organizers with setup access only;
+        # shelter organizers get names, never phone numbers.
+        if not self.context.get("include_member_phones"):
+            return []
+        cached = getattr(obj.family, "_prefetched_objects_cache", {}).get(
+            "members")
+        members = cached if cached is not None else obj.family.members.all()
+        return [m.phone for m in members if m.phone]
+
+    def get_is_organizer(self, obj) -> bool:
+        cached = self.context.get("organizer_family_ids")
+        if cached is not None:
+            return obj.family_id in cached
+        from apps.shelters.models import CoordinatorAssignment
+        user_ids = [m.user_id for m in obj.family.members.all()
+                    if m.user_id]
+        if not user_ids:
+            return False
+        return bool(
+            ProgramSupervisor.objects.filter(
+                program=obj.program, user_id__in=user_ids,
+                is_active=True).exists()
+            or CoordinatorAssignment.objects.filter(
+                shelter__program=obj.program, user_id__in=user_ids,
+                is_active=True).exists())
+
+    def get_auto_scheduling_on(self, obj) -> bool:
+        record = self._opt_in_record(obj)
+        return bool(record and record.auto_scheduling_enabled
+                    and not record.auto_scheduling_opted_out)
+
+    def get_auto_scheduling_requested(self, obj) -> bool:
+        record = self._opt_in_record(obj)
+        return bool(record and record.auto_scheduling_requested_at
+                    and not record.auto_scheduling_enabled)
 
     def get_member_names(self, obj) -> list:
         # Names only for the volunteer list row; phone-like or

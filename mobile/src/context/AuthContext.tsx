@@ -282,7 +282,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithOtp = useCallback(async (phone: string, code: string) => {
-    const result = await api.verifyOtp(phone, code);
+    const result = await api.verifyOtp(
+      phone, code, pendingSignup.programSlug);
     await tokenStore.set(result.token);
     // Do not setUser(result.user) here: loadSession sets the user last,
     // after programs/roles are applied (see loadSession).
@@ -291,7 +292,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // A supervisor/coordinator with no family goes straight to their
     // capabilities; no family registration wall.
     await loadSession({ forceSelection: true });
-  }, [loadSession]);
+  }, [loadSession, pendingSignup.programSlug]);
 
   const recordOnboardingProgress = useCallback((
     step: OnboardingStep, extra: Partial<OnboardingResume> = {},

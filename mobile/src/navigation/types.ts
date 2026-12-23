@@ -26,7 +26,7 @@ export type OnboardingStackParamList = {
 export type MainStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   ProgramSelect: undefined;
-  Waitlist: undefined;
+  Waitlist: { organizer?: boolean; shelterId?: Id } | undefined;
   PartyDetail: { partyId: Id };
   MenuPartyCard: { shiftId?: Id } | undefined;
   AddMembers: undefined;
@@ -39,7 +39,8 @@ export type MainStackParamList = {
   PhotoUpload: { partyId?: Id; shiftId?: Id };
   // Supervisor / coordinator
   ShelterEdit: { shelterId?: Id } | undefined;
-  Volunteers: undefined;
+  Volunteers: { filter?: 'needs_name' | 'inactive'
+    | 'auto_requested' | 'auto_on' | 'organizers' } | undefined;
   VolunteerDetail: { familyId: Id };
   VolunteerImport: undefined;
   HistoryImport: undefined;

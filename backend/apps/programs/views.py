@@ -283,6 +283,23 @@ class ProgramMembersView(APIView):
 
         context["past_cook_photos_by_family"] = \
             past_cook_photos_by_family(program, family_ids)
+        # Which listed families hold organizer access (bulk).
+        from apps.families.models import FamilyMember as _FM
+        from apps.shelters.models import CoordinatorAssignment as _CA
+        _org_user_ids = set(ProgramSupervisor.objects.filter(
+            program=program, is_active=True).values_list(
+                "user_id", flat=True))
+        _org_user_ids |= set(_CA.objects.filter(
+            shelter__program=program, is_active=True).values_list(
+                "user_id", flat=True))
+        context["include_member_phones"] = bool(
+            request.user.is_staff or request.user.is_superuser
+            or ProgramSupervisor.objects.filter(
+                program=program, user=request.user,
+                is_active=True).exists())
+        context["organizer_family_ids"] = set(_FM.objects.filter(
+            user_id__in=_org_user_ids, family_id__in=family_ids
+        ).values_list("family_id", flat=True))
         return Response(ProgramMembershipSerializer(
             rows, many=True, context=context).data)
 
@@ -470,6 +487,12 @@ class ProgramSupervisorDetailView(APIView):
             return Response(
                 {"detail": "This is the program's last organizer with setup "
                            "access. Appoint another one first."}, status=409)
+        # Any Remove takes away ALL organizer access in this
+        # program: setup access and every shelter grant together.
+        from apps.shelters.models import CoordinatorAssignment
+        CoordinatorAssignment.objects.filter(
+            user_id=user_id, shelter__program=program,
+            is_active=True).update(is_active=False)
         supervisor.is_active = False
         supervisor.save(update_fields=["is_active", "updated_at"])
         return Response(status=204)

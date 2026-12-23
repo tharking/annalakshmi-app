@@ -317,6 +317,10 @@ def _validate_organizer_member(family, data, member=None):
                                "it was not added here.",
                      "code": "phone_taken_by_user"}, status=409)
         cleaned["phone"] = phone
+    if minor:
+        # Child under 18: no phone stored, never primary contact.
+        cleaned["phone"] = ""
+        cleaned["is_primary"] = False
     # Family keeps at least one number after this change.
     phones = {m.id: m.phone for m in family.members.all()}
     if member is not None and "phone" in cleaned:

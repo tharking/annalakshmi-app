@@ -9,11 +9,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography } from '../theme';
 import type { Menu, Shelter } from '../api/types';
 
-export function Screen({ children, scroll = true }: { children: React.ReactNode; scroll?: boolean }) {
+export function Screen({ children, scroll = true, footer }: {
+  children: React.ReactNode; scroll?: boolean;
+  /** Sticky bar pinned under the scroll area (assign/save bars). */
+  footer?: React.ReactNode;
+}) {
   const inner = <View style={styles.content}>{children}</View>;
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       {scroll ? <ScrollView contentContainerStyle={styles.scroll}>{inner}</ScrollView> : inner}
+      {footer ? <View style={styles.footer}>{footer}</View> : null}
       {/* Global confirm host: confirmAction() renders here, on every
           platform. Alert.alert is a silent no-op on web (audit P0-1). */}
       <ConfirmHost />
@@ -152,8 +157,8 @@ export function RecipeDetails({ item, meals }: { item: Menu; meals?: number | nu
     <View>
       <Text style={typography.small}>
         {item.category ? item.category.replace(/^./, (c) => c.toUpperCase()) : ''}
-        {item.serves ? ` · one batch serves about ${item.serves}` : ''}
-        {batches ? ` · make ${batches} ${batches === 1 ? 'batch' : 'batches'} for ${meals} meals` : ''}
+        {item.serves ? ` · serves about ${item.serves} each time you make it` : ''}
+        {batches ? ` · make it ${batches} ${batches === 1 ? 'time' : 'times'} for ${meals} meals` : ''}
         {item.prep_time_minutes ? ` · prep about ${item.prep_time_minutes} min` : ''}
       </Text>
       {item.description ? <Text style={typography.body}>{item.description}</Text> : null}
@@ -165,7 +170,7 @@ export function RecipeDetails({ item, meals }: { item: Menu; meals?: number | nu
         <View>
           {item.ingredients ? (
             <Text style={typography.body}>
-              {`Ingredients (per batch${batches && batches > 1 ? `, multiply by ${batches}` : ''}):\n${item.ingredients}`}
+              {`Ingredients${batches && batches > 1 ? ` (multiply by ${batches})` : ''}:\n${item.ingredients}`}
             </Text>) : null}
           {item.supplies ? (
             <Text style={typography.body}>{`Supplies:\n${item.supplies}`}</Text>) : null}
@@ -297,11 +302,13 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
   );
 }
 /** Whole row is the tap target; announced as one switch. */
-export function ToggleRow({ label, description, value, onChange }: {
-  label: string; description?: string; value: boolean; onChange: (v: boolean) => void;
+export function ToggleRow({ label, description, value, onChange, disabled }: {
+  label: string; description?: string; value: boolean;
+  onChange: (v: boolean) => void; disabled?: boolean;
 }) {
   return (
-    <Pressable onPress={() => onChange(!value)} accessibilityRole="switch"
+    <Pressable onPress={() => onChange(!value)} disabled={disabled}
+      accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityHint={description}
       accessibilityState={{ checked: value }}
@@ -509,6 +516,9 @@ export function Notice({ message, tone = 'info' }: { message: string; tone?: 'in
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   scroll: { flexGrow: 1 },
+  footer: { borderTopWidth: 1, borderTopColor: colors.border,
+    backgroundColor: colors.surface, padding: spacing.md,
+    gap: spacing.sm },
   content: { padding: spacing.md, gap: spacing.md },
   logoWrap: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.md },
   logoWrapCompact: { paddingVertical: spacing.sm },

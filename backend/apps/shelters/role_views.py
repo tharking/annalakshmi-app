@@ -389,8 +389,24 @@ class ShelterCoordinatorDetailView(APIView):
                 status=403)
         assignment = get_object_or_404(
             CoordinatorAssignment, shelter=shelter, user_id=user_id)
-        assignment.is_active = False
-        assignment.save(update_fields=["is_active", "updated_at"])
+        program = shelter.program
+        from apps.programs.models import ProgramSupervisor
+        # Any Remove takes away ALL organizer access in this
+        # program. Guard the last setup-access organizer.
+        supervisor = ProgramSupervisor.objects.filter(
+            program=program, user_id=user_id, is_active=True).first()
+        if supervisor is not None and program.supervisors.filter(
+                is_active=True).count() <= 1:
+            return Response(
+                {"detail": "This is the program's last organizer with "
+                           "setup access. Appoint another one first."},
+                status=409)
+        CoordinatorAssignment.objects.filter(
+            user_id=user_id, shelter__program=program,
+            is_active=True).update(is_active=False)
+        if supervisor is not None:
+            supervisor.is_active = False
+            supervisor.save(update_fields=["is_active", "updated_at"])
         return Response(status=204)
 
 

@@ -396,9 +396,11 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         {fields.relationship
           ? <Text style={[typography.body, { color: colors.danger, fontWeight: '600' }]}>{fields.relationship}</Text> : null}
       </View>
-      <ToggleRow label="This member is a child under 18"
+      <ToggleRow label="Child under 18"
         value={isChildUnder18} onChange={setChildUnder18}
-        description="Kept private: no public profile, no direct messages, no tagging in thank-you posts." />
+        description={isChildUnder18
+          ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
+          : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'} />
       {isChildUnder18 ? (
         <Notice message={'For a child under 18 we only keep their name and, '
           + 'if you add it, their date of birth. No phone number or '

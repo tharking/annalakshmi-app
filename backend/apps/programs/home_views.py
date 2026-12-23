@@ -348,8 +348,25 @@ def _volunteer_section(program, family, today):
 
     from apps.shifts.services import auto_scheduling_payload
 
+    waiting_items = []
+    for shift in pending_shifts:
+        if shift.is_linked:
+            continue
+        if shift.lifecycle_stage != "waiting_for_pics":
+            continue
+        waiting_items.append({
+            "shift_id": str(shift.id),
+            "date": shift.date.isoformat(),
+            "shelter_name": shift.shelter.name,
+            "shelter_id": str(shift.shelter_id),
+            "photo_count": shift.photos.count(),
+            "total_meals": shift.meals_needed + sum(
+                g.meals_needed for g in shift.linked_shifts.all()),
+        })
+    waiting_items.sort(key=lambda i: i["date"])
     return {
         "family_name": family.name,
+        "waiting_for_pics_items": waiting_items,
         # Read-only for the volunteer: mode + main shelter are set
         # by an organizer; eligibility is one week after the last
         # successful cooking party.
@@ -638,4 +655,95 @@ class ProgramHomeSummaryView(APIView):
                 program, shelter_ids, today)
         if roles["is_supervisor"] or is_admin:
             payload["supervisor"] = _supervisor_section(program, today)
+        if roles["is_organizer"] or is_admin:
+            scoped = None if (roles["is_supervisor"] or is_admin) \
+                else coordinator_shelter_ids(request.user, program)
+            payload["attention"] = _attention_counts(
+                program, scoped, today)
+        else:
+            payload["attention"] = None
         return Response(payload)
+
+
+def _attention_counts(program, shelter_ids, today):
+    """One exact count set for organizer attention lines and
+    Manage/Setup badges. shelter_ids None = whole program
+    (setup access); otherwise scoped to the organizer's shelters,
+    with program-wide family counts only for setup access."""
+    from apps.core.utils import is_placeholder_family_name
+    upcoming = _upcoming_shifts(program, shelter_ids=shelter_ids,
+                                today=today)
+    unfilled_14d = sum(
+        1 for sh in upcoming
+        if sh.date <= today + timedelta(days=14) and _open_roles(sh))
+    ready_items, waiting_items = _lifecycle_items(program, shelter_ids)
+    apps_qs = ShiftApplication.objects.filter(
+        shift__shelter__program=program, shift__date__gte=today,
+        status=ShiftApplication.Status.PENDING)
+    wait_qs = WaitlistEntry.objects.filter(
+        program=program, status=WaitlistEntry.Status.WAITING)
+    party_qs = JoinRequest.objects.filter(
+        party__program=program, party__date__gte=today,
+        status=JoinRequest.Status.PENDING)
+    recog_qs = RecognitionPost.objects.filter(program=program)
+    if shelter_ids is not None:
+        apps_qs = apps_qs.filter(shift__shelter_id__in=shelter_ids)
+        wait_qs = wait_qs.filter(
+            Q(shelter_id__in=shelter_ids) | Q(shelter__isnull=True))
+        party_qs = party_qs.filter(
+            Q(party__shift__shelter_id__in=shelter_ids)
+            | Q(party__shift__linked_shifts__shelter_id__in=shelter_ids)
+            ).distinct()
+        recog_qs = recog_qs.filter(shelter_id__in=shelter_ids)
+    counts = {
+        "applications_pending": apps_qs.count(),
+        "ready_for_post": len(ready_items),
+        "waiting_for_pics": len(waiting_items),
+        "recognition_drafts": recog_qs.filter(
+            status=RecognitionPost.Status.DRAFT).count(),
+        "approved_unpublished": recog_qs.filter(
+            status=RecognitionPost.Status.APPROVED).count(),
+        "party_join_pending": party_qs.count(),
+        "unfilled_14d": unfilled_14d,
+        "waitlist_waiting": wait_qs.count(),
+        "duplicate_reviews_open": DuplicatePhoneReview.objects.filter(
+            program=program,
+            status=DuplicatePhoneReview.Status.OPEN).count()
+        if hasattr(DuplicatePhoneReview.Status, "OPEN") else 0,
+        "auto_scheduling_requests": 0,
+        "needs_name": 0,
+        "inactive": 0,
+        "claim_conflicts_open": 0,
+    }
+    if shelter_ids is None:
+        counts["auto_scheduling_requests"] = WhatsAppOptIn.objects.filter(
+            program=program,
+            auto_scheduling_requested_at__isnull=False,
+            auto_scheduling_enabled=False).count()
+        memberships = ProgramMembership.objects.filter(
+            program=program, status=ProgramMembership.Status.ACTIVE
+        ).select_related("family")
+        counts["needs_name"] = sum(
+            1 for m in memberships
+            if is_placeholder_family_name(m.family.name))
+        # Inactive matches the Volunteers screen: no Sunday held
+        # ahead and none served in the last 3 months.
+        since = today - timedelta(days=90)
+        active_ids = set(ServiceRecord.objects.filter(
+            shelter__program=program, verified=True,
+            service_date__gte=since).values_list("family_id", flat=True))
+        active_ids |= set(ShiftOffer.objects.filter(
+            shift__shelter__program=program, shift__date__gte=today,
+            status=ShiftOffer.Status.ACCEPTED).values_list(
+                "family_id", flat=True))
+        counts["inactive"] = sum(
+            1 for m in memberships if m.family_id not in active_ids)
+        try:
+            from apps.accounts.models import VolunteerClaimConflict
+            counts["claim_conflicts_open"] = \
+                VolunteerClaimConflict.objects.filter(
+                    programs=program, status="open").distinct().count()
+        except Exception:
+            counts["claim_conflicts_open"] = 0
+    counts["total"] = sum(counts.values())
+    return counts

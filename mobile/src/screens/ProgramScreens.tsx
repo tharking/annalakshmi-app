@@ -19,6 +19,7 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { shareOrCopy } from '../utils/share';
+import { absoluteSignupUrl } from '../utils/signupLink';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -114,7 +115,7 @@ export function ProgramSettingsScreen() {
       <Card>
         <Text style={typography.heading}>Signup link for new families</Text>
         <Text style={typography.small} selectable>
-          {currentProgram.signup_url ?? `/signup/${currentProgram.slug}`}
+          {absoluteSignupUrl(currentProgram.signup_url, currentProgram.slug)}
         </Text>
         <Text style={typography.small}>
           Share this link and families join themselves — no account
@@ -122,8 +123,8 @@ export function ProgramSettingsScreen() {
         </Text>
         <Button title="Share signup link" variant="secondary"
           onPress={() => {
-            const url = currentProgram.signup_url
-              ?? `/signup/${currentProgram.slug}`;
+            const url = absoluteSignupUrl(
+              currentProgram.signup_url, currentProgram.slug);
             void shareOrCopy(
               `Join Annalakshmi and cook a meal for a local shelter: ${url}`)
               .then((r) => setNotice(r === 'copied'
@@ -148,7 +149,7 @@ export function ProgramSettingsScreen() {
         onChangeText={(v) => set({ logo_url: v })} autoCapitalize="none" />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Save settings" onPress={save} loading={busy} />
+      <Button title="Save" onPress={save} loading={busy} />
     </Screen>
   );
 }
@@ -908,7 +909,7 @@ export function ChannelSettingsScreen() {
           Mode: {String(form.posting_mode ?? data?.posting_mode ?? 'dry_run') === 'live'
             ? 'live (real sends/posts, with confirmation)'
             : 'preview mode (nothing sent or posted)'}.
-          WhatsApp tests go to your own phone only. Save settings first
+          WhatsApp tests go to your own phone only. Save first
           if you changed the mode or toggles.
         </Text>
         <Button title="Test WhatsApp" variant="secondary"
@@ -935,7 +936,7 @@ export function ChannelSettingsScreen() {
       </Card>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {actionError ? <Notice message={actionError} tone="error" /> : null}
-      <Button title="Save account settings" onPress={save} loading={busy} />
+      <Button title="Save" onPress={save} loading={busy} />
     </Screen>
   );
 }

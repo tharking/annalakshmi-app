@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { api } from '../api/client';
 import type { Id } from '../api/types';
-import { Button, confirmAction, Notice } from './ui';
+import { Button, CheckboxRow, confirmAction, Notice } from './ui';
 
 /**
  * Generate the next 12 Sundays (all shelters the organizer runs, or
- * one shelter). Generating also offers the soonest open Sunday per
- * shelter to the next family in rotation, so it always confirms
- * first and reports exactly what was created.
+ * one shelter). Creating Sundays and offering one are separate:
+ * the offer checkbox starts unchecked, and only then is the
+ * soonest open Sunday offered to the next family whose
+ * auto-scheduling is on with this as their main shelter.
  */
 export function GenerateSundaysButton({ shelterId, shelterName, onDone }: {
   shelterId?: Id;
@@ -15,6 +16,7 @@ export function GenerateSundaysButton({ shelterId, shelterName, onDone }: {
   onDone?: () => Promise<void> | void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [offerNext, setOfferNext] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const scope = shelterName ? ` for ${shelterName}`
@@ -22,25 +24,27 @@ export function GenerateSundaysButton({ shelterId, shelterName, onDone }: {
   const run = async () => {
     const ok = await confirmAction(
       'Generate Sundays?',
-      `This creates the next 12 Sundays${scope} that do not exist yet, `
-      + 'and offers the soonest open Sunday to the next family in '
-      + 'rotation, preferring families mapped to the shelter. '
-      + 'Families with no WhatsApp opt-in recorded are skipped and '
-      + 'named in the result.',
+      `This creates the next 12 Sundays${scope} that do not exist yet.`
+      + (offerNext
+        ? ' It also offers the soonest open Sunday to the next family '
+          + 'with auto-scheduling on and this shelter as their main '
+          + 'shelter. Families with auto-scheduling off, or no main '
+          + 'shelter set, are skipped and named in the result.'
+        : ' No Sunday is offered to anyone; offering is separate.'),
       'Generate Sundays');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      const result = await api.generateSundays(shelterId, 12);
+      const result = await api.generateSundays(shelterId, 12, offerNext);
       const lines = [result.created_count
         ? `Generated ${result.created_count} new ${result.created_count === 1 ? 'Sunday' : 'Sundays'}${scope}.`
-        : `No new Sundays needed${scope} — the next 12 already exist.`];
+        : `No new Sundays needed${scope}. The next 12 already exist.`];
       for (const report of result.offer_reports ?? []) {
         if (report.offered) {
           lines.push(
             `Offered ${report.date} at ${report.shelter_name} to `
             + `${report.offered.family_name}`
-            + `${report.offered.mapped_here ? ' (mapped to this shelter)' : ' (not mapped to this shelter)'}.`);
+            + `${report.offered.mapped_here ? ' (main shelter family)' : ''}.`);
         } else {
           lines.push(
             `No offer sent for ${report.date} at ${report.shelter_name}.`);
@@ -49,8 +53,8 @@ export function GenerateSundaysButton({ shelterId, shelterName, onDone }: {
           lines.push(
             'Skipped: ' + report.skipped.map((x) =>
               `${x.family_name} (${x.reason_label})`).join('; ')
-            + '. Record a WhatsApp opt-in basis in Volunteers to '
-            + 'include them next time.');
+            + '. Turn on auto-scheduling and set a main shelter in '
+            + 'Volunteers to include them next time.');
         }
       }
       setNotice(lines.join(' '));
@@ -63,6 +67,10 @@ export function GenerateSundaysButton({ shelterId, shelterName, onDone }: {
     <>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      <CheckboxRow
+        label="Also offer the soonest open Sunday"
+        description="Separate from creating Sundays. Offers it to the next family with auto-scheduling on and this as their main shelter."
+        value={offerNext} onChange={setOfferNext} />
       <Button title={`Generate Sundays${shelterId ? '' : ' (all shelters)'}`}
         variant="secondary" loading={busy} onPress={() => void run()} />
     </>

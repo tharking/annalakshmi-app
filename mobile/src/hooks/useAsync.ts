@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 /** Small data-loading hook: loading / error / data + reload for pull-to-retry. */
 export function useAsync<T>(load: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | undefined>(undefined);
@@ -16,5 +17,13 @@ export function useAsync<T>(load: () => Promise<T>, deps: unknown[] = []) {
   }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void reload(); }, [reload, ...deps]);
+  // Refetch when the screen regains focus (tab switch / back), so
+  // queues and tab roots never show stale counts. First focus is
+  // the mount load above, so it is skipped.
+  const focusedOnce = useRef(false);
+  useFocusEffect(useCallback(() => {
+    if (!focusedOnce.current) { focusedOnce.current = true; return; }
+    void reload();
+  }, [reload]));
   return { data, error, loading, refreshing, reload };
 }

@@ -135,8 +135,12 @@ export const api = {
       method: 'POST', auth: false,
       body: { phone, ...(programSlug ? { program_slug: programSlug } : {}) },
     }),
-  verifyOtp: (phone: string, code: string) =>
-    request<OtpVerifyResponse>('auth/otp/verify/', { method: 'POST', body: { phone, code }, auth: false }),
+  verifyOtp: (phone: string, code: string, programSlug?: string) =>
+    request<OtpVerifyResponse>('auth/otp/verify/', {
+      method: 'POST', auth: false,
+      body: { phone, code,
+        ...(programSlug ? { program_slug: programSlug } : {}) },
+    }),
   me: () => request<User>('auth/me/'),
   updateMe: (body: { name: string }) =>
     request<User>('auth/me/', { method: 'PATCH', body }),
@@ -433,8 +437,10 @@ export const api = {
       { method: 'POST', body: { channel, ...(revoke ? { revoke: true } : {}) } }),
 
   // --- Shelters
-  shelters: (programSlug?: string) => list<Shelter>(
-    `shelters/${qs({ program: programSlug })}`),
+  shelters: (programSlug?: string, includeInactive = false) =>
+    list<Shelter>(`shelters/${qs({
+      program: programSlug,
+      include_inactive: includeInactive ? 'true' : undefined })}`),
   shelter: (id: Id) => request<Shelter>(`shelters/${id}/`),
   createShelter: (body: Partial<Shelter> & { program_slug?: string }) =>
     request<Shelter>('shelters/', { method: 'POST', body }),
@@ -493,7 +499,7 @@ export const api = {
   /** Generate upcoming Sundays (all my shelters, or one shelter).
    * Also offers the soonest open Sunday per shelter to the next
    * family, so callers confirm first. */
-  generateSundays: (shelterId?: Id, weeks = 12) =>
+  generateSundays: (shelterId?: Id, weeks = 12, offerNext = false) =>
     request<{ created_count: number; offers?: unknown[];
       offer_reports?: {
         shelter_name: string; date: string;
@@ -505,7 +511,8 @@ export const api = {
       }[] }>(
       'shifts/generate/', {
         method: 'POST',
-        body: { weeks, ...(shelterId ? { shelter_id: shelterId } : {}) },
+        body: { weeks, offer_next: offerNext,
+          ...(shelterId ? { shelter_id: shelterId } : {}) },
       }),
   createShift: (body: {
     shelter_id: Id; date: string; start_time?: string;
@@ -535,10 +542,18 @@ export const api = {
     family_name?: string;
   }) => request<Shift>(`shifts/${id}/host-submit/`,
     { method: 'POST', body }),
-  sundayPost: (id: Id) => request<{
+  sundayPost: (id: Id, familyName?: string) => request<{
     shift: Shift; caption: string; photos: Photo[];
     needs_family_name?: boolean;
-  }>(`shifts/${id}/post/`),
+  }>(`shifts/${id}/post/${qs({
+    family_name: familyName?.trim() || undefined })}`),
+  markReadyWithoutPics: (id: Id, reason: string, familyName?: string) =>
+    request<Shift>(`shifts/${id}/post/`, {
+      method: 'POST',
+      body: { action: 'mark_ready_without_pics', reason,
+        ...(familyName?.trim()
+          ? { family_name: familyName.trim() } : {}) },
+    }),
   confirmSundayPosted: (id: Id, familyName?: string) =>
     request<Shift>(`shifts/${id}/post/`, {
       method: 'POST',
@@ -635,7 +650,9 @@ export const api = {
     serves?: number; ingredients?: string; supplies?: string;
     prep_steps?: string; prep_time_minutes?: number;
   }) => request<Menu>('menus/', { method: 'POST', body }),
-  setSundayMenu: (id: Id, body: { menu_item_ids: Id[]; custom_menu?: string }) =>
+  setSundayMenu: (id: Id, body: {
+    menu_item_ids: Id[]; custom_menu?: string; custom_serves?: number;
+  }) =>
     request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body }),
   myDeliveryRuns: () => list<DeliveryRun>('delivery-runs/mine/'),
   updateDeliveryStatus: (id: Id, status: string) =>
@@ -644,6 +661,21 @@ export const api = {
     list<Photo>(`photos/${qs(query)}`),
   uploadPhoto: (formData: FormData) =>
     request<Photo>('photos/', { method: 'POST', formData }),
+  deletePhoto: (id: Id) =>
+    request<unknown>(`photos/${id}/`, { method: 'DELETE' }),
+  withdrawJoinRequest: (id: Id) =>
+    request<JoinRequest & { detail?: string }>(
+      `join-requests/${id}/withdraw/`, { method: 'POST', body: {} }),
+  organizerWaitlist: () => list<WaitlistEntry>('waitlist/'),
+  waitlistOfferNext: (id: Id) =>
+    request<{ detail?: string; blocked_reason?: string | null }>(
+      `waitlist/${id}/offer-next/`, { method: 'POST', body: {} }),
+  nudgeOffer: (id: Id) =>
+    request<Offer & { detail?: string; blocked_reason?: string | null }>(
+      `offers/${id}/nudge/`, { method: 'POST', body: {} }),
+  withdrawOffer: (id: Id) =>
+    request<Offer & { detail?: string }>(
+      `offers/${id}/withdraw/`, { method: 'POST', body: {} }),
 
   // --- Recognition & awards
   recognition: (programSlug?: string) => list<Recognition>(

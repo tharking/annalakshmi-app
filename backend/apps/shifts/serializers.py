@@ -24,6 +24,8 @@ from .models import (
 class MenuItemSerializer(serializers.ModelSerializer):
     # No auto unique validator: duplicates handled in view (409).
     name = serializers.CharField(max_length=160, validators=[])
+    # Required on create (no silent default 50); partial edits omit it.
+    serves = serializers.IntegerField(required=True)
 
     class Meta:
         model = MenuItem
@@ -41,6 +43,14 @@ class MenuItemSerializer(serializers.ModelSerializer):
 
     def validate_description(self, value):
         return (value or "").strip()
+
+    def validate(self, attrs):
+        # Serves is required when adding an item: no silent 50.
+        if self.instance is None and not attrs.get("serves"):
+            raise serializers.ValidationError(
+                {"serves": "How many meals does one batch serve? "
+                           "This is required."})
+        return attrs
 
     def validate_serves(self, value):
         if not value or value < 1 or value > 1000:
@@ -84,6 +94,8 @@ class ShiftSerializer(serializers.ModelSerializer):
     post_caption = serializers.SerializerMethodField()
     menu_items_detail = serializers.SerializerMethodField()
     menu_names = serializers.SerializerMethodField()
+    pending_applications = serializers.SerializerMethodField()
+    delivery_details = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -97,6 +109,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "assigned_family", "cook_family", "delivery_family",
                   "party_id", "primary_shift_id", "is_primary",
                   "is_linked", "linked_shifts", "group_basis", "group",
+                  "pending_applications", "delivery_details",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -186,6 +199,76 @@ class ShiftSerializer(serializers.ModelSerializer):
     def get_total_meals(self, obj) -> int:
         return sum(g.meals_needed for g in self._grouped(obj))
 
+    def get_pending_applications(self, obj) -> int:
+        # Organizers only: families asked count is queue detail.
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return 0
+        if not is_coordinator(user, program=obj.shelter.program):
+            return 0
+        primary = self._primary(obj)
+        return primary.applications.filter(status="pending").count()
+
+    def get_delivery_details(self, obj) -> dict | None:
+        """Pickup + drop-off for the delivery family (and host /
+        organizer): pickup address/time, host contact only when the
+        host member consented to share their phone with the shift
+        team, and each shelter's drop-off address/contact/meals.
+        Nobody else sees any of this."""
+        primary = self._primary(obj)
+        grouped = self._grouped(obj)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return None
+        fam = get_user_family(user)
+        from .services import slot_family
+        cook = slot_family(primary, "cook")
+        delivery = slot_family(primary, "delivery")
+        allowed = bool(
+            is_coordinator(user, program=primary.shelter.program)
+            or (fam and cook and fam.id == cook.id)
+            or (fam and delivery and fam.id == delivery.id))
+        if not allowed or (cook is None and delivery is None):
+            return None
+        party = self._group_party(obj)
+        pickup_address = (party.address if party and party.address
+                          else (cook.home_address if cook else ""))
+        host_contact = None
+        if cook is not None:
+            member = cook.members.filter(
+                consents__kind="contact_sharing",
+                consents__granted=True).exclude(phone="").first()
+            if member is not None:
+                host_contact = {"name": member.name,
+                                "phone": member.phone}
+        return {
+            "pickup": {
+                "label": "Host family's place",
+                "host_family": cook.name if cook else None,
+                "address": pickup_address or None,
+                "city": (party.city if party else
+                         (cook.city if cook else "")),
+                "area": (party.area if party else
+                         (cook.area if cook else "")),
+                "time": (primary.start_time.isoformat()
+                         if primary.start_time else None),
+                "host_contact": host_contact,
+            },
+            "dropoffs": [{
+                "shelter_id": str(g.shelter_id),
+                "name": g.shelter.name,
+                "address": g.shelter.address,
+                "city": g.shelter.city,
+                "area": g.shelter.area,
+                "contact_name": g.shelter.contact_name,
+                "contact_phone": g.shelter.contact_phone,
+                "meals_needed": g.meals_needed,
+            } for g in grouped],
+            "total_meals": sum(g.meals_needed for g in grouped),
+        }
+
     def get_menu_names(self, obj) -> list:
         return [m.name for m in self._primary(obj).menu_items.all()]
 
@@ -248,8 +331,11 @@ class ShiftSerializer(serializers.ModelSerializer):
             request = self.context.get("request")
             user = getattr(request, "user", None)
             fam = get_user_family(user)
+            from .services import slot_family as _slot_family
+            _delivery = _slot_family(primary, "delivery")
             allowed = bool(user and user.is_authenticated and (
                 is_coordinator(user, program=primary.shelter.program)
+                or (fam and _delivery and fam.id == _delivery.id)
                 or (fam and fam.id == party.host_family_id)
                 or (fam and party.join_requests.filter(
                     family=fam,
@@ -279,12 +365,20 @@ class ShiftSerializer(serializers.ModelSerializer):
 class ShiftOfferSerializer(serializers.ModelSerializer):
     shift = ShiftSerializer(read_only=True)
     family = PublicFamilySerializer(read_only=True)
+    expires_at = serializers.SerializerMethodField()
 
     class Meta:
         model = ShiftOffer
         fields = ["id", "shift", "family", "status", "role", "offered_at",
+                  "expires_at",
                   "responded_at", "decline_reason", "created_at", "updated_at"]
         read_only_fields = fields
+
+    def get_expires_at(self, obj):
+        if obj.status != ShiftOffer.Status.OFFERED:
+            return None
+        from .services import offer_expires_at
+        return offer_expires_at(obj).isoformat()
 
 
 class WaitlistEntrySerializer(serializers.ModelSerializer):
@@ -336,6 +430,7 @@ class CookingPartySerializer(serializers.ModelSerializer):
     menu_items = MenuItemSerializer(many=True, read_only=True)
     accepted_guest_count = serializers.ReadOnlyField()
     my_join_status = serializers.SerializerMethodField()
+    my_join_request_id = serializers.SerializerMethodField()
     group_shelters = serializers.SerializerMethodField()
     primary_shift_id = serializers.SerializerMethodField()
     linked_shifts = serializers.SerializerMethodField()
@@ -348,6 +443,7 @@ class CookingPartySerializer(serializers.ModelSerializer):
                   "start_time",
                   "address", "city", "area", "capacity_guests", "accepted_guest_count",
                   "status", "menu_items", "notes", "my_join_status",
+                  "my_join_request_id",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "host_family", "program", "status",
                             "primary_shift_id", "total_meals",
@@ -387,6 +483,16 @@ class CookingPartySerializer(serializers.ModelSerializer):
             return None
         jr = obj.join_requests.filter(family=fam).order_by("-created_at").first()
         return jr.status if jr else None
+
+    def get_my_join_request_id(self, obj) -> str | None:
+        request = self.context.get("request")
+        fam = get_user_family(getattr(request, "user", None))
+        if not fam:
+            return None
+        jr = obj.join_requests.filter(
+            family=fam, status__in=["pending", "accepted"]
+        ).order_by("-created_at").first()
+        return str(jr.id) if jr else None
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -429,12 +535,38 @@ class DeliveryRunSerializer(serializers.ModelSerializer):
 
 
 class PhotoSerializer(serializers.ModelSerializer):
+    can_delete = serializers.SerializerMethodField()
+
     class Meta:
         model = Photo
         fields = ["id", "uploaded_by", "shift", "party", "delivery_run",
-                  "image", "image_url",
+                  "image", "image_url", "can_delete",
                   "caption", "consent_confirmed", "created_at", "updated_at"]
-        read_only_fields = ["id", "uploaded_by", "created_at", "updated_at"]
+        read_only_fields = ["id", "uploaded_by", "can_delete",
+                            "created_at", "updated_at"]
+
+    def get_can_delete(self, obj) -> bool:
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        if obj.uploaded_by_id == user.id:
+            return True
+        fam = get_user_family(user)
+        if fam is not None:
+            if obj.party_id and obj.party.host_family_id == fam.id:
+                return True
+            if obj.shift_id:
+                from .services import primary_of, slot_family
+                cook = slot_family(primary_of(obj.shift), "cook")
+                if cook is not None and cook.id == fam.id:
+                    return True
+        program = None
+        if obj.shift_id:
+            program = obj.shift.shelter.program
+        elif obj.party_id:
+            program = obj.party.program
+        return bool(program and is_coordinator(user, program=program))
         extra_kwargs = {"shift": {"required": False, "allow_null": True},
                         "party": {"required": False, "allow_null": True},
                         "delivery_run": {"required": False, "allow_null": True}}

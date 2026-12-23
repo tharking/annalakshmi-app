@@ -69,7 +69,8 @@ class HostMenuTests(AnnalakshmiAPITestCase):
         auth(self.client, self.host_user)
         resp = self.client.post(
             f"/api/v1/shifts/{self.shift.id}/menu/",
-            {"menu_item_ids": [], "custom_menu": "Pizza and salad"},
+            {"menu_item_ids": [], "custom_menu": "Pizza and salad",
+             "custom_serves": 20},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(resp.data["menu_names"], ["Pizza and salad"])
@@ -135,6 +136,7 @@ class HostMenuTests(AnnalakshmiAPITestCase):
         auth(self.client, organizer)
         resp = self.client.post("/api/v1/menus/", {
             "name": "Samosa Platter", "category": "restaurant",
+            "serves": 20,
             "program_id": str(self.program.id)}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         # Non-member cannot add to this program; item not leaked to

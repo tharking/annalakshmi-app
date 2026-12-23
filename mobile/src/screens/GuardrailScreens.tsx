@@ -141,7 +141,7 @@ function CleanupSection({ slug, batch, members, onBatch }: {
       <Text style={typography.small}>
         Scope: only the {rows.length}{' '}
         {rows.length === 1 ? 'volunteer' : 'volunteers'} in this group
-        ({batchLabel(batch)}). Removing takes them out of the program
+        ({batchLabel(batch)}). Removing takes them out of Annalakshmi
         and cancels any queued welcome; marking only flags them for
         cleanup review.
         {scoped ? '' : ' This list could not be narrowed to the group, '
@@ -218,7 +218,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
         'Continue past the opt-out warning?',
         'Program opt-outs/STOPs in this trial are above the threshold. '
         + 'Clean the list first, or the WhatsApp account might get '
-        + 'blocked. Continuing sends the next batch anyway and records '
+        + 'blocked. Continuing sends the next group anyway and records '
         + 'that you acknowledged the warning.',
         'Continue anyway');
       if (!ok) return;
@@ -226,12 +226,12 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
     if (earlyOverride) {
       const ok = await confirmAction(
         'Override the observation window?',
-        'The next batch will send before the observation window ends, '
-        + 'so replies, opt-outs and blocks from this chunk may not '
+        'The next group will send before the observation window ends, '
+        + 'so replies, opt-outs and blocks from this group may not '
         + 'have arrived yet. Your acknowledgement and reason are '
         + 'recorded.'
         + (batch.warning_active
-          ? ' This batch also has an active opt-out warning, which '
+          ? ' This group also has an active opt-out warning, which '
             + 'you are acknowledging at the same time — both gates '
             + 'must be satisfied to continue.'
           : ''),
@@ -248,7 +248,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
       onBatch(updated);
       setOverrideAck(false); setOverrideReason('');
       setNotice(
-        `Next batch sent: ${updated.metrics.sent} sent so far, `
+        `Next group sent: ${updated.metrics.sent} sent so far, `
         + `${updated.metrics.queued} still queued. Sending pauses again `
         + 'for your review — it never auto-sends.');
     } catch (e) {
@@ -257,7 +257,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
         const bodyBatch = (e.body as { batch?: WhatsAppSendBatch } | undefined)
           ?.batch;
         if (bodyBatch) onBatch(bodyBatch); else onRefresh();
-        setError(`${e.message} Nothing was sent. The batch state below `
+        setError(`${e.message} Nothing was sent. The group state below `
           + 'is current — review it before trying again.');
       } else {
         setError(errText(e, 'Continue did not go through. Nothing was sent.'));
@@ -267,8 +267,8 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
 
   const pause = async () => {
     const ok = await confirmAction(
-      'Pause this batch?',
-      'No more welcome messages will send from this batch until you resume it.',
+      'Pause this group?',
+      'No more welcome messages will send from this group until you resume it.',
       'Pause');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -292,8 +292,8 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
             title={gate.locked
               ? `Continue locked${gate.unlocksAt ? ` — unlocks in ${formatCountdown(gate.unlocksAt.getTime() - Date.now())}` : ''}`
               : batch.status === 'paused'
-                ? `Resume — send next batch (up to ${batch.batch_size})`
-                : `Continue — send next batch (up to ${batch.batch_size})`}
+                ? `Resume — send next group (up to ${batch.batch_size})`
+                : `Continue — send next group (up to ${batch.batch_size})`}
             loading={busy} disabled={gate.locked}
             onPress={() => void continueBatch(false)} />
           {gate.locked ? (
@@ -301,12 +301,12 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
               <Text style={typography.heading}>Override and continue early</Text>
               <CheckboxRow
                 label="I understand I am sending before the observation window ends"
-                description="Replies, opt-outs and blocks from this chunk may not have arrived yet. Sending anyway can put the WhatsApp account at risk, and this override is recorded with my name."
+                description="Replies, opt-outs and blocks from this group may not have arrived yet. Sending anyway can put the WhatsApp account at risk, and this override is recorded with my name."
                 value={overrideAck} onChange={setOverrideAck} />
               <TextField label="Reason for sending early (required, recorded)"
                 value={overrideReason} onChangeText={setOverrideReason}
                 multiline placeholder="e.g. Shelter Sunday this weekend needs these volunteers now" />
-              <Button title="Override and send next batch" variant="danger"
+              <Button title="Override and send next group" variant="danger"
                 loading={busy}
                 disabled={!overrideAck || !overrideReason.trim()}
                 onPress={() => void continueBatch(true)} />

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { displayName, isUnnamed } from '../utils/displayName';
-import { Image, Share, Text, View } from 'react-native';
+import { Image, Modal, Pressable, Share, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
@@ -19,6 +19,7 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
+import { statusLabel } from '../utils/labels';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -42,6 +43,10 @@ export interface PoolFamily {
   /** City/area, members, joined date, mapped shelters — tells
    * same-named (or unnamed) families apart without phone/email. */
   distinguish?: string;
+  memberNames?: string[];
+  memberPhones?: string[];
+  mainShelterName?: string;
+  autoOn?: boolean;
 }
 
 const fairnessLabelFor = (services?: number, lastServed?: string | null,
@@ -112,16 +117,17 @@ export function useVolunteerPool(shelterId: Id) {
         s => s.is_active && String(s.shelter_id) !== String(shelterId));
       let rank = 3;
       let detail: string | undefined;
-      if (here?.is_active && here.preferred) {
-        rank = 0; detail = 'preferred here';
-      } else if (here?.is_active && here.eligible) {
-        rank = 1; detail = 'mapped here';
+      const mainHere = Boolean(here?.is_main_shelter || here?.is_main);
+      if (mainHere && m.auto_scheduling_on) {
+        rank = 0; detail = 'main shelter, auto-scheduling on';
+      } else if (mainHere) {
+        rank = 1; detail = 'main shelter here';
       } else if (here?.is_active) {
-        rank = 4; detail = 'mapped here, not eligible';
+        rank = 2; detail = 'joined this shelter';
       } else if (here) {
         rank = 5; detail = 'left this shelter';
       } else if (elsewhere.length) {
-        detail = `mapped to ${elsewhere.map(s => s.shelter_name).join(', ')}`;
+        detail = `joined ${elsewhere.map(s => s.shelter_name).join(', ')}`;
       }
       const award = awardByFamily.get(String(id));
       const calc = computed.get(String(id));
@@ -140,8 +146,8 @@ export function useVolunteerPool(shelterId: Id) {
           ? `${m.family.member_count} member${m.family.member_count === 1 ? '' : 's'}` : '',
         m.created_at ? `joined ${formatDate(m.created_at.slice(0, 10))}` : '',
         mappings.filter((x) => x.is_active).length
-          ? `mapped: ${mappings.filter((x) => x.is_active)
-            .map((x) => x.shelter_name).join(', ')}` : 'not mapped anywhere',
+          ? `joined: ${mappings.filter((x) => x.is_active)
+            .map((x) => x.shelter_name).join(', ')}` : 'no shelter joined yet',
       ].filter(Boolean).join(' · ');
       return [{
         rank,
@@ -149,6 +155,11 @@ export function useVolunteerPool(shelterId: Id) {
           id, name: rawName,
           placeholder: isUnnamed(rawName), distinguish,
           detail, mappedHere: Boolean(here?.is_active),
+          memberNames: m.member_names ?? [],
+          memberPhones: m.member_phones ?? [],
+          mainShelterName: mappings.find(
+            (x) => x.is_main_shelter || x.is_main)?.shelter_name,
+          autoOn: Boolean(m.auto_scheduling_on),
           servicesLast12m, lastServed, upcomingAssignments,
           fairnessLabel: m.fairness_note
             ?? fairnessLabelFor(servicesLast12m, lastServed, upcomingAssignments, {
@@ -225,7 +236,7 @@ export function ShelterManageScreen(
           <Chip key={key} label={label} selected={section === key}
             onPress={() => setSection(key)} />
         ))}
-        <Chip label="Ready / waiting queue" onPress={() => navigation.navigate(
+        <Chip label="Thank-you posts" onPress={() => navigation.navigate(
           'RecognitionQueue', { shelterId, shelterName })} />
         <Chip label="Organizers" onPress={() => navigation.navigate(
           'Coordinators', { shelterId, shelterName })} />
@@ -251,17 +262,27 @@ function ShelterClosureSection({ shelterId, shelterName }: {
   shelterId: Id; shelterName?: string;
 }) {
   const navigation = useNav();
+  const shelter = useAsync(() => api.shelter(shelterId), [shelterId]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const reopen = async () => {
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await api.updateShelter(shelterId, { is_active: true });
+      setNotice(`${shelterName ?? 'Shelter'} reopened. Generate Sundays or add volunteers next.`);
+      await shelter.reload();
+    } catch (e) { setError(errText(e, 'Could not reopen the shelter.')); }
+    finally { setBusy(false); }
+  };
   const close = async () => {
     const ok = await confirmAction(
       `Close ${shelterName ?? 'this shelter'}?`,
       'Upcoming Sundays here will be cancelled and assigned families '
-      + 'notified. The shelter becomes inactive (hidden from signup '
-      + 'and scheduling) until an organizer reopens it in Edit '
-      + 'shelter. Past Sundays and history stay.',
+      + 'notified. The shelter is closed (hidden from signup and '
+      + 'scheduling) until an organizer reopens it here in Manage. '
+      + 'Past Sundays and history stay.',
       'Close shelter');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -286,9 +307,19 @@ function ShelterClosureSection({ shelterId, shelterName }: {
         placeholder="e.g. Renovation until March" />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Close shelter and cancel upcoming Sundays"
-        variant="danger" loading={busy} onPress={() => void close()} />
-      <Button title="Reopen / edit shelter" variant="ghost"
+      {shelter.data?.is_active === false ? (<>
+        <Notice message="This shelter is closed. Reopen it to take Sundays again." />
+        <Button title="Reopen shelter" loading={busy}
+          onPress={() => void reopen()} />
+        <GenerateSundaysButton shelterId={shelterId}
+          shelterName={shelterName} />
+        <Button title="Add volunteers" variant="secondary"
+          onPress={() => navigation.navigate('Volunteers')} />
+      </>) : (
+        <Button title="Close shelter and cancel upcoming Sundays"
+          variant="danger" loading={busy} onPress={() => void close()} />
+      )}
+      <Button title="Edit shelter" variant="ghost"
         onPress={() => navigation.navigate('ShelterEdit', { shelterId })} />
     </Card>
   );
@@ -448,104 +479,74 @@ function ApplicationsSection({ shelterId }: { shelterId: Id }) {
 }
 
 function VolunteersSection({ shelterId }: { shelterId: Id }) {
+  const navigation = useNav();
   const mappings = useAsync(
     () => api.shelterVolunteers(shelterId), [shelterId]);
-  const pool = useVolunteerPool(shelterId);
-  const [busyId, setBusyId] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-
-  const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
-    setBusyId(key); setError(undefined); setNotice(undefined);
-    try {
-      await fn();
-      if (done) setNotice(done);
-      await mappings.reload();
-      await pool.reload();
-    } catch (e) { setError(errText(e, 'That did not go through.')); }
-    finally { setBusyId(undefined); }
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const rows = (mappings.data ?? []).filter((m) => m.is_active !== false);
+  const mainRows = rows.filter(
+    (m) => m.is_main_shelter || m.is_main);
+  const joinedRows = rows.filter(
+    (m) => !(m.is_main_shelter || m.is_main));
+  const matches = (m: (typeof rows)[number]) => {
+    const q = query.trim().toLowerCase();
+    return !q || displayName(m.family_name).toLowerCase().includes(q)
+      || (m.family_area ?? '').toLowerCase().includes(q);
   };
-  const mappedIds = new Set((mappings.data ?? []).map((m) => String(m.family)));
-  const unmapped = (pool.data ?? []).filter((f) => !mappedIds.has(String(f.id)));
-
+  const row = (m: (typeof rows)[number], main: boolean) => (
+    <Card key={String(m.id)}>
+      <Text style={typography.body}>{displayName(m.family_name)}</Text>
+      <Text style={typography.small}>
+        {main ? 'Main shelter here' : 'Joined this shelter'}
+        {m.family_area ? ` · ${m.family_area}` : ''}
+      </Text>
+      {m.fairness ? (
+        <Text style={typography.small}>
+          Fair turn: {fairnessLabelFor(
+            m.fairness.services_last_12m ?? m.fairness.services_12m,
+            m.fairness.last_served,
+            m.fairness.has_upcoming_accepted_shift ? 1 : 0,
+            { target: m.fairness.target_services_per_year })}
+        </Text>
+      ) : null}
+      <Button title={`Open ${displayName(m.family_name)}`}
+        variant="secondary"
+        onPress={() => navigation.navigate('VolunteerDetail',
+          { familyId: m.family })} />
+    </Card>
+  );
+  const visibleMain = mainRows.filter(matches);
+  const visibleJoined = joinedRows.filter(matches);
+  const cap = showAll ? 1000 : 10;
   return (
     <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Families who serve here</Text>
+      <Text style={typography.heading}>Main-shelter families</Text>
       <Text style={typography.small}>
-        Regulars here are offered Sundays first, and &ldquo;ask us
-        first&rdquo; families before other regulars. Turn off
-        &ldquo;can be offered Sundays&rdquo; to pause offers to a
-        family without removing them.
+        Read-only. A family gets automatic Sunday offers only when
+        this is their main shelter and auto-scheduling is on. That
+        is set on the family page, so there are no switches here to
+        disagree with it.
       </Text>
+      <TextField label="Search families" value={query}
+        onChangeText={setQuery} placeholder="Type a name or area"
+        autoCapitalize="none" />
       {mappings.loading ? <Loading />
         : mappings.error ? <ErrorState message={mappings.error} onRetry={mappings.reload} />
-        : (mappings.data ?? []).length === 0
-          ? <EmptyState title="No regular families here yet"
-              message="Next: add a volunteer family below, or families can join this shelter themselves from My shelters." />
-          : (mappings.data ?? []).map((m) => (
-            <Card key={String(m.id)}>
-              <Text style={typography.body}>{displayName(m.family_name)}</Text>
-              <Text style={typography.small}>
-                {[m.family_area, m.primary_phone].filter(Boolean).join(' · ')}
-                {m.source ? ` · ${{ self: 'joined themselves', supervisor: 'added by an organizer', import: 'from past records' }[m.source] ?? m.source.replace(/_/g, ' ')}` : ''}
-              </Text>
-              {m.fairness ? (
-                <Text style={typography.small}>
-                  Fair turn: {fairnessLabelFor(
-                    m.fairness.services_last_12m ?? m.fairness.services_12m,
-                    m.fairness.last_served,
-                    m.fairness.has_upcoming_accepted_shift ? 1 : 0,
-                    { target: m.fairness.target_services_per_year,
-                      distanceLabel: m.fairness.distance?.label,
-                      prefers: m.fairness.distance?.prefers_this_shelter })}
-                </Text>
-              ) : null}
-              <ToggleRow label="Can be offered Sundays here" value={m.eligible}
-                onChange={(v) => void act(String(m.id),
-                  () => api.updateShelterVolunteer(shelterId, m.family,
-                    { eligible: v }))} />
-              <ToggleRow label="Ask this family first" value={m.preferred}
-                onChange={(v) => void act(String(m.id),
-                  () => api.updateShelterVolunteer(shelterId, m.family,
-                    { preferred: v }))} />
-              <Button title="Remove from this shelter" variant="danger"
-                disabled={busyId === String(m.id)}
-                onPress={async () => {
-                  const ok = await confirmAction(
-                    `Remove ${displayName(m.family_name)} from this shelter?`,
-                    'They will no longer be joined to this shelter. If this is their main shelter, automatic Sunday offers stop until an organizer sets another main shelter. Their family and history stay, and they can rejoin any time.',
-                    'Remove');
-                  if (!ok) return;
-                  void act(String(m.id),
-                    () => api.removeShelterVolunteer(shelterId, m.family),
-                    'Removed from this shelter.');
-                }} />
-            </Card>))}
-      <Card>
-        <Text style={typography.heading}>Add a family to this shelter</Text>
-        <Text style={typography.small}>
-          Volunteer families who are not regulars here yet.
-        </Text>
-        {pool.loading ? <Loading />
-          : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
-          : unmapped.length === 0
-            ? <Text style={typography.small}>
-                Every volunteer family is already a regular here.
-              </Text>
-            : unmapped.map((f) => (
-              <Button key={String(f.id)} variant="secondary"
-                title={f.placeholder
-                  ? `Name not added yet (${f.distinguish}) — add name first`
-                  : `Add ${displayName(f.name)}${f.distinguish ? ` · ${f.distinguish}` : ''}${f.detail ? ` (${f.detail})` : ''}`}
-                disabled={busyId === String(f.id) || f.placeholder}
-                onPress={() => void act(String(f.id),
-                  () => api.addShelterVolunteer(shelterId,
-                    { family_id: f.id, eligible: true }),
-                  `${f.name} added to this shelter.`)} />
-            ))}
-      </Card>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
+        : (<>
+          {visibleMain.length === 0
+            ? <EmptyState title="No main-shelter families yet"
+                message="Set a family's main shelter on their page in Volunteers, then turn on auto-scheduling." />
+            : visibleMain.slice(0, cap).map((m) => row(m, true))}
+          {visibleJoined.length ? (<>
+            <Text style={typography.heading}>Also joined here</Text>
+            {visibleJoined.slice(0, cap).map((m) => row(m, false))}
+          </>) : null}
+          {visibleMain.length + visibleJoined.length > 10 ? (
+            <Button title={showAll ? 'Show fewer' : 'Show more'}
+              variant="secondary" onPress={() => setShowAll(!showAll)} />
+          ) : null}
+        </>)}
     </View>
   );
 }
@@ -572,15 +573,15 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
     <View style={{ gap: 12 }}>
       <Text style={typography.heading}>Shelter menu</Text>
       <Text style={typography.small}>
-        Selected from the shared menu library. New Sundays inherit this
-        menu; serves can be overridden per shelter.
+        Selected from the shared menu list. New Sundays inherit this
+        menu; serves can be changed for this shelter.
       </Text>
       {selections.loading ? <Loading />
         : selections.error
           ? <ErrorState message={selections.error} onRetry={selections.reload} />
           : (selections.data ?? []).length === 0
             ? <EmptyState title="No menu selected yet"
-                message="Next: add items from the menu library below — new Sundays inherit them." />
+                message="Next: add items from the menu list below — new Sundays inherit them." />
             : (selections.data ?? []).map(s => (
               <Card key={String(s.id)}>
                 <Text style={typography.body}>
@@ -593,33 +594,33 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
                 </Text>
                 {s.menu_item_detail?.description
                   ? <Text style={typography.small}>{s.menu_item_detail.description}</Text> : null}
-                <TextField label="Serves override (blank = library serves)"
+                <TextField label="Serves for this shelter (blank = menu list serves)"
                   value={overrides[String(s.id)]
                     ?? (s.serves_override ? String(s.serves_override) : '')}
                   onChangeText={(v) => setOverrides(
                     (o) => ({ ...o, [String(s.id)]: v }))}
                   keyboardType="number-pad" />
-                <Button title="Save override" variant="secondary"
+                <Button title="Save" variant="secondary"
                   disabled={busyId === String(s.id)}
                   onPress={() => void act(String(s.id), () => {
                     const raw = (overrides[String(s.id)] ?? (s.serves_override ? String(s.serves_override) : '')).trim();
-                    if (raw && (!Number.isFinite(Number(raw)) || Number(raw) <= 0)) throw new Error('Serves override must be a positive number, or blank.');
+                    if (raw && (!Number.isFinite(Number(raw)) || Number(raw) <= 0)) throw new Error('Serves must be a positive number, or blank.');
                     return api.updateShelterMenu(shelterId, s.id, {
                       serves_override: raw ? Number(raw) : null,
                     });
-                  }, 'Serves override saved.')} />
+                  }, 'Serves saved.')} />
                 <Button title="Remove from shelter menu" variant="danger"
                   disabled={busyId === String(s.id)}
                   onPress={() => void act(String(s.id),
                     () => api.removeShelterMenu(shelterId, s.id),
                     'Removed from this shelter menu.')} />
               </Card>))}
-      <Text style={typography.heading}>Menu library</Text>
+      <Text style={typography.heading}>Menu list</Text>
       {library.loading ? <Loading />
         : library.error ? <ErrorState message={library.error} onRetry={library.reload} />
         : (library.data ?? []).length === 0
-          ? <EmptyState title="Menu library is empty"
-              message="Next: open a Sunday's menu and add a menu item there; it joins this library for everyone." />
+          ? <EmptyState title="Menu list is empty"
+              message="Next: open a Sunday's menu and add a menu item there; it joins this list for everyone." />
           : (library.data ?? []).map((m) => (
             <Card key={String(m.id)}>
               <Text style={typography.body}>{m.name ?? 'Menu'}</Text>
@@ -669,6 +670,9 @@ export function ShiftManageScreen(
   const [groupNearby, setGroupNearby] = useState(true);
   const [familyId, setFamilyId] = useState<Id | undefined>();
   const [poolQuery, setPoolQuery] = useState('');
+  const [poolShowAll, setPoolShowAll] = useState(false);
+  const waitlist = useAsync(
+    () => api.organizerWaitlist().catch(() => []), []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -835,8 +839,22 @@ export function ShiftManageScreen(
       `Assign ${soloMeals} meals`,
     ];
   };
+  const assignMeals = role === 'cook_delivery' && groupNearby
+    && groupingAdds ? groupedMeals : soloMeals;
   return (
-    <Screen>
+    <Screen footer={String(s.date) >= localTodayISO() ? (
+      <Button loading={busy} disabled={!familyId}
+        title={familyId
+          ? `Assign ${displayName(selectedFamily?.name)} · ${assignMeals} meals`
+          : 'Pick a family above to assign'}
+        onPress={() => familyId && void act(
+          () => api.assignShift(shiftId, familyId, role,
+            role === 'cook_delivery' && groupNearby),
+          role === 'cook_delivery' && groupNearby && groupingAdds
+            ? `Assignment saved: ${groupedMeals} meals across ${groupedCount} shelters. The family is notified on WhatsApp.`
+            : 'Assignment saved. The family is notified on WhatsApp.',
+          assignConfirm())} />
+    ) : undefined}>
       <Text style={typography.title}>{s.shelter?.name ?? 'Sunday'}</Text>
       <Text style={typography.body}>
         {formatDate(s.date)}
@@ -854,6 +872,80 @@ export function ShiftManageScreen(
           Sunday. Unassigning the cook here detaches this shelter;
           the linked shelters keep their host.
         </Text>
+      ) : null}
+      <Text style={typography.heading}>Asks to serve</Text>
+      {applications.loading ? <Loading />
+        : applications.error
+          ? <ErrorState message={applications.error} onRetry={applications.reload} />
+          : (applications.data ?? []).length === 0
+            ? <EmptyState title="No asks to serve for this Sunday"
+                message="Next: assign a family above — fair turns are shown next to each name." />
+            : (applications.data ?? []).map((a) => (
+              <ApplicationCard key={String(a.id)} application={a}
+                fairnessLabel={(pool.data ?? []).find(
+                  (f) => String(f.id) === String(a.family?.id))?.fairnessLabel}
+                onDone={async () => {
+                  await applications.reload();
+                  await shift.reload();
+                  await pool.reload();
+                }} />))}
+      {(s.offers ?? []).filter((o) => o.status === 'offered').length ? (
+        <Card>
+          <Text style={typography.heading}>Offered, waiting for a reply</Text>
+          {(s.offers ?? []).filter((o) => o.status === 'offered').map((o) => (
+            <View key={String(o.id)} style={{ gap: 4 }}>
+              <Text style={typography.body}>
+                Offered to {displayName(o.family?.name, 'a family')}
+                {o.expires_at
+                  ? ` · expires ${formatDate(o.expires_at.slice(0, 10))}` : ''}
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Button title="Nudge" variant="secondary" disabled={busy}
+                  onPress={() => void act(async () => {
+                    const r = await api.nudgeOffer(o.id);
+                    if (r.blocked_reason) throw new Error(r.blocked_reason);
+                  }, 'Nudge sent.')} />
+                <Button title="Withdraw offer" variant="ghost" disabled={busy}
+                  onPress={() => void act(
+                    () => api.withdrawOffer(o.id),
+                    'Offer withdrawn. This Sunday is open again.',
+                    ['Withdraw this offer?',
+                      'The family will be told the offer is withdrawn.',
+                      'Withdraw'])} />
+                <Button title="Reassign" variant="ghost" disabled={busy}
+                  onPress={() => void act(
+                    () => api.withdrawOffer(o.id),
+                    'Offer withdrawn. Pick a family below to assign.',
+                    ['Reassign this Sunday?',
+                      'The current offer is withdrawn first, then you pick the new family below.',
+                      'Withdraw and reassign'])} />
+              </View>
+            </View>
+          ))}
+        </Card>
+      ) : null}
+      {(waitlist.data ?? []).filter((w) => w.status === 'waiting'
+        && (!w.shelter || String(w.shelter) === String(shelterId))).length ? (
+        <Card>
+          <Text style={typography.heading}>Waitlist</Text>
+          {(waitlist.data ?? []).filter((w) => w.status === 'waiting'
+            && (!w.shelter || String(w.shelter) === String(shelterId)))
+            .slice(0, 10).map((w) => (
+            <View key={String(w.id)} style={{ gap: 4 }}>
+              <Text style={typography.body}>
+                {displayName(w.family?.name, 'A family')} is waiting
+                {w.shelter_name ? ` for ${w.shelter_name}` : ''}
+              </Text>
+              <Button title="Offer next open Sunday" variant="secondary"
+                disabled={busy}
+                onPress={() => void act(async () => {
+                  const r = await api.waitlistOfferNext(w.id);
+                  if (r.blocked_reason) throw new Error(r.blocked_reason);
+                  await waitlist.reload();
+                }, 'Next open Sunday offered.')} />
+            </View>
+          ))}
+        </Card>
       ) : null}
       <Card>
         <Text style={typography.heading}>Current assignment</Text>
@@ -971,19 +1063,38 @@ export function ShiftManageScreen(
                 onAction={() => navigation.navigate('Volunteers')} />
             : (<>
               <TextField label="Search families" value={poolQuery}
-                onChangeText={setPoolQuery} placeholder="Type a name" autoCapitalize="none" />
-              {(pool.data ?? []).filter((f) => !poolQuery.trim()
-                || f.name.toLowerCase().includes(poolQuery.trim().toLowerCase())
-                || (f.distinguish ?? '').toLowerCase()
-                  .includes(poolQuery.trim().toLowerCase()))
-                .slice(0, 30).map((f) => (
-              <Chip key={String(f.id)}
-                label={f.placeholder
-                  ? `Name not added yet (${f.distinguish}) — add their name in Volunteers before assigning`
-                  : `${displayName(f.name)}${f.distinguish ? ` · ${f.distinguish}` : ''} · ${f.fairnessLabel}${f.detail ? ` · ${f.detail}` : ''}`}
-                selected={String(familyId) === String(f.id)}
-                onPress={f.placeholder ? undefined : () => setFamilyId(f.id)} />
-              ))}
+                onChangeText={setPoolQuery}
+                placeholder="Name, member, phone, main shelter"
+                autoCapitalize="none" />
+              {(() => {
+                const q = poolQuery.trim().toLowerCase();
+                const digits = q.replace(/\D/g, '');
+                const filtered = (pool.data ?? []).filter((f) => !q
+                  || f.name.toLowerCase().includes(q)
+                  || (f.memberNames ?? []).some(
+                    (n) => n.toLowerCase().includes(q))
+                  || (f.mainShelterName ?? '').toLowerCase().includes(q)
+                  || (f.distinguish ?? '').toLowerCase().includes(q)
+                  || (digits.length >= 3 && (f.memberPhones ?? []).some(
+                    (p) => p.replace(/\D/g, '').includes(digits))));
+                const shown = poolShowAll ? filtered : filtered.slice(0, 10);
+                return (<>
+                  {shown.map((f) => (
+                    <Chip key={String(f.id)}
+                      label={f.placeholder
+                        ? `Name not added yet (${f.distinguish}) — add their name in Volunteers before assigning`
+                        : `${displayName(f.name)}${f.autoOn ? ' · auto-scheduling on' : ''}${f.distinguish ? ` · ${f.distinguish}` : ''} · ${f.fairnessLabel}${f.detail ? ` · ${f.detail}` : ''}`}
+                      selected={String(familyId) === String(f.id)}
+                      onPress={f.placeholder ? undefined : () => setFamilyId(f.id)} />
+                  ))}
+                  {filtered.length > 10 ? (
+                    <Button title={poolShowAll ? 'Show fewer'
+                      : `Show more (${filtered.length - 10} more)`}
+                      variant="secondary"
+                      onPress={() => setPoolShowAll(!poolShowAll)} />
+                  ) : null}
+                </>);
+              })()}
               </>)}
         {familyId ? (() => {
           const selected = (pool.data ?? []).find(
@@ -1003,32 +1114,8 @@ export function ShiftManageScreen(
             </Text>
           ) : null;
         })() : null}
-        <Button title={familyId ? "Assign selected family" : "Pick a family above to assign"} loading={busy} disabled={!familyId}
-          onPress={() => familyId && void act(
-            () => api.assignShift(shiftId, familyId, role,
-              role === 'cook_delivery' && groupNearby),
-            role === 'cook_delivery' && groupNearby && groupingAdds
-              ? `Assignment saved: ${groupedMeals} meals across ${groupedCount} shelters. The family is notified on WhatsApp.`
-              : 'Assignment saved. The family is notified on WhatsApp.',
-            assignConfirm())} />
       </Card>
       )}
-      <Text style={typography.heading}>Asks to serve</Text>
-      {applications.loading ? <Loading />
-        : applications.error
-          ? <ErrorState message={applications.error} onRetry={applications.reload} />
-          : (applications.data ?? []).length === 0
-            ? <EmptyState title="No asks to serve for this Sunday"
-                message="Next: assign a family above — fair turns are shown next to each name." />
-            : (applications.data ?? []).map((a) => (
-              <ApplicationCard key={String(a.id)} application={a}
-                fairnessLabel={(pool.data ?? []).find(
-                  (f) => String(f.id) === String(a.family?.id))?.fairnessLabel}
-                onDone={async () => {
-                  await applications.reload();
-                  await shift.reload();
-                  await pool.reload();
-                }} />))}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       <SundayExceptionsCard shiftId={shiftId} date={String(s.date)}
@@ -1153,10 +1240,11 @@ function RecognitionCard({ post, onDone }: {
     <Card>
       <Text style={typography.body}>{post.title ?? displayName(post.family_name, 'Thank-you post')}</Text>
       <Text style={typography.small}>
-        {[post.shelter_name, post.family_name ? displayName(post.family_name, 'host family') : null, post.award_tier]
+        {[post.shelter_name, post.family_name ? displayName(post.family_name, 'host family') : null,
+          post.award_tier ? statusLabel(post.award_tier) : null]
           .filter(Boolean).join(' · ')}
       </Text>
-      {post.status ? <Chip label={post.status} selected={post.status === 'approved'} /> : null}
+      {post.status ? <Chip label={statusLabel(post.status)} selected={post.status === 'approved'} /> : null}
       {post.body ? <Text style={typography.body}>{post.body}</Text> : null}
       {post.rejection_reason
         ? <Text style={typography.small}>Rejected: {post.rejection_reason}</Text> : null}
@@ -1164,7 +1252,7 @@ function RecognitionCard({ post, onDone }: {
         <>
           <TextField label="Title" value={title} onChangeText={setTitle} />
           <TextField label="Post text" value={body} onChangeText={setBody} multiline />
-          <Button title="Save edit" loading={busy} onPress={() => void act(async () => {
+          <Button title="Save" loading={busy} onPress={() => void act(async () => {
             await api.updateRecognition(id, { title, body });
             setEditing(false);
             return 'Post updated (a rejected post returns to draft).';
@@ -1177,7 +1265,7 @@ function RecognitionCard({ post, onDone }: {
       {!editing && (post.status === 'draft' || post.status === 'rejected') ? (
         <Button title="Approve" loading={busy} onPress={() => void act(async () => {
           await api.approveRecognition(id);
-          return 'Approved. It can now be published.';
+          return 'Approved. It can now be published from the Approved section.';
         })} />
       ) : null}
       {!editing && post.status === 'approved' ? (
@@ -1221,7 +1309,11 @@ function WaitingForPicsCard({ item, onDone }: {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [forceNext, setForceNext] = useState(false);
+  const [reason, setReason] = useState('');
+  const [familyName, setFamilyName] = useState(
+    item.needs_family_name ? '' : (item.family_name ?? ''));
   const checklist = item.checklist ?? [];
+  const missing = checklist.filter((c) => !c.done);
   const nudge = async () => {
     const missingLabels = checklist.filter((c) => !c.done)
       .map((c) => c.label.toLowerCase()).join(', ');
@@ -1236,10 +1328,9 @@ function WaitingForPicsCard({ item, onDone }: {
     try {
       const result = await api.nudgeWaitingForPics(item.shift_id, forceNext);
       setForceNext(false);
-      setNotice(result.notification.status === 'blocked'
-        ? `Nudge blocked by WhatsApp policy (${result.notification.blocked_reason ?? 'not sent'}). `
-          + 'Check their WhatsApp permission, or contact them directly.'
-        : result.detail);
+      if (result.notification.status === 'blocked') {
+        setError(`Message not sent: ${result.notification.blocked_reason ?? 'WhatsApp messages are off for this family'}. Contact them directly, or upload pics for them below.`);
+      } else setNotice(result.detail);
       await onDone();
     } catch (e) {
       const message = errText(e, 'Could not send the nudge.');
@@ -1267,8 +1358,43 @@ function WaitingForPicsCard({ item, onDone }: {
       ))}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title={forceNext ? 'Nudge again anyway' : 'Nudge host family'}
+      {missing.length ? (
+        <Text style={typography.small}>
+          Still needed: {missing.map((c) => c.detail
+            ? `${c.label} (${c.detail})` : c.label).join('; ')}.
+        </Text>
+      ) : null}
+      <Button title="Upload pics for them" variant="secondary"
+        onPress={() => navigation.navigate('PhotoUpload',
+          { shiftId: item.shift_id })} />
+      <Button title={forceNext ? 'Message host again anyway' : 'Message host'}
         loading={busy} onPress={() => void nudge()} />
+      {item.needs_family_name ? (
+        <TextField label="Host family name" value={familyName}
+          onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
+      ) : null}
+      <TextField label="No pics? Reason (required to mark ready without pics)"
+        value={reason} onChangeText={setReason}
+        placeholder="e.g. Host has no photos, confirmed by phone" />
+      <Button title="Mark ready without pics" variant="ghost"
+        disabled={busy || !reason.trim()
+          || (item.needs_family_name && !familyName.trim())}
+        onPress={() => void (async () => {
+          const ok = await confirmAction(
+            'Mark ready without pics?',
+            `Reason recorded: ${reason.trim()}. This Sunday moves to Ready to post with no photos.`,
+            'Mark ready');
+          if (!ok) return;
+          setBusy(true); setError(undefined); setNotice(undefined);
+          try {
+            await api.markReadyWithoutPics(
+              item.shift_id, reason.trim(), familyName.trim() || undefined);
+            setNotice('Marked ready without pics.');
+            await onDone();
+          } catch (e) {
+            setError(errText(e, 'Could not mark ready.'));
+          } finally { setBusy(false); }
+        })()} />
       <Button title="Open Sunday" variant="ghost"
         onPress={() => navigation.navigate('ShiftManage',
           { shiftId: item.shift_id })} />
@@ -1333,6 +1459,9 @@ export function RecognitionQueueScreen(
   const [readyBusy, setReadyBusy] = useState<string | undefined>();
   const [readyNotice, setReadyNotice] = useState<string | undefined>();
   const [readyNames, setReadyNames] = useState<Record<string, string>>({});
+  const [readyError, setReadyError] = useState<string | undefined>();
+  const [captions, setCaptions] = useState<Record<string, string>>({});
+  const [zoomPhoto, setZoomPhoto] = useState<string | undefined>();
   // Prefill the host name from the queue item when it is a real
   // name; only placeholder names need typing.
   React.useEffect(() => {
@@ -1389,34 +1518,62 @@ export function RecognitionQueueScreen(
         Host: {displayName(item.family_name, 'host family')} ·{' '}
         {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
       </Text>
+      <Text style={typography.small}>
+        {item.photos.length} photo{item.photos.length === 1 ? '' : 's'}.
+        Tap a photo to see it bigger.
+      </Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {item.photos.slice(0, 6).map((uri) => (
-          <Image key={uri} source={{ uri }}
-            style={{ width: 96, height: 96, borderRadius: 12 }}
-            accessibilityLabel="Service photo" />
+        {item.photos.map((uri) => (
+          <Pressable key={uri} onPress={() => setZoomPhoto(uri)}>
+            <Image source={{ uri }}
+              style={{ width: 96, height: 96, borderRadius: 12 }}
+              accessibilityLabel="Service photo, tap to zoom" />
+          </Pressable>
         ))}
       </View>
       {item.needs_family_name ? (<>
         <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
         <TextField label="Host family name"
           value={readyNames[item.shift_id] ?? ''}
-          onChangeText={(v) => setReadyNames(
-            (m) => ({ ...m, [item.shift_id]: v }))}
+          onChangeText={(v) => {
+            setReadyNames((m) => ({ ...m, [item.shift_id]: v }));
+            if (v.trim()) {
+              void api.sundayPost(item.shift_id, v.trim())
+                .then((r) => setCaptions(
+                  (m) => ({ ...m, [item.shift_id]: r.caption })))
+                .catch(() => undefined);
+            }
+          }}
           placeholder="e.g. Sharma family" />
       </>) : null}
-      <Text selectable style={typography.body}>{item.caption ?? ''}</Text>
+      <Text selectable style={typography.body}>
+        {captions[item.shift_id] ?? item.caption ?? ''}
+      </Text>
       <TextLink title="Copy / share caption first"
-        onPress={() => void Share.share({ message: item.caption ?? '' })} />
+        onPress={() => void Share.share({
+          message: captions[item.shift_id] ?? item.caption ?? '' })} />
+      {item.needs_family_name && !(readyNames[item.shift_id] ?? '').trim()
+        ? <Text style={typography.small}>
+            Add the real host family name above before marking posted.
+          </Text> : null}
       <Button title="Posted — mark completed"
         loading={readyBusy === item.shift_id}
+        disabled={item.needs_family_name
+          && !(readyNames[item.shift_id] ?? '').trim()}
         onPress={() => void (async () => {
+          const ok = await confirmAction(
+            'Mark this Sunday as posted?',
+            'Only do this after the thank-you post is actually posted. It moves to completed.',
+            'Yes, posted');
+          if (!ok) return;
           setReadyBusy(item.shift_id);
+          setReadyError(undefined); setReadyNotice(undefined);
           try {
             await api.confirmSundayPosted(item.shift_id, readyNames[item.shift_id]);
             setReadyNotice('Marked completed. Thank you!');
             await home.reload();
           } catch (e) {
-            setReadyNotice(errText(e, 'Could not mark posted.'));
+            setReadyError(errText(e, 'Could not mark posted.'));
           } finally { setReadyBusy(undefined); }
         })()} />
     </Card>
@@ -1435,7 +1592,7 @@ export function RecognitionQueueScreen(
 
   return (
     <Screen>
-      <Text style={typography.title}>Ready / waiting queue</Text>
+      <Text style={typography.title}>Thank-you posts</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
         Post ready Sundays, nudge hosts waiting for pics, approve
@@ -1447,6 +1604,22 @@ export function RecognitionQueueScreen(
         ['approve', `Approve (${counts.approve + counts.approved + counts.other})`],
       ]} />
       {readyNotice ? <Notice message={readyNotice} tone="success" /> : null}
+      {readyError ? <Notice message={readyError} tone="error" /> : null}
+      <Modal visible={Boolean(zoomPhoto)} transparent
+        onRequestClose={() => setZoomPhoto(undefined)}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
+          alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onPress={() => setZoomPhoto(undefined)}>
+          {zoomPhoto ? (
+            <Image source={{ uri: zoomPhoto }}
+              style={{ width: '100%', height: '80%' }}
+              resizeMode="contain" accessibilityLabel="Service photo enlarged" />
+          ) : null}
+          <Text style={{ color: '#fff', marginTop: 12 }}>
+            Tap anywhere to close
+          </Text>
+        </Pressable>
+      </Modal>
       {loading ? <Loading />
         : error ? <ErrorState message={error}
             onRetry={() => { void queue.reload(); void home.reload(); }} />

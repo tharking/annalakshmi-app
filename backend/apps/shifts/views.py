@@ -813,6 +813,24 @@ class MenuListView(APIView):
                            "menu items."}, status=403)
         data = {k: v for k, v in request.data.items()
                 if k not in ("shift_id", "shift", "program_id", "program")}
+        # A duplicate name resolves to the existing item even when
+        # other fields (like serves) are missing.
+        raw_name = " ".join(str(data.get("name") or "").split())
+        if raw_name:
+            from django.db.models import Q as _Q
+            dup = MenuItem.objects.filter(
+                _Q(program__isnull=True) | _Q(program=program),
+                name__iexact=raw_name).first()
+            if dup is not None:
+                if not dup.is_active:
+                    dup.is_active = True
+                    dup.save(update_fields=["is_active", "updated_at"])
+                return Response(
+                    {"detail": f"“{dup.name}” is already in the menu "
+                               "list, so we selected it for you.",
+                     "code": "menu_item_exists",
+                     "item": MenuItemSerializer(dup).data},
+                    status=409)
         serializer = MenuItemSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         name = serializer.validated_data["name"]
@@ -847,7 +865,13 @@ class MyDeliveryRunsView(APIView):
             shift__primary_shift__isnull=True).select_related(
             "shift", "shift__shelter", "shift__shelter__program", "family")
         if not is_coordinator(request.user):
-            qs = qs.filter(family=fam)
+            from django.db.models import Q
+            qs = qs.filter(
+                Q(family=fam)
+                | Q(shift__offers__family=fam,
+                    shift__offers__status="accepted",
+                    shift__offers__role__in=["delivery",
+                                             "cook_delivery"])).distinct()
         else:
             ids = user_program_ids(request.user)
             if ids is not None:
@@ -868,7 +892,15 @@ class DeliveryRunStatusView(APIView):
             if ids is not None:
                 qs = qs.filter(shift__shelter__program_id__in=ids)
         else:
-            qs = qs.filter(family=fam)
+            # The delivery-slot family may update the run even when
+            # the run row still names the cook family.
+            from django.db.models import Q
+            qs = qs.filter(
+                Q(family=fam)
+                | Q(shift__offers__family=fam,
+                    shift__offers__status="accepted",
+                    shift__offers__role__in=["delivery",
+                                             "cook_delivery"])).distinct()
         run = get_object_or_404(qs, pk=run_id)
         new_status = request.data.get("status")
         if new_status not in DeliveryRun.Status.values:
@@ -922,8 +954,9 @@ class PhotoCreateView(APIView):
         if not serializer.validated_data.get("consent_confirmed"):
             return Response({"detail": "Confirm everyone pictured consented "
                                        "(consent_confirmed=true)."}, status=400)
-        serializer.save(uploaded_by=request.user)
-        return Response(serializer.data, status=201)
+        photo = serializer.save(uploaded_by=request.user)
+        return Response(PhotoSerializer(
+            photo, context={"request": request}).data, status=201)
 
 
     def get(self, request):
@@ -953,7 +986,8 @@ class PhotoCreateView(APIView):
                     request.query_params["shift"])).distinct()
         qs = qs.filter(Q(consent_confirmed=True)
                        | Q(uploaded_by=request.user))
-        return Response(PhotoSerializer(qs[:200], many=True).data)
+        return Response(PhotoSerializer(
+            qs[:200], many=True, context={"request": request}).data)
 
 
 class SundayHostSubmitView(APIView):
@@ -1041,7 +1075,9 @@ class SundayPostView(APIView):
             return err
         return Response({
             "shift": ShiftSerializer(shift, context={"request": request}).data,
-            "caption": services.sunday_post_caption(shift),
+            "caption": services.sunday_post_caption(
+                shift,
+                family_name=request.query_params.get("family_name", "")),
             "needs_family_name": services._placeholder_family(shift),
             "photos": PhotoSerializer(shift.photos.all(), many=True).data,
         })
@@ -1050,6 +1086,16 @@ class SundayPostView(APIView):
         shift, err = self._shift(request, shift_id)
         if err:
             return err
+        if request.data.get("action") == "mark_ready_without_pics":
+            try:
+                services.mark_ready_without_pics(
+                    shift, request.user,
+                    reason=request.data.get("reason", ""),
+                    family_name=request.data.get("family_name", ""))
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=400)
+            return Response(ShiftSerializer(
+                shift, context={"request": request}).data)
         try:
             services.confirm_sunday_posted(
                 shift, request.user,
@@ -1112,9 +1158,20 @@ class SundayMenuView(APIView):
                 Q(program__isnull=True) | Q(program=shift.shelter.program),
                 name__iexact=custom[:160]).first()
             if item is None:
+                try:
+                    custom_serves = int(request.data.get("custom_serves"))
+                except (TypeError, ValueError):
+                    return Response(
+                        {"detail": "How many meals does one batch of "
+                                   "your menu serve? custom_serves is "
+                                   "required."}, status=400)
+                if custom_serves < 1 or custom_serves > 1000:
+                    return Response(
+                        {"detail": "custom_serves must be between 1 "
+                                   "and 1000."}, status=400)
                 item = MenuItem.objects.create(
                     program=shift.shelter.program, name=custom[:160],
-                    category=MenuItem.Category.CUSTOM,
+                    category=MenuItem.Category.CUSTOM, serves=custom_serves,
                     description="Host-chosen menu / restaurant order.")
             if item not in items:
                 items.append(item)
@@ -1200,3 +1257,147 @@ class ShiftUnlinkView(APIView):
             "unlinked_shift": ShiftSerializer(
                 shift, context={"request": request}).data,
         })
+
+
+
+class PhotoDetailView(APIView):
+    """DELETE photos/{id}/ — uploader, host family, or organizer."""
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, photo_id):
+        from .models import Photo
+        photo = get_object_or_404(
+            Photo.objects.select_related(
+                "shift__shelter__program", "party__program",
+                "party__host_family"), pk=photo_id)
+        allowed = PhotoSerializer(
+            photo, context={"request": request}).data["can_delete"]
+        if not allowed:
+            return Response(
+                {"detail": "Only the person who uploaded this pic, "
+                           "the host family, or an organizer can "
+                           "delete it."}, status=403)
+        photo.delete()
+        return Response(status=204)
+
+
+class JoinRequestWithdrawView(APIView):
+    """POST join-requests/{id}/withdraw/ — guest family cancels its
+    own ask (pending or accepted); the host is notified."""
+    serializer_class = JoinRequestSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, join_id):
+        fam, err = _require_family(request)
+        if err:
+            return err
+        join = get_object_or_404(
+            JoinRequest.objects.select_related(
+                "party__host_family", "family"), pk=join_id, family=fam)
+        try:
+            services.withdraw_join_request(join)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response({**JoinRequestSerializer(join).data,
+                         "detail": "Ask withdrawn. The host family "
+                                   "has been told."})
+
+
+class OrganizerOfferActionView(APIView):
+    """POST offers/{id}/nudge|withdraw/ — organizer for the shelter."""
+    serializer_class = ShiftOfferSerializer
+    permission_classes = [IsAuthenticated]
+    action = None  # nudge | withdraw
+
+    def post(self, request, offer_id):
+        offer = get_object_or_404(
+            ShiftOffer.objects.select_related(
+                "shift__shelter__program", "family"), pk=offer_id)
+        if not can_coordinate_shelter(request.user, offer.shift.shelter):
+            return Response({"detail": "Organizer access required."},
+                            status=403)
+        try:
+            if self.action == "withdraw":
+                services.withdraw_offer(offer)
+                detail = "Offer withdrawn. The family has been told."
+            else:
+                log = services.nudge_offer(offer)
+                blocked = (log is not None
+                           and log.status == "blocked")
+                detail = ("Could not message this family: "
+                          f"{log.error}." if blocked else
+                          "Reminder sent to the family.")
+                return Response({
+                    **ShiftOfferSerializer(
+                        offer, context={"request": request}).data,
+                    "detail": detail,
+                    "blocked_reason": log.error if blocked else None})
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response({
+            **ShiftOfferSerializer(
+                offer, context={"request": request}).data,
+            "detail": detail})
+
+
+class WaitlistOfferNextView(APIView):
+    """POST waitlist/{id}/offer-next/ — organizer offers the soonest
+    open Sunday (entry's shelter, else any in the program) to this
+    waiting family. Policy-checked message like every offer."""
+    serializer_class = WaitlistEntrySerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, entry_id):
+        entry = get_object_or_404(
+            WaitlistEntry.objects.select_related(
+                "family", "shelter", "program"), pk=entry_id)
+        program = entry.program or (
+            entry.shelter.program if entry.shelter_id else None)
+        if program is None or not can_coordinate_program(
+                request.user, program):
+            return Response({"detail": "Organizer access required."},
+                            status=403)
+        if entry.status != WaitlistEntry.Status.WAITING:
+            return Response(
+                {"detail": "This waitlist entry is no longer waiting."},
+                status=400)
+        qs = Shift.objects.filter(
+            shelter__program=program, status=Shift.Status.OPEN,
+            primary_shift__isnull=True, date__gte=timezone.localdate())
+        if entry.shelter_id:
+            qs = qs.filter(shelter=entry.shelter)
+        shift = qs.order_by("date").first()
+        if shift is None:
+            return Response(
+                {"detail": "No open Sunday to offer right now."},
+                status=409)
+        offer, created = ShiftOffer.objects.get_or_create(
+            shift=shift, family=entry.family,
+            role=ShiftOffer.Role.COOK_DELIVERY,
+            defaults={"status": ShiftOffer.Status.OFFERED})
+        if offer.status != ShiftOffer.Status.OFFERED:
+            offer.status = ShiftOffer.Status.OFFERED
+            offer.save(update_fields=["status", "updated_at"])
+        shift.status = Shift.Status.OFFERED
+        shift.save(update_fields=["status", "updated_at"])
+        entry.status = WaitlistEntry.Status.OFFERED
+        entry.save(update_fields=["status", "updated_at"])
+        from django.conf import settings as dj_settings
+        log = services._notify_family(
+            entry.family, dj_settings.WHATSAPP_OFFER_TEMPLATE,
+            f"Namaste {entry.family.name}! A Sunday opened up at "
+            f"{shift.shelter.name} on {shift.date:%b %d}. Reply YES "
+            "to accept or NO and we will suggest other Sundays.",
+            reference_id=offer.id, program=program,
+            template_kind="offer", shift=shift)
+        blocked = log is not None and log.status == "blocked"
+        return Response({
+            "entry": WaitlistEntrySerializer(
+                entry, context={"request": request}).data,
+            "offer": ShiftOfferSerializer(
+                offer, context={"request": request}).data,
+            "detail": (f"Offered {shift.shelter.name} on "
+                       f"{shift.date:%b %d} to {entry.family.name}."
+                       + (" Message blocked: " + log.error + "."
+                          if blocked else "")),
+            "blocked_reason": log.error if blocked else None})

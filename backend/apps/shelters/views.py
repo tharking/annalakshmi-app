@@ -38,7 +38,11 @@ class ShelterListCreateView(APIView):
 
     @extend_schema(operation_id="shelters_list")
     def get(self, request):
-        shelters = Shelter.objects.filter(is_active=True).select_related("program")
+        include_inactive = str(request.query_params.get(
+            "include_inactive", "")).lower() in ("true", "1", "yes")
+        shelters = Shelter.objects.select_related("program")
+        if not (include_inactive and is_coordinator(request.user)):
+            shelters = shelters.filter(is_active=True)
         program = _requested_program(request)
         if program is not None:
             shelters = shelters.filter(program=program)
@@ -85,7 +89,23 @@ class ShelterListCreateView(APIView):
         serializer = ShelterSerializer(
             data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        shelter = serializer.save()
+        # A new shelter is granted to every current organizer of
+        # the program (setup-access organizers + shelter
+        # organizers), so nobody new is created and no current
+        # organizer is locked out of the new shelter.
+        from apps.programs.models import ProgramSupervisor
+        from .models import CoordinatorAssignment
+        organizer_ids = set(ProgramSupervisor.objects.filter(
+            program=program, is_active=True).values_list(
+                "user_id", flat=True))
+        organizer_ids |= set(CoordinatorAssignment.objects.filter(
+            shelter__program=program, is_active=True).values_list(
+                "user_id", flat=True))
+        for user_id in organizer_ids:
+            CoordinatorAssignment.objects.update_or_create(
+                user_id=user_id, shelter=shelter,
+                defaults={"is_active": True})
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 

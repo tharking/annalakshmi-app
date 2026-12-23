@@ -26,8 +26,9 @@ type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
 /** Every Sunday-shaped link lands in the one Sundays list, preset. */
 const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
-  role?: 'cook' | 'delivery' | 'together') => navigation.navigate('Tabs',
-  { screen: 'Shifts', params: { filter, role } });
+  role?: 'cook' | 'delivery' | 'together', shelterId?: string) =>
+  navigation.navigate('Tabs',
+    { screen: 'Shifts', params: { filter, role, shelterId } });
 
 /** Role-first Home (Kamal, Dec 20 2026).
  *
@@ -145,49 +146,28 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {/* Joining a shelter is the family's choice. The family
           can turn auto-scheduling on/off here; only an
           organizer sets the main shelter. */}
-      <AutoSchedulingStatusCard
-        info={vol.auto_scheduling}
-        mainShelterName={mainShelterName
-          ?? mainShelterOf(vol.auto_scheduling).name}
-        joinedShelterNames={joinedShelterNames}
-        lastCookingPartyDate={lastSuccessfulCookingPartyDate({
-          fallback: vol.auto_scheduling
-            ?.last_successful_cooking_party_date
-            ?? vol.history.last_served,
-        })}
-        programSlug={programSlug} onChanged={reload}
-        onJoinShelter={() => navigation.navigate('MyShelters')} />
-      <SectionTitle>Your next service</SectionTitle>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      {next ? (
-        <Card>
-          <ShiftLine shift={next} />
-          {next.replacement_requested
-            ? <Chip label="Looking for a substitute" selected /> : null}
-          {next.party_id ? (
-            <Button title="Cook together: invite card" variant="secondary"
-              onPress={() => navigation.navigate('PartyDetail',
-                { partyId: next.party_id! })} />
-          ) : null}
-          <Button title="Menu for your Sunday" variant="secondary"
-            onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
-          {next.role?.includes('delivery') ? (
-            <Button title="Delivery details in Sundays" variant="secondary"
-              onPress={() => sundays(navigation, 'mine', 'delivery')} />
-          ) : null}
-          {!next.replacement_requested ? (
-            <Button title="Can't make it? Find a substitute"
-              variant="ghost" loading={busy}
-              onPress={() => void requestReplacement()} />
-          ) : null}
+      {(vol.waiting_for_pics_items ?? []).map((w) => (
+        <Card key={w.shift_id}>
+          <Text style={typography.heading}>Waiting for your pics</Text>
+          <Text style={typography.body}>
+            {formatDate(w.date)} · {w.shelter_name}
+            {w.total_meals ? ` · ${w.total_meals} meals` : ''}
+            {w.photo_count
+              ? ` · ${w.photo_count} pic${w.photo_count === 1 ? '' : 's'} added`
+              : ' · no pics yet'}
+          </Text>
+          <Text style={typography.small}>
+            Add 2 to 4 pics, then confirm who attended and the meal
+            so we can make your thank-you post.
+          </Text>
+          <Button title="Upload pics"
+            onPress={() => navigation.navigate('PhotoUpload',
+              { shiftId: w.shift_id })} />
+          <TextLink title="Confirm details in Sundays"
+            onPress={() => sundays(navigation, 'needs', undefined,
+              w.shelter_id)} />
         </Card>
-      ) : (
-        <EmptyState title="No Sunday assigned yet"
-          message="When a Sunday is offered to your family it appears here and on WhatsApp. Ask for an open Sunday, or cook together with another family."
-          actionTitle="See open Sundays"
-          onAction={() => sundays(navigation, 'open')} />
-      )}
+      ))}
       {vol.pending_offers_count ? (
         <Card>
           <Text style={typography.heading}>
@@ -219,6 +199,37 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         </Card>
       ) : null}
 
+      <SectionTitle>Your next service</SectionTitle>
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      {next ? (
+        <Card>
+          <ShiftLine shift={next} />
+          {next.replacement_requested
+            ? <Chip label="Looking for a substitute" selected /> : null}
+          {next.party_id ? (
+            <Button title="Cook together: invite card" variant="secondary"
+              onPress={() => navigation.navigate('PartyDetail',
+                { partyId: next.party_id! })} />
+          ) : null}
+          <Button title="Menu for your Sunday" variant="secondary"
+            onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
+          {next.role?.includes('delivery') ? (
+            <Button title="Delivery details in Sundays" variant="secondary"
+              onPress={() => sundays(navigation, 'mine', 'delivery')} />
+          ) : null}
+          {!next.replacement_requested ? (
+            <Button title="Can't make it? Find a substitute"
+              variant="ghost" loading={busy}
+              onPress={() => void requestReplacement()} />
+          ) : null}
+        </Card>
+      ) : (
+        <EmptyState title="No Sunday assigned yet"
+          message="When a Sunday is offered to your family it appears here and on WhatsApp. Ask for an open Sunday, or cook together with another family."
+          actionTitle="See open Sundays"
+          onAction={() => sundays(navigation, 'open')} />
+      )}
       <SectionTitle>Sundays ahead</SectionTitle>
       <Card>
         {vol.future_signups.applications.length ? (
@@ -244,7 +255,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               .filter((s) => stillOpenToAsk(s.date, s.start_time))
               .map((s) => (
                 <Pressable key={s.shift_id} accessibilityRole="button"
-                  onPress={() => sundays(navigation, 'open')}
+                  onPress={() => sundays(navigation, 'open', undefined, s.shelter.id)}
                   style={styles.rowBetween}>
                   <Text style={[typography.body, styles.flex]}>
                     {formatDate(s.date)} · {s.shelter.name}
@@ -273,6 +284,18 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           from Your next service above.
         </Text>
       </Card>
+      <AutoSchedulingStatusCard
+        info={vol.auto_scheduling}
+        mainShelterName={mainShelterName
+          ?? mainShelterOf(vol.auto_scheduling).name}
+        joinedShelterNames={joinedShelterNames}
+        lastCookingPartyDate={lastSuccessfulCookingPartyDate({
+          fallback: vol.auto_scheduling
+            ?.last_successful_cooking_party_date
+            ?? vol.history.last_served,
+        })}
+        programSlug={programSlug} onChanged={reload}
+        onJoinShelter={() => navigation.navigate('MyShelters')} collapsed />
       <SectionTitle>Your history</SectionTitle>
       <Card>
         <Text style={typography.body}>
@@ -285,7 +308,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         </Text>
         <Text style={typography.small}>
           {vol.history.pending_post_services
-            ? `Includes ${vol.history.pending_post_services} ready/waiting to post · `
+            ? `Includes ${vol.history.pending_post_services} waiting for thank-you posts · `
             : `${vol.history.services_last_12m} in the last 12 months · `}
           {vol.history.last_served
             ? `last served ${formatDate(vol.history.last_served)}`
@@ -308,7 +331,7 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
         {row.served.families_served_last_12m} families served ·{' '}
         {row.served.meals_last_12m} meals (last 12 months) ·{' '}
         {row.queue.queued_volunteers} families in rotation
-        ({row.queue.mapped_volunteers} regulars ·{' '}
+        ({row.queue.mapped_volunteers} main-shelter families ·{' '}
         {row.queue.waitlist_waiting} on waitlist)
       </Text>
       {row.next_available_slot ? (
@@ -464,8 +487,11 @@ export function HomeScreen() {
   const navigation = useNav();
   const {
     currentProgram, user, hasFamily, isVolunteer, isSupervisor,
-    isCoordinator, rolePrograms,
+    isCoordinator, rolePrograms, pendingSignup, setPendingSignup,
+    markJoinedOptimistic, refreshSession,
   } = useAuth();
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinError, setJoinError] = useState<string | undefined>();
   const slug = currentProgram?.slug;
   const summary = useAsync(
     () => (slug ? api.homeSummary(slug) : Promise.resolve(undefined)),
@@ -513,7 +539,8 @@ export function HomeScreen() {
   } else if (!hasFamily && (isVolunteer || (!isSupervisor && !isCoordinator))) {
     setupSteps.push('add your family');
   }
-  if (hasFamily && family.data && !(family.data.members?.length)) {
+  if (hasFamily && family.data
+    && (family.data.members?.length ?? 0) <= 1) {
     setupSteps.push('add your family members');
   }
   // Imported/claimed record, first login: prompt (skippable) to
@@ -528,13 +555,47 @@ export function HomeScreen() {
   const vol = data?.volunteer;
   // Organizer attention only: volunteer offers / party joins have
   // their own cards below, so they are not repeated here.
-  const attentionCount = (coord?.totals.pending_actions ?? 0)
-    + (sup && !coord ? sup.pending.pending_actions : 0);
+  const att = data?.attention;
+  const attentionCount = att?.total
+    ?? ((coord?.totals.pending_actions ?? 0)
+      + (sup && !coord ? sup.pending.pending_actions : 0));
   // Party items are capped per shelter in the summary; any join
   // requests beyond the named parties get one fallback line.
   const partyJoinShown = (coord?.shelters ?? []).reduce(
     (sum, row) => sum + (row.party_host_pending.items ?? [])
       .reduce((n, item) => n + item.pending_join_requests, 0), 0);
+  const pendingSlug = pendingSignup.programSlug;
+  const alreadyInPending = Boolean(pendingSlug && rolePrograms.some(
+    (p) => p.slug === pendingSlug));
+  useEffect(() => {
+    if (alreadyInPending) setPendingSignup({});
+  }, [alreadyInPending, setPendingSignup]);
+  const pendingJoinCard = pendingSlug && !alreadyInPending ? (
+    <Card>
+      <Text style={typography.heading}>Finish joining</Text>
+      <Text style={typography.body}>
+        You opened a signup link. Join Annalakshmi with this account,
+        or clear it if it was not for you.
+      </Text>
+      {joinError ? <Notice message={joinError} tone="error" /> : null}
+      <Button title="Join Annalakshmi" loading={joinBusy}
+        onPress={() => void (async () => {
+          setJoinBusy(true); setJoinError(undefined);
+          try {
+            await api.joinProgram(
+              pendingSlug, pendingSignup.shelterSlug);
+            markJoinedOptimistic(pendingSlug);
+            setPendingSignup({});
+            await refreshSession();
+          } catch (e) {
+            setJoinError(e instanceof Error ? e.message
+              : 'Could not join. Please try again.');
+          } finally { setJoinBusy(false); }
+        })()} />
+      <TextLink title="Not for me, clear this"
+        onPress={() => setPendingSignup({})} />
+    </Card>
+  ) : null;
   const partyJoinHidden = Math.max(0,
     (coord?.totals.party_join_pending ?? 0) - partyJoinShown);
   return (
@@ -552,6 +613,44 @@ export function HomeScreen() {
         <Button title="Switch group" variant="ghost"
           onPress={() => navigation.navigate('ProgramSelect')} />
       ) : null}
+      {pendingJoinCard}
+            {/* Setup below Organizer: it never competes with the work above. */}
+            {(setupDismissed === false || needsFamilyName) && setupSteps.length ? (
+              <Card>
+                <Text style={typography.heading}>Finish setting up</Text>
+                <Text style={typography.body}>
+                  {needsFamilyName
+                    ? 'Welcome to Annalakshmi. Add your real family '
+                      + 'name (for example Sharma family) so thank-you '
+                      + 'posts do not say My family. '
+                    : user?.profile_setup_needed
+                      ? 'Welcome back — your past service is already here. '
+                      : 'Welcome to Annalakshmi. '}
+                  To finish: {setupSteps.join(', then ')}.
+                  {needsFamilyName ? '' : ' Skip any of it for now if you like.'}
+                </Text>
+                {needsFamilyName ? (
+                  <Button title="Add your real family name"
+                    onPress={() => navigation.navigate('FamilyProfile')} />
+                ) : !hasFamily || (family.data
+                    && (family.data.members?.length ?? 0) <= 1) ? (
+                  <Button title="Add your family"
+                    onPress={() => navigation.navigate('FamilyProfile')} />
+                ) : null}
+                {user?.profile_setup_needed && hasFamily ? (
+                  <Button title="Confirm profile and permissions"
+                    variant="secondary"
+                    onPress={() => navigation.navigate('FamilyProfile')} />
+                ) : null}
+                {!needsFamilyName ? (
+                  <Button title="Not now" variant="ghost"
+                    onPress={() => {
+                      setSetupDismissed(true);
+                      void storage.setItemAsync(setupKey, '1');
+                    }} />
+                ) : null}
+              </Card>
+            ) : null}
       {summary.loading ? <Loading />
         : summary.error
           ? <ErrorState message={summary.error} onRetry={summary.reload} />
@@ -667,13 +766,72 @@ export function HomeScreen() {
                     to reply.
                   </AttentionLine>
                 ) : null}
-                {sup && !coord && sup.pending.duplicate_reviews_open ? (
+                {(att?.duplicate_reviews_open
+                  ?? sup?.pending.duplicate_reviews_open ?? 0) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate(
                     'DuplicateReviews')}>
-                    {sup.pending.duplicate_reviews_open} same phone
+                    {att?.duplicate_reviews_open
+                      ?? sup?.pending.duplicate_reviews_open} same phone
                     number{' '}
-                    {plural(sup.pending.duplicate_reviews_open,
+                    {plural(att?.duplicate_reviews_open
+                      ?? sup?.pending.duplicate_reviews_open ?? 0,
                       'check', 'checks')} waiting for your decision.
+                  </AttentionLine>
+                ) : null}
+                {(att?.auto_scheduling_requests ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'Volunteers', { filter: 'auto_requested' })}>
+                    {att!.auto_scheduling_requests}{' '}
+                    {plural(att!.auto_scheduling_requests, 'family', 'families')}{' '}
+                    asked for auto-scheduling. Set their main shelter.
+                  </AttentionLine>
+                ) : null}
+                {(att?.needs_name ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'Volunteers', { filter: 'needs_name' })}>
+                    {att!.needs_name}{' '}
+                    {plural(att!.needs_name, 'family needs', 'families need')}{' '}
+                    a real family name.
+                  </AttentionLine>
+                ) : null}
+                {(att?.inactive ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'Volunteers', { filter: 'inactive' })}>
+                    {att!.inactive}{' '}
+                    {plural(att!.inactive, 'family has', 'families have')}{' '}
+                    not served in a while.
+                  </AttentionLine>
+                ) : null}
+                {(att?.unfilled_14d ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => sundays(
+                    navigation, 'open')}>
+                    {att!.unfilled_14d}{' '}
+                    {plural(att!.unfilled_14d, 'Sunday', 'Sundays')} in
+                    the next 14 days still need a family.
+                  </AttentionLine>
+                ) : null}
+                {(att?.waitlist_waiting ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'Waitlist', { organizer: true })}>
+                    {att!.waitlist_waiting}{' '}
+                    {plural(att!.waitlist_waiting, 'family', 'families')}{' '}
+                    on the waitlist.
+                  </AttentionLine>
+                ) : null}
+                {(att?.approved_unpublished ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'RecognitionQueue', { tab: 'approve' })}>
+                    {att!.approved_unpublished} approved thank-you{' '}
+                    {plural(att!.approved_unpublished, 'post', 'posts')}{' '}
+                    not published yet.
+                  </AttentionLine>
+                ) : null}
+                {(att?.claim_conflicts_open ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'ClaimEvents')}>
+                    {att!.claim_conflicts_open} matched{' '}
+                    {plural(att!.claim_conflicts_open, 'record', 'records')}{' '}
+                    to check.
                   </AttentionLine>
                 ) : null}
               </Card>
@@ -718,42 +876,6 @@ export function HomeScreen() {
                   {sup.totals.services_all_time} services all time ·{' '}
                   {sup.totals.shelters} shelters.
                 </Text>
-              </Card>
-            ) : null}
-            {/* Setup below Organizer: it never competes with the work above. */}
-            {(setupDismissed === false || needsFamilyName) && setupSteps.length ? (
-              <Card>
-                <Text style={typography.heading}>Finish setting up</Text>
-                <Text style={typography.body}>
-                  {needsFamilyName
-                    ? 'Welcome to Annalakshmi. Add your real family '
-                      + 'name (for example Sharma family) so thank-you '
-                      + 'posts do not say My family. '
-                    : user?.profile_setup_needed
-                      ? 'Welcome back — your past service is already here. '
-                      : 'Welcome to Annalakshmi. '}
-                  To finish: {setupSteps.join(', then ')}.
-                  {needsFamilyName ? '' : ' Skip any of it for now if you like.'}
-                </Text>
-                {needsFamilyName ? (
-                  <Button title="Add your real family name"
-                    onPress={() => navigation.navigate('FamilyProfile')} />
-                ) : !hasFamily || (family.data && !(family.data.members?.length)) ? (
-                  <Button title="Add your family"
-                    onPress={() => navigation.navigate('FamilyProfile')} />
-                ) : null}
-                {user?.profile_setup_needed && hasFamily ? (
-                  <Button title="Confirm profile and permissions"
-                    variant="secondary"
-                    onPress={() => navigation.navigate('FamilyProfile')} />
-                ) : null}
-                {!needsFamilyName ? (
-                  <Button title="Not now" variant="ghost"
-                    onPress={() => {
-                      setSetupDismissed(true);
-                      void storage.setItemAsync(setupKey, '1');
-                    }} />
-                ) : null}
               </Card>
             ) : null}
             {!vol && !coord && !sup ? (

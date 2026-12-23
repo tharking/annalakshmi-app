@@ -28,6 +28,7 @@ import { formatDate, looksLikePhone } from '../utils/format';
 import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
 import { joinedViaLabel, roleLabel, statusLabel } from '../utils/labels';
 import { shareOrCopy } from '../utils/share';
+import { absoluteSignupUrl } from '../utils/signupLink';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -284,30 +285,17 @@ export function ManageHubScreen() {
   } = useAuth();
   const slug = currentProgram?.slug;
   const shelters = useAsync(
-    () => (slug ? api.shelters(slug) : Promise.resolve([])), [slug]);
+    () => (slug ? api.shelters(slug, true) : Promise.resolve([])), [slug]);
   const myShelters = (shelters.data ?? []).filter(s => isSupervisor
     || coordinatorShelterIds.includes(String(s.id))
     || organizerShelterIds.includes(String(s.id)));
   // Waiting-work badges so Manage shows where action is needed.
   const waiting = useAsync(async () => {
-    if (!slug || !isSupervisor) return {};
-    const [posts, dupes, claims, home] = await Promise.allSettled([
-      api.recognitionQueue({ status: 'draft' }),
-      api.duplicateReviews(slug, 'open'),
-      api.claimEvents(slug, 'flagged'),
-      api.homeSummary(slug),
-    ]);
-    const count = (r: PromiseSettledResult<unknown[]>) =>
-      (r.status === 'fulfilled' ? r.value.length : 0);
-    const ready = home.status === 'fulfilled'
-      ? (home.value.coordinator?.totals.ready_for_post
-        ?? home.value.supervisor?.pending.ready_for_post ?? 0) : 0;
-    const waitingPics = home.status === 'fulfilled'
-      ? (home.value.coordinator?.totals.waiting_for_pics
-        ?? home.value.supervisor?.pending.waiting_for_pics ?? 0) : 0;
-    return { posts: count(posts) + ready, dupes: count(dupes),
-      claims: count(claims), waitingPics };
-  }, [slug, isSupervisor]);
+    if (!slug) return undefined;
+    const home = await api.homeSummary(slug);
+    return home.attention ?? undefined;
+  }, [slug]);
+  const att = waiting.data;
 
   if (!currentProgram) {
     return <Screen><EmptyState title="Choose where you serve first"
@@ -323,28 +311,56 @@ export function ManageHubScreen() {
       </Text>
       {isSupervisor ? (<>
         <ListRow icon="calendar" title="Sundays"
-          subtitle="One list — needs action, open, cook together"
+          subtitle="One list: needs action, open, cook together"
+          badgeCount={(att?.applications_pending ?? 0)
+            + (att?.unfilled_14d ?? 0)}
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'needs' } })} />
         <ListRow icon="people" title="Volunteers"
+          badgeCount={(att?.auto_scheduling_requests ?? 0)
+            + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
           onPress={() => navigation.navigate('Volunteers')} />
-        <ListRow icon="heart" title="Ready / waiting queue"
-          subtitle="Ready for post, waiting for pics, thank-you drafts"
-          badgeCount={(waiting.data?.posts ?? 0) + (waiting.data?.waitingPics ?? 0)}
+        <ListRow icon="heart" title="Thank-you posts"
+          subtitle="Ready to post, waiting for pics, drafts to approve"
+          badgeCount={(att?.ready_for_post ?? 0)
+            + (att?.waiting_for_pics ?? 0)
+            + (att?.recognition_drafts ?? 0)
+            + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow icon="people-circle" title="Waitlist"
+          subtitle="Families waiting for a Sunday"
+          badgeCount={att?.waitlist_waiting ?? 0}
+          onPress={() => navigation.navigate('Waitlist',
+            { organizer: true })} />
         <ListRow icon="settings" title="Setup"
-          badgeCount={(waiting.data?.dupes ?? 0) + (waiting.data?.claims ?? 0)}
+          badgeCount={(att?.duplicate_reviews_open ?? 0)
+            + (att?.claim_conflicts_open ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
         <GenerateSundaysButton onDone={() => shelters.reload()} />
       </>) : null}
       {!isSupervisor && (isCoordinator || isOrganizer) ? (<>
         <ListRow icon="calendar" title="Sundays"
-          subtitle="One list — needs action, open, cook together"
+          subtitle="One list: needs action, open, cook together"
+          badgeCount={(att?.applications_pending ?? 0)
+            + (att?.unfilled_14d ?? 0)}
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'needs' } })} />
-        <ListRow icon="camera" title="Ready / waiting queue"
-          subtitle="Ready, waiting for pics, and drafts for your shelters"
+        <ListRow icon="people" title="Volunteers"
+          badgeCount={(att?.auto_scheduling_requests ?? 0)
+            + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
+          onPress={() => navigation.navigate('Volunteers')} />
+        <ListRow icon="camera" title="Thank-you posts"
+          subtitle="Ready to post, waiting for pics, drafts for your shelters"
+          badgeCount={(att?.ready_for_post ?? 0)
+            + (att?.waiting_for_pics ?? 0)
+            + (att?.recognition_drafts ?? 0)
+            + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow icon="people-circle" title="Waitlist"
+          subtitle="Families waiting for a Sunday"
+          badgeCount={att?.waitlist_waiting ?? 0}
+          onPress={() => navigation.navigate('Waitlist',
+            { organizer: true })} />
       </>) : null}
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}
@@ -352,7 +368,7 @@ export function ManageHubScreen() {
       {!isSupervisor && (isCoordinator || isOrganizer) ? (
         <Text style={typography.small}>
           You organize {myShelters.length} {myShelters.length === 1 ? 'shelter' : 'shelters'}.
-          Sunday assignments, asks to serve, shelter regulars, menus and
+          Sunday assignments, asks to serve, main-shelter families, menus and
           thank-you approval for your shelter are under Manage shelter.
         </Text>
       ) : null}
@@ -368,13 +384,23 @@ export function ManageHubScreen() {
                 ? navigation.navigate('ShelterEdit', {})
                 : navigation.navigate('Tabs',
                   { screen: 'Shifts', params: { filter: 'needs' } }))} />
-          : myShelters.map(s => (
-            <ListRow icon="home" key={String(s.id)} title={s.name}
-              subtitle={[s.city, s.area].filter(Boolean).join(' · ')
-                + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')
-                + (s.is_active === false ? ' · inactive' : '')}
-              onPress={() => navigation.navigate('ShelterManage',
-                { shelterId: s.id, shelterName: s.name })} />))}
+          : (<>
+              {myShelters.filter((sh) => sh.is_active !== false).map(s => (
+                <ListRow icon="home" key={String(s.id)} title={s.name}
+                  subtitle={[s.city, s.area].filter(Boolean).join(' · ')
+                    + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')}
+                  onPress={() => navigation.navigate('ShelterManage',
+                    { shelterId: s.id, shelterName: s.name })} />))}
+              {myShelters.some((sh) => sh.is_active === false) ? (<>
+                <Text style={typography.heading}>Closed shelters</Text>
+                {myShelters.filter((sh) => sh.is_active === false).map(s => (
+                  <ListRow icon="home" key={String(s.id)} title={s.name}
+                    subtitle="Closed. Tap to reopen"
+                    onPress={() => navigation.navigate('ShelterManage',
+                      { shelterId: s.id, shelterName: s.name,
+                        section: 'closure' })} />))}
+              </>) : null}
+            </>)}
     </Screen>
   );
 }
@@ -383,6 +409,13 @@ export function ManageHubScreen() {
 /** Setup: everything that is not day-to-day, one level down. */
 export function SetupHubScreen() {
   const navigation = useNav();
+  const { currentProgram } = useAuth();
+  const slug = currentProgram?.slug;
+  const waiting = useAsync(async () => {
+    if (!slug) return undefined;
+    return (await api.homeSummary(slug)).attention ?? undefined;
+  }, [slug]);
+  const att = waiting.data;
   return (
     <Screen>
       <Text style={typography.title}>Setup</Text>
@@ -408,10 +441,18 @@ export function SetupHubScreen() {
       ) : null}
       <ListRow icon="copy" title="Same phone number twice"
         subtitle="Uploads that need your decision"
+        badgeCount={att?.duplicate_reviews_open ?? 0}
         onPress={() => navigation.navigate('DuplicateReviews')} />
       <ListRow icon="link" title="Matched records"
         subtitle="Volunteers who signed in and matched their old record"
+        badgeCount={att?.claim_conflicts_open ?? 0}
         onPress={() => navigation.navigate('ClaimEvents')} />
+      <ListRow icon="people" title="Volunteers needing attention"
+        subtitle="Auto-scheduling asks, names to fix, families away a while"
+        badgeCount={(att?.auto_scheduling_requests ?? 0)
+          + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
+        onPress={() => navigation.navigate('Volunteers',
+          { filter: 'auto_requested' })} />
       <ListRow icon="people-circle" title="Organizers"
         subtitle="Who can organize, and for which shelters"
         onPress={() => navigation.navigate('Supervisors')} />
@@ -444,6 +485,7 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [savedShelter, setSavedShelter] = useState<Shelter | undefined>();
 
   useEffect(() => {
     const s = existing.data;
@@ -487,13 +529,15 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
     };
     try {
       if (shelterId) {
-        await api.updateShelter(shelterId, body);
-        setNotice(`${form.name.trim()} updated.`);
+        const shelter = await api.updateShelter(shelterId, body);
+        setSavedShelter(shelter);
+        setNotice(`${form.name.trim()} saved.`);
       } else {
         const shelter = await api.createShelter({
           ...body, program_slug: currentProgram?.slug,
         });
-        setNotice(`${shelter.name} added to ${currentProgram?.brand_name ?? currentProgram?.name ?? 'this program'}.`);
+        setSavedShelter(shelter);
+        setNotice(`${shelter.name} added. Every current organizer can organize it.`);
       }
     } catch (e) { setError(errText(e, 'Could not save the shelter.')); }
     finally { setBusy(false); }
@@ -507,7 +551,6 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
     <Screen>
       <Text style={typography.title}>{shelterId ? 'Edit shelter' : 'Add a shelter'}</Text>
       <Text style={typography.body}>
-        Shelters belong to {currentProgram?.brand_name ?? currentProgram?.name ?? 'the selected program'}.
         Only organizers with setup access add or edit shelters.
       </Text>
       <TextField label="Shelter name" value={form.name}
@@ -537,15 +580,31 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
         description="Inactive shelters disappear from signup and scheduling." />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title={shelterId ? 'Save shelter' : 'Add shelter'}
+      <Button title={shelterId ? 'Save' : 'Add shelter'}
         onPress={save} loading={busy} />
-      <Button title="Back" variant="ghost" onPress={() => navigation.goBack()} />
+      {savedShelter ? (
+        <Card>
+          <Text style={typography.heading}>Next steps</Text>
+          <GenerateSundaysButton shelterId={savedShelter.id}
+            shelterName={savedShelter.name} />
+          <Button title="Add volunteers" variant="secondary"
+            onPress={() => navigation.navigate('Volunteers')} />
+          <Button title="Done" variant="ghost"
+            onPress={() => navigation.goBack()} />
+        </Card>
+      ) : (
+        <Button title="Back" variant="ghost"
+          onPress={() => navigation.goBack()} />
+      )}
     </Screen>
   );
 }
 
 /** Organizer: volunteer list, add phone-only volunteer, CSV entry. */
-export function VolunteersScreen() {
+export function VolunteersScreen({ route }: {
+  route?: { params?: { filter?: 'needs_name' | 'inactive'
+    | 'auto_requested' | 'auto_on' | 'organizers' } };
+} = {}) {
   const navigation = useNav();
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
@@ -571,8 +630,17 @@ export function VolunteersScreen() {
   const [showAll, setShowAll] = useState(false);
   // No filter tabs (Kamal, Dec 23 2026): top alerts tap into a
   // removable filter chip by the search box.
-  const [alertFilter, setAlertFilter] =
-    useState<'needs_name' | 'inactive' | undefined>();
+  const [alertFilter, setAlertFilter] = useState<
+    'needs_name' | 'inactive' | 'auto_requested' | 'auto_on'
+    | 'organizers' | undefined>(route?.params?.filter);
+  const [sortBy, setSortBy] = useState<
+    'longest' | 'name' | 'most'>('longest');
+  const [mainShelterFilter, setMainShelterFilter] =
+    useState<string>('all');
+  const [addOpen, setAddOpen] = useState(false);
+  useEffect(() => {
+    if (route?.params?.filter) setAlertFilter(route.params.filter);
+  }, [route?.params?.filter]);
   const allMembers = members.data ?? [];
   const memberName = (m: (typeof allMembers)[number]) =>
     m.family_name ?? m.family?.name;
@@ -587,19 +655,44 @@ export function VolunteersScreen() {
       || days > 90);
   };
   const inactiveCount = allMembers.filter(isInactive).length;
+  const mainShelterName = (m: (typeof allMembers)[number]) =>
+    mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name;
   const matchesQuery = (m: (typeof allMembers)[number]) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
-    return [memberName(m), m.family?.city, m.family?.area]
-      .some((value) => (value ?? '').toLowerCase().includes(q));
+    const digits = q.replace(/\D/g, '');
+    return [memberName(m), m.family?.city, m.family?.area,
+      ...(m.member_names ?? []), mainShelterName(m)]
+      .some((value) => (value ?? '').toLowerCase().includes(q))
+      || (digits.length >= 3 && (m.member_phones ?? []).some(
+        (p) => p.replace(/\D/g, '').includes(digits)));
   };
+  const mainShelters = [...new Set(allMembers
+    .map(mainShelterName).filter(Boolean))] as string[];
   const visibleMembers = [...allMembers]
-    .sort((a, b) => Number(isUnnamed(memberName(a)))
-      - Number(isUnnamed(memberName(b))))
     .filter((m) => !alertFilter
-      || (alertFilter === 'needs_name'
-        ? isUnnamed(memberName(m)) : isInactive(m)))
-    .filter(matchesQuery);
+      || (alertFilter === 'needs_name' ? isUnnamed(memberName(m))
+        : alertFilter === 'inactive' ? isInactive(m)
+        : alertFilter === 'auto_requested'
+          ? Boolean(m.auto_scheduling_requested)
+          : alertFilter === 'auto_on' ? Boolean(m.auto_scheduling_on)
+          : Boolean(m.is_organizer)))
+    .filter((m) => mainShelterFilter === 'all'
+      || mainShelterName(m) === mainShelterFilter)
+    .filter(matchesQuery)
+    .sort((a, b) => {
+      if (sortBy === 'name') {
+        return (memberName(a) ?? '').localeCompare(memberName(b) ?? '');
+      }
+      if (sortBy === 'most') {
+        return (b.fairness?.services_last_12m ?? 0)
+          - (a.fairness?.services_last_12m ?? 0);
+      }
+      const da = a.fairness?.days_since_last_served;
+      const db = b.fairness?.days_since_last_served;
+      return (db ?? Number.MAX_SAFE_INTEGER)
+        - (da ?? Number.MAX_SAFE_INTEGER);
+    });
 
   const add = async () => {
     if (!slug) return;
@@ -614,7 +707,7 @@ export function VolunteersScreen() {
       void added;
       setNotice(name.trim()
         ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Sundays and party links reach them on WhatsApp, no app needed.`
-        : 'Family added to this program.');
+        : 'Family added.');
       setName(''); setPhone(''); setEmail('');
       await members.reload();
     } catch (e) { setError(errText(e, 'Could not add that volunteer.')); }
@@ -629,6 +722,78 @@ export function VolunteersScreen() {
         Phone-only volunteers need no account; if that phone later signs
         up, the record is claimed with history preserved.
       </Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <Chip label="Add" selected={addOpen}
+          onPress={() => setAddOpen(!addOpen)} />
+        <Chip label="Share signup link" onPress={() => {
+          const url = absoluteSignupUrl(
+            currentProgram?.signup_url, slug);
+          void shareOrCopy(
+            `Join Annalakshmi and cook a meal for a local shelter: ${url}`)
+            .then((r) => setNotice(r === 'copied'
+              ? 'Signup link copied. Paste it anywhere to share.'
+              : r === 'shared' ? 'Signup link shared.'
+                : `Copy this signup link: ${url}`));
+        }} />
+        <Chip label="Upload"
+          onPress={() => navigation.navigate('VolunteerImport')} />
+      </View>
+      {addOpen ? (
+        <Card>
+          <Text style={typography.heading}>Add a volunteer by phone</Text>
+          <Text style={typography.small}>
+            With a name, a new phone-only volunteer is created (no
+            login account). Without a name, an existing family with
+            that phone is added.
+          </Text>
+          <TextField label="Name (for a new phone-only volunteer)"
+            value={name} onChangeText={setName}
+            placeholder="e.g. Priya Sharma" />
+          <TextField label="Mobile / WhatsApp number" value={phone}
+            onChangeText={setPhone} keyboardType="phone-pad"
+            placeholder="+1 425 555 0123" />
+          <TextField label="Email (optional)" value={email}
+            onChangeText={setEmail} keyboardType="email-address"
+            autoCapitalize="none" />
+          {notice ? <Notice message={notice} tone="success" /> : null}
+          {error ? <Notice message={error} tone="error" /> : null}
+          <Button title="Add volunteer" onPress={add} loading={busy} />
+        </Card>
+      ) : null}
+      <Text style={typography.small}>Sort</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {([['longest', 'Longest since serving'], ['name', 'Name'],
+          ['most', 'Most in 12 months']] as const).map(([v, label]) => (
+          <Chip key={v} label={label} selected={sortBy === v}
+            onPress={() => setSortBy(v)} />
+        ))}
+      </View>
+      <Text style={typography.small}>Show</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <Chip label="Everyone" selected={!alertFilter}
+          onPress={() => setAlertFilter(undefined)} />
+        <Chip label="Auto-scheduling on"
+          selected={alertFilter === 'auto_on'}
+          onPress={() => setAlertFilter('auto_on')} />
+        <Chip label="Asked for auto-scheduling"
+          selected={alertFilter === 'auto_requested'}
+          onPress={() => setAlertFilter('auto_requested')} />
+        <Chip label="Organizers" selected={alertFilter === 'organizers'}
+          onPress={() => setAlertFilter('organizers')} />
+      </View>
+      {mainShelters.length ? (<>
+        <Text style={typography.small}>Main shelter</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Chip label="All main shelters"
+            selected={mainShelterFilter === 'all'}
+            onPress={() => setMainShelterFilter('all')} />
+          {mainShelters.map((name) => (
+            <Chip key={name} label={name}
+              selected={mainShelterFilter === name}
+              onPress={() => setMainShelterFilter(name)} />
+          ))}
+        </View>
+      </>) : null}
       {needsNameCount ? (
         <Pressable accessibilityRole="button"
           accessibilityLabel={`Show ${needsNameCount} volunteers who need a name`}
@@ -647,13 +812,16 @@ export function VolunteersScreen() {
       ) : null}
       <TextField label="Search volunteers" value={query}
         onChangeText={(value) => { setQuery(value); setShowAll(false); }}
-        placeholder="Type a name, city or area" autoCapitalize="none" />
+        placeholder="Name, member, phone, main shelter, city"
+        autoCapitalize="none" />
       {alertFilter ? (
         <View style={{ flexDirection: 'row' }}>
           <Chip
             label={alertFilter === 'needs_name'
               ? `Needs name (${needsNameCount}) ✕`
-              : `No Sunday in 3 months (${inactiveCount}) ✕`}
+              : alertFilter === 'inactive'
+                ? `No Sunday in 3 months (${inactiveCount}) ✕`
+                : `${alertFilter.replace(/_/g, ' ')} ✕`}
             selected
             onPress={() => { setAlertFilter(undefined); setShowAll(false); }} />
         </View>
@@ -669,8 +837,8 @@ export function VolunteersScreen() {
                 message="Share the signup link so families can join themselves, add one below, or upload a list."
                 actionTitle="Share signup link"
                 onAction={() => {
-                  const url = currentProgram?.signup_url
-                    ?? `/signup/${slug ?? ''}`;
+                  const url = absoluteSignupUrl(
+                    currentProgram?.signup_url, slug);
                   void shareOrCopy(
                     `Join Annalakshmi and cook a meal for a local shelter: ${url}`)
                     .then((r) => setNotice(r === 'copied'
@@ -728,24 +896,6 @@ export function VolunteersScreen() {
         <Button title={`Show all ${visibleMembers.length} shown here`}
           variant="secondary"
           onPress={() => setShowAll(true)} />) : null}
-      <Card>
-        <Text style={typography.heading}>Add a volunteer by phone</Text>
-        <Text style={typography.small}>
-          With a name, a new phone-only volunteer is created (no login
-          account). Without a name, an existing family with that phone
-          is added to this program.
-        </Text>
-        <TextField label="Name (for a new phone-only volunteer)" value={name}
-          onChangeText={setName} placeholder="e.g. Priya Sharma" />
-        <TextField label="Mobile / WhatsApp number" value={phone}
-          onChangeText={setPhone} keyboardType="phone-pad"
-          placeholder="+1 425 555 0123" />
-        <TextField label="Email (optional)" value={email} onChangeText={setEmail}
-          keyboardType="email-address" autoCapitalize="none" />
-        {notice ? <Notice message={notice} tone="success" /> : null}
-        {error ? <Notice message={error} tone="error" /> : null}
-        <Button title="Add volunteer" onPress={add} loading={busy} />
-      </Card>
     </Screen>
   );
 }
@@ -822,7 +972,7 @@ export function VolunteerDetailScreen(
         name: form.name.trim(), city: form.city.trim(), area: form.area.trim(),
         contact_email: form.contact_email.trim(),
       });
-      setNotice('Family details saved.');
+      setNotice('Saved.');
       await detail.reload();
     } catch (e) { setError(errText(e, 'Could not save this volunteer.')); }
     finally { setBusy(false); }
@@ -830,16 +980,16 @@ export function VolunteerDetailScreen(
   const remove = async (hard: boolean) => {
     if (!slug) return;
     const ok = await confirmAction(
-      hard ? 'Delete volunteer record?' : 'Remove from program?',
+      hard ? 'Delete volunteer record?' : 'Remove this family?',
       hard
         ? 'Hard delete removes the family record entirely. It is refused if they have service/Sunday history or other program/role ties. The login user, if any, is kept.'
-        : 'This soft-removes their membership in this program. History is kept and they can be re-added.',
+        : 'This removes the family from Annalakshmi volunteering. History is kept and they can be re-added.',
       hard ? 'Delete' : 'Remove');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       await api.removeProgramMember(slug, familyId, hard);
-      setNotice(hard ? 'Volunteer record deleted.' : 'Removed from this program.');
+      setNotice(hard ? 'Volunteer record deleted.' : 'Family removed.');
       navigation.goBack();
     } catch (e) { setError(errText(e, 'Could not remove this volunteer.')); }
     finally { setBusy(false); }
@@ -933,8 +1083,9 @@ export function VolunteerDetailScreen(
       promote
         ? 'Signing in from this number will show the organizer '
           + 'view for all shelters. No WhatsApp message is sent.'
-        : 'This number goes back to volunteer only. The family '
-          + 'and its Sunday history stay as they are.',
+        : 'This removes all organizer access for this number: '
+          + 'setup access and every shelter. The family and its '
+          + 'Sunday history stay as they are.',
       promote ? 'Make organizer' : 'Remove access');
     if (!ok) return;
     setMemberBusy(true);
@@ -1085,7 +1236,7 @@ export function VolunteerDetailScreen(
     <Screen>
       <Text style={typography.title}>{detail.data?.name ?? 'Volunteer'}</Text>
       <Text style={typography.small}>
-        {detail.data?.membership_status ? `Membership: ${detail.data.membership_status}` : ''}
+        {detail.data?.membership_status ? statusLabel(detail.data.membership_status) : ''}
         {joinedViaLabel(detail.data?.joined_via) ? ` · ${joinedViaLabel(detail.data?.joined_via)}` : ''}
         {detail.data?.member_count ? ` · ${detail.data.member_count} members` : ''}
       </Text>
@@ -1103,7 +1254,7 @@ export function VolunteerDetailScreen(
           onChangeText={(v) => set({ area: v })} />
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
-        <Button title="Save family details" onPress={save}
+        <Button title="Save" onPress={save}
           loading={busy} />
       </Card>
       <Card>
@@ -1189,11 +1340,21 @@ export function VolunteerDetailScreen(
                     (f) => ({ ...f, relationship: value }))} />
               ))}
             </View>
-            <CheckboxRow label="Child under 18"
-              description="Children under 18 are kept private and carry no phone number."
+            <ToggleRow label="Child under 18"
+              description={memberForm.is_minor
+                ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
+                : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'}
               value={memberForm.is_minor}
               onChange={(v) => setMemberForm(
-                (f) => ({ ...f, is_minor: v }))} />
+                (f) => ({ ...f, is_minor: v,
+                  phone: v ? '' : f.phone,
+                  is_primary: v ? false : f.is_primary }))} />
+            {memberForm.is_minor ? (
+              <Text style={typography.small}>
+                Child under 18 is on. No phone or login for this
+                member. Turn it off only for an adult.
+              </Text>
+            ) : null}
             {!memberForm.is_minor ? (
               <TextField label="Mobile / WhatsApp number (optional)"
                 value={memberForm.phone}
@@ -1202,13 +1363,14 @@ export function VolunteerDetailScreen(
                 keyboardType="phone-pad"
                 placeholder="+1 425 555 0123" />
             ) : null}
+            {!memberForm.is_minor ? (
             <CheckboxRow label="Primary contact"
               description="The main contact for this family. Making this member primary replaces the current primary contact."
               value={memberForm.is_primary}
               onChange={(v) => setMemberForm(
                 (f) => ({ ...f, is_primary: v }))} />
-            <Button title={editingMember === 'new'
-              ? 'Save new member' : 'Save member'}
+            ) : null}
+            <Button title="Save"
               loading={memberBusy}
               onPress={() => void saveMember()} />
             <Button title="Cancel" variant="ghost"
@@ -1347,7 +1509,7 @@ export function VolunteerDetailScreen(
                 </Card>))}
             <Text style={typography.body}>Past</Text>
             {(history.data?.past_shifts ?? []).length === 0
-              ? <Text style={typography.small}>No past Sundays in this program.</Text>
+              ? <Text style={typography.small}>No past Sundays yet.</Text>
               : groupOffers(history.data!.past_shifts).map((group) => (
                 <Card key={group.key}>
                   <Text style={typography.body}>
@@ -1386,7 +1548,7 @@ export function VolunteerDetailScreen(
         )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Remove from program" variant="danger" disabled={busy}
+      <Button title="Remove family" variant="danger" disabled={busy}
         onPress={() => void remove(false)} />
       <Button title="Hard delete (no history only)" variant="ghost" disabled={busy}
         onPress={() => void remove(true)} />
@@ -1588,7 +1750,7 @@ export function SupervisorsScreen() {
   const remove = async (userId: Id, label: string) => {
     if (!slug) return;
     const ok = await confirmAction('Remove organizer?',
-      `${label} will lose organizer access to this program. Other organizers keep working.`,
+      `${label} will lose all organizer access: setup access and every shelter. Other organizers keep working.`,
       'Remove');
     if (!ok) return;
     setBusy(true); setError(undefined);
@@ -1613,7 +1775,7 @@ export function SupervisorsScreen() {
                 <Avatar name={s.user_name || 'Organizer'} />
                 <View>
                   <Text style={typography.body}>{s.user_name || 'Organizer'}</Text>
-                  <Text style={typography.small}>Setup access{s.is_active === false ? ' · inactive' : ''}</Text>
+                  <Text style={typography.small}>Organizer with setup access, all shelters{s.is_active === false ? ' · inactive' : ''}</Text>
                 </View>
               </View>
               {isAdmin && s.is_active !== false ? (
@@ -1675,7 +1837,7 @@ export function CoordinatorsScreen(
   };
   const remove = async (userId: Id, label: string) => {
     const ok = await confirmAction('Remove organizer?',
-      `${label} will no longer coordinate this shelter. Other organizers keep working.`,
+      `${label} will lose all organizer access: setup access and every shelter, not just this one. Other organizers keep working.`,
       'Remove');
     if (!ok) return;
     setBusy(true); setError(undefined);
@@ -1687,7 +1849,10 @@ export function CoordinatorsScreen(
   return (
     <Screen>
       <Text style={typography.title}>Organizers</Text>
-      {shelterName ? <Text style={typography.body}>{shelterName}</Text> : null}
+      {shelterName ? <Text style={typography.body}>
+        Organizers for {shelterName}. Removing one here removes
+        all their organizer access, for every shelter.
+      </Text> : null}
       {coordinators.loading ? <Loading />
         : coordinators.error ? <ErrorState message={coordinators.error} onRetry={coordinators.reload} />
         : (coordinators.data ?? []).length === 0
@@ -1699,7 +1864,9 @@ export function CoordinatorsScreen(
                 <Avatar name={c.user_name || 'Organizer'} />
                 <View>
                   <Text style={typography.body}>{c.user_name || 'Organizer'}</Text>
-                  {c.is_active === false ? <Text style={typography.small}>Inactive</Text> : null}
+                  <Text style={typography.small}>
+                    Organizer for this shelter{c.is_active === false ? ' · inactive' : ''}
+                  </Text>
                 </View>
               </View>
               {isSupervisor && c.is_active !== false ? (

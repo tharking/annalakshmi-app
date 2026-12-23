@@ -7,6 +7,7 @@ import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
 import { typography } from '../theme';
 import { looksLikePhone } from '../utils/format';
+import { signupFromWebUrl } from '../utils/signupLink';
 
 /**
  * Landing screen for public signup links shared on Facebook / Instagram /
@@ -17,8 +18,9 @@ import { looksLikePhone } from '../utils/format';
  */
 export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'PublicSignup'>) {
   const { setPendingSignup } = useAuth();
-  const first = route.params?.programSlug;
-  const shelterSlug = route.params?.shelterSlug;
+  const fromUrl = signupFromWebUrl();
+  const first = route.params?.programSlug ?? fromUrl.programSlug;
+  const shelterSlug = route.params?.shelterSlug ?? fromUrl.shelterSlug;
   const [program, setProgram] = useState<Program | undefined>();
   const [resolvedShelter, setResolvedShelter] = useState<string | undefined>(shelterSlug);
   // A link that matches nothing is dropped silently: the initial
@@ -92,7 +94,8 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
       <LogoHeader compact={false} />
       <TextField value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel"
-        placeholder="Phone number" accessibilityLabel="Phone number" />
+        placeholder="Phone number" accessibilityLabel="Phone number"
+        returnKeyType="go" onSubmitEditing={() => void sendCode()} />
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Go" onPress={sendCode} loading={busy} />
     </Screen>
@@ -143,7 +146,8 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
       <LogoHeader compact={false} />
       <TextField value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel"
-        placeholder="Phone number" accessibilityLabel="Phone number" />
+        placeholder="Phone number" accessibilityLabel="Phone number"
+        returnKeyType="go" onSubmitEditing={() => void sendCode()} />
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Go" onPress={sendCode} loading={busy} />
     </Screen>
@@ -173,8 +177,9 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
     return () => clearTimeout(timer);
   }, [resendIn]);
   const verify = async (value = code) => {
-    if (value.trim().length !== 6) {
-      setError('Enter the 6-digit code from WhatsApp.');
+    if (busy) return;
+    if (!/^\d{6}$/.test(value.trim())) {
+      setError('Enter the 6-digit code from WhatsApp. Digits only.');
       return;
     }
     setBusy(true); setError(undefined);
@@ -183,6 +188,9 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
     catch (e) { setError(e instanceof Error ? e.message : 'That code did not work.'); setBusy(false); }
   };
   const onCodeChange = (value: string) => {
+    if (/[^\d\s-]/.test(value)) {
+      setError('Digits only. Enter the 6-digit code from WhatsApp.');
+    }
     const digits = value.replace(/\D/g, '').slice(0, 6);
     setCode(digits);
     setError(undefined);
@@ -218,17 +226,19 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>
         {devCode
-          ? `Code for •••${phone.slice(-4)} is filled in below.`
-          : `Code sent on WhatsApp to •••${phone.slice(-4)}.`}
+          ? `Code for ${phone} is filled in below.`
+          : `Code sent on WhatsApp to ${phone}.`}
       </Text>
       {showDemoCode && devCode ? (
         <Notice message="Code filled in below." />
       ) : null}
       <TextField label="6-digit code" value={code} onChangeText={onCodeChange}
         keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456"
-        maxLength={6}
+        maxLength={6} returnKeyType="go"
+        onSubmitEditing={() => void verify()}
         hint={busy ? 'Checking your code…'
-          : 'Enter all 6 digits and we check it right away.'} />
+          : 'WhatsApp only, no text message. The code expires in '
+            + '10 minutes. Enter all 6 digits and we check it right away.'} />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Verify and continue" onPress={() => void verify()}

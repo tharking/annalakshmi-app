@@ -198,7 +198,7 @@ export function eligibilityText(input: {
  * (My shelters) and never sets the main shelter. */
 export function AutoSchedulingStatusCard({ info, mainShelterName,
   joinedShelterNames, offeredSunday, lastCookingPartyDate,
-  onJoinShelter, programSlug, onChanged }: {
+  onJoinShelter, programSlug, onChanged, collapsed }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   mainShelterName?: string;
   joinedShelterNames: string[];
@@ -207,7 +207,10 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
   onJoinShelter?: () => void;
   programSlug?: string;
   onChanged?: () => void | Promise<void>;
+  /** Home: one-line summary with expand, so serving comes first. */
+  collapsed?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(!collapsed);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -289,6 +292,21 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
     } finally { setBusy(false); }
   };
 
+  if (!expanded) {
+    return (
+      <Card>
+        <Text style={typography.heading}>Auto-scheduling</Text>
+        <Text style={typography.body}>
+          {on ? 'On' : requested ? 'Asked an organizer for a main shelter' : 'Off'}
+          {mainShelterName ? ` · main shelter ${mainShelterName}` : ' · no main shelter set yet'}
+        </Text>
+        {notice ? <Notice message={notice} tone="success" /> : null}
+        {error ? <Notice message={error} tone="error" /> : null}
+        <Button title="Auto-scheduling details" variant="secondary"
+          onPress={() => setExpanded(true)} />
+      </Card>
+    );
+  }
   return (
     <Card>
       <Text style={typography.heading}>Auto-scheduling</Text>
@@ -378,7 +396,7 @@ export function welcomeBatchText(optIn?: WhatsAppOptIn | null): string | undefin
   const batch = optIn?.welcome_batch;
   if (!batch) return undefined;
   const parts = [
-    `Welcome batch: ${BATCH_STATUS_LABEL[batch.batch_status] ?? batch.batch_status}`,
+    `Welcome messages: ${BATCH_STATUS_LABEL[batch.batch_status] ?? batch.batch_status}`,
     `welcome ${batch.welcome_status}`,
   ];
   if (batch.outcome) parts.push(`reply: ${batch.outcome.replace(/_/g, ' ')}`);
@@ -408,7 +426,7 @@ export function warningReasons(batch: WhatsAppSendBatch): string[] {
     if (r.detail) return r.detail;
     const label = (r.code && REASON_CODE_LABEL[r.code])
       ?? (r.code ? r.code.replace(/_/g, ' ') : 'Warning trigger');
-    const chunk = r.chunk_number ? `Chunk ${r.chunk_number}: ` : '';
+    const chunk = r.chunk_number ? `Group ${r.chunk_number}: ` : '';
     const count = r.count !== undefined
       ? ` — ${r.count}${r.threshold !== undefined ? ` (threshold ${r.threshold})` : ''}`
       : '';

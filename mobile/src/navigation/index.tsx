@@ -33,6 +33,7 @@ import {
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import { colors } from '../theme';
+import { signupFromWebUrl } from '../utils/signupLink';
 import type {
   AuthStackParamList, MainStackParamList, OnboardingStackParamList, TabParamList,
 } from './types';
@@ -57,8 +58,11 @@ const headerOptions = {
  * Phone-only volunteers never need these links or an account: they use
  * the secure WhatsApp action link for their party.
  */
+const webOrigin = Platform.OS === 'web'
+  ? (globalThis as { location?: { origin: string } }).location?.origin
+  : undefined;
 const linking: LinkingOptions<AuthStackParamList> = {
-  prefixes: ['annalakshmi://'],
+  prefixes: ['annalakshmi://', ...(webOrigin ? [webOrigin] : [])],
   config: {
     screens: {
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
@@ -123,8 +127,21 @@ function MainTabs() {
 
 export function RootNavigator() {
   const {
-    user, restoring, hasAnyRole, rolePrograms, programChosen, finishOnboarding,
+    user, restoring, hasAnyRole, rolePrograms, programChosen,
+    finishOnboarding, setPendingSignup, pendingSignup,
   } = useAuth();
+  // A signed-in user opening a signup link keeps the pending join:
+  // parse the web pathname once and surface it on Home to join or
+  // clear, instead of dropping it because linking is auth-only.
+  React.useEffect(() => {
+    const fromUrl = signupFromWebUrl();
+    if (fromUrl.programSlug
+      && fromUrl.programSlug !== pendingSignup.programSlug) {
+      setPendingSignup(fromUrl);
+    }
+    // Once on mount only: the URL does not change under us.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
       <ActivityIndicator color={colors.purple} size="large" />
@@ -196,7 +213,7 @@ export function RootNavigator() {
           <MainStack.Screen name="Coordinators" component={CoordinatorsScreen} options={{ title: 'Organizers' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
           <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Sunday' }} />
-          <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Ready / waiting queue' }} />
+          <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts' }} />
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Annalakshmi settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
