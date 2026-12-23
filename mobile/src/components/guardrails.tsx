@@ -17,16 +17,16 @@ import {
  * MANUAL (manual-only) with LEAVE/STOP (program opt-out). */
 
 export const OPT_IN_LABEL: Record<WhatsAppOptInStatus, string> = {
-  unknown: 'Agreed to WhatsApp messages unknown',
-  attested: 'Agreed to WhatsApp messages attested',
-  confirmed: 'Agreed to WhatsApp messages confirmed',
-  opted_out: 'Opted out',
+  unknown: 'not recorded yet',
+  attested: 'agreed (organizer recorded)',
+  confirmed: 'agreed',
+  opted_out: 'opted out',
 };
 export const OPT_IN_HELP: Record<WhatsAppOptInStatus, string> = {
-  unknown: 'No agreed to WhatsApp messages basis recorded, so no Sunday messages are sent.',
-  attested: 'An organizer attested this existing volunteer agreed to WhatsApp coordination.',
-  confirmed: 'The volunteer confirmed WhatsApp messages themselves.',
-  opted_out: 'Program opt-out (LEAVE/STOP). No program messages. An organizer cannot override a STOP; only the volunteer can re-agreed to WhatsApp messages.',
+  unknown: 'Not recorded yet, so no Sunday messages are sent until it is.',
+  attested: 'Agreed, as recorded by an organizer. WhatsApp is how they sign in.',
+  confirmed: 'Agreed. WhatsApp is how they sign in.',
+  opted_out: 'Opted out (LEAVE/STOP): no program messages. An organizer cannot override a STOP; only the volunteer can agree again.',
 };
 export const SCHEDULING_LABEL: Record<SchedulingMode, string> = {
   auto: 'Auto-scheduling on',
@@ -47,21 +47,23 @@ export function schedulingModeOf(optIn?: WhatsAppOptIn | null): SchedulingMode {
     && !optIn?.auto_scheduling_opted_out ? 'auto' : 'manual_only';
 }
 
-/** Agreed to WhatsApp messages + scheduling chips for list rows and detail. Program
- * opt-out replaces the scheduling chip (they are out entirely). */
-export function OptInChips({ status, mode }: {
+/** WhatsApp agreement is implied by sign-in (the code arrives on
+ * WhatsApp), so it is a small plain line, never a highlighted
+ * chip. Only the exceptions need organizer attention: not
+ * recorded yet (no Sunday messages) and opted out (protected).
+ * Auto-scheduling keeps its own clear On/Off card; here it is
+ * plain text too. */
+export function OptInLine({ status, mode }: {
   status?: WhatsAppOptInStatus; mode?: SchedulingMode;
 }) {
-  if (!status) return null;
-  return (
-    <View style={styles.chipRow}>
-      <Chip label={OPT_IN_LABEL[status]} selected={status === 'opted_out'} />
-      {status !== 'opted_out' && mode
-        ? <Chip label={SCHEDULING_LABEL[mode]} selected={mode === 'manual_only'} />
-        : null}
-      {status === 'unknown' ? <Chip label="No Sunday messages" /> : null}
-    </View>
-  );
+  if (!status && !mode) return null;
+  const parts: string[] = [];
+  if (status) parts.push(`WhatsApp: ${OPT_IN_LABEL[status]}`);
+  if (status === 'unknown') parts.push('no Sunday messages yet');
+  if (status !== 'opted_out' && mode) {
+    parts.push(SCHEDULING_LABEL[mode].toLowerCase());
+  }
+  return <Text style={typography.small}>{parts.join(' · ')}</Text>;
 }
 
 /* --- Auto-scheduling: family/organizer mode, organizer main --- */
