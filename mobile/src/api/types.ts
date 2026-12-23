@@ -135,6 +135,8 @@ export interface SupervisorFamilyMember {
   id: Id; name: string; relationship: string; phone: string;
   phone_verified: boolean; is_primary: boolean; is_minor: boolean;
   is_minor_override?: boolean | null; has_login: boolean;
+  /** Organizer-only payload: this number sees the organizer view. */
+  is_organizer?: boolean;
   profile_details_source?: string;
 }
 
