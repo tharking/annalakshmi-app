@@ -237,7 +237,7 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
 - **Welcome message + staged trial sending.** Each added volunteer
   receives a WhatsApp welcome: added to the program's approved
   volunteers list, will receive messages to sign up for
-  volunteering, reply **YES** to stay on the auto-scheduling list,
+  volunteering, reply **YES** to stay in the program,
   **MANUAL** to opt out of auto-scheduling, **LEAVE** to opt out of
   the program, **STOP** to stop all messages (template quick-reply
   buttons carry the same keywords). Welcomes for an uploaded list
@@ -291,17 +291,25 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   inactivates membership + cancels queued welcomes). The welcome
   counts as the introduction: the first shift message does not
   repeat it.
+- **Auto-scheduling off by default** (Kamal, Dec 22 2026): every
+  volunteer starts with auto-scheduling off. An organizer explicitly
+  enables it for a few families (whatsapp-opt-in `auto` + main
+  shelter, basis recorded); only then are Sundays offered
+  automatically. Signup, login, shelter joining, YES and START
+  never enable it.
 - **Two-level opt-out.** (1) **Auto-scheduling opt-out**
-  (MANUAL / manual-only): no auto-scheduling/offer messages and
-  scheduling ranking flags them never-auto-offered, but they remain
-  in the program, can manually pick shifts via link/app, and still
-  get confirmations/reminders for shifts they chose. (2) **Program
-  opt-out** (LEAVE): membership removed/inactive, no program
-  messages at all. **STOP** is program opt-out plus a phone-level
-  suppression (honoured even with no matching record, survives
-  later uploads). YES returns to auto-scheduling but never
-  overrides STOP. Rejoin/reactivation: **START** reply (confirmed,
-  membership active, auto-scheduling on, fresh welcome), supervisor
+  (MANUAL / manual-only, and the default off state): no
+  auto-scheduling/offer messages and scheduling ranking flags them
+  never-auto-offered, but they remain in the program, can manually
+  pick shifts via link/app, and still get confirmations/reminders
+  for shifts they chose. (2) **Program opt-out** (LEAVE):
+  membership removed/inactive, no program messages at all.
+  **STOP** is program opt-out plus a phone-level suppression
+  (honoured even with no matching record, survives later uploads).
+  YES clears a MANUAL opt-out (auto-scheduling still needs an
+  organizer to enable it) but never overrides STOP.
+  Rejoin/reactivation: **START** reply (confirmed, membership
+  active, MANUAL cleared, fresh welcome), supervisor
   re-add with attestation after LEAVE (never after STOP), or the
   user joining the program again. A supervisor recording an
   attested/confirmed opt-in (`POST
