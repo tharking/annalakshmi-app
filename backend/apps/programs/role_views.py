@@ -180,6 +180,253 @@ class ProgramMemberDetailView(APIView):
         return Response(status=204)
 
 
+def _organizer_member_payload(member):
+    return {
+        "id": str(member.id), "name": member.name,
+        "relationship": member.relationship, "phone": member.phone,
+        "phone_verified": member.phone_verified,
+        "is_primary": member.is_primary,
+        "is_minor": member.is_minor,
+        "is_minor_override": member.is_minor_override,
+        "has_login": member.user_id is not None,
+        "profile_details_source": member.profile_details_source,
+    }
+
+
+def _validate_organizer_member(family, data, member=None):
+    """Validate organizer family-member add/edit.
+
+    Returns (cleaned, error_response). One number belongs to
+    exactly one family: a number on another family or another
+    login is refused (409), never silently merged by an
+    organizer edit. A linked login member's phone is their
+    identity and cannot be changed here. Children under 18
+    carry no phone. The family keeps at least one number.
+    """
+    from apps.accounts.models import User
+    from apps.core.utils import is_placeholder_person_name
+    from apps.families.serializers import RELATIONSHIP_ALIASES
+
+    allowed = {"name", "relationship", "phone", "is_primary",
+               "is_minor_override"}
+    unknown = set(data) - allowed
+    if unknown:
+        return None, Response(
+            {"detail": f"Fields not editable here: "
+                       f"{sorted(unknown)}. Allowed: "
+                       f"{sorted(allowed)}.",
+             "code": "unknown_fields"}, status=400)
+    cleaned = {}
+    if member is None or "name" in data:
+        name = str(data.get("name") or "").strip()
+        if not name or is_placeholder_person_name(name):
+            return None, Response(
+                {"detail": "Enter the family member's real name.",
+                 "code": "name_required"}, status=400)
+        cleaned["name"] = name[:120]
+    if member is None or "relationship" in data:
+        raw = str(data.get("relationship") or "other").strip().lower()
+        relationship = RELATIONSHIP_ALIASES.get(raw)
+        if relationship is None:
+            return None, Response(
+                {"detail": "Choose a relationship: Self, Spouse, "
+                           "Child, Parent, Sibling, or Other.",
+                 "code": "invalid_relationship"}, status=400)
+        cleaned["relationship"] = relationship
+    minor = data.get(
+        "is_minor_override",
+        getattr(member, "is_minor_override", None))
+    if "is_minor_override" in data:
+        if data["is_minor_override"] is not None and not isinstance(
+                data["is_minor_override"], bool):
+            return None, Response(
+                {"detail": "Child under 18 must be true or false.",
+                 "code": "invalid_is_minor"}, status=400)
+        cleaned["is_minor_override"] = data["is_minor_override"]
+    if minor and member is not None and member.user_id is not None:
+        return None, Response(
+            {"detail": "This member signs in with their own "
+                       "number, so they cannot be marked as a "
+                       "child under 18 here.",
+             "code": "linked_member_cannot_be_minor"}, status=400)
+    if member is None or "phone" in data:
+        phone = normalize_phone(data.get("phone") or "")
+        if phone and len(phone) < 11:
+            return None, Response(
+                {"detail": "Enter a valid mobile number, or "
+                           "leave it blank.",
+                 "code": "invalid_phone"}, status=400)
+        if minor and phone:
+            return None, Response(
+                {"detail": "Children under 18 are kept private, "
+                           "so no phone number is stored for them. "
+                           "Clear the number or untick Child "
+                           "under 18.",
+                 "code": "minor_phone_not_allowed"}, status=400)
+        if (member is not None and member.user_id is not None
+                and phone != member.phone):
+            return None, Response(
+                {"detail": "This member signs in with that "
+                           "number. Their number can only change "
+                           "through the verified phone-change flow "
+                           "when they sign in.",
+                 "code": "use_phone_change"}, status=400)
+        if phone:
+            clash = FamilyMember.objects.filter(phone=phone)
+            if member is not None:
+                clash = clash.exclude(pk=member.pk)
+            clash = clash.select_related("family").first()
+            if clash is not None:
+                if clash.family_id == family.id:
+                    return None, Response(
+                        {"detail": "That number is already on "
+                                   "this family, for "
+                                   f"{clash.name}. One number "
+                                   "belongs to one family member.",
+                         "code": "phone_already_in_family"},
+                        status=409)
+                return None, Response(
+                    {"detail": "That number already belongs to "
+                               "another volunteer family. One "
+                               "number belongs to exactly one "
+                               "family, so it was not added here. "
+                               "Check the number, or use family "
+                               "merge review if these are the "
+                               "same family.",
+                     "code": "phone_taken_by_volunteer"},
+                    status=409)
+            user = User.objects.filter(phone=phone).first()
+            if user is not None and (
+                    member is None or member.user_id != user.id):
+                return None, Response(
+                    {"detail": "That number already has an "
+                               "Annalakshmi login. One number "
+                               "belongs to exactly one family, so "
+                               "it was not added here.",
+                     "code": "phone_taken_by_user"}, status=409)
+        cleaned["phone"] = phone
+    # Family keeps at least one number after this change.
+    phones = {m.id: m.phone for m in family.members.all()}
+    if member is not None and "phone" in cleaned:
+        phones[member.id] = cleaned["phone"]
+    elif member is None and cleaned.get("phone"):
+        phones["new"] = cleaned["phone"]
+    if not any(phones.values()):
+        return None, Response(
+            {"detail": "A family must have at least one number. "
+                       "Add a mobile number for this member or "
+                       "another family member first.",
+             "code": "family_needs_a_number"}, status=400)
+    if "is_primary" in data:
+        if not isinstance(data["is_primary"], bool):
+            return None, Response(
+                {"detail": "Primary contact must be true or false.",
+                 "code": "invalid_is_primary"}, status=400)
+        if (member is not None and member.is_primary
+                and data["is_primary"] is False):
+            return None, Response(
+                {"detail": "Make another family member the "
+                           "primary contact first, then this "
+                           "member stops being primary.",
+                 "code": "primary_required"}, status=400)
+        cleaned["is_primary"] = data["is_primary"]
+    return cleaned, None
+
+
+class ProgramFamilyMembersView(APIView):
+    """POST programs/{slug}/members/{family_id}/family-members/
+    (supervisor): add a family member. No WhatsApp message is
+    sent; an added adult verifies their number by signing in."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug, family_id):
+        from django.db import transaction
+
+        program = _program_or_404(request, slug, manage=True)
+        membership = get_object_or_404(
+            ProgramMembership.objects.select_related("family"),
+            program=program, family_id=family_id)
+        family = membership.family
+        cleaned, error = _validate_organizer_member(
+            family, dict(request.data))
+        if error is not None:
+            return error
+        with transaction.atomic():
+            if cleaned.get("is_primary"):
+                family.members.filter(is_primary=True).update(
+                    is_primary=False)
+            member = FamilyMember.objects.create(
+                family=family, phone_verified=False,
+                profile_details_source="supervisor_create",
+                **cleaned)
+            if not family.members.filter(is_primary=True).exists():
+                member.is_primary = True
+                member.save(update_fields=["is_primary",
+                                           "updated_at"])
+        return Response(_organizer_member_payload(member), status=201)
+
+
+class ProgramFamilyMemberDetailView(APIView):
+    """PATCH/DELETE programs/{slug}/members/{family_id}/
+    family-members/{member_id}/ (supervisor)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _member(self, request, slug, family_id, member_id):
+        program = _program_or_404(request, slug, manage=True)
+        membership = get_object_or_404(
+            ProgramMembership.objects.select_related("family"),
+            program=program, family_id=family_id)
+        member = get_object_or_404(
+            FamilyMember, pk=member_id, family=membership.family)
+        return membership.family, member
+
+    def patch(self, request, slug, family_id, member_id):
+        from django.db import transaction
+
+        family, member = self._member(
+            request, slug, family_id, member_id)
+        cleaned, error = _validate_organizer_member(
+            family, dict(request.data), member=member)
+        if error is not None:
+            return error
+        with transaction.atomic():
+            if cleaned.get("is_primary"):
+                family.members.filter(is_primary=True).exclude(
+                    pk=member.pk).update(is_primary=False)
+            phone_changed = ("phone" in cleaned
+                             and cleaned["phone"] != member.phone)
+            for field, value in cleaned.items():
+                setattr(member, field, value)
+            if phone_changed:
+                member.phone_verified = False
+            member.profile_details_source = "supervisor_record"
+            member.save()
+        member.refresh_from_db()
+        return Response(_organizer_member_payload(member))
+
+    def delete(self, request, slug, family_id, member_id):
+        family, member = self._member(
+            request, slug, family_id, member_id)
+        if member.is_primary:
+            return Response(
+                {"detail": "The primary contact cannot be "
+                           "removed. Make another family member "
+                           "primary first.",
+                 "code": "primary_required"}, status=400)
+        if (member.phone and not family.members.exclude(
+                pk=member.pk).exclude(phone="").exists()):
+            return Response(
+                {"detail": "A family must have at least one "
+                           "number, so this member cannot be "
+                           "removed until another member has a "
+                           "number.",
+                 "code": "family_needs_a_number"}, status=400)
+        member.delete()
+        return Response(status=204)
+
+
 class ProgramRosterView(APIView):
     """GET programs/{slug}/roster/?from=&to=&shelter=&status= (supervisor)."""
 
