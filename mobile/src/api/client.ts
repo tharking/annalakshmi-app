@@ -271,6 +271,14 @@ export const api = {
     request<unknown>(
       `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/`,
       { method: 'DELETE' }),
+  /** Organizer only (404 for everyone else): promote this number
+   * to organizer, or demote it back to volunteer only. */
+  setProgramFamilyMemberOrganizer: (
+    slug: string, familyId: Id, memberId: Id,
+    action: 'promote' | 'demote') =>
+    request<SupervisorFamilyMember>(
+      `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/organizer/`,
+      { method: 'POST', body: { action } }),
   /** Soft-remove by default; hard=true only with no history (else 409). */
   removeProgramMember: (slug: string, familyId: Id, hard = false) =>
     request<unknown>(
