@@ -71,8 +71,7 @@ function CleanupSection({ slug, batch, members, onBatch }: {
           : `welcome ${item.status.replace(/_/g, ' ')}`,
         item.outcome ? `replied ${item.outcome.replace(/_/g, ' ')}` : '',
         item.cleanup_marked ? 'already marked for cleanup' : '',
-        memberByFamily.get(item.family_id)?.whatsapp_scheduling_mode
-          === 'manual_only' ? 'manual-only' : '',
+        item.outcome === 'manual_only' ? 'replied MANUAL' : '',
       ].filter(Boolean).join(' · '),
     }))
     : members.flatMap((m) => {
@@ -80,8 +79,9 @@ function CleanupSection({ slug, batch, members, onBatch }: {
       return fid ? [{
         familyId: fid,
         name: m.family_name ?? m.family?.name ?? 'Family',
-        detail: m.whatsapp_scheduling_mode === 'manual_only'
-          ? 'manual-only' : '',
+        // Auto-scheduling is off by default, so it is not a
+        // distinguishing label here.
+        detail: '',
       }] : [];
     });
   const matching = rows.filter((r) => r.name.toLowerCase()
