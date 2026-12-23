@@ -90,7 +90,8 @@ export function MySheltersScreen() {
       setNotice(join
         ? `Joined ${name}. You can see and ask for open Sundays `
           + 'there. Joining does not change your main shelter: an '
-          + 'organizer sets that for automatic Sunday offers.'
+          + 'organizer sets that, and your family turns '
+          + 'auto-scheduling on or off.'
         : wasMain
           ? `Left ${name}, your main shelter. Automatic Sunday `
             + 'offers stop until an organizer sets another main '
@@ -108,8 +109,8 @@ export function MySheltersScreen() {
         Join the shelters your family wants to serve at with{' '}
         {currentProgram?.brand_name ?? currentProgram?.name ?? 'Annalakshmi'}.
         Joining is your choice and you can leave any time. An
-        organizer sets your main shelter and whether Sundays are
-        offered automatically.
+        organizer sets your main shelter; your family can turn
+        auto-scheduling on or off below.
       </Text>
       {isVolunteer && !mappings.loading ? (
         <AutoSchedulingStatusCard
@@ -122,7 +123,11 @@ export function MySheltersScreen() {
               .flatMap((entry) => entry.service_records),
             pastOffers: (history.data?.programs ?? [])
               .flatMap((entry) => entry.past_shifts),
-          })} />
+          })}
+          programSlug={slug}
+          onChanged={async () => {
+            await family.reload(); await mappings.reload();
+          }} />
       ) : null}
       {!isVolunteer ? (
         <Card>
@@ -139,7 +144,7 @@ export function MySheltersScreen() {
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'open' } })} />
       ) : (
-        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Sunday yourself. An organizer sets your main shelter for automatic Sunday offers." />
+        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Sunday yourself. An organizer sets your main shelter; your family turns auto-scheduling on or off above." />
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
