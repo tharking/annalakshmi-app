@@ -419,6 +419,8 @@ export interface ShelterVolunteer {
   id: Id; shelter: Id; shelter_name?: string; family: Id;
   family_name?: string; family_area?: string; primary_phone?: string;
   eligible: boolean; preferred: boolean; is_active: boolean;
+  /** The organizer-set main shelter for auto-scheduling. */
+  is_main_shelter?: boolean; is_main?: boolean;
   source?: string; notes?: string; fairness?: Fairness;
 }
 export interface ShelterMenuSelection {

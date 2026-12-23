@@ -432,3 +432,149 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         self.assertIsNone(resp.data["main_shelter_id"])
         self.assertEqual(
             resp.data["auto_scheduling"]["scheduling_mode"], "auto")
+
+
+class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
+    """Main shelter is organizer-only: self-join never sets it,
+    leaving clears it only when leaving the main shelter."""
+
+    def join(self, shelter):
+        return self.client.post(
+            f"/api/v1/shelters/{shelter.id}/join/", {}, format="json")
+
+    def leave(self, shelter):
+        return self.client.post(
+            f"/api/v1/shelters/{shelter.id}/leave/", {}, format="json")
+
+    def test_self_join_never_sets_main_shelter(self):
+        auth(self.client, self.family_user)
+        resp = self.join(self.main)
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertFalse(resp.data["preferred"])
+        self.assertFalse(resp.data["is_main_shelter"])
+        resp = self.join(self.other_shelter)
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertFalse(resp.data["is_main_shelter"])
+        self.family.refresh_from_db()
+        self.assertIsNone(self.family.preferred_shelter)
+        mine = self.client.get("/api/v1/families/me/")
+        self.assertIsNone(mine.data["main_shelter_id"])
+        mappings = self.client.get(
+            f"/api/v1/me/shelter-mappings/?program={self.program.slug}")
+        self.assertEqual(len(mappings.data), 2)
+        self.assertFalse(any(m["is_main_shelter"] for m in mappings.data))
+        # A family cannot set its own main shelter by profile patch.
+        resp = self.client.patch(
+            "/api/v1/families/me/",
+            {"preferred_shelter": str(self.main.id)}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIsNone(resp.data["main_shelter_id"])
+        self.family.refresh_from_db()
+        self.assertIsNone(self.family.preferred_shelter)
+
+    def test_join_other_and_rejoin_main_preserve_organizer_main(self):
+        resp = self.set_mode(self.family, "manual_only", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        auth(self.client, self.family_user)
+        # Joining another shelter does not move the main shelter.
+        resp = self.join(self.other_shelter)
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertFalse(resp.data["is_main_shelter"])
+        # Joining the main shelter again is a no-op: the organizer
+        # mapping (preferred, source) is preserved.
+        resp = self.join(self.main)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["is_main_shelter"])
+        self.assertTrue(resp.data["preferred"])
+        self.assertEqual(resp.data["source"],
+                         ShelterVolunteer.Source.SUPERVISOR)
+        self.family.refresh_from_db()
+        self.assertEqual(self.family.preferred_shelter, self.main)
+
+    def test_leave_non_main_keeps_main_leave_main_clears_it(self):
+        resp = self.set_mode(self.family, "manual_only", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        auth(self.client, self.family_user)
+        self.join(self.other_shelter)
+        # Leaving a non-main shelter: main shelter unchanged.
+        resp = self.leave(self.other_shelter)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["main_shelter_cleared"])
+        self.assertEqual(resp.data["main_shelter_id"], str(self.main.id))
+        self.family.refresh_from_db()
+        self.assertEqual(self.family.preferred_shelter, self.main)
+        # Leaving the main shelter clears it.
+        resp = self.leave(self.main)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["main_shelter_cleared"])
+        self.assertIsNone(resp.data["main_shelter_id"])
+        self.family.refresh_from_db()
+        self.assertIsNone(self.family.preferred_shelter)
+        mapping = ShelterVolunteer.objects.get(
+            shelter=self.main, family=self.family)
+        self.assertFalse(mapping.is_active)
+        self.assertFalse(mapping.preferred)
+        mine = self.client.get("/api/v1/families/me/")
+        self.assertIsNone(mine.data["main_shelter_id"])
+        # Rejoining does not bring the main shelter back.
+        resp = self.join(self.main)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["is_main_shelter"])
+        self.assertFalse(resp.data["preferred"])
+        self.family.refresh_from_db()
+        self.assertIsNone(self.family.preferred_shelter)
+
+    def test_leave_main_via_preferred_mapping_only_clears_it(self):
+        # Legacy stored form: active preferred mapping, no
+        # family.preferred_shelter.
+        ShelterVolunteer.objects.create(
+            shelter=self.main, family=self.family, is_active=True,
+            eligible=True, preferred=True,
+            source=ShelterVolunteer.Source.SUPERVISOR)
+        auth(self.client, self.family_user)
+        resp = self.leave(self.main)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["main_shelter_cleared"])
+        self.assertIsNone(resp.data["main_shelter_id"])
+        mapping = ShelterVolunteer.objects.get(
+            shelter=self.main, family=self.family)
+        self.assertFalse(mapping.is_active)
+        self.assertFalse(mapping.preferred)
+
+    def test_rejoin_stale_preferred_mapping_does_not_set_main(self):
+        # Stale rows from before leaving cleared the main shelter:
+        # inactive preferred mapping + stored preferred shelter.
+        ShelterVolunteer.objects.create(
+            shelter=self.main, family=self.family, is_active=False,
+            eligible=True, preferred=True,
+            source=ShelterVolunteer.Source.SUPERVISOR)
+        self.family.preferred_shelter = self.main
+        self.family.save(update_fields=["preferred_shelter"])
+        auth(self.client, self.family_user)
+        resp = self.join(self.main)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["is_main_shelter"])
+        self.assertFalse(resp.data["preferred"])
+        self.family.refresh_from_db()
+        self.assertIsNone(self.family.preferred_shelter)
+
+    def test_organizer_removing_main_mapping_clears_main_only_then(self):
+        resp = self.set_mode(self.family, "manual_only", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        ShelterVolunteer.objects.create(
+            shelter=self.other_shelter, family=self.family,
+            is_active=True, eligible=True)
+        # Removing a non-main mapping keeps the main shelter.
+        resp = self.client.delete(
+            f"/api/v1/shelters/{self.other_shelter.id}/volunteers/"
+            f"{self.family.id}/")
+        self.assertEqual(resp.status_code, 204, resp.data)
+        self.family.refresh_from_db()
+        self.assertEqual(self.family.preferred_shelter, self.main)
+        # Removing the main mapping clears it.
+        resp = self.client.delete(
+            f"/api/v1/shelters/{self.main.id}/volunteers/"
+            f"{self.family.id}/")
+        self.assertEqual(resp.status_code, 204, resp.data)
+        self.family.refresh_from_db()
+        self.assertIsNone(self.family.preferred_shelter)

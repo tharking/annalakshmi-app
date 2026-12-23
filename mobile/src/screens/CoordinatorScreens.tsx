@@ -513,7 +513,7 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
                 onPress={async () => {
                   const ok = await confirmAction(
                     `Remove ${displayName(m.family_name)} from this shelter?`,
-                    'Sundays here will no longer be offered to them. Their family and history stay, and they can rejoin any time.',
+                    'They will no longer be joined to this shelter. If this is their main shelter, automatic Sunday offers stop until an organizer sets another main shelter. Their family and history stay, and they can rejoin any time.',
                     'Remove');
                   if (!ok) return;
                   void act(String(m.id),

@@ -44,6 +44,17 @@ def require_coordinator(request, shelter):
     return None
 
 
+def _clear_main_shelter_if(family, shelter):
+    """Clear the organizer-set main shelter only when it is this
+    shelter (leaving/removing a non-main shelter never touches it).
+    Returns True when the stored main shelter was cleared."""
+    if family.preferred_shelter_id == shelter.id:
+        family.preferred_shelter = None
+        family.save(update_fields=["preferred_shelter", "updated_at"])
+        return True
+    return False
+
+
 def _family_in_program(family_id, program):
     return Family.objects.filter(
         pk=family_id, program_memberships__program=program,
@@ -60,8 +71,9 @@ class ShelterVolunteersView(APIView):
         err = require_coordinator(request, shelter)
         if err:
             return err
-        qs = shelter.volunteer_mappings.select_related("family").prefetch_related(
-            "family__members")
+        qs = shelter.volunteer_mappings.select_related(
+            "family", "family__preferred_shelter", "shelter",
+        ).prefetch_related("family__members")
         if request.query_params.get("active", "true") != "false":
             qs = qs.filter(is_active=True)
         rows = list(qs)
@@ -123,21 +135,35 @@ class ShelterVolunteerDetailView(APIView):
         if "notes" in request.data:
             mapping.notes = str(request.data["notes"])
         mapping.save()
+        if not mapping.is_active:
+            # Organizer removal: clear the main shelter only when
+            # this shelter is the organizer-set main shelter.
+            _clear_main_shelter_if(mapping.family, mapping.shelter)
         return Response(ShelterVolunteerSerializer(mapping).data)
 
     def delete(self, request, shelter_id, family_id):
-        """Remove mapping (soft: row kept inactive with its notes)."""
+        """Remove mapping (soft: row kept inactive with its notes).
+        Clearing the main shelter happens only when this shelter is
+        the organizer-set main shelter."""
         mapping, err = self._mapping(request, shelter_id, family_id)
         if err:
             return err
         mapping.is_active = False
         mapping.preferred = False
         mapping.save(update_fields=["is_active", "preferred", "updated_at"])
+        _clear_main_shelter_if(mapping.family, mapping.shelter)
         return Response(status=204)
 
 
 class ShelterJoinLeaveView(APIView):
-    """Volunteer self-service: join/leave a shelter in my program."""
+    """Volunteer self-service: join/leave a shelter in my program.
+
+    The main shelter for auto-scheduling is organizer-only: joining
+    a shelter never sets it (not even the first shelter joined, and
+    rejoining never brings back a main shelter that was cleared).
+    Leaving clears it only when the shelter being left is the
+    organizer-set main shelter; leaving any other shelter leaves
+    the main shelter unchanged."""
 
     serializer_class = ShelterVolunteerSerializer
     permission_classes = [IsAuthenticated]
@@ -154,25 +180,57 @@ class ShelterJoinLeaveView(APIView):
                 {"detail": "Join Annalakshmi first (signup link), then "
                            "pick shelters."}, status=403)
         if self.action == "join":
+            existing = ShelterVolunteer.objects.filter(
+                shelter=shelter, family=family).first()
+            if existing is not None and existing.is_active:
+                # Already joined: no-op, so an organizer-set main
+                # shelter (preferred mapping / source) is preserved.
+                return Response(
+                    ShelterVolunteerSerializer(existing).data, status=200)
+            defaults = {"is_active": True,
+                        # Never resurrect a stale preferred flag as
+                        # the main shelter on a self-join/rejoin.
+                        "preferred": False,
+                        "source": ShelterVolunteer.Source.SELF,
+                        "added_by": request.user}
+            if existing is None:
+                defaults["eligible"] = True
+            # Reactivating keeps an organizer's eligible=False.
             mapping, created = ShelterVolunteer.objects.update_or_create(
-                shelter=shelter, family=family,
-                defaults={"is_active": True, "eligible": True,
-                          "source": ShelterVolunteer.Source.SELF,
-                          "added_by": request.user})
-            # Joining also records the shelter as preferred if unset.
-            if family.preferred_shelter_id is None:
-                family.preferred_shelter = shelter
-                family.save(update_fields=["preferred_shelter", "updated_at"])
+                shelter=shelter, family=family, defaults=defaults)
+            if existing is not None:
+                # A main shelter left over from before this family
+                # left/was removed must not come back on rejoin.
+                _clear_main_shelter_if(family, shelter)
+                mapping.family.refresh_from_db()
             return Response(ShelterVolunteerSerializer(mapping).data,
                             status=201 if created else 200)
+        from apps.shifts.services import main_shelter_for_family
+
+        main_before = main_shelter_for_family(shelter.program, family)
+        leaving_main = main_before is not None and main_before.id == shelter.id
         mapping = ShelterVolunteer.objects.filter(
             shelter=shelter, family=family).first()
-        if mapping is not None and mapping.is_active:
+        if mapping is not None and (mapping.is_active or mapping.preferred):
             mapping.is_active = False
             mapping.preferred = False
             mapping.save(update_fields=["is_active", "preferred", "updated_at"])
-        return Response({"detail": "Left this shelter. You can rejoin any time.",
-                         "shelter_id": str(shelter.id)})
+        if leaving_main:
+            _clear_main_shelter_if(family, shelter)
+        family.refresh_from_db()
+        main_after = main_shelter_for_family(shelter.program, family)
+        detail = (
+            "Left this shelter. Automatic Sunday offers stop until an "
+            "organizer sets another main shelter. You can rejoin any time."
+            if leaving_main else
+            "Left this shelter. You can rejoin any time.")
+        return Response({
+            "detail": detail,
+            "shelter_id": str(shelter.id),
+            "main_shelter_cleared": leaving_main,
+            "main_shelter_id": (str(main_after.id) if main_after else None),
+            "main_shelter_name": main_after.name if main_after else None,
+        })
 
 
 class ShelterMenusView(APIView):
@@ -356,7 +414,8 @@ class MyShelterMappingsView(APIView):
             shelter__program__memberships__family=family,
             shelter__program__memberships__status=(
                 ProgramMembership.Status.ACTIVE),
-        ).select_related("shelter", "shelter__program", "family").distinct()
+        ).select_related("shelter", "shelter__program", "family",
+                         "family__preferred_shelter").distinct()
         program_slug = request.query_params.get("program")
         if program_slug:
             qs = qs.filter(shelter__program__slug=program_slug)

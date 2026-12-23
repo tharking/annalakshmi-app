@@ -169,6 +169,29 @@ export function statusLabel(value?: string | null): string {
   return STATUS_LABELS[value] ?? humanLabel(value);
 }
 
+/**
+ * Plain wording for how a family joined, for organizer lists,
+ * volunteer detail and own history. Internal values (seed, import,
+ * migration, unknown codes) are never shown: they return '' so the
+ * line simply omits how they joined. `selfLabel` lets own-history
+ * say "joined yourselves" where an organizer list says
+ * "joined themselves".
+ */
+export function joinedViaLabel(
+  value?: string | null, selfLabel = 'joined themselves',
+  claimLabel = 'matched when they signed in',
+): string {
+  switch (value) {
+    case 'signup_link': return 'joined from a signup link';
+    case 'supervisor':
+    case 'supervisor_csv': return 'added by an organizer';
+    case 'self': return selfLabel;
+    case 'app': return 'joined in the app';
+    case 'claim': return claimLabel;
+    default: return '';
+  }
+}
+
 const ROLE_LABELS: Record<string, string> = {
   supervisor: terms.leadOrganizer,
   program_supervisor: terms.leadOrganizer,

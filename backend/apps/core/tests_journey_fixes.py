@@ -238,11 +238,12 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
                        WHATSAPP_ACCESS_TOKEN="",
                        WHATSAPP_PHONE_NUMBER_ID="")
     def test_phone_change_no_staging_code_when_cloud_provider(self):
+        # Cloud provider (here unconfigured for this program): no
+        # staging/dev code in the response, and the send failure is
+        # surfaced (502) instead of claiming the code was sent.
         resp = self.client.post("/api/v1/me/phone-change/request/", {
             "new_phone": "+14255550612"}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.status_code, 502, resp.data)
+        self.assertEqual(resp.data["code"], "whatsapp_send_failed")
         self.assertNotIn("staging_demo_code", resp.data)
         self.assertNotIn("dev_code", resp.data)
-        self.assertEqual(
-            resp.data["detail"],
-            "Code sent on WhatsApp to your new number.")

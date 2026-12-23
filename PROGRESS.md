@@ -1,5 +1,37 @@
 # Progress
 
+## 2026-12-22 — Main shelter organizer-only: self-join/leave + copy
+
+- Self-join never sets the main shelter: first join, joining
+  another shelter, and rejoining (stale preferred mapping / stored
+  preferred shelter cleared, never resurrected) all leave the
+  organizer-set main shelter unchanged; joining the main shelter
+  again is a no-op preserving the organizer mapping. Family
+  profile patch can no longer set `preferred_shelter` (read-only).
+- Leaving clears the main shelter only when the shelter left is
+  the organizer-set main shelter (both stored forms); leaving any
+  other shelter keeps it. Leave response reports
+  `main_shelter_cleared` + remaining main shelter. Organizer
+  removing a mapping does the same. Mapping APIs now send
+  `is_main_shelter`/`is_main` (a preferred mapping is not main
+  when the stored main is another shelter in the program), and
+  mobile no longer treats `preferred` alone as main.
+- Copy: joining a shelter no longer implies Sunday offers
+  (My shelters join/leave notices and confirm, auto-scheduling
+  card, Home, Profile shelters, onboarding, Join Annalakshmi);
+  every spot says an organizer sets the main shelter for
+  automatic offers. Stale "signup link joins that shelter" copy
+  removed: signup joins no shelter.
+- Joined-via wording is plain everywhere via one
+  `joinedViaLabel` helper (volunteers list, volunteer detail,
+  own history): signup link / added by an organizer / joined
+  themselves / joined in the app; internal values (seed, import,
+  migration, unknown) are not shown.
+- Tests: 6 new `SelfJoinLeaveMainShelterTests`; stale
+  phone-change cloud test updated to the intended 502 send-failure
+  surfacing (was failing at HEAD). Mobile esbuild syntax check OK;
+  typecheck not run (deps not installed, npm ci EPERM here).
+
 ## 2026-12-22 — Organizer H issues + M14/M15
 
 - Home attention: one line per job, each deep-linking to the exact

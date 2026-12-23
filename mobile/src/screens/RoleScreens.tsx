@@ -26,7 +26,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
 import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
-import { roleLabel, statusLabel } from '../utils/labels';
+import { joinedViaLabel, roleLabel, statusLabel } from '../utils/labels';
 import { shareOrCopy } from '../utils/share';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -105,8 +105,9 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   } = useAuth();
   const [slug, setSlug] = useState(
     pendingSignup.programSlug ?? currentProgram?.slug ?? '');
-  // Signup does not ask for a shelter; only a shelter-specific
-  // signup link carries one, and joining then joins that shelter.
+  // Signup does not ask for a shelter and never joins one; a
+  // legacy shelter slug in a signup link is ignored. An organizer
+  // sets the main shelter for automatic offers.
   const shelterSlug = pendingSignup.shelterSlug ?? '';
   const [familyName, setFamilyName] = useState(pendingSignup.familyName ?? '');
   const [yourName, setYourName] = useState(pendingSignup.yourName ?? '');
@@ -128,8 +129,6 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       + 'link (it looks like sewa-annalakshmi), or ask whoever shared '
       + 'it for a fresh link.'
     : undefined;
-  const shelterOptions = programInfo.data?.shelters ?? [];
-  const selectedShelter = shelterOptions.find((s) => s.slug === shelterSlug);
   const fromLink = Boolean(pendingSignup.programSlug);
   const routeNames = navigation.getState()?.routeNames ?? [];
   const canRegisterFlow = routeNames.includes('FamilyRegistration');
@@ -187,8 +186,9 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
       <Text style={typography.body}>
         {user?.phone
           ? `Signed in as •••${user.phone.slice(-4)}. ` : ''}
-        Join as a volunteer family. After signup, join a shelter
-        from Home so Sundays there can be offered to your family.
+        Join as a volunteer family. After signup, you can join a
+        shelter from Home if you like; an organizer sets your main
+        shelter for automatic Sunday offers.
         If an organizer added you by phone before, signing in with
         that number brings back your past Sundays.
       </Text>
@@ -198,8 +198,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
           <Text style={typography.body}>
             Joining {programInfo.data?.brand_name ?? programInfo.data?.name
               ?? 'Annalakshmi'}
-            {selectedShelter
-              ? ` · your link joins ${selectedShelter.name}` : ''}
+            {' · no shelter to pick now'}
           </Text>
         ) : (
           <TextField label="Signup code (from your signup link)" value={slug}
@@ -679,7 +678,7 @@ export function VolunteersScreen() {
                 <Text style={typography.small}>
                   {[m.family?.city, m.family?.area].filter(Boolean).join(' · ')}
                   {m.family?.member_count ? ` · ${m.family.member_count} members` : ''}
-                  {m.joined_via && !['import_real_data', 'seed', 'import'].includes(m.joined_via) ? ` · ${{ signup_link: 'joined from a signup link', supervisor: 'added by an organizer', self: 'joined themselves' }[m.joined_via] ?? `joined via ${m.joined_via.replace(/_/g, ' ')}`}` : ''}
+                  {joinedViaLabel(m.joined_via) ? ` · ${joinedViaLabel(m.joined_via)}` : ''}
                   {m.status && m.status !== 'active' ? ` · ${statusLabel(m.status)}` : ''}
                 </Text>
                 {(m.shelter_mappings ?? []).some(s => s.is_active) ? (
@@ -949,7 +948,7 @@ export function VolunteerDetailScreen(
       <Text style={typography.title}>{detail.data?.name ?? 'Volunteer'}</Text>
       <Text style={typography.small}>
         {detail.data?.membership_status ? `Membership: ${detail.data.membership_status}` : ''}
-        {detail.data?.joined_via ? ` · joined via ${detail.data.joined_via}` : ''}
+        {joinedViaLabel(detail.data?.joined_via) ? ` · ${joinedViaLabel(detail.data?.joined_via)}` : ''}
         {detail.data?.member_count ? ` · ${detail.data.member_count} members` : ''}
       </Text>
       <Card>

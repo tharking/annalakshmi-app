@@ -508,8 +508,7 @@ export function HomeScreen() {
     .filter((m) => m.joined ?? m.is_active);
   const joinedShelters = joinedMappings.length;
   const mainMapping = joinedMappings.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter
-      || m.preferred);
+    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
   const needsFamilyName = Boolean(
     user?.profile_setup_reasons?.includes('family_name')
     || family.data?.needs_family_name
@@ -765,7 +764,7 @@ export function HomeScreen() {
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
                 message={hasFamily
-                  ? 'Join a shelter so Sundays there can be offered to your family. You can also pick an open Sunday yourself.'
+                  ? 'Join a shelter to serve there, or pick an open Sunday yourself. An organizer sets your main shelter for automatic Sunday offers.'
                   : 'Add your family to volunteer, or ask an organizer about organizing a shelter.'}
                 actionTitle={hasFamily ? 'Join a shelter' : 'Add your family'}
                 onAction={() => navigation.navigate(

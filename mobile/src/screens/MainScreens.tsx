@@ -1256,8 +1256,7 @@ export function ProfilePrivacyScreen() {
   }, [slug, isVolunteer]));
   const joined = (mappings.data ?? []).filter((m) => m.joined ?? m.is_active);
   const mainMapping = joined.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter
-      || m.preferred);
+    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
   const totals = history.data?.totals;
   const recent = groupOffers((history.data?.programs ?? [])
     .flatMap((p) => p.past_shifts)).slice(0, 3);
@@ -1349,16 +1348,17 @@ export function ProfilePrivacyScreen() {
                 ? <Text style={typography.small}>{mappings.error}</Text>
                 : joined.length === 0
                   ? <Text style={typography.small}>
-                      No shelter joined yet. Join one so Sundays
-                      there can be offered to your family, or pick
-                      an open Sunday yourself.
+                      No shelter joined yet. Join one to serve
+                      there, or pick an open Sunday yourself. An
+                      organizer sets your main shelter for
+                      automatic Sunday offers.
                     </Text>
                   : joined.map((m) => (
                     <ListRow key={String(m.id)} title={m.shelter_name}
                       subtitle={[m.shelter_city, m.shelter_area]
                         .filter(Boolean).join(' · ')
                         + ((m.is_main_shelter || m.is_main
-                            || m.main_shelter || m.preferred)
+                            || m.main_shelter)
                           ? ' · main shelter (set by an organizer)'
                           : '')} />
                   ))}

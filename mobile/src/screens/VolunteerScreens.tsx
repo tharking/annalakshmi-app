@@ -20,7 +20,9 @@ import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO, looksLikePhone } from '../utils/format';
 import { shareOrCopy } from '../utils/share';
-import { statusLabel as plainStatusLabel, tierLabel } from '../utils/labels';
+import {
+  joinedViaLabel, statusLabel as plainStatusLabel, tierLabel,
+} from '../utils/labels';
 import {
   displayName, isPlaceholderFamilyName, isPlaceholderPersonName,
 } from '../utils/displayName';
@@ -76,19 +78,25 @@ export function MySheltersScreen() {
     .filter((m) => m.joined ?? m.is_active);
   const joinedCount = joinedMappings.length;
   const mainMapping = joinedMappings.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter
-      || m.preferred);
-  const toggle = async (shelterId: Id, name: string, join: boolean) => {
+    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
+  const toggle = async (shelterId: Id, name: string, join: boolean,
+    wasMain = false) => {
     setBusyId(String(shelterId)); setError(undefined); setNotice(undefined);
     try {
       if (join) await api.joinShelter(shelterId);
       else await api.leaveShelter(shelterId);
       await mappings.reload();
+      await family.reload();
       setNotice(join
-        ? `Joined ${name}. Sundays there can now be offered to your `
-          + 'family, and you can pick open Sundays there yourself.'
-        : `Left ${name}. Sundays there will no longer be offered `
-          + 'to your family. You can rejoin any time.');
+        ? `Joined ${name}. You can see and ask for open Sundays `
+          + 'there. Joining does not change your main shelter: an '
+          + 'organizer sets that for automatic Sunday offers.'
+        : wasMain
+          ? `Left ${name}, your main shelter. Automatic Sunday `
+            + 'offers stop until an organizer sets another main '
+            + 'shelter. You can rejoin any time.'
+          : `Left ${name}. Your main shelter is unchanged. `
+            + 'You can rejoin any time.');
     } catch (e) { setError(errText(e, 'That did not go through.')); }
     finally { setBusyId(undefined); }
   };
@@ -131,7 +139,7 @@ export function MySheltersScreen() {
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'open' } })} />
       ) : (
-        <Notice message="You have not joined a shelter yet. Join one below so Sundays there can be offered to your family." />
+        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Sunday yourself. An organizer sets your main shelter for automatic Sunday offers." />
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -149,7 +157,7 @@ export function MySheltersScreen() {
             const isJoined = Boolean(mapping?.joined ?? mapping?.is_active);
             const isMain = isJoined && Boolean(
               mapping?.is_main_shelter || mapping?.is_main
-              || mapping?.main_shelter || mapping?.preferred);
+              || mapping?.main_shelter);
             return (
               <Card key={String(s.id)}>
                 <Text style={typography.heading}>{s.name}</Text>
@@ -181,11 +189,11 @@ export function MySheltersScreen() {
                             + 'automatic Sunday offers until an '
                             + 'organizer sets another main shelter. '
                             + 'You can rejoin any time.'
-                          : 'Sundays there will no longer be offered to your family. You can rejoin any time.',
+                          : 'Your family will no longer be joined to this shelter. Your main shelter is unchanged. You can rejoin any time.',
                         'Leave shelter');
                       if (!ok) return;
                     }
-                    void toggle(s.id, s.name, !isJoined);
+                    void toggle(s.id, s.name, !isJoined, isMain);
                   }} />
               </Card>
             );
@@ -689,14 +697,6 @@ export function MyHistoryScreen() {
       </Card>
     </Pressable>
   ));
-  const joinedViaLabel = (via?: string | null) => ({
-    signup_link: 'joined from a signup link',
-    supervisor: 'added by an organizer',
-    import: 'from past service records',
-    claim: 'matched when you signed in',
-    self: 'joined yourselves',
-  } as Record<string, string>)[via ?? '']
-    ?? (via ? `joined via ${via.replace(/_/g, ' ')}` : '');
   const membershipLabel = (status?: string | null) => (
     status === 'active' ? 'Serving here now'
       : status === 'inactive' ? 'Not serving here right now'
@@ -738,8 +738,11 @@ export function MyHistoryScreen() {
                   </Text>
                   <Text style={typography.small}>
                     {membershipLabel(entry.membership_status)}
-                    {entry.joined_via && entry.joined_via !== 'seed'
-                      ? ` · ${joinedViaLabel(entry.joined_via)}` : ''}
+                    {joinedViaLabel(entry.joined_via, 'joined yourselves',
+                      'matched when you signed in')
+                      ? ` · ${joinedViaLabel(entry.joined_via,
+                        'joined yourselves', 'matched when you signed in')}`
+                      : ''}
                     {entry.award?.tier && entry.award.tier !== 'none'
                       ? ` · ${tierLabel(entry.award.tier)} thank-you level (${entry.award.services_last_12m ?? 0} ${plural(entry.award.services_last_12m ?? 0, 'Sunday', 'Sundays')} in 12 months)`
                       : ''}

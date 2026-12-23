@@ -413,7 +413,10 @@ export const api = {
     request<ShelterVolunteer>(`shelters/${shelterId}/join/`,
       { method: 'POST', body: {} }),
   leaveShelter: (shelterId: Id) =>
-    request<{ detail?: string; shelter_id?: string }>(
+    request<{ detail?: string; shelter_id?: string;
+      main_shelter_cleared?: boolean;
+      main_shelter_id?: string | null;
+      main_shelter_name?: string | null }>(
       `shelters/${shelterId}/leave/`, { method: 'POST', body: {} }),
   shelterMenus: (shelterId: Id) =>
     list<ShelterMenuSelection>(`shelters/${shelterId}/menus/`),

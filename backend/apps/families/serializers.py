@@ -264,11 +264,14 @@ class FamilySerializer(serializers.ModelSerializer):
                   "main_shelter_name", "auto_scheduling",
                   "target_services_per_year", "is_demo", "is_active", "members",
                   "created_at", "updated_at"]
+        # preferred_shelter is the stored organizer-set main
+        # shelter: read-only here so a family can never set its
+        # own main shelter (organizer-only).
         read_only_fields = ["id", "needs_family_name", "is_demo",
+                            "preferred_shelter",
                             "main_shelter_id", "main_shelter_name",
                             "auto_scheduling",
                             "created_at", "updated_at"]
-        extra_kwargs = {"preferred_shelter": {"required": False, "allow_null": True}}
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

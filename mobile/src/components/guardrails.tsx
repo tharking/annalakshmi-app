@@ -221,9 +221,10 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       {joinedShelterNames.length === 0 ? (
         <>
           <Text style={typography.body}>
-            Your family has not joined a shelter yet. Join one and
-            Sundays there can be offered to you, or pick an open
-            Sunday yourself any time.
+            Your family has not joined a shelter yet. Joining a
+            shelter is your choice; an organizer sets your main
+            shelter for automatic Sunday offers. You can pick an
+            open Sunday yourself any time.
           </Text>
           {onJoinShelter ? (
             <Button title="Join a shelter" onPress={onJoinShelter} />

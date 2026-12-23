@@ -111,6 +111,24 @@ class PublicShelterSerializer(VolunteerCountMixin,
         read_only_fields = fields
 
 
+def is_main_shelter_mapping(obj) -> bool:
+    """True when this active mapping is the organizer-set main
+    shelter for auto-scheduling. Stored as family.preferred_shelter,
+    else (legacy rows) the active preferred mapping in the program.
+    A preferred mapping is not main when the stored main shelter is
+    a different shelter in the same program."""
+    if not obj.is_active:
+        return False
+    preferred_id = obj.family.preferred_shelter_id
+    if preferred_id == obj.shelter_id:
+        return True
+    if preferred_id:
+        preferred = obj.family.preferred_shelter
+        if preferred.program_id == obj.shelter.program_id:
+            return False
+    return bool(obj.preferred)
+
+
 class ShelterVolunteerSerializer(serializers.ModelSerializer):
     """Coordinator/supervisor view of a shelter-volunteer mapping.
     Family contact phone is included: coordinators need it to run
@@ -124,16 +142,25 @@ class ShelterVolunteerSerializer(serializers.ModelSerializer):
     # Assign-time fairness vs this shelter (last served / 12m /
     # area-city distance proxy).
     fairness = serializers.SerializerMethodField()
+    is_main_shelter = serializers.SerializerMethodField()
+    is_main = serializers.SerializerMethodField()
 
     class Meta:
         model = ShelterVolunteer
         fields = ["id", "shelter", "shelter_name", "family", "family_name",
                   "family_area", "primary_phone", "eligible", "preferred",
-                  "fairness",
+                  "is_main_shelter", "is_main", "fairness",
                   "is_active", "source", "notes", "created_at", "updated_at"]
         read_only_fields = ["id", "shelter", "shelter_name", "family_name",
-                            "family_area", "primary_phone", "fairness", "source",
+                            "family_area", "primary_phone", "fairness",
+                            "is_main_shelter", "is_main", "source",
                             "created_at", "updated_at"]
+
+    def get_is_main_shelter(self, obj) -> bool:
+        return is_main_shelter_mapping(obj)
+
+    def get_is_main(self, obj) -> bool:
+        return is_main_shelter_mapping(obj)
 
     def get_fairness(self, obj) -> dict:
         from apps.shifts.fairness import fairness_from_context
@@ -182,16 +209,25 @@ class MyShelterMappingSerializer(serializers.ModelSerializer):
     volunteer_count = serializers.SerializerMethodField()
     volunteer_count_visible = serializers.BooleanField(
         source="is_active", read_only=True)
+    is_main_shelter = serializers.SerializerMethodField()
+    is_main = serializers.SerializerMethodField()
 
     class Meta:
         model = ShelterVolunteer
         fields = ["id", "family_id", "shelter_id", "shelter_name",
                   "shelter_slug", "shelter_city", "shelter_area",
                   "program_id", "program_slug", "program_name",
-                  "joined", "eligible", "preferred", "is_active",
+                  "joined", "eligible", "preferred", "is_main_shelter",
+                  "is_main", "is_active",
                   "volunteer_count", "volunteer_count_visible",
                   "source", "created_at", "updated_at"]
         read_only_fields = fields
+
+    def get_is_main_shelter(self, obj) -> bool:
+        return is_main_shelter_mapping(obj)
+
+    def get_is_main(self, obj) -> bool:
+        return is_main_shelter_mapping(obj)
 
     def get_volunteer_count(self, obj) -> int | None:
         if not obj.is_active:

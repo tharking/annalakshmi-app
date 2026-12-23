@@ -78,9 +78,10 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
   const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | undefined>();
 
-  // Signup never asks for a shelter. A shelter-specific signup
-  // link still joins that shelter; everyone else joins one later
-  // from Home, Profile or My shelters.
+  // Signup never asks for a shelter and never joins one (a legacy
+  // shelter slug in a signup link is ignored). Families can join
+  // shelters later from Home, Profile or My shelters; an organizer
+  // sets the main shelter for automatic offers.
   const linkShelterSlug = pendingSignup.shelterSlug
     ?? onboardingResume?.shelterSlug;
 
@@ -109,9 +110,9 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
       const family = await api.createFamily({
         name: name.trim(),
         ...(yourName.trim() ? { primary_name: yourName.trim() } : {}),
-        // Signup links carry where they are joining: registering
-        // joins that program, and that shelter when the link
-        // names one. No link shelter: join one later from Home.
+        // Signup links carry the program only: registering joins
+        // that program, never a shelter. Join shelters later from
+        // Home if you like.
         ...((pendingSignup.programSlug ?? currentProgram?.slug)
           ? { program_slug: pendingSignup.programSlug ?? currentProgram?.slug }
           : {}),
@@ -173,13 +174,9 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
         never need a family profile.
       </Text>
       <Text style={typography.small}>
-        {linkShelterSlug
-          ? 'Your signup link is for one shelter, so your family '
-            + 'joins that shelter. You can join or leave shelters '
-            + 'any time from My shelters.'
-          : 'No shelter to pick now. After signup, join a shelter '
-            + 'from Home so Sundays there can be offered to your '
-            + 'family.'}
+        {'No shelter to pick now. After signup, you can join a '
+          + 'shelter from Home if you like. An organizer sets your '
+          + 'main shelter for automatic Sunday offers.'}
       </Text>
       <TextField label="Family name" value={name} onChangeText={setName}
         placeholder="e.g. Sharma family" hint={fields.name} />
@@ -431,8 +428,9 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       <Button title={added.length ? 'Done' : 'Finish later'} variant="secondary" onPress={done} />
       {inOnboarding ? (
         <Text style={typography.small}>
-          Next, Home will ask your family to join a shelter so
-          Sundays there can be offered to you.
+          Next, Home shows open Sundays and shelters your family
+          can join. An organizer sets your main shelter for
+          automatic Sunday offers.
         </Text>
       ) : null}
     </Screen>
