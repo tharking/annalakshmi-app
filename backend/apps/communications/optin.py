@@ -1,31 +1,29 @@
-"""WhatsApp opt-in policy for (especially non-user) volunteers.
+"""WhatsApp opt-in policy.
 
-Policy (Kamal, Dec 20 2026): existing volunteers already agreed to
-WhatsApp coordination, so a supervisor may *attest* that on upload /
-create, recording the basis, who attested, and when. That is the
-default strictness (``attestation_allowed``); a program supervisor can
-tighten their program to ``confirmation_required`` in channel
-settings, after which only volunteer-confirmed opt-ins receive
-business-initiated shift messages.
+Policy (Kamal, Dec 23 2026): WhatsApp is how volunteers sign in, so
+consent is not an organizer workflow. Signing in with a WhatsApp
+code is opted in. A family an organizer adds gets the welcome
+message (YES/MANUAL/LEAVE/STOP); no opt-out after the welcome is
+opted in. The family itself can turn WhatsApp messages off/on in
+its profile. Organizers never record or edit consent in the app;
+the record/audit below stays for enforcement and history.
 
 Enforcement for business-initiated shift/offer/reminder messages:
-- ``opted_out`` (or a phone-level STOP suppression): always blocked.
-- ``confirmation_required``: only ``confirmed`` is allowed;
-  ``unknown`` and ``attested`` are blocked.
-- ``attestation_allowed`` (default): ``attested`` and ``confirmed``
-  are allowed; ``unknown`` is blocked for shift messages.
-- A family with a login member signed up through WhatsApp OTP, which
-  is itself a confirmed opt-in; legacy rows with no opt-in record
-  but a login member are therefore allowed (claim/signup now writes
-  an explicit ``confirmed`` record). A non-user family with no record
-  is ``unknown`` and blocked until a supervisor records a basis.
+- ``opted_out`` (STOP/LEAVE/profile toggle off, or a phone-level
+  STOP suppression): always blocked. STOP protection is absolute:
+  no organizer action, sign-in, or welcome overrides it; only the
+  volunteer (START reply, profile toggle on, claim + explicit
+  consent) clears it.
+- ``confirmed`` / ``attested`` / welcome sent with no opt-out /
+  a login member (signed in via WhatsApp OTP): allowed.
+- ``unknown`` with no welcome yet and no login: blocked for shift
+  messages until the welcome goes out (the welcome itself is the
+  opt-in notice and may be sent to ``unknown`` families).
+- ``confirmation_required`` strictness (legacy program setting):
+  only confirmed / login / welcome-no-opt-out families receive
+  shift messages; attested-only is blocked.
 - OTP login codes are user-initiated authentication and never pass
   through here.
-
-``opted_out`` is cleared only by the volunteer: a START reply, a
-confirm link, or claiming the record with explicit consent. A
-supervisor recording an attestation/confirmed opt-in must supply a
-basis and is audit-logged, and can never override an opt-out.
 """
 from django.db.models import Q
 from django.utils import timezone
@@ -232,11 +230,14 @@ def family_has_login(family):
     return family.members.filter(user__isnull=False).exists()
 
 
-def can_send_business_message(program, family, phone=""):
+def can_send_business_message(program, family, phone="", welcome=False):
     """(allowed, reason, record) for a shift/offer/reminder message.
 
     ``reason`` is a stable code for the blocked NotificationLog:
     opted_out | opt_in_unknown | opt_in_confirmation_required.
+    With ``welcome=True`` this checks the welcome message itself:
+    it is the opt-in notice, so an ``unknown`` family may receive
+    it (opted-out / STOP-suppressed never may).
     """
     record = get_opt_in(program, family)
     if phone and is_suppressed(phone, program):
@@ -246,15 +247,75 @@ def can_send_business_message(program, family, phone=""):
         return False, "opted_out", record
     if status == WhatsAppOptIn.Status.CONFIRMED:
         return True, "", record
+    # Signed in via WhatsApp OTP, or welcome sent and no opt-out:
+    # opted in, whatever the stored basis status says.
+    if family_has_login(family):
+        return True, "", record
+    if record is not None and record.intro_sent_at is not None:
+        return True, "", record
     if status == WhatsAppOptIn.Status.ATTESTED:
         if strictness_for(program) == "confirmation_required":
             return False, "opt_in_confirmation_required", record
         return True, "", record
-    # unknown / no record: a login member verified via WhatsApp OTP,
-    # which is a confirmed opt-in in itself. Non-users need a basis.
-    if family_has_login(family):
+    if welcome and strictness_for(program) != "confirmation_required":
         return True, "", record
     return False, "opt_in_unknown", record
+
+
+def whatsapp_messages_enabled(program, family):
+    """Family-profile toggle state: on unless the family opted out
+    (STOP/LEAVE/profile off) or a phone is STOP-suppressed.
+    Sign-in and welcome-no-opt-out both mean on."""
+    record = get_opt_in(program, family)
+    if record is not None and \
+            record.status == WhatsAppOptIn.Status.OPTED_OUT:
+        return False
+    member, _ = adult_contact(family)
+    if member is not None and is_suppressed(member.phone, program):
+        return False
+    return True
+
+
+def set_family_whatsapp_messages(program, family, enabled, actor):
+    """The family turns its own WhatsApp messages off/on (profile
+    toggle). Off records an opt-out (membership stays; auto-
+    scheduling turns off too) and suppresses the adult phones.
+    On is the volunteer's own re-opt-in: it clears suppressions
+    (including a STOP) and reactivates the membership. Returns
+    the record."""
+    if enabled:
+        phones = [normalize_phone(m.phone) for m in family.members.all()
+                  if m.phone and not m.is_minor]
+        WhatsAppPhoneSuppression.objects.filter(
+            phone__in=phones).filter(
+                Q(program=program) | Q(program__isnull=True)).delete()
+        record, _ = ensure_opt_in(
+            program, family, status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Family turned WhatsApp messages on in their profile",
+            source="family_profile", recorded_by=actor,
+            volunteer_action=True)
+        _set_membership_active(program, family, True, actor,
+                               "family_profile_on")
+        if record is not None and record.intro_sent_at is None:
+            send_welcome(program, family)
+        return record
+    record, _ = ensure_opt_in(
+        program, family, status=WhatsAppOptIn.Status.OPTED_OUT,
+        basis="Family turned WhatsApp messages off in their profile",
+        source="family_profile", recorded_by=actor,
+        volunteer_action=True)
+    if record is not None:
+        record.intro_sent_at = None
+        record.save(update_fields=["intro_sent_at", "updated_at"])
+    for member in family.members.all():
+        if member.phone and not member.is_minor:
+            WhatsAppPhoneSuppression.objects.get_or_create(
+                phone=normalize_phone(member.phone), program=program,
+                defaults={"reason": "family_profile_off"})
+    set_auto_scheduling_opt_out(program, family, True, "family_profile",
+                                recorded_by=actor,
+                                basis="WhatsApp messages turned off")
+    return record
 
 
 def _welcome_batch_state(program, family):
@@ -507,8 +568,9 @@ def welcome_body(program):
 def send_welcome(program, family):
     """Welcome message when a volunteer is added to a program list.
 
-    Policy-checked like any business message (unknown/opted-out get
-    no welcome; the blocked attempt is logged), routed to the adult
+    The welcome is the opt-in notice: unknown families may receive
+    it, opted-out/STOP-suppressed never (the blocked attempt is
+    logged). No opt-out after it means opted in. Routed to the adult
     contact, and tracked as the introduction (intro_sent_at) so the
     first shift message does not repeat it. Returns the log or None
     when a welcome was already sent.
@@ -536,7 +598,7 @@ def send_welcome(program, family):
             reference_type="program_welcome",
             reference_id=str(record.id) if record else "")
     allowed, reason, record = can_send_business_message(
-        program, family, phone=member.phone)
+        program, family, phone=member.phone, welcome=True)
     if not allowed:
         return NotificationLog.objects.create(
             program=program, phone=member.phone,
