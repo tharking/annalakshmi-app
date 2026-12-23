@@ -13,7 +13,7 @@ import type {
 import {
   autoSchedulingEligibleFrom, BatchSummary, eligibilityText,
   lastSuccessfulCookingPartyDate, mainShelterOf, offeredSundayOf,
-  offeredSundayText, OPT_IN_HELP, OPT_IN_LABEL, OptInChips,
+  offeredSundayText, OPT_IN_LABEL, OptInLine,
   schedulingModeOf, welcomeBatchText,
 } from '../components/guardrails';
 import {
@@ -594,7 +594,7 @@ export function VolunteersScreen() {
       setNotice((name.trim()
         ? `${name.trim()} added. If they have no account, they stay phone-only: Sundays and party links reach them on WhatsApp, no app needed.`
         : 'Family added to this program.')
-        + (optIn ? ` WhatsApp agreed to WhatsApp messages: ${OPT_IN_LABEL[optIn]}.` : ''));
+        + (optIn ? ` WhatsApp: ${OPT_IN_LABEL[optIn]}.` : ''));
       setName(''); setPhone(''); setEmail('');
       setAttest(false); setAttestBasis('');
       await members.reload();
@@ -688,7 +688,7 @@ export function VolunteersScreen() {
                       .join(', ')}
                   </Text>
                 ) : null}
-                <OptInChips
+                <OptInLine
                   status={m.whatsapp_opt_in_status ?? m.whatsapp_opt_in?.status}
                   mode={m.whatsapp_scheduling_mode
                     ?? schedulingModeOf(m.whatsapp_opt_in)} />
@@ -1052,7 +1052,7 @@ export function VolunteerDetailScreen(
     const ok = await confirmAction(
       optInChoice === 'opted_out'
         ? 'Record WhatsApp opt-out?'
-        : 'Save WhatsApp consent status?',
+        : 'Save WhatsApp status?',
       optInChoice === 'opted_out'
         ? 'This removes the family from the program and stops '
           + 'all program messages. Only record this if the '
@@ -1061,14 +1061,14 @@ export function VolunteerDetailScreen(
           + 'messages, with how you know and your name. If no '
           + 'welcome message has been sent yet, saving may send '
           + 'the welcome message on WhatsApp.',
-      optInChoice === 'opted_out' ? 'Record opt-out' : 'Save consent');
+      optInChoice === 'opted_out' ? 'Record opt-out' : 'Save');
     if (!ok) return;
     setOptInBusy(true); setOptInError(undefined); setOptInNotice(undefined);
     try {
       const result = await api.recordWhatsAppOptIn(
         slug, familyId, optInChoice, optInBasis.trim());
       const recorded = result.whatsapp_opt_in;
-      setOptInNotice(`Recorded: ${OPT_IN_LABEL[recorded.status]}.`);
+      setOptInNotice(`WhatsApp: ${OPT_IN_LABEL[recorded.status]}.`);
       setOptInBasis('');
       setEditingConsent(false);
       await detail.reload();
@@ -1081,7 +1081,7 @@ export function VolunteerDetailScreen(
           + `${e.message} Nothing was changed.`);
         await detail.reload();
       } else {
-        setOptInError(errText(e, 'Agreed to WhatsApp messages was not recorded. Nothing was changed.'));
+        setOptInError(errText(e, 'WhatsApp status was not recorded. Nothing was changed.'));
       }
     } finally { setOptInBusy(false); }
   };
@@ -1240,61 +1240,39 @@ export function VolunteerDetailScreen(
             onPress={startAddMember} />
         )}
       </Card>
-      <Card>
-        <Text style={typography.heading}>WhatsApp consent</Text>
-        {optIn ? (
-          <>
-            {/* Consent only here; auto-scheduling lives in its own card below. */}
-            <OptInChips status={optIn.status} />
-            <Text style={typography.body}>{OPT_IN_HELP[optIn.status]}</Text>
-            {optIn.basis ? (
-              <Text style={typography.small}>Basis: {optIn.basis}</Text>
-            ) : null}
-            <Text style={typography.small}>
-              {optIn.source ? `Source: ${optIn.source.replace(/_/g, ' ')}. ` : ''}
-              {optIn.recorded_by_name || optIn.recorded_by_phone
-                ? `Recorded by ${optIn.recorded_by_name ?? 'an organizer'}${optIn.recorded_by_phone ? ` (${optIn.recorded_by_phone})` : ''}` : ''}
-              {optIn.recorded_at
-                ? ` · ${new Date(optIn.recorded_at).toLocaleString()}` : ''}
-              {optIn.opted_out_at
-                ? ` Opted out ${new Date(optIn.opted_out_at).toLocaleString()}.` : ''}
-              {optIn.intro_sent_at
-                ? ` Welcome sent ${new Date(optIn.intro_sent_at).toLocaleString()}.` : ''}
-              {optIn.strictness === 'confirmation_required'
-                ? ' This program requires volunteer-confirmed agreed to WhatsApp messages for Sunday messages.'
-                : ''}
-            </Text>
-            {welcomeBatchText(optIn) ? (
-              <>
-                <Text style={typography.small}>{welcomeBatchText(optIn)}</Text>
-                <Button title="Open welcome message groups" variant="ghost"
-                  onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
-              </>
-            ) : null}
-            {optIn.status === 'opted_out' ? (
-              <Text style={typography.body}>
-                An organizer cannot override a STOP opt-out. The
-                volunteer must re-agreed to WhatsApp messages themselves: reply START, use
-                a confirm link, or claim their record with explicit
-                consent. Recording attested/confirmed below will be
-                refused (409) for a STOP.
-              </Text>
-            ) : null}
-          </>
-        ) : (
+      {/* WhatsApp agreement is implied by sign-in, so this is a
+          small plain line with an edit link, not a highlighted
+          card. The organizer record and opt-out protection stay. */}
+      <View style={{ gap: 4 }}>
+        <Text style={typography.small}>
+          WhatsApp: {optIn ? OPT_IN_LABEL[optIn.status]
+            : 'not recorded yet'}
+          {optIn?.status === 'confirmed' || optIn?.status === 'attested'
+            ? ' — WhatsApp is how they sign in.' : ''}
+          {optIn?.status === 'unknown' || !optIn
+            ? ' — no Sunday messages until recorded.' : ''}
+          {optIn?.status === 'opted_out'
+            ? ' — no program messages; an organizer cannot '
+              + 'override a STOP.' : ''}
+        </Text>
+        {optIn?.basis ? (
           <Text style={typography.small}>
-            No agreed to WhatsApp messages record was returned for this volunteer, so treat
-            them as agreed to WhatsApp messages unknown: no Sunday messages until a basis is
-            recorded.
+            Recorded: {optIn.basis}
+            {optIn.recorded_by_name
+              ? ` (${optIn.recorded_by_name})` : ''}
+            {optIn.recorded_at
+              ? ` · ${new Date(optIn.recorded_at).toLocaleDateString()}` : ''}
+            {optIn.opted_out_at
+              ? ` · opted out ${new Date(optIn.opted_out_at).toLocaleDateString()}` : ''}
           </Text>
-        )}
+        ) : null}
+        {optIn && welcomeBatchText(optIn) ? (
+          <Text style={typography.small}>{welcomeBatchText(optIn)}</Text>
+        ) : null}
         {optInNotice ? <Notice message={optInNotice} tone="success" /> : null}
         {optInError ? <Notice message={optInError} tone="error" /> : null}
         {editingConsent ? (
           <>
-            <Text style={typography.body}>
-              Change consent status
-            </Text>
             <View style={{ flexDirection: 'row',
               flexWrap: 'wrap', gap: 8 }}>
               {([
@@ -1312,7 +1290,7 @@ export function VolunteerDetailScreen(
               value={optInBasis} onChangeText={setOptInBasis}
               multiline
               placeholder="e.g. Agreed to WhatsApp coordination at the Sunday cooking party" />
-            <Button title="Save consent status"
+            <Button title="Save WhatsApp status"
               loading={optInBusy}
               onPress={() => void recordOptIn()} />
             <Button title="Cancel" variant="ghost"
@@ -1320,8 +1298,7 @@ export function VolunteerDetailScreen(
               onPress={() => setEditingConsent(false)} />
           </>
         ) : (
-          <Button title="Change consent status"
-            variant="secondary"
+          <Button title="Edit WhatsApp status" variant="ghost"
             onPress={() => {
               setOptInChoice(
                 optIn?.status === 'confirmed'
@@ -1330,7 +1307,7 @@ export function VolunteerDetailScreen(
               setEditingConsent(true);
             }} />
         )}
-      </Card>
+      </View>
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8,
@@ -1622,7 +1599,7 @@ export function VolunteerImportScreen() {
         {r.errors?.length ? ` — ${r.errors.join('; ')}` : ''}
       </Text>
       {r.whatsapp_opt_in_status ? (
-        <OptInChips status={r.whatsapp_opt_in_status} />
+        <OptInLine status={r.whatsapp_opt_in_status} />
       ) : null}
       {r.whatsapp_opt_in_status === 'unknown' ? (
         <Text style={typography.small}>
