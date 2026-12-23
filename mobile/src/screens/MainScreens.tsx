@@ -1350,8 +1350,8 @@ export function ProfilePrivacyScreen() {
                   ? <Text style={typography.small}>
                       No shelter joined yet. Join one to serve
                       there, or pick an open Sunday yourself. An
-                      organizer sets your main shelter for
-                      automatic Sunday offers.
+                      organizer sets your main shelter; your
+                      family turns auto-scheduling on or off.
                     </Text>
                   : joined.map((m) => (
                     <ListRow key={String(m.id)} title={m.shelter_name}
@@ -1382,6 +1382,10 @@ export function ProfilePrivacyScreen() {
                 pastOffers: (history.data?.programs ?? [])
                   .flatMap((entry) => entry.past_shifts),
               })}
+              programSlug={slug}
+              onChanged={async () => {
+                await family.reload(); await mappings.reload();
+              }}
               onJoinShelter={() => navigation.navigate('MyShelters')} />
           ) : null}
         </>
