@@ -184,6 +184,60 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             shelter=self.main, family=self.family)
         self.assertTrue(mapping.preferred)
 
+    def test_default_off_no_offer_until_organizer_enables(self):
+        # Confirmed opt-in + main mapping, but organizer never
+        # enabled auto-scheduling: payload says off, general offer
+        # path skips, and no offer/notification is created.
+        ShelterVolunteer.objects.create(
+            shelter=self.main, family=self.family, eligible=True,
+            preferred=True, source=ShelterVolunteer.Source.SUPERVISOR)
+        shift = Shift.objects.create(shelter=self.main,
+                                     date=self.sundays[1])
+        offer, report = offer_shift_with_report(shift)
+        self.assertIsNone(offer)
+        self.assertEqual(report["skipped_counts"].get("manual_only"), 1)
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family).exists())
+        listing = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/members/")
+        row = [r for r in listing.data
+               if r["family_id"] == str(self.family.id)][0]
+        self.assertEqual(row["whatsapp_scheduling_mode"], "manual_only")
+        self.assertFalse(
+            row["auto_scheduling"]["auto_scheduling_enabled"])
+        self.assertTrue(
+            row["auto_scheduling"]["auto_scheduling_opted_out"])
+        # Organizer explicitly enables (main shelter required):
+        # now on, and the next open Sunday is offered.
+        resp = self.set_mode(self.family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
+        self.assertEqual(
+            resp.data["auto_scheduling"]["scheduling_mode"], "auto")
+        self.assertTrue(resp.data["offer_created"])
+        record = WhatsAppOptIn.objects.get(
+            program=self.program, family=self.family)
+        self.assertTrue(record.auto_scheduling_enabled)
+        # Organizer turns it back off.
+        resp = self.set_mode(self.family, "manual_only", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
+        record.refresh_from_db()
+        self.assertFalse(record.auto_scheduling_enabled)
+
+    def test_yes_reply_does_not_enable_auto_scheduling(self):
+        from apps.communications.optin import handle_inbound_keyword
+
+        handle_inbound_keyword("+14255550702", "YES",
+                               program=self.program)
+        record = WhatsAppOptIn.objects.get(
+            program=self.program, family=self.family)
+        self.assertEqual(record.status, "confirmed")
+        self.assertFalse(record.auto_scheduling_enabled)
+        self.assertFalse(record.auto_scheduling_opted_out)
+
     def test_auto_offer_checks_whatsapp_opt_in(self):
         Shift.objects.create(shelter=self.main, date=self.sundays[1])
         # Phone-only family, opt-in unknown: main/mode are recorded,
@@ -298,6 +352,10 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         ShelterVolunteer.objects.create(
             shelter=self.main, family=self.family, eligible=True,
             preferred=True, source=ShelterVolunteer.Source.SUPERVISOR)
+        # Organizer had explicitly enabled auto-scheduling for both.
+        WhatsAppOptIn.objects.filter(
+            program=self.program, family=self.family).update(
+                auto_scheduling_enabled=True)
         other_user = make_user("+14255550705", "Other Parent")
         other_family, _ = make_family(
             "Other Family", phone="+14255550705", user=other_user)
@@ -305,7 +363,8 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         WhatsAppOptIn.objects.create(
             program=self.program, family=other_family,
             status=WhatsAppOptIn.Status.CONFIRMED,
-            basis="Confirmed", source="inbound_yes")
+            basis="Confirmed", source="inbound_yes",
+            auto_scheduling_enabled=True)
         shift = Shift.objects.create(shelter=self.main, date=sunday)
 
         offer, report = offer_shift_with_report(shift)
@@ -430,8 +489,12 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         family.refresh_from_db()
         self.assertIsNone(family.preferred_shelter)
         self.assertIsNone(resp.data["main_shelter_id"])
+        # Off by default: signup never enables auto-scheduling.
         self.assertEqual(
-            resp.data["auto_scheduling"]["scheduling_mode"], "auto")
+            resp.data["auto_scheduling"]["scheduling_mode"],
+            "manual_only")
+        self.assertFalse(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
 
 
 class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
