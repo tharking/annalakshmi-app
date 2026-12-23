@@ -1620,9 +1620,7 @@ export function ProfilePrivacyScreen() {
             : (
               <Text style={typography.small}>
                 No family profile on this account.
-                {(isSupervisor || isCoordinator)
-                  ? ' That is fine — organizing needs no family profile.'
-                  : ' Add your family to volunteer.'}
+                {' Add your family to volunteer.'}
               </Text>
             )}
           {hasFamily ? (
