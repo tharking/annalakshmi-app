@@ -18,7 +18,7 @@ from apps.programs.models import Program, ProgramMembership
 from apps.shelters.models import Shelter
 from apps.shifts.models import Shift, ShiftOffer
 
-from .tests import AnnalakshmiAPITestCase, make_family
+from .tests import AnnalakshmiAPITestCase, make_family, make_user
 
 PARAMS = {
     "otp": ["123456"],
@@ -138,3 +138,30 @@ class ButtonWebhookTests(AnnalakshmiAPITestCase):
         self.assertEqual(result["action"], "family_invite_confirmed")
         self.member.refresh_from_db()
         self.assertTrue(self.member.phone_verified)
+
+
+class NotificationLogsEndpointTests(AnnalakshmiAPITestCase):
+    def test_staff_only_masked_no_code(self):
+        from rest_framework.authtoken.models import Token
+
+        from apps.communications.models import NotificationLog
+
+        NotificationLog.objects.create(
+            phone="+14255550123", template="annalakshmi_otp",
+            body="123456 is your code", payload={"code": "123456"},
+            status="failed", error="Meta error 132000")
+        url = "/api/v1/admin/notification-logs/?template=annalakshmi_otp"
+        self.assertIn(self.client.get(url).status_code, (401, 403))
+        plain = make_user("+14255550124", "Plain")
+        token, _ = Token.objects.get_or_create(user=plain)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        self.assertEqual(self.client.get(url).status_code, 403)
+        staff = make_user("+14255550125", "Staff", staff=True)
+        token, _ = Token.objects.get_or_create(user=staff)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        row = resp.data["logs"][0]
+        self.assertEqual(row["phone_masked"], "***0123")
+        self.assertEqual(row["error"], "Meta error 132000")
+        self.assertNotIn("123456", str(resp.data))

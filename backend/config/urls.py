@@ -21,6 +21,7 @@ from apps.core.admin_views import (
     CleanupStagingFixturesView,
     ImportRealDataView,
     MergeDuplicatesView,
+    NotificationLogsView,
 )
 from apps.families.organizer_views import FamilyMergeView, OrphanCleanupView
 from apps.families.views import (
@@ -154,6 +155,8 @@ api = [
          CleanupOrphanFamiliesView.as_view(),
          name="admin-cleanup-orphan-families"),
     # Staging/local only: fixture shelters out of the counts.
+    path("admin/notification-logs/", NotificationLogsView.as_view(),
+         name="admin-notification-logs"),
     path("admin/cleanup-staging-fixtures/",
          CleanupStagingFixturesView.as_view(),
          name="admin-cleanup-staging-fixtures"),

@@ -395,3 +395,55 @@ class CleanupStagingFixturesView(APIView):
             request.user.pk, mode, result["counts"])
         return Response({"mode": mode, "environment": environment,
                          **result})
+
+
+class NotificationLogsView(APIView):
+    """GET admin/notification-logs/ — staff-only send diagnostics.
+
+    Recent WhatsApp NotificationLogs with masked phone and the
+    provider error, so operators can debug delivery (e.g. Meta
+    template/token errors) without shell/DB access. Body and
+    payload are never returned: OTP payloads carry the code.
+    Optional ?template=<name>&status=<status>&limit=<n<=50>.
+    """
+
+    permission_classes = [IsAuthenticated, IsStaffOrSuperuser]
+
+    def get(self, request):
+        from apps.communications.models import NotificationLog
+        from apps.communications.resolution import resolve_whatsapp
+
+        qs = NotificationLog.objects.order_by("-created_at")
+        template = request.query_params.get("template", "").strip()
+        if template:
+            qs = qs.filter(template=template)
+        status_filter = request.query_params.get("status", "").strip()
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        try:
+            limit = min(50, max(1, int(
+                request.query_params.get("limit", 20))))
+        except (TypeError, ValueError):
+            limit = 20
+        config = resolve_whatsapp(None)
+        rows = []
+        for log in qs[:limit]:
+            digits = "".join(c for c in log.phone if c.isdigit())
+            rows.append({
+                "created_at": log.created_at.isoformat(),
+                "phone_masked": ("***" + digits[-4:]) if digits else "",
+                "template": log.template,
+                "status": log.status,
+                "error": log.error[:500],
+                "provider_message_id": log.provider_message_id,
+                "reference_type": log.reference_type,
+            })
+        return Response({
+            "provider_source": config.source,
+            "provider_configured": bool(
+                config.access_token and config.phone_number_id),
+            "phone_number_id_set": bool(config.phone_number_id),
+            "template_language": config.template_language,
+            "api_version": config.api_version,
+            "logs": rows,
+        })
