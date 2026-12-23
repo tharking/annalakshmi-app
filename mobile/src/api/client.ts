@@ -205,6 +205,16 @@ export const api = {
   /** Family turns its own auto-scheduling on/off. Turning on
    * needs an organizer-set main shelter; without one the API
    * records a request for organizers (request_pending). */
+  /** Family profile WhatsApp toggle: on by default (sign-in /
+   * welcome-no-opt-out); off stops program messages. */
+  myWhatsAppMessages: (slug: string) =>
+    request<{ enabled: boolean }>(
+      `programs/${enc(slug)}/me/whatsapp-messages/`),
+  setMyWhatsAppMessages: (slug: string, enabled: boolean) =>
+    request<{ enabled: boolean; detail?: string }>(
+      `programs/${enc(slug)}/me/whatsapp-messages/`, {
+        method: 'POST', body: { enabled },
+      }),
   setMyAutoScheduling: (slug: string, enabled: boolean) =>
     request<{
       detail?: string; auto_scheduling?: AutoSchedulingInfo;
