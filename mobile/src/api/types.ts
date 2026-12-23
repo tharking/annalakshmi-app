@@ -127,11 +127,21 @@ export interface ProgramMembership {
   upcoming_assignments?: number; fairness_note?: string;
 }
 
+/** One family member in the organizer volunteer detail.
+ * No date of birth is ever sent to organizers. */
+export interface SupervisorFamilyMember {
+  id: Id; name: string; relationship: string; phone: string;
+  phone_verified: boolean; is_primary: boolean; is_minor: boolean;
+  is_minor_override?: boolean | null; has_login: boolean;
+  profile_details_source?: string;
+}
+
 /** Supervisor view of one volunteer family (privacy-safe contact fields). */
 export interface SupervisorFamily {
   family_id: string; name: string; city?: string; area?: string;
   contact_email?: string; preferred_shelter_id?: string | null;
   primary_name?: string; primary_phone?: string; member_count?: number;
+  members?: SupervisorFamilyMember[];
   membership_status?: string | null; joined_via?: string | null;
   is_active?: boolean;
   whatsapp_opt_in?: WhatsAppOptIn;
