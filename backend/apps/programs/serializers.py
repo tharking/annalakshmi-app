@@ -162,6 +162,8 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     # Distance is vs ?shelter=<id> on the members list when given,
     # else null (program-wide pool has no single shelter).
     fairness = serializers.SerializerMethodField()
+    member_names = serializers.SerializerMethodField()
+    past_cook_photos = serializers.SerializerMethodField()
     whatsapp_opt_in_status = serializers.SerializerMethodField()
     whatsapp_scheduling_mode = serializers.SerializerMethodField()
     # Auto-scheduling: organizer-set mode + main shelter, the Sunday
@@ -181,7 +183,9 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         model = ProgramMembership
         fields = ["id", "program", "program_slug", "family", "family_id",
                   "family_name", "role", "status", "membership_status",
-                  "shelter_mappings", "fairness", "whatsapp_opt_in_status",
+                  "shelter_mappings", "fairness", "member_names",
+                  "past_cook_photos",
+                  "whatsapp_opt_in_status",
                   "whatsapp_scheduling_mode", "auto_scheduling",
                   "main_shelter_id", "main_shelter_name",
                   "offered_sunday",
@@ -189,6 +193,31 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
                   "auto_scheduling_eligible_from", "eligible_from",
                   "joined_via", "created_at", "updated_at"]
         read_only_fields = fields
+
+    def get_member_names(self, obj) -> list:
+        # Names only for the volunteer list row; phone-like or
+        # placeholder names never publish.
+        from apps.core.utils import display_name, is_placeholder_person_name
+
+        cached = getattr(obj.family, "_prefetched_objects_cache", {}).get(
+            "members")
+        members = cached if cached is not None else obj.family.members.all()
+        names = []
+        for member in members:
+            name = display_name(member.name)
+            if name and not is_placeholder_person_name(name) \
+                    and name not in names:
+                names.append(name)
+        return names
+
+    def get_past_cook_photos(self, obj) -> list:
+        bulk = self.context.get("past_cook_photos_by_family")
+        if bulk is not None:
+            return bulk.get(obj.family_id, [])
+        from .services import past_cook_photos_by_family
+
+        return past_cook_photos_by_family(
+            obj.program, [obj.family_id])[obj.family_id]
 
     def get_fairness(self, obj) -> dict:
         from apps.shifts.fairness import fairness_from_context
