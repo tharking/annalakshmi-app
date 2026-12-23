@@ -3,7 +3,6 @@ import { Text } from 'react-native';
 import { api, ApiError, IS_STAGING } from '../api/client';
 import { Button, Card, LogoHeader, Notice, Screen, TextField } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { FALLBACK_SHELTERS } from '../data/shelters';
 import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
 import { typography } from '../theme';
@@ -22,18 +21,15 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   const shelterSlug = route.params?.shelterSlug;
   const [program, setProgram] = useState<Program | undefined>();
   const [resolvedShelter, setResolvedShelter] = useState<string | undefined>(shelterSlug);
-  // A link that matches nothing must say so, not silently fall back
-  // to a generic list as if the link worked.
+  // A link that matches nothing is dropped silently: the initial
+  // page stays branding + phone + Go, and continuing still works.
   const [linkFailed, setLinkFailed] = useState(false);
-  const [linkOffline, setLinkOffline] = useState(false);
-  const [linkDismissed, setLinkDismissed] = useState(false);
-  const [resolveTick, setResolveTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!first || linkDismissed) return;
-      setLinkFailed(false); setLinkOffline(false);
+      if (!first) return;
+      setLinkFailed(false);
       try {
         // Two segments (or a known program slug): program signup link.
         const info = await api.publicProgram(first);
@@ -55,35 +51,21 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
           }
         } catch (legacyError) {
           if (cancelled) return;
-          // 404 from both lookups: the link itself does not match.
-          // Anything else (network/server): say we could not check.
           const notFound = legacyError instanceof ApiError
             && legacyError.status === 404;
           if (notFound) { setLinkFailed(true); setPendingSignup({}); }
-          else setLinkOffline(true);
         }
       }
     })();
     return () => { cancelled = true; };
-  }, [first, shelterSlug, setPendingSignup, linkDismissed, resolveTick]);
+  }, [first, shelterSlug, setPendingSignup]);
 
-  const shelters = program?.shelters?.length ? program.shelters : FALLBACK_SHELTERS;
-  const shelter = linkDismissed
-    ? undefined : shelters.find((sh) => sh.slug === resolvedShelter);
-  const shelterMismatch = Boolean(
-    !linkDismissed && program && resolvedShelter && !shelter);
-  const params = linkDismissed || linkFailed
+  const params = linkFailed
     ? { programSlug: undefined, shelterSlug: undefined }
     : {
       programSlug: program?.slug ?? (shelterSlug ? first : undefined),
-      shelterSlug: shelterMismatch ? undefined : resolvedShelter,
+      shelterSlug: resolvedShelter,
     };
-  const changeLink = () => {
-    setLinkDismissed(true);
-    setLinkFailed(false); setLinkOffline(false);
-    setProgram(undefined); setResolvedShelter(undefined);
-    setPendingSignup({});
-  };
   // One entry for everyone (Kamal, Dec 22): no sign-in/sign-up
   // choice. Phone + WhatsApp code only; after verify, role/family
   // profile routes to organizer home, family home, or joining.
@@ -108,66 +90,11 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   return (
     <Screen>
       <LogoHeader compact={false} />
-      <Text style={typography.title}>Cook a meal. Serve with love.</Text>
-      <Text style={typography.body}>
-        Home-cooked meals for local shelters, 2–3 Sundays a year.
-      </Text>
-      <Text style={typography.small}>
-        {(() => {
-          const shown = shelter && !shelters.slice(0, 5).some((sh) => sh.slug === shelter.slug)
-            ? [shelter, ...shelters.slice(0, 4)] : shelters.slice(0, 5);
-          return shown.map((sh) => sh.name).join(' · ')
-            + (shelters.length > shown.length ? ` · and ${shelters.length - shown.length} more` : '')
-            + (shelter ? ` — you came for ${shelter.name}` : '');
-        })()}
-      </Text>
-      {linkFailed ? (
-        <Card>
-          <Text style={typography.heading}>This signup link did not match</Text>
-          <Text style={typography.body}>
-            The link may be old or mistyped, so we have not picked a
-            shelter for you. You can still continue below and choose
-            your shelter after signing in, or ask whoever shared the
-            link for a fresh one.
-          </Text>
-          <Button title="Change — continue without this link"
-            variant="secondary" onPress={changeLink} />
-        </Card>
-      ) : null}
-      {linkOffline ? (
-        <Card>
-          <Text style={typography.heading}>We could not check this link</Text>
-          <Text style={typography.body}>
-            Check your connection, then try again. Continuing below
-            still works; you can choose your shelter after signing in.
-          </Text>
-          <Button title="Try checking the link again" variant="secondary"
-            onPress={() => setResolveTick((t) => t + 1)} />
-          <Button title="Change — continue without this link"
-            variant="ghost" onPress={changeLink} />
-        </Card>
-      ) : null}
-      {shelterMismatch ? (
-        <Card>
-          <Text style={typography.heading}>That shelter is not on this link</Text>
-          <Text style={typography.body}>
-            Joining {program?.brand_name ?? program?.name ?? 'Annalakshmi'} still
-            works — pick your shelter after signing in instead.
-          </Text>
-          <Button title="Change shelter later" variant="secondary"
-            onPress={() => {
-              setResolvedShelter(undefined);
-              setPendingSignup({ programSlug: program?.slug });
-            }} />
-        </Card>
-      ) : null}
-      <TextField label="Mobile number (WhatsApp)" value={phone} onChangeText={setPhone}
-        keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
-        hint="New or returning, same number. We send a one-time code on WhatsApp." />
+      <TextField value={phone} onChangeText={setPhone}
+        keyboardType="phone-pad" autoComplete="tel"
+        placeholder="Phone number" accessibilityLabel="Phone number" />
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button icon="logo-whatsapp" title="Send WhatsApp code"
-        onPress={sendCode} loading={busy} />
-      <StagingDemoCard />
+      <Button title="Go" onPress={sendCode} loading={busy} />
     </Screen>
   );
 }
@@ -213,18 +140,12 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
   };
   return (
     <Screen>
-      <LogoHeader compact />
-      <Text style={typography.title}>Continue</Text>
-      <Text style={typography.body}>
-        {'We will send a one-time code to your WhatsApp. There is ' +
-          'no password, and we never send SMS codes.'}
-      </Text>
-      <StagingDemoCard />
-      <TextField label="Mobile number (WhatsApp)" value={phone} onChangeText={setPhone}
-        keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
-        hint="Use the number your family coordinates on." />
+      <LogoHeader compact={false} />
+      <TextField value={phone} onChangeText={setPhone}
+        keyboardType="phone-pad" autoComplete="tel"
+        placeholder="Phone number" accessibilityLabel="Phone number" />
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Send WhatsApp code" onPress={sendCode} loading={busy} />
+      <Button title="Go" onPress={sendCode} loading={busy} />
     </Screen>
   );
 }
