@@ -376,6 +376,17 @@ class GenerateOfferReportTests(UxBatchBase):
         join_program(regular, self.program)
         ShelterVolunteer.objects.create(
             shelter=self.shelter, family=regular, eligible=True)
+        # Organizer enabled auto-scheduling for the login families
+        # (off by default) and for the regular, whose WhatsApp
+        # opt-in is still unknown.
+        from apps.communications.models import WhatsAppOptIn
+        for fam, status in [(self.host, "confirmed"),
+                            (self.fresh, "confirmed"),
+                            (regular, "unknown")]:
+            WhatsAppOptIn.objects.create(
+                program=self.program, family=fam, status=status,
+                basis="Confirmed" if status == "confirmed" else "",
+                auto_scheduling_enabled=True)
         auth(self.client, self.organizer)
         resp = self.client.post(
             "/api/v1/shifts/generate/",
@@ -395,6 +406,11 @@ class GenerateOfferReportTests(UxBatchBase):
         # never served. Mapped tier still wins the offer.
         ShelterVolunteer.objects.create(
             shelter=self.shelter, family=self.host, eligible=True)
+        from apps.communications.models import WhatsAppOptIn
+        for fam in (self.host, self.fresh):
+            WhatsAppOptIn.objects.create(
+                program=self.program, family=fam, status="confirmed",
+                basis="Confirmed", auto_scheduling_enabled=True)
         shift = Shift.objects.create(
             shelter=self.shelter, date=self.today + timedelta(days=7),
             meals_needed=40)
