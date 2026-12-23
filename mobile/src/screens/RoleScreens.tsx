@@ -260,16 +260,6 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
             }} />
         ) : null}
       </Card>
-      <Card>
-        <Text style={typography.heading}>Expecting organizer access?</Text>
-        <Text style={typography.small}>
-          Those roles are appointed by an organizer and need no family
-          registration. If you were appointed, refresh — Annalakshmi
-          will appear with your role.
-        </Text>
-        <Button title="Refresh" variant="secondary"
-          onPress={() => void refreshSession()} />
-      </Card>
       <Button title="Sign out" variant="ghost" onPress={() => void signOut()} />
     </Screen>
   );
