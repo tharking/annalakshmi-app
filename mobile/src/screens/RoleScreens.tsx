@@ -16,7 +16,7 @@ import {
   offeredSundayText, schedulingModeOf,
 } from '../components/guardrails';
 import {
-  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, FilterRow, IconLabel, ListRow,
+  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow,
   Loading, LogoHeader, Notice, Screen, ShelterPicker, TextField, ToggleRow,
 } from '../components/ui';
 import { GenerateSundaysButton } from '../components/GenerateSundays';
@@ -569,16 +569,24 @@ export function VolunteersScreen() {
   const [error, setError] = useState<string | undefined>();
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
-  // Named families first by default: records still waiting for a
-  // real name are one tap away under "Needs name", not mixed into
-  // the everyday list.
-  const [nameFilter, setNameFilter] =
-    useState<'named' | 'needs_name' | 'all'>('named');
+  // No filter tabs (Kamal, Dec 23 2026): top alerts tap into a
+  // removable filter chip by the search box.
+  const [alertFilter, setAlertFilter] =
+    useState<'needs_name' | 'inactive' | undefined>();
   const allMembers = members.data ?? [];
   const memberName = (m: (typeof allMembers)[number]) =>
     m.family_name ?? m.family?.name;
-  const namedCount = allMembers.filter((m) => !isUnnamed(memberName(m))).length;
-  const needsNameCount = allMembers.length - namedCount;
+  const needsNameCount = allMembers.filter(
+    (m) => isUnnamed(memberName(m))).length;
+  // No scheduled Sunday and none in the last 3 months.
+  const isInactive = (m: (typeof allMembers)[number]) => {
+    const scheduled = m.fairness?.has_upcoming_accepted_shift
+      || m.offered_sunday || m.auto_scheduling?.offered_sunday;
+    const days = m.fairness?.days_since_last_served;
+    return !scheduled && (days === null || days === undefined
+      || days > 90);
+  };
+  const inactiveCount = allMembers.filter(isInactive).length;
   const matchesQuery = (m: (typeof allMembers)[number]) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
@@ -588,8 +596,9 @@ export function VolunteersScreen() {
   const visibleMembers = [...allMembers]
     .sort((a, b) => Number(isUnnamed(memberName(a)))
       - Number(isUnnamed(memberName(b))))
-    .filter((m) => nameFilter === 'all'
-      || (nameFilter === 'named') === !isUnnamed(memberName(m)))
+    .filter((m) => !alertFilter
+      || (alertFilter === 'needs_name'
+        ? isUnnamed(memberName(m)) : isInactive(m)))
     .filter(matchesQuery);
 
   const add = async () => {
@@ -620,22 +629,37 @@ export function VolunteersScreen() {
         Phone-only volunteers need no account; if that phone later signs
         up, the record is claimed with history preserved.
       </Text>
-      <FilterRow value={nameFilter}
-        onChange={(value) => { setNameFilter(value); setShowAll(false); }}
-        options={[
-          ['named', `Named (${namedCount})`],
-          ['needs_name', `Needs name (${needsNameCount})`],
-          ['all', `All (${allMembers.length})`],
-        ]} />
+      {needsNameCount ? (
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={`Show ${needsNameCount} volunteers who need a name`}
+          onPress={() => { setAlertFilter('needs_name'); setShowAll(false); }}>
+          <Notice tone="error"
+            message={`⚠ ${needsNameCount} volunteer${needsNameCount === 1 ? '' : 's'} need a name — tap to show`} />
+        </Pressable>
+      ) : null}
+      {inactiveCount ? (
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={`Show ${inactiveCount} families with no scheduled Sunday and none in the last 3 months`}
+          onPress={() => { setAlertFilter('inactive'); setShowAll(false); }}>
+          <Notice
+            message={`⚠ ${inactiveCount} famil${inactiveCount === 1 ? 'y' : 'ies'}: no Sunday scheduled, none in 3 months — tap to show`} />
+        </Pressable>
+      ) : null}
       <TextField label="Search volunteers" value={query}
         onChangeText={(value) => { setQuery(value); setShowAll(false); }}
         placeholder="Type a name, city or area" autoCapitalize="none" />
+      {alertFilter ? (
+        <View style={{ flexDirection: 'row' }}>
+          <Chip
+            label={alertFilter === 'needs_name'
+              ? `Needs name (${needsNameCount}) ✕`
+              : `No Sunday in 3 months (${inactiveCount}) ✕`}
+            selected
+            onPress={() => { setAlertFilter(undefined); setShowAll(false); }} />
+        </View>
+      ) : null}
       {members.data ? <Text style={typography.small}>
-        Showing {visibleMembers.length} of {allMembers.length}{' '}
-        volunteer families
-        {nameFilter === 'named' && needsNameCount
-          ? ` · ${needsNameCount} still need a name (see Needs name above)`
-          : ''}
+        {visibleMembers.length} of {allMembers.length} families
       </Text> : null}
       {members.loading ? <Loading />
         : members.error ? <ErrorState message={members.error} onRetry={members.reload} />
@@ -659,19 +683,10 @@ export function VolunteersScreen() {
             </>)
           : visibleMembers.length === 0
             ? <EmptyState
-                title={query.trim() ? 'No volunteers match that search'
-                  : nameFilter === 'named' ? 'No named volunteers yet'
-                  : 'Every volunteer has a name'}
-                message={query.trim()
-                  ? 'Try another name, city or area, or clear the search.'
-                  : nameFilter === 'named'
-                    ? `${needsNameCount} volunteer ${needsNameCount === 1 ? 'record still needs' : 'records still need'} a real name. Open Needs name to add names.`
-                    : 'Nothing is waiting for a name. Named volunteers are under Named above.'}
-                actionTitle={query.trim() ? 'Clear search'
-                  : nameFilter === 'named' ? 'See volunteers who need a name'
-                  : 'See named volunteers'}
-                onAction={() => (query.trim() ? setQuery('')
-                  : setNameFilter(nameFilter === 'named' ? 'needs_name' : 'named'))} />
+                title="No volunteers match"
+                message="Clear the search or filter to see everyone."
+                actionTitle="Clear search and filter"
+                onAction={() => { setQuery(''); setAlertFilter(undefined); }} />
             : visibleMembers.slice(0, showAll ? undefined : 50).map((m) => (
             <Pressable key={String(m.id)}
               accessibilityRole="button"
