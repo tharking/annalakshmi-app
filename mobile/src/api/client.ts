@@ -202,6 +202,19 @@ export const api = {
   /** Role-first Home payload: sections only for roles held here. */
   homeSummary: (slug: string) =>
     request<HomeSummary>(`programs/${enc(slug)}/home-summary/`),
+  /** Family turns its own auto-scheduling on/off. Turning on
+   * needs an organizer-set main shelter; without one the API
+   * records a request for organizers (request_pending). */
+  setMyAutoScheduling: (slug: string, enabled: boolean) =>
+    request<{
+      detail?: string; auto_scheduling?: AutoSchedulingInfo;
+      main_shelter_id?: Id | null; main_shelter_name?: string | null;
+      offered_sunday?: OfferedSunday | null;
+      offer_created?: boolean; offer_reason?: string | null;
+      request_pending?: boolean;
+    }>(`programs/${enc(slug)}/me/auto-scheduling/`, {
+      method: 'POST', body: { enabled },
+    }),
 
   // --- Program volunteers. The members list is readable by the
   // supervisor/admin and by coordinators of any shelter in the
