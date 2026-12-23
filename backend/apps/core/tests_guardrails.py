@@ -110,7 +110,9 @@ class OptInAttestationTests(GuardrailFixture):
             self.logs_to("+14255554099").filter(
                 template="program_intro").count(), 1)
 
-    def test_per_row_basis_column_and_unknown_without_basis(self):
+    def test_welcome_no_opt_out_is_opted_in_without_basis(self):
+        # Kamal, Dec 23 2026: no organizer consent step. The welcome
+        # is the opt-in notice; no opt-out after it = opted in.
         self.upload([
             {"name": "Row Basis", "phone": "4255554098",
              "whatsapp_opt_in_basis": "Agreed at the Dec volunteer meet"},
@@ -119,49 +121,90 @@ class OptInAttestationTests(GuardrailFixture):
         attested = WhatsAppOptIn.objects.get(
             family__name="Row Basis", program=self.program)
         self.assertEqual(attested.status, "attested")
-        self.assertEqual(attested.basis, "Agreed at the Dec volunteer meet")
         unknown = WhatsAppOptIn.objects.get(
             family__name="No Basis", program=self.program)
         self.assertEqual(unknown.status, "unknown")
-        # Unknown receives no shift message; blocked attempt is logged.
+        self.assertIsNotNone(unknown.intro_sent_at)
         family = Family.objects.get(name="No Basis")
         assign_family(self.shift, family, "cook")
-        self.assertFalse(self.sent_logs_to("+14255554097").exists())
-        blocked = self.logs_to("+14255554097").filter(
-            status="blocked").latest("created_at")
-        self.assertEqual(blocked.status, "blocked")
-        self.assertEqual(blocked.payload["blocked_reason"], "opt_in_unknown")
-        self.assertEqual(send_due_reminders(today=self.today), 0)
-        # Supervisor records the attestation (basis + audit), then
-        # messages flow, intro first.
-        auth(self.client, self.supervisor)
-        resp = self.client.post(
-            f"/api/v1/programs/{self.program.slug}/members/{family.id}"
-            "/whatsapp-opt-in/",
-            {"status": "attested",
-             "basis": "Existing volunteer, agreed to WhatsApp coordination"},
-            format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(
-            resp.data["whatsapp_opt_in"]["status"], "attested")
-        self.assertEqual(send_due_reminders(today=self.today), 1)
         templates = [log.template
                      for log in self.sent_logs_to("+14255554097")]
         self.assertEqual(templates[0], "program_intro")
-        # Supervisor volunteer list shows the status.
-        detail = self.client.get(
-            f"/api/v1/programs/{self.program.slug}/members/{family.id}/")
-        self.assertEqual(
-            detail.data["whatsapp_opt_in"]["status"], "attested")
-        # Recorder shown by name + masked phone, never raw number.
-        self.assertNotEqual(
-            detail.data["whatsapp_opt_in"]["recorded_by_phone"],
-            self.supervisor.phone)
-        self.assertTrue(
-            detail.data["whatsapp_opt_in"]["recorded_by_phone"]
-            .endswith(self.supervisor.phone[-4:]))
-        self.assertIn("recorded_by_name",
-                      detail.data["whatsapp_opt_in"])
+        self.assertGreaterEqual(len(templates), 2)
+        self.assertEqual(send_due_reminders(today=self.today), 1)
+        # Volunteer list row carries member names + fairness for the
+        # simplified row (family, members, days since, 12m, main).
+        auth(self.client, self.supervisor)
+        listing = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/members/")
+        row = next(r for r in listing.data
+                   if r["family_name"] == "No Basis")
+        self.assertEqual(row["member_names"], ["No Basis"])
+        self.assertIn("days_since_last_served", row["fairness"])
+        self.assertIn("services_last_12m", row["fairness"])
+
+    def test_family_profile_toggle_off_on_and_stop_protection(self):
+        user = make_user("+14255554080", "Toggle Parent")
+        family, _ = make_family("Toggle Family",
+                                phone="+14255554080", user=user)
+        join_program(family, self.program)
+        auth(self.client, user)
+        url = (f"/api/v1/programs/{self.program.slug}"
+               "/me/whatsapp-messages/")
+        resp = self.client.get(url)
+        self.assertTrue(resp.data["enabled"])
+        resp = self.client.post(url, {"enabled": False}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["enabled"])
+        record = WhatsAppOptIn.objects.get(program=self.program,
+                                           family=family)
+        self.assertEqual(record.status, "opted_out")
+        self.assertEqual(record.source, "family_profile")
+        # Membership stays; messages blocked.
+        self.assertTrue(ProgramMembership.objects.filter(
+            program=self.program, family=family, status="active").exists())
+        assign_family(self.shift, family, "cook")
+        self.assertEqual(send_due_reminders(today=self.today), 0)
+        # Sign-in does not override the family's own off.
+        from apps.accounts.services import verify_otp_detailed
+        _, code = request_otp("+14255554080")
+        verify_otp_detailed("+14255554080", code)
+        record.refresh_from_db()
+        self.assertEqual(record.status, "opted_out")
+        # Toggle back on: own re-opt-in, messages flow.
+        auth(self.client, user)
+        resp = self.client.post(url, {"enabled": True}, format="json")
+        self.assertTrue(resp.data["enabled"])
+        record.refresh_from_db()
+        self.assertEqual(record.status, "confirmed")
+        self.assertEqual(send_due_reminders(today=self.today), 1)
+
+    def test_signin_is_opted_in_but_never_overrides_stop(self):
+        user = make_user("+14255554081", "Signin Parent")
+        family, _ = make_family("Signin Family",
+                                phone="+14255554081", user=user)
+        join_program(family, self.program)
+        ensure_opt_in(self.program, family, status=None,
+                      source="import")
+        from apps.accounts.services import verify_otp_detailed
+        _, code = request_otp("+14255554081")
+        verify_otp_detailed("+14255554081", code)
+        record = WhatsAppOptIn.objects.get(program=self.program,
+                                           family=family)
+        self.assertEqual(record.status, "confirmed")
+        self.assertEqual(record.source, "signin")
+        handle_inbound_keyword("+14255554081", "STOP",
+                               program=self.program)
+        # Backdate past the OTP resend cooldown.
+        from apps.accounts.models import OTPChallenge
+        OTPChallenge.objects.filter(phone="+14255554081").update(
+            created_at=timezone.now() - timedelta(minutes=5))
+        _, code = request_otp("+14255554081")
+        verify_otp_detailed("+14255554081", code)
+        record.refresh_from_db()
+        self.assertEqual(record.status, "opted_out")
+        self.assertTrue(WhatsAppPhoneSuppression.objects.filter(
+            phone="+14255554081").exists())
 
     def test_opted_out_no_reminder_and_supervisor_cannot_override(self):
         self.upload([{"name": "Opt Out Parent", "phone": "4255554096"}],
