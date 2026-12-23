@@ -911,6 +911,58 @@ class MyAutoSchedulingView(APIView):
         })
 
 
+class MyWhatsAppMessagesView(APIView):
+    """GET/POST programs/{slug}/me/whatsapp-messages/ {enabled: bool}
+
+    The family profile toggle. On by default (sign-in and
+    welcome-no-opt-out both mean opted in). Turning off stops all
+    program WhatsApp messages (membership and manual Sunday
+    picking stay; auto-scheduling turns off). Turning on is the
+    family's own re-opt-in and clears even a STOP suppression.
+    Organizers have no consent controls.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _family_program(self, request, slug):
+        program = _program_or_404(request, slug)
+        family = get_user_family(request.user)
+        if family is None or not ProgramMembership.objects.filter(
+                program=program, family=family).exists():
+            from django.http import Http404
+
+            raise Http404("Program not found.")
+        return program, family
+
+    def get(self, request, slug):
+        from apps.communications.optin import whatsapp_messages_enabled
+
+        program, family = self._family_program(request, slug)
+        return Response({
+            "enabled": whatsapp_messages_enabled(program, family)})
+
+    def post(self, request, slug):
+        from apps.communications.optin import (
+            set_family_whatsapp_messages,
+            whatsapp_messages_enabled,
+        )
+
+        program, family = self._family_program(request, slug)
+        enabled = request.data.get("enabled")
+        if not isinstance(enabled, bool):
+            return Response(
+                {"detail": "Send enabled as true or false.",
+                 "code": "enabled_required"}, status=400)
+        set_family_whatsapp_messages(program, family, enabled,
+                                     request.user)
+        return Response({
+            "enabled": whatsapp_messages_enabled(program, family),
+            "detail": ("WhatsApp messages are on." if enabled else
+                       "WhatsApp messages are off. You can still "
+                       "pick Sundays in the app and turn messages "
+                       "back on any time.")})
+
+
 class ClaimEventsView(APIView):
     """GET programs/{slug}/claim-events/?status= (supervisor).
 
