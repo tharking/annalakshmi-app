@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type {
   AutoSchedulingInfo, Offer, OfferedSunday, SchedulingMode, ServiceRecord,
-  WhatsAppBatchStatus, WhatsAppOptIn, WhatsAppOptInStatus,
+  WhatsAppBatchStatus, WhatsAppOptIn,
   WhatsAppSendBatch,
 } from '../api/types';
 import { formatDate, localTodayISO, parseApiDate } from '../utils/format';
@@ -16,18 +16,6 @@ import {
  * plain about the two opt-out levels so organizers never confuse
  * MANUAL (manual-only) with LEAVE/STOP (program opt-out). */
 
-export const OPT_IN_LABEL: Record<WhatsAppOptInStatus, string> = {
-  unknown: 'not recorded yet',
-  attested: 'agreed (organizer recorded)',
-  confirmed: 'agreed',
-  opted_out: 'opted out',
-};
-export const OPT_IN_HELP: Record<WhatsAppOptInStatus, string> = {
-  unknown: 'Not recorded yet, so no Sunday messages are sent until it is.',
-  attested: 'Agreed, as recorded by an organizer. WhatsApp is how they sign in.',
-  confirmed: 'Agreed. WhatsApp is how they sign in.',
-  opted_out: 'Opted out (LEAVE/STOP): no program messages. An organizer cannot override a STOP; only the volunteer can agree again.',
-};
 export const SCHEDULING_LABEL: Record<SchedulingMode, string> = {
   auto: 'Auto-scheduling on',
   manual_only: 'Auto-scheduling off',
@@ -47,23 +35,17 @@ export function schedulingModeOf(optIn?: WhatsAppOptIn | null): SchedulingMode {
     && !optIn?.auto_scheduling_opted_out ? 'auto' : 'manual_only';
 }
 
-/** WhatsApp agreement is implied by sign-in (the code arrives on
- * WhatsApp), so it is a small plain line, never a highlighted
- * chip. Only the exceptions need organizer attention: not
- * recorded yet (no Sunday messages) and opted out (protected).
- * Auto-scheduling keeps its own clear On/Off card; here it is
- * plain text too. */
-export function OptInLine({ status, mode }: {
-  status?: WhatsAppOptInStatus; mode?: SchedulingMode;
-}) {
-  if (!status && !mode) return null;
-  const parts: string[] = [];
-  if (status) parts.push(`WhatsApp: ${OPT_IN_LABEL[status]}`);
-  if (status === 'unknown') parts.push('no Sunday messages yet');
-  if (status !== 'opted_out' && mode) {
-    parts.push(SCHEDULING_LABEL[mode].toLowerCase());
-  }
-  return <Text style={typography.small}>{parts.join(' · ')}</Text>;
+/** Organizer list rows show auto-scheduling only. WhatsApp
+ * consent is not organizer UX (Kamal, Dec 23 2026): sign-in and
+ * welcome-no-opt-out mean opted in, and the family toggles
+ * WhatsApp messages in its own profile. */
+export function SchedulingLine({ mode }: { mode?: SchedulingMode }) {
+  if (!mode) return null;
+  return (
+    <Text style={typography.small}>
+      {SCHEDULING_LABEL[mode]}
+    </Text>
+  );
 }
 
 /* --- Auto-scheduling: family/organizer mode, organizer main --- */
