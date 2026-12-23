@@ -12,11 +12,14 @@ python manage.py migrate --noinput
 if [ "$BOOTSTRAP_STAGING" = "true" ]; then
   python manage.py bootstrap_staging
 fi
-if [ -n "$PROMOTE_STAFF_PHONE" ]; then
-  python manage.py promote_staff
-fi
 if [ -n "$IMPORT_REAL_DATA_B64" ]; then
   python manage.py import_real_data_env
+fi
+# One-time staging real-only cleanup, phase 1: record the dry-run
+# counts for review (no deletion). Phase 2 flips this to --run
+# after the counts are reviewed; the hook is removed afterwards.
+if [ "$APP_ENVIRONMENT" = "staging" ]; then
+  python manage.py cleanup_real_only_staging --dry-run --record-report --if-not-recorded || true
 fi
 exec gunicorn config.wsgi:application --bind "0.0.0.0:${PORT:-8000}" \
   --workers "${WEB_CONCURRENCY:-2}" --timeout 120
