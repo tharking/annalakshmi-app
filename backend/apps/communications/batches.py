@@ -286,7 +286,7 @@ def _send_item(item):
     if member is not None:
         item.phone = member.phone
     allowed, reason, _ = can_send_business_message(
-        batch.program, family, phone=item.phone)
+        batch.program, family, phone=item.phone, welcome=True)
     if member is None or not allowed:
         item.status = WhatsAppSendBatchItem.Status.BLOCKED
         item.cleanup_note = reason or "minor_no_adult_contact"
@@ -378,8 +378,9 @@ def enqueue_welcome(program, family, actor=None, defer_trial=False):
 
     The first chunk of a new batch sends immediately (the trial);
     further welcomes queue behind supervisor review. Volunteers who
-    may not be messaged (unknown/opted-out/minor-only) are not
-    queued — send_welcome logs the blocked attempt instead.
+    may not be messaged (opted-out/minor-only) are not queued —
+    send_welcome logs the blocked attempt instead. Unknown
+    families are queued: the welcome is their opt-in notice.
     Returns the batch item, or None when no welcome is due.
     """
     record = get_opt_in(program, family)
@@ -390,7 +391,7 @@ def enqueue_welcome(program, family, actor=None, defer_trial=False):
         send_welcome(program, family)  # blocked log for visibility
         return None
     allowed, _, _ = can_send_business_message(
-        program, family, phone=member.phone)
+        program, family, phone=member.phone, welcome=True)
     if not allowed:
         send_welcome(program, family)
         return None
