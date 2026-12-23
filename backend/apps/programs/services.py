@@ -511,7 +511,11 @@ def test_channel(program, channel, actor, confirm=False):
 
 def _test_whatsapp(program, config, actor):
     from apps.communications.models import NotificationLog
-    from apps.communications.providers import send_whatsapp
+    from apps.communications.providers import (
+        button_payload,
+        first_name,
+        send_whatsapp,
+    )
     from apps.communications.resolution import resolve_whatsapp
 
     to = actor.phone
@@ -540,8 +544,13 @@ def _test_whatsapp(program, config, actor):
     log = send_whatsapp(
         to, body=f"Test message from {program.name}. Your WhatsApp "
                  f"channel is working.",
+        payload={"template_params": [first_name(
+                     getattr(actor, "name", "") or program.name)],
+                 "button_payloads": [
+                     button_payload("intro", a, program.id)
+                     for a in ("yes", "manual", "leave")]},
         user=actor, reference_type="channel_test", program=program,
-        template_kind="offer")
+        template_kind="intro")
     ok = log.status == NotificationLog.Status.SENT
     return {**base, "mode": "live",
             "status": "sent" if ok else "failed",

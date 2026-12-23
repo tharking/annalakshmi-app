@@ -214,6 +214,12 @@ class ProgramChannelConfig(TimeStampedUUIDModel):
     whatsapp_recognition_template = models.CharField(max_length=120, blank=True)
     whatsapp_family_invite_template = models.CharField(max_length=120, blank=True)
     whatsapp_intro_template = models.CharField(max_length=120, blank=True)
+    whatsapp_service_completed_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_replacement_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_party_join_template = models.CharField(
+        max_length=120, blank=True)
     # WhatsApp opt-in strictness for this program (supervisor-editable
     # in channel settings; see communications/optin.py).
     whatsapp_opt_in_strictness = models.CharField(

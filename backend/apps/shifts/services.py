@@ -14,7 +14,11 @@ from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 
-from apps.communications.providers import send_whatsapp
+from apps.communications.providers import (
+    button_payload,
+    first_name,
+    send_whatsapp,
+)
 from apps.families.models import Family
 
 from .models import (
@@ -439,6 +443,29 @@ def request_replacement(offer, note=""):
     return req
 
 
+def notify_replacement_candidates(req, families):
+    """Send replacement_needed to explicitly chosen candidate families.
+
+    Deliberately not automatic on request creation: an organizer (or
+    a future ranked shortlist) chooses who is asked, so enabling the
+    live provider can never broadcast to the whole volunteer list.
+    Opt-in policy is enforced per family by _notify_family.
+    """
+    logs = []
+    for family in families:
+        if family.id == req.requested_by_family_id:
+            continue
+        logs.append(_notify_family(
+            family, settings.WHATSAPP_REPLACEMENT_TEMPLATE,
+            f"Coverage is needed for {req.shift.shelter.name} on "
+            f"Sunday {req.shift.date:%b %d}. Reply YES if your family "
+            f"can cover, or NO if not available.",
+            reference_id=req.id, program=req.shift.shelter.program,
+            template_kind="replacement", shift=req.shift,
+            reference_type="replacement_request"))
+    return logs
+
+
 def _blocked_log(family, template, body, phone, reason, reference_id,
                  program, reference_type="shift_offer"):
     from apps.communications.models import NotificationLog
@@ -507,6 +534,10 @@ def _notify_family(family, template, body, reference_id="", program=None,
         intro = send_whatsapp(
             member.phone, settings.WHATSAPP_INTRO_TEMPLATE,
             body=welcome_body(program),
+            payload={"template_params": [first_name(member.name)],
+                     "button_payloads": [
+                         button_payload("intro", a, family.id)
+                         for a in ("yes", "manual", "leave")]},
             user=member.user, reference_type="program_intro",
             reference_id=record.id, program=program, template_kind="intro")
         if intro.status in ("sent", "dev"):
@@ -534,7 +565,32 @@ def _notify_family(family, template, body, reference_id="", program=None,
                     f"approve join requests: {url}")
     # Sends from the shift program's own WhatsApp account when
     # configured; env account is the fallback (resolution.py).
-    return send_whatsapp(member.phone, template, body=body,
+    payload = {}
+    if template_kind in ("offer", "confirmed", "reminder_1month",
+                         "reminder_1week", "replacement",
+                         "service_completed") and shift is not None:
+        places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
+        payload["template_params"] = [
+            first_name(member.name), places,
+            f"Sunday, {shift.date:%B %d}"]
+    elif template_kind == "party_join" and party is not None:
+        payload["template_params"] = [
+            first_name(member.name),
+            "your request was not accepted" if "not accepted" in body
+            else "your request was accepted",
+            f"Sunday, {party.date:%B %d}",
+            party.shift.shelter.name if party.shift else "the cooking group"]
+    actions = {
+        "offer": ("accept", "decline"),
+        "reminder_1month": ("confirm", "substitute"),
+        "reminder_1week": ("confirm", "substitute"),
+        "replacement": ("cover", "decline"),
+    }.get(template_kind or "")
+    if actions:
+        payload["button_payloads"] = [
+            button_payload(template_kind, a, reference_id)
+            for a in actions]
+    return send_whatsapp(member.phone, template, body=body, payload=payload,
                          user=member.user, reference_type=reference_type,
                          reference_id=reference_id, program=program,
                          template_kind=template_kind)
@@ -1603,6 +1659,17 @@ def respond_to_join_request(join, accept):
                       "meals_served": join.party.total_meals or (
                           group_total_meals(join.party.shift)
                           if join.party.shift else 0)})
+    try:
+        _notify_family(
+            join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
+            f"Update: your request to join the cooking group on "
+            f"Sunday {join.party.date:%b %d} was "
+            f"{'accepted' if accept else 'not accepted'}.",
+            reference_id=join.id, program=join.party.program,
+            template_kind="party_join", party=join.party,
+            reference_type="party_join_request")
+    except Exception:
+        pass  # notification failure never undoes the host decision
     return join
 
 

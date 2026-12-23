@@ -13,8 +13,11 @@ account change. Meta makes the final category call on review; wording
 below avoids promotional signals so utility classification is likely.
 
 Language en_US. Variables are positional {{1}}, {{2}}, ...; the
-provider must pass them as body parameters (today only the OTP code
-is passed, so provider payload mapping is needed before these send).
+provider passes them as body parameters and quick-reply payloads
+(annalakshmi:v1:<kind>:<action>:<reference_id>) centrally in
+communications/providers.py TEMPLATE_SPECS; button taps route in
+communications/inbound.py with sender-ownership re-checks. All 10
+approved Active (quality pending) Dec 22, 2026.
 
 ## annalakshmi_otp (Authentication)
 Meta authentication template format, copy-code button.

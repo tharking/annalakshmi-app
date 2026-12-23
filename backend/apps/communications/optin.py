@@ -415,7 +415,7 @@ def send_welcome(program, family):
     from django.conf import settings
 
     from .models import NotificationLog
-    from .providers import send_whatsapp
+    from .providers import button_payload, first_name, send_whatsapp
 
     record = get_opt_in(program, family)
     if record is not None and record.intro_sent_at is not None:
@@ -449,6 +449,10 @@ def send_welcome(program, family):
     log = send_whatsapp(
         member.phone, settings.WHATSAPP_INTRO_TEMPLATE,
         body=welcome_body(program), user=member.user,
+        payload={"template_params": [first_name(member.name)],
+                 "button_payloads": [
+                     button_payload("intro", a, family.id)
+                     for a in ("yes", "manual", "leave")]},
         reference_type="program_welcome",
         reference_id=record.id if record else "", program=program,
         template_kind="intro")

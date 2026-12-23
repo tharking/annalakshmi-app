@@ -260,6 +260,8 @@ class ChannelConfigSerializer(serializers.ModelSerializer):
             "whatsapp_confirmed_template", "whatsapp_reminder_1month_template",
             "whatsapp_reminder_1week_template", "whatsapp_recognition_template",
             "whatsapp_family_invite_template", "whatsapp_intro_template",
+            "whatsapp_service_completed_template",
+            "whatsapp_replacement_template", "whatsapp_party_join_template",
             "whatsapp_opt_in_strictness", "whatsapp_trial_batch_size",
             "whatsapp_trial_opt_out_threshold_percent",
             "whatsapp_trial_observation_hours",

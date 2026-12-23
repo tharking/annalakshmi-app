@@ -250,6 +250,10 @@ WHATSAPP_INTRO_TEMPLATE = os.environ.get(
 # Waiting-for-pics chase (organizer nudge after the Sunday).
 WHATSAPP_SERVICE_COMPLETED_TEMPLATE = os.environ.get(
     "WHATSAPP_SERVICE_COMPLETED_TEMPLATE", "service_completed")
+WHATSAPP_REPLACEMENT_TEMPLATE = os.environ.get(
+    "WHATSAPP_REPLACEMENT_TEMPLATE", "replacement_needed")
+WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
+    "WHATSAPP_PARTY_JOIN_TEMPLATE", "party_join_decision")
 
 # Per-program channel secrets (WhatsApp/FB/IG tokens entered by a
 # Program Supervisor in the app) are Fernet-encrypted at rest with

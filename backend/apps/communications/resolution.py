@@ -22,7 +22,8 @@ from django.conf import settings
 
 TEMPLATE_KINDS = ("otp", "offer", "confirmed", "reminder_1month",
                   "reminder_1week", "recognition", "family_invite",
-                  "intro", "service_completed")
+                  "intro", "service_completed", "replacement",
+                  "party_join")
 _ENV_TEMPLATE = {
     "otp": "WHATSAPP_OTP_TEMPLATE",
     "offer": "WHATSAPP_OFFER_TEMPLATE",
@@ -33,6 +34,8 @@ _ENV_TEMPLATE = {
     "family_invite": "WHATSAPP_FAMILY_INVITE_TEMPLATE",
     "intro": "WHATSAPP_INTRO_TEMPLATE",
     "service_completed": "WHATSAPP_SERVICE_COMPLETED_TEMPLATE",
+    "replacement": "WHATSAPP_REPLACEMENT_TEMPLATE",
+    "party_join": "WHATSAPP_PARTY_JOIN_TEMPLATE",
 }
 
 

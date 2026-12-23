@@ -1,0 +1,140 @@
+"""Approved WhatsApp template payloads + button webhook routing."""
+import io
+import json
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.test import override_settings
+from django.utils import timezone
+
+from apps.communications.inbound import handle_button_payload
+from apps.communications.providers import (
+    TEMPLATE_SPECS,
+    build_template_components,
+    button_payload,
+    send_whatsapp,
+)
+from apps.programs.models import Program, ProgramMembership
+from apps.shelters.models import Shelter
+from apps.shifts.models import Shift, ShiftOffer
+
+from .tests import AnnalakshmiAPITestCase, make_family
+
+PARAMS = {
+    "otp": ["123456"],
+    "intro": ["Priya"],
+    "offer": ["Priya", "Porchlight", "Sunday, January 11"],
+    "confirmed": ["Priya", "Porchlight", "Sunday, January 11"],
+    "reminder_1month": ["Priya", "Porchlight", "Sunday, January 11"],
+    "reminder_1week": ["Priya", "Porchlight", "Sunday, January 11"],
+    "replacement": ["Priya", "Porchlight", "Sunday, January 11"],
+    "family_invite": ["Priya", "Kamal"],
+    "party_join": ["Priya", "your request was accepted",
+                   "Sunday, January 11", "Porchlight"],
+    "service_completed": ["Priya", "Porchlight", "Sunday, January 11"],
+}
+ACTIONS = {
+    "intro": ["yes", "manual", "leave"],
+    "offer": ["accept", "decline"],
+    "reminder_1month": ["confirm", "substitute"],
+    "reminder_1week": ["confirm", "substitute"],
+    "replacement": ["cover", "decline"],
+    "family_invite": ["confirm", "stop"],
+}
+
+
+class TemplateComponentTests(AnnalakshmiAPITestCase):
+    def test_all_ten_approved_templates_build(self):
+        self.assertEqual(set(TEMPLATE_SPECS), set(PARAMS))
+        for kind, (want_params, want_buttons) in TEMPLATE_SPECS.items():
+            payload = {"template_params": PARAMS[kind],
+                       "button_payloads": [
+                           button_payload(kind, a, "ref")
+                           for a in ACTIONS.get(kind, [])]}
+            components = build_template_components(kind, payload)
+            body = components[0]
+            self.assertEqual(body["type"], "body")
+            self.assertEqual(len(body["parameters"]), want_params, kind)
+            buttons = components[1:]
+            self.assertEqual(len(buttons), want_buttons, kind)
+            for index, button in enumerate(buttons):
+                self.assertEqual(button["index"], str(index), kind)
+                if kind == "otp":
+                    self.assertEqual(button["sub_type"], "url")
+                    self.assertEqual(
+                        button["parameters"][0]["text"], "123456")
+                else:
+                    self.assertEqual(button["sub_type"], "quick_reply")
+                    self.assertEqual(
+                        button["parameters"][0]["type"], "payload")
+
+    def test_wrong_arity_rejected(self):
+        with self.assertRaises(ValueError):
+            build_template_components(
+                "offer", {"template_params": ["Priya"]})
+
+    @override_settings(WHATSAPP_PROVIDER="cloud",
+                       WHATSAPP_ACCESS_TOKEN="token",
+                       WHATSAPP_PHONE_NUMBER_ID="12345")
+    def test_cloud_send_posts_components_and_unknown_never_sends(self):
+        fake = io.BytesIO(json.dumps(
+            {"messages": [{"id": "wamid.1"}]}).encode())
+        fake.__enter__ = lambda s: s
+        fake.__exit__ = lambda s, *a: False
+        with patch("apps.communications.providers.urllib.request.urlopen",
+                   return_value=fake) as mock:
+            log = send_whatsapp(
+                "+14255550101", "sunday_cooking_slot",
+                payload={"template_params": PARAMS["offer"],
+                         "button_payloads": [
+                             button_payload("offer", a, "ref")
+                             for a in ACTIONS["offer"]]},
+                template_kind="offer")
+            self.assertEqual(log.status, "sent")
+            sent = json.loads(mock.call_args[0][0].data.decode())
+            self.assertEqual(sent["template"]["name"],
+                             "sunday_cooking_slot")
+            self.assertEqual(
+                len(sent["template"]["components"]), 3)
+            log = send_whatsapp("+14255550101", "phone_change",
+                                body="internal")
+            self.assertEqual(log.status, "failed")
+            self.assertEqual(mock.call_count, 1)
+
+
+class ButtonWebhookTests(AnnalakshmiAPITestCase):
+    def setUp(self):
+        self.program = Program.objects.create(
+            name="Annalakshmi", slug="annalakshmi-test")
+        self.shelter = Shelter.objects.create(
+            program=self.program, name="Porchlight", meals_needed=50)
+        self.family, self.member = make_family(
+            "Sharma", phone="+14255550102")
+        ProgramMembership.objects.create(
+            program=self.program, family=self.family)
+        self.shift = Shift.objects.create(
+            shelter=self.shelter,
+            date=timezone.localdate() + timedelta(days=14))
+        self.offer = ShiftOffer.objects.create(
+            shift=self.shift, family=self.family)
+
+    def test_offer_accept_button_and_wrong_phone_ignored(self):
+        payload = button_payload("offer", "accept", self.offer.id)
+        result = handle_button_payload("+14255550199", payload)
+        self.assertEqual(result["action"], "ignored_unknown_phone")
+        self.offer.refresh_from_db()
+        self.assertEqual(self.offer.status, "offered")
+        result = handle_button_payload(self.member.phone, payload)
+        self.assertEqual(result["action"], "offer_accepted")
+        self.offer.refresh_from_db()
+        self.assertEqual(self.offer.status, "accepted")
+
+    def test_family_invite_confirm_verifies_phone(self):
+        self.member.phone_verified = False
+        self.member.save(update_fields=["phone_verified"])
+        result = handle_button_payload(
+            self.member.phone,
+            button_payload("family_invite", "confirm", self.member.id))
+        self.assertEqual(result["action"], "family_invite_confirmed")
+        self.member.refresh_from_db()
+        self.assertTrue(self.member.phone_verified)

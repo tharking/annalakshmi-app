@@ -5,9 +5,10 @@ NotificationLog with status=dev. No real message is sent.
 
 WhatsApp Cloud API provider (WHATSAPP_PROVIDER=cloud + token + phone-number-id
 env vars): posts a template message to graph.facebook.com. This is a working
-stub for the OTP template; free-form text outside the 24h window needs an
-approved template in Meta Business Manager, so `send_text` also goes through
-a template name when one is supplied.
+sender for the 10 approved templates (docs/whatsapp-templates.md).
+Callers pass payload={"template_params": [...], "button_payloads": [...]}
+(or {"code": ...} for OTP); components are built centrally here so
+variable order / button indices live in one place.
 """
 import contextvars
 import json
@@ -35,11 +36,77 @@ def force_console_whatsapp():
         _force_console.reset(token)
 
 
+# Approved-template contract: kind -> (body variable count, button count).
+# Button labels/order are baked into the Meta template; we only send
+# the payload echoed back on tap. OTP's copy-code button takes the
+# code itself as a text parameter.
+TEMPLATE_SPECS = {
+    "otp": (1, 1),
+    "intro": (1, 3),
+    "offer": (3, 2),
+    "confirmed": (3, 0),
+    "reminder_1month": (3, 2),
+    "reminder_1week": (3, 2),
+    "replacement": (3, 2),
+    "family_invite": (2, 2),
+    "party_join": (4, 0),
+    "service_completed": (3, 0),
+}
+
+
+def first_name(name, fallback="friend"):
+    """Safe first name for a template variable (never a phone)."""
+    from apps.core.utils import display_name
+
+    cleaned = display_name(name or "", fallback="")
+    return cleaned.split()[0] if cleaned.split() else fallback
+
+
+def button_payload(kind, action, reference_id=""):
+    return f"annalakshmi:v1:{kind}:{action}:{reference_id or ''}"
+
+
+def build_template_components(template_kind, payload):
+    """Meta components for a kind; raises ValueError on bad arity."""
+    payload = payload or {}
+    params = [str(v) for v in (payload.get("template_params") or [])]
+    if template_kind == "otp" and payload.get("code"):
+        params = [str(payload["code"])]
+    buttons = [str(v) for v in (payload.get("button_payloads") or [])]
+    spec = TEMPLATE_SPECS.get(template_kind or "")
+    if spec is not None:
+        want_params, want_buttons = spec
+        if len(params) != want_params or any(not v.strip() for v in params):
+            raise ValueError(
+                f"template {template_kind} needs {want_params} non-empty "
+                f"body variables, got {params!r}")
+        if template_kind != "otp" and buttons and len(buttons) != want_buttons:
+            raise ValueError(
+                f"template {template_kind} needs {want_buttons} button "
+                f"payloads, got {len(buttons)}")
+    components = []
+    if params:
+        components.append({"type": "body", "parameters": [
+            {"type": "text", "text": v} for v in params]})
+    if template_kind == "otp":
+        components.append({
+            "type": "button", "sub_type": "url", "index": "0",
+            "parameters": [{"type": "text", "text": params[0]}]})
+    else:
+        for index, value in enumerate(buttons):
+            components.append({
+                "type": "button", "sub_type": "quick_reply",
+                "index": str(index),
+                "parameters": [{"type": "payload", "payload": value}]})
+    return components
+
+
 class ConsoleProvider:
     name = "console"
 
     def send(self, phone, template, body="", payload=None, user=None,
-              reference_type="", reference_id="", program=None, config=None):
+              reference_type="", reference_id="", program=None, config=None,
+              template_kind=None):
         from .models import NotificationLog
 
         logger.info("[whatsapp:console] to=%s template=%s body=%s", phone, template, body)
@@ -53,7 +120,8 @@ class WhatsAppCloudProvider:
     name = "cloud"
 
     def send(self, phone, template, body="", payload=None, user=None,
-              reference_type="", reference_id="", program=None, config=None):
+              reference_type="", reference_id="", program=None, config=None,
+              template_kind=None):
         from .models import NotificationLog
         from .resolution import resolve_whatsapp
 
@@ -71,17 +139,28 @@ class WhatsAppCloudProvider:
                          "not configured")
             log.save(update_fields=["status", "error", "updated_at"])
             return log
-        # Template message; OTP code (if any) is payload["code"] as body param 1.
-        params = []
-        if payload and payload.get("code"):
-            params = [{"type": "text", "text": str(payload["code"])}]
+        if template_kind not in TEMPLATE_SPECS:
+            # No approved template for this internal notice; never
+            # guess a template name Meta has not approved.
+            log.status = NotificationLog.Status.FAILED
+            log.error = (f"No approved WhatsApp template for "
+                         f"{template_kind or template!r}; not sent")
+            log.save(update_fields=["status", "error", "updated_at"])
+            return log
+        try:
+            components = build_template_components(template_kind, payload)
+        except ValueError as exc:
+            log.status = NotificationLog.Status.FAILED
+            log.error = str(exc)[:500]
+            log.save(update_fields=["status", "error", "updated_at"])
+            return log
         data = {
             "messaging_product": "whatsapp",
             "to": phone.lstrip("+"),
             "type": "template",
             "template": {"name": template,
                          "language": {"code": config.template_language},
-                         "components": [{"type": "body", "parameters": params}] if params else []},
+                         "components": components},
         }
         req = urllib.request.Request(
             f"https://graph.facebook.com/{config.api_version}"
@@ -97,7 +176,13 @@ class WhatsAppCloudProvider:
             log.provider_message_id = (result.get("messages") or [{}])[0].get("id", "")
         except Exception as exc:  # provider errors must never break signup
             log.status = NotificationLog.Status.FAILED
-            log.error = str(exc)[:500]
+            detail = ""
+            if hasattr(exc, "read"):
+                try:
+                    detail = exc.read().decode()[:400]
+                except Exception:
+                    detail = ""
+            log.error = f"{exc} {detail}".strip()[:500]
         log.save(update_fields=["status", "provider_message_id", "error", "updated_at"])
         return log
 
@@ -130,8 +215,9 @@ def send_whatsapp(phone, template="", body="", payload=None, user=None,
         return ConsoleProvider().send(
             phone, template, body=body, payload=payload, user=user,
             reference_type=reference_type, reference_id=reference_id,
-            program=program, config=config)
+            program=program, config=config,
+            template_kind=template_kind)
     return get_provider(program=program, config=config).send(
         phone, template, body=body, payload=payload, user=user,
         reference_type=reference_type, reference_id=reference_id,
-        program=program, config=config)
+        program=program, config=config, template_kind=template_kind)

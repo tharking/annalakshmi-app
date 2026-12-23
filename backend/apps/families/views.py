@@ -5,7 +5,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.communications.providers import send_whatsapp
+from apps.communications.providers import (
+    button_payload,
+    first_name,
+    send_whatsapp,
+)
 from apps.core.permissions import get_user_family
 from apps.core.utils import (
     is_placeholder_family_name,
@@ -438,6 +442,11 @@ class FamilyMemberListCreateView(APIView):
                       f"{fam.name} on the Annalakshmi app, and your "
                       "past service now counts with the family. "
                       "Sign in with this mobile number to see it."),
+                payload={"template_params": [first_name(member.name),
+                                             first_name(fam.name)],
+                         "button_payloads": [
+                             button_payload("family_invite", a, member.id)
+                             for a in ("confirm", "stop")]},
                 reference_type="family_member", reference_id=member.id,
                 template_kind="family_invite")
         except Exception:
@@ -562,6 +571,11 @@ class FamilyMemberInviteView(APIView):
             member.phone, settings.WHATSAPP_FAMILY_INVITE_TEMPLATE,
             body=f"Namaste {member.name}! {fam.name} added you on the Annalakshmi app. "
                  f"Sign in with this mobile number to verify: {signup_url}",
+            payload={"template_params": [first_name(member.name),
+                                         first_name(fam.name)],
+                     "button_payloads": [
+                         button_payload("family_invite", a, member.id)
+                         for a in ("confirm", "stop")]},
             reference_type="family_member", reference_id=member.id,
             program=program, template_kind="family_invite")
         return Response({"detail": "WhatsApp invite sent. They verify their own phone "

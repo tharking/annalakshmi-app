@@ -10,9 +10,10 @@ configured, unsigned/badly-signed POSTs are rejected; with no secret
 configured at all the endpoint refuses POSTs outside DEBUG (never
 trust unauthenticated opt-out/opt-in changes in production).
 
-Only STOP/START keywords are processed here, via
-optin.handle_inbound_keyword; offer Yes/No replies remain a separate
-milestone. Responses never echo family details.
+Keywords go via optin.handle_inbound_keyword; quick-reply button
+taps (message.button.payload / interactive.button_reply.id) go via
+inbound.handle_button_payload, which re-checks sender ownership.
+Responses never echo family details.
 """
 import hashlib
 import hmac
@@ -25,6 +26,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .inbound import handle_button_payload
 from .optin import handle_inbound_keyword
 
 
@@ -75,13 +77,14 @@ def _signature_valid(request, app_secret):
 
 
 def _extract_messages(payload):
-    """[(phone, text, phone_number_id)] from Meta or simplified shape."""
+    """[(phone, text, phone_number_id, button_payload)] Meta/simplified."""
     messages = []
     if isinstance(payload, dict) and payload.get("phone"):
         text = payload.get("text") or ""
         if isinstance(text, dict):
             text = text.get("body", "")
-        messages.append((payload["phone"], text, None))
+        messages.append((payload["phone"], text, None,
+                         payload.get("button_payload") or ""))
     for entry in (payload.get("entry") or []) if isinstance(payload, dict) else []:
         for change in entry.get("changes") or []:
             value = change.get("value") or {}
@@ -89,9 +92,15 @@ def _extract_messages(payload):
                 "phone_number_id")
             for message in value.get("messages") or []:
                 text = (message.get("text") or {}).get("body", "")
+                button = (message.get("button") or {}).get("payload", "")
+                if not button:
+                    reply = ((message.get("interactive") or {})
+                             .get("button_reply") or {})
+                    button = reply.get("id", "")
+                    text = text or reply.get("title", "")
                 if message.get("from"):
                     messages.append((message["from"], text,
-                                     phone_number_id))
+                                     phone_number_id, button))
     return messages
 
 
@@ -137,7 +146,7 @@ class WhatsAppWebhookView(APIView):
             program = Program.objects.filter(
                 slug=payload["program_slug"]).first()
         if program is None:
-            for _, _, phone_number_id in messages:
+            for _, _, phone_number_id, _btn in messages:
                 program = _program_for_phone_number_id(phone_number_id)
                 if program is not None:
                     break
@@ -164,11 +173,14 @@ class WhatsAppWebhookView(APIView):
                         status=status_row.get("status", ""),
                         error=str(errors[0]) if errors else "")
         results = []
-        for phone, text, phone_number_id in messages:
+        for phone, text, phone_number_id, button in messages:
             message_program = program or _program_for_phone_number_id(
                 phone_number_id)
-            result = handle_inbound_keyword(phone, text,
+            result = (handle_button_payload(phone, button,
                                             program=message_program)
+                      if button else
+                      handle_inbound_keyword(phone, text,
+                                             program=message_program))
             results.append({"action": result["action"],
                             "programs": result["programs"]})
         return Response({"processed": len(results), "results": results})
