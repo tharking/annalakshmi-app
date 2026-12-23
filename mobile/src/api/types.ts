@@ -157,21 +157,25 @@ export type WhatsAppOptInStatus =
  * no auto-scheduling offers; manual picking + confirmations kept).
  * Program opt-out is status opted_out + inactive membership. */
 export type SchedulingMode = 'auto' | 'manual_only';
-/** Auto-scheduling is off by default for every volunteer; only an
- * organizer explicitly enables it (with a main shelter). */
+/** Auto-scheduling is off by default for every volunteer. An
+ * organizer or the family explicitly enables it; turning it on
+ * requires an organizer-set main shelter. */
 /** The Sunday currently offered to a family by auto-scheduling. */
 export interface OfferedSunday {
   shift_id?: Id; date?: string; start_time?: string | null;
   shelter_id?: Id; shelter_name?: string; status?: string;
 }
-/** Auto-scheduling state. The organizer sets the mode and the main
- * shelter; volunteers only read this. Eligibility: no offer before
+/** Auto-scheduling state. The family or an organizer sets the
+ * mode; only an organizer sets the main shelter. Eligibility:
+ * no offer before
  * one week after the last successful cooking party, so
  * eligible_from is that party date + 7 days when the API sends it. */
 export interface AutoSchedulingInfo {
   scheduling_mode?: SchedulingMode;
   auto_scheduling_enabled?: boolean;
   auto_scheduling_opted_out?: boolean;
+  auto_scheduling_requested?: boolean;
+  auto_scheduling_requested_at?: string | null;
   main_shelter_id?: Id | null;
   main_shelter_name?: string | null;
   main_shelter?: { id: Id; name: string } | null;
@@ -201,6 +205,8 @@ export interface WhatsAppOptIn {
   opted_out_at?: string | null; intro_sent_at?: string | null;
   auto_scheduling_enabled?: boolean;
   auto_scheduling_opted_out?: boolean;
+  auto_scheduling_requested?: boolean;
+  auto_scheduling_requested_at?: string | null;
   scheduling_mode?: SchedulingMode;
   auto_scheduling_changed_at?: string | null;
   auto_scheduling_source?: string;
