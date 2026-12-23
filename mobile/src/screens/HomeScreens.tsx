@@ -115,9 +115,10 @@ function ShiftLine({ shift }: { shift: HomeShiftRef }) {
 }
 
 function VolunteerSection({ vol, reload, joinedShelterNames,
-  mainShelterName }: {
+  mainShelterName, programSlug }: {
   vol: HomeVolunteer; reload: () => void;
   joinedShelterNames: string[]; mainShelterName?: string;
+  programSlug?: string;
 }) {
   const navigation = useNav();
   const [busy, setBusy] = useState(false);
@@ -141,9 +142,9 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
   };
   return (
     <>
-      {/* Joining a shelter is the family's choice; the
-          auto-scheduling mode and main shelter are read-only
-          here, set by an organizer. */}
+      {/* Joining a shelter is the family's choice. The family
+          can turn auto-scheduling on/off here; only an
+          organizer sets the main shelter. */}
       <AutoSchedulingStatusCard
         info={vol.auto_scheduling}
         mainShelterName={mainShelterName
@@ -154,6 +155,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             ?.last_successful_cooking_party_date
             ?? vol.history.last_served,
         })}
+        programSlug={programSlug} onChanged={reload}
         onJoinShelter={() => navigation.navigate('MyShelters')} />
       <SectionTitle>Your next service</SectionTitle>
       {notice ? <Notice message={notice} tone="success" /> : null}
@@ -686,6 +688,7 @@ export function HomeScreen() {
             ) : null}
             {vol ? (
               <VolunteerSection vol={vol} reload={summary.reload}
+                programSlug={slug}
                 joinedShelterNames={joinedMappings.map(
                   (m) => m.shelter_name)}
                 mainShelterName={mainMapping?.shelter_name} />
