@@ -242,6 +242,7 @@ def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
     offered = offered_sunday_payload(offered_offer)
     payload = {
         "scheduling_mode": "manual_only" if opted_out else "auto",
+        "auto_scheduling_enabled": not opted_out,
         "auto_scheduling_opted_out": opted_out,
         "main_shelter_id": str(main_shelter.id) if main_shelter else None,
         "main_shelter_name": main_shelter.name if main_shelter else None,
@@ -347,8 +348,9 @@ def rank_families(shelter=None, today=None, families=None):
             manual_only = is_manual_only(shelter.program, fam)
             if manual_only:
                 reasons.append(
-                    "manual-only (auto-scheduling opt-out): never "
-                    "auto-offered, can manually pick shifts")
+                    "auto-scheduling off (not enabled by an "
+                    "organizer, or opted out): never auto-offered, "
+                    "can manually pick shifts")
         mapping = mappings.get(fam.id) if shelter is not None else None
         last_party = last_cooking.get(fam.id)
         eligible_from = auto_scheduling_eligible_from_date(last_party)
@@ -484,7 +486,8 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
         fam = cand["family"]
         if cand.get("manual_only"):
             skip(cand, "manual_only",
-                 "manual-only (picks Sundays themselves)")
+                 "auto-scheduling off (organizer has not enabled "
+                 "it; picks Sundays themselves)")
             continue
         eligible_from = cand.get("auto_scheduling_eligible_from")
         if eligible_from is not None and shift.date < eligible_from:
@@ -536,8 +539,9 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
     a family, is not before the family's one-week eligibility date
     (last successful cooking party + 7 days), and does not clash
     with a Sunday the family already holds or declined. WhatsApp
-    opt-in policy is checked first: unknown/opted-out/manual-only
-    families are never offered an unreachable Sunday. Accepting the
+    opt-in policy is checked first: unknown/opted-out families,
+    and families an organizer has not enabled auto-scheduling
+    for, are never offered an unreachable Sunday. Accepting the
     offer groups nearby unassigned shelters that Sunday through the
     existing accept path (accept_offer -> assign_family).
 
