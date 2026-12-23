@@ -180,7 +180,18 @@ class ProgramMemberDetailView(APIView):
         return Response(status=204)
 
 
-def _organizer_member_payload(member):
+def _organizer_member_payload(member, program=None):
+    is_organizer = False
+    if program is not None:
+        from .models import ProgramSupervisor
+
+        grants = ProgramSupervisor.objects.filter(
+            program=program, is_active=True)
+        is_organizer = bool(
+            (member.user_id and grants.filter(
+                user_id=member.user_id).exists())
+            or (member.phone and grants.filter(
+                user__phone=normalize_phone(member.phone)).exists()))
     return {
         "id": str(member.id), "name": member.name,
         "relationship": member.relationship, "phone": member.phone,
@@ -189,6 +200,7 @@ def _organizer_member_payload(member):
         "is_minor": member.is_minor,
         "is_minor_override": member.is_minor_override,
         "has_login": member.user_id is not None,
+        "is_organizer": is_organizer,
         "profile_details_source": member.profile_details_source,
     }
 
@@ -364,7 +376,8 @@ class ProgramFamilyMembersView(APIView):
                 member.is_primary = True
                 member.save(update_fields=["is_primary",
                                            "updated_at"])
-        return Response(_organizer_member_payload(member), status=201)
+        return Response(_organizer_member_payload(member, program),
+                        status=201)
 
 
 class ProgramFamilyMemberDetailView(APIView):
@@ -380,12 +393,12 @@ class ProgramFamilyMemberDetailView(APIView):
             program=program, family_id=family_id)
         member = get_object_or_404(
             FamilyMember, pk=member_id, family=membership.family)
-        return membership.family, member
+        return program, membership.family, member
 
     def patch(self, request, slug, family_id, member_id):
         from django.db import transaction
 
-        family, member = self._member(
+        program, family, member = self._member(
             request, slug, family_id, member_id)
         cleaned, error = _validate_organizer_member(
             family, dict(request.data), member=member)
@@ -404,10 +417,10 @@ class ProgramFamilyMemberDetailView(APIView):
             member.profile_details_source = "supervisor_record"
             member.save()
         member.refresh_from_db()
-        return Response(_organizer_member_payload(member))
+        return Response(_organizer_member_payload(member, program))
 
     def delete(self, request, slug, family_id, member_id):
-        family, member = self._member(
+        _program, family, member = self._member(
             request, slug, family_id, member_id)
         if member.is_primary:
             return Response(
@@ -425,6 +438,87 @@ class ProgramFamilyMemberDetailView(APIView):
                  "code": "family_needs_a_number"}, status=400)
         member.delete()
         return Response(status=204)
+
+
+class ProgramFamilyMemberOrganizerView(APIView):
+    """POST programs/{slug}/members/{family_id}/family-members/
+    {member_id}/organizer/ {action: promote|demote} (organizer only).
+
+    Only organizers see or use this: manage-scope resolution 404s
+    for volunteers and coordinator-only users. Promote grants the
+    member's number supervisor + coordinator (all shelters), so
+    signing in from that number shows the organizer view. Demote
+    deactivates those grants; the family stays volunteer. No
+    WhatsApp message is sent either way. An organizer cannot demote
+    themselves, and the last organizer cannot be demoted.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug, family_id, member_id):
+        from django.contrib.auth import get_user_model
+        from django.db import transaction
+
+        from apps.shelters.models import CoordinatorAssignment
+
+        from .models import ProgramSupervisor
+
+        program = _program_or_404(request, slug, manage=True)
+        membership = get_object_or_404(
+            ProgramMembership.objects.select_related("family"),
+            program=program, family_id=family_id)
+        member = get_object_or_404(
+            FamilyMember, pk=member_id, family=membership.family)
+        action = str(request.data.get("action") or "").strip().lower()
+        if action not in ("promote", "demote"):
+            return Response(
+                {"detail": "Send action promote or demote.",
+                 "code": "action_required"}, status=400)
+        phone = normalize_phone(member.phone)
+        if member.is_minor or not phone:
+            return Response(
+                {"detail": "Only an adult family member with a "
+                           "mobile number can be an organizer.",
+                 "code": "number_required"}, status=400)
+        User = get_user_model()
+        user = member.user or User.objects.filter(phone=phone).first()
+        if action == "demote":
+            if user is None:
+                return Response(_organizer_member_payload(member, program))
+            if user.id == request.user.id:
+                return Response(
+                    {"detail": "You cannot demote yourself. Ask "
+                               "another organizer.",
+                     "code": "self_demote"}, status=400)
+            active = ProgramSupervisor.objects.filter(
+                program=program, is_active=True)
+            if (active.filter(user=user).exists()
+                    and active.values("user").distinct().count() <= 1):
+                return Response(
+                    {"detail": "This is the last organizer, so they "
+                               "cannot be demoted.",
+                     "code": "last_organizer"}, status=400)
+            with transaction.atomic():
+                active.filter(user=user).update(is_active=False)
+                CoordinatorAssignment.objects.filter(
+                    user=user, is_active=True,
+                    shelter__program=program).update(is_active=False)
+            return Response(_organizer_member_payload(member, program))
+        with transaction.atomic():
+            if user is None:
+                user = User.objects.create(phone=phone, name=member.name)
+            if member.user_id is None:
+                member.user = user
+                member.save(update_fields=["user", "updated_at"])
+            ProgramSupervisor.objects.update_or_create(
+                program=program, user=user,
+                defaults={"is_active": True, "added_by": request.user})
+            for shelter in Shelter.objects.filter(
+                    program=program, is_active=True):
+                CoordinatorAssignment.objects.update_or_create(
+                    user=user, shelter=shelter,
+                    defaults={"is_active": True})
+        return Response(_organizer_member_payload(member, program))
 
 
 class ProgramRosterView(APIView):
