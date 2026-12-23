@@ -226,24 +226,32 @@ def pending_offer_for_family(program, family, today=None):
 def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
                             offered_offer=_UNSET, main_shelter=_UNSET):
     """One auto-scheduling shape for organizer and volunteer APIs:
-    mode, main shelter, currently offered Sunday, and the one-week
-    eligibility date. Read-only; only an organizer changes mode or
-    main shelter (whatsapp-opt-in endpoint)."""
+    mode, main shelter, currently offered Sunday, pending family
+    request, and the one-week eligibility date. The family or an
+    organizer changes the mode; only an organizer sets the main
+    shelter."""
     today = today or timezone.localdate()
     if main_shelter is _UNSET:
         main_shelter = main_shelter_for_family(program, family)
     if offered_offer is _UNSET:
         offered_offer = pending_offer_for_family(program, family, today)
     opted_out = False
+    requested_at = None
     if program is not None and family is not None:
-        from apps.communications.optin import is_manual_only
+        from apps.communications.optin import get_opt_in, is_manual_only
 
         opted_out = is_manual_only(program, family)
+        record = get_opt_in(program, family)
+        if record is not None:
+            requested_at = record.auto_scheduling_requested_at
     offered = offered_sunday_payload(offered_offer)
     payload = {
         "scheduling_mode": "manual_only" if opted_out else "auto",
         "auto_scheduling_enabled": not opted_out,
         "auto_scheduling_opted_out": opted_out,
+        "auto_scheduling_requested": bool(requested_at and opted_out),
+        "auto_scheduling_requested_at": (
+            requested_at.isoformat() if requested_at else None),
         "main_shelter_id": str(main_shelter.id) if main_shelter else None,
         "main_shelter_name": main_shelter.name if main_shelter else None,
         "main_shelter": ({"id": str(main_shelter.id),
