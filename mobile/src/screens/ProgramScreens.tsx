@@ -837,13 +837,7 @@ export function ChannelSettingsScreen() {
           hint="Sent once when a volunteer is added: approved list, reply YES / MANUAL / LEAVE / STOP." />
       </Card>
       <Card>
-        <Text style={typography.heading}>WhatsApp messages — who agreed</Text>
-        <ToggleRow
-          label="Only message volunteers who confirmed themselves"
-          value={form.whatsapp_opt_in_strictness === 'confirmation_required'}
-          onChange={(v) => set('whatsapp_opt_in_strictness',
-            v ? 'confirmation_required' : 'attestation_allowed')}
-          description="Off (default): an organizer confirming an existing volunteer agreed to WhatsApp coordination is enough for Sunday messages. On: only volunteers who confirmed themselves receive business-initiated Sunday messages; attested and unknown are blocked. Opted-out is always blocked." />
+        <Text style={typography.heading}>Welcome message groups</Text>
         <TextField label="Welcome message group size"
           value={text('whatsapp_trial_batch_size')}
           onChangeText={(v) => set('whatsapp_trial_batch_size', v)}
