@@ -581,10 +581,12 @@ class TwoLevelOptOutTests(GuardrailFixture):
         self.assertTrue(self.sent_logs_to(phone).filter(
             body__contains="confirmed").exists())
         self.assertEqual(send_due_reminders(today=self.today), 1)
-        # YES returns to auto-scheduling.
+        # YES clears the MANUAL opt-out but does not enable
+        # auto-scheduling (organizer-only, off by default).
         handle_inbound_keyword(phone, "YES", program=self.program)
         record.refresh_from_db()
         self.assertFalse(record.auto_scheduling_opted_out)
+        self.assertFalse(record.auto_scheduling_enabled)
 
     def test_leave_program_opt_out_and_reactivation_paths(self):
         family = self._upload_attested("Leave Parent", "4255554081")
@@ -625,6 +627,8 @@ class TwoLevelOptOutTests(GuardrailFixture):
         record.refresh_from_db()
         self.assertEqual(record.status, "confirmed")
         self.assertFalse(record.auto_scheduling_opted_out)
+        # START does not enable auto-scheduling (organizer-only).
+        self.assertFalse(record.auto_scheduling_enabled)
         self.assertTrue(ProgramMembership.objects.filter(
             program=self.program, family=family, status="active").exists())
 
