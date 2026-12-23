@@ -379,6 +379,18 @@ def supervisor_family_payload(family, program):
         "primary_name": primary.name if primary else "",
         "primary_phone": primary.phone if primary else "",
         "member_count": family.members.count(),
+        # Organizer family-members section: names, phones and
+        # relationships needed to manage the family. Never DOB.
+        "members": [{
+            "id": str(m.id), "name": m.name,
+            "relationship": m.relationship, "phone": m.phone,
+            "phone_verified": m.phone_verified,
+            "is_primary": m.is_primary, "is_minor": m.is_minor,
+            "is_minor_override": m.is_minor_override,
+            "has_login": m.user_id is not None,
+            "profile_details_source": m.profile_details_source,
+        } for m in family.members.all().order_by(
+            "-is_primary", "name")],
         "membership_status": membership.status if membership else None,
         "joined_via": membership.joined_via if membership else None,
         "is_active": family.is_active,
