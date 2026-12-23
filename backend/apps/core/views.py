@@ -130,8 +130,16 @@ def healthz(request):
     if (request.GET.get("debug") == "whatsapp"
             and settings.APP_ENVIRONMENT == "staging"):
         whatsapp.update(_whatsapp_debug(config))
-    return JsonResponse({"status": "ok", "database": "ok",
-                         "whatsapp": whatsapp})
+    payload = {"status": "ok", "database": "ok", "whatsapp": whatsapp}
+    # Temporary (Dec 22 2026): organizer-set report, names/counts
+    # only, so the one-time staging run can be verified without
+    # shell access. Removed with the entrypoint hook after verify.
+    if (request.GET.get("debug") == "organizers"
+            and settings.APP_ENVIRONMENT == "staging"):
+        from apps.core.organizer_set import last_organizer_report
+
+        payload["organizer_set"] = last_organizer_report()
+    return JsonResponse(payload)
 
 
 def _suffix(value):
