@@ -447,3 +447,52 @@ class NotificationLogsView(APIView):
             "api_version": config.api_version,
             "logs": rows,
         })
+
+
+class CleanupRealOnlyView(APIView):
+    """POST admin/cleanup-real-only/ {mode: dry-run|run};
+    GET returns the last recorded report + current counts.
+
+    Staff only, staging/local only. Removes dummy fixtures so
+    staging holds only the five real shelters and real
+    volunteers; a run writes a full backup export first.
+    Counts only out (shelter names are public)."""
+    permission_classes = [IsAuthenticated, IsStaffOrSuperuser]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    def _guard(self):
+        environment = (
+            getattr(settings, "APP_ENVIRONMENT", "") or "local").lower()
+        if environment not in ("staging", "local"):
+            return environment, Response(
+                {"detail": "Real-only cleanup only runs on "
+                           "staging or local."}, status=403)
+        return environment, None
+
+    def get(self, request):
+        environment, error = self._guard()
+        if error:
+            return error
+        from .real_only_cleanup import current_counts, last_cleanup_report
+
+        return Response({
+            "environment": environment,
+            "last_report": last_cleanup_report(),
+            "current": current_counts(),
+        })
+
+    def post(self, request):
+        environment, error = self._guard()
+        if error:
+            return error
+        mode = str(request.data.get("mode") or "dry-run").strip().lower()
+        if mode not in ("dry-run", "run"):
+            return Response(
+                {"detail": "mode must be 'dry-run' or 'run'."}, status=400)
+        from .real_only_cleanup import cleanup_real_only
+
+        result = cleanup_real_only(dry_run=mode == "dry-run")
+        logger.info(
+            "cleanup_real_only_api user=%s mode=%s would_remove=%s",
+            request.user.pk, mode, result["would_remove"])
+        return Response({"environment": environment, **result})
