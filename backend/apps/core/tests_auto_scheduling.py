@@ -641,3 +641,138 @@ class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
         self.assertEqual(resp.status_code, 204, resp.data)
         self.family.refresh_from_db()
         self.assertIsNone(self.family.preferred_shelter)
+
+
+class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
+    """Family turns its own auto-scheduling on/off; organizer-set
+    main shelter required to turn on, otherwise request recorded."""
+
+    def toggle(self, enabled):
+        auth(self.client, self.family_user)
+        return self.client.post(
+            f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
+            {"enabled": enabled}, format="json")
+
+    def test_family_on_with_organizer_main_offers_then_off(self):
+        # Organizer sets main shelter while leaving it off.
+        resp = self.set_mode(self.family, "manual_only", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        target = Shift.objects.create(shelter=self.main,
+                                      date=self.sundays[1])
+
+        resp = self.toggle(True)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
+        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
+        self.assertTrue(resp.data["offer_created"])
+        self.assertEqual(resp.data["offered_sunday"]["shift_id"],
+                         str(target.id))
+        record = WhatsAppOptIn.objects.get(
+            program=self.program, family=self.family)
+        self.assertTrue(record.auto_scheduling_enabled)
+        self.assertEqual(record.auto_scheduling_source, "family_self")
+        self.assertIsNone(record.auto_scheduling_requested_at)
+
+        resp = self.toggle(False)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
+        self.assertEqual(
+            resp.data["auto_scheduling"]["scheduling_mode"],
+            "manual_only")
+        record.refresh_from_db()
+        self.assertFalse(record.auto_scheduling_enabled)
+        self.assertTrue(record.auto_scheduling_opted_out)
+
+    def test_family_on_without_main_records_request_for_organizer(self):
+        Shift.objects.create(shelter=self.main, date=self.sundays[1])
+        resp = self.toggle(True)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["request_pending"])
+        self.assertEqual(resp.data["offer_reason"],
+                         "main_shelter_required")
+        self.assertFalse(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
+        self.assertTrue(
+            resp.data["auto_scheduling"]
+            ["auto_scheduling_requested"])
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family).exists())
+        self.assertFalse(ShelterVolunteer.objects.filter(
+            family=self.family).exists())
+        record = WhatsAppOptIn.objects.get(
+            program=self.program, family=self.family)
+        self.assertIsNotNone(record.auto_scheduling_requested_at)
+        requested_at = record.auto_scheduling_requested_at
+
+        # Repeat request is idempotent; organizer sees it.
+        resp = self.toggle(True)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        record.refresh_from_db()
+        self.assertEqual(record.auto_scheduling_requested_at,
+                         requested_at)
+        auth(self.client, self.organizer)
+        detail = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/members/"
+            f"{self.family.id}/")
+        self.assertTrue(
+            detail.data["auto_scheduling"]
+            ["auto_scheduling_requested"])
+        self.assertTrue(
+            detail.data["whatsapp_opt_in"]
+            ["auto_scheduling_requested"])
+
+        # Organizer sets main + turns on: request clears.
+        resp = self.set_mode(self.family, "auto", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        record.refresh_from_db()
+        self.assertTrue(record.auto_scheduling_enabled)
+        self.assertIsNone(record.auto_scheduling_requested_at)
+
+    def test_family_cancel_request_and_self_join_is_not_main(self):
+        # Self-joining (even preferred-looking legacy data with
+        # source=self) never counts as organizer-set main shelter.
+        ShelterVolunteer.objects.create(
+            shelter=self.main, family=self.family, eligible=True,
+            preferred=True, source=ShelterVolunteer.Source.SELF)
+        self.family.preferred_shelter = self.main
+        self.family.save(update_fields=["preferred_shelter"])
+        resp = self.toggle(True)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["request_pending"])
+        self.assertFalse(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
+
+        resp = self.toggle(False)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["request_pending"])
+        self.assertFalse(
+            resp.data["auto_scheduling"]
+            ["auto_scheduling_requested"])
+        record = WhatsAppOptIn.objects.get(
+            program=self.program, family=self.family)
+        self.assertIsNone(record.auto_scheduling_requested_at)
+
+    def test_family_toggle_permissions_and_opted_out(self):
+        # Organizer with no volunteer family cannot use family route.
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
+            {"enabled": True}, format="json")
+        self.assertEqual(resp.status_code, 404, resp.data)
+        # Invalid body.
+        auth(self.client, self.family_user)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
+            {}, format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "enabled_required")
+        # WhatsApp opt-out blocks turning on, not turning off.
+        WhatsAppOptIn.objects.filter(
+            program=self.program, family=self.family).update(
+                status=WhatsAppOptIn.Status.OPTED_OUT)
+        resp = self.toggle(True)
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "whatsapp_opted_out")
+        resp = self.toggle(False)
+        self.assertEqual(resp.status_code, 200, resp.data)
