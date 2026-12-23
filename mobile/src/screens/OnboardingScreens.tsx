@@ -154,7 +154,7 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
         <Card>
           <Text style={typography.body}>
             Your family is already registered. Add family members
-            if you like, then join a shelter from Home.
+            if you like, then continue to Home.
           </Text>
         </Card>
         <Button title="Continue setting up"
@@ -172,11 +172,6 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
         year. Adding family members is optional but recommended, so
         everyone can be thanked. Organizers
         never need a family profile.
-      </Text>
-      <Text style={typography.small}>
-        {'No shelter to pick now. After signup, you can join a '
-          + 'shelter from Home if you like. An organizer sets your '
-          + 'main shelter for automatic Sunday offers.'}
       </Text>
       <TextField label="Family name" value={name} onChangeText={setName}
         placeholder="e.g. Sharma family" hint={fields.name} />
@@ -428,9 +423,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       <Button title={added.length ? 'Done' : 'Finish later'} variant="secondary" onPress={done} />
       {inOnboarding ? (
         <Text style={typography.small}>
-          Next, Home shows open Sundays and shelters your family
-          can join. An organizer sets your main shelter for
-          automatic Sunday offers.
+          Next, Home shows your upcoming Sundays.
         </Text>
       ) : null}
     </Screen>
