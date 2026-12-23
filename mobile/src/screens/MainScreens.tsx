@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
@@ -1294,11 +1294,16 @@ export function ProfilePrivacyScreen() {
               : family.error
                 ? <Text style={typography.small}>Family profile: {family.error}</Text>
                 : (<>
-                    <Text style={typography.body}>
-                      {family.data?.name ?? 'Family'}
-                      {family.data?.members?.length
-                        ? ` · ${family.data.members.length} ${plural(family.data.members.length, 'member', 'members')}` : ''}
-                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit ${family.data?.name ?? 'family'} profile`}
+                      onPress={() => navigation.navigate('FamilyProfile')}>
+                      <Text style={typography.body}>
+                        {family.data?.name ?? 'Family'} — Edit ›
+                        {family.data?.members?.length
+                          ? ` · ${family.data.members.length} ${plural(family.data.members.length, 'member', 'members')}` : ''}
+                      </Text>
+                    </Pressable>
                     {(family.data?.members ?? []).map((m) => (
                       <Text key={String(m.id ?? m.name)} style={typography.small}>
                         {m.name}{m.is_primary ? ' · primary' : ''}
