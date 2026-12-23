@@ -165,3 +165,16 @@ class NotificationLogsEndpointTests(AnnalakshmiAPITestCase):
         self.assertEqual(row["phone_masked"], "***0123")
         self.assertEqual(row["error"], "Meta error 132000")
         self.assertNotIn("123456", str(resp.data))
+
+
+class OTPFailureSurfacingTests(AnnalakshmiAPITestCase):
+    @override_settings(WHATSAPP_PROVIDER="cloud",
+                       WHATSAPP_ACCESS_TOKEN="",
+                       WHATSAPP_PHONE_NUMBER_ID="")
+    def test_cloud_unconfigured_otp_502_not_sent_claim(self):
+        resp = self.client.post(
+            "/api/v1/auth/otp/request/",
+            {"phone": "+14255550130"}, format="json")
+        self.assertEqual(resp.status_code, 502)
+        self.assertEqual(resp.data["code"], "whatsapp_send_failed")
+        self.assertNotIn("staging_demo_code", resp.data)

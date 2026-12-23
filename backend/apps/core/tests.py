@@ -134,14 +134,24 @@ class OTPTests(AnnalakshmiAPITestCase):
 
     @override_settings(DEBUG=False, APP_ENVIRONMENT="staging",
                        WHATSAPP_PROVIDER="cloud",
-                       WHATSAPP_ACCESS_TOKEN="",
-                       WHATSAPP_PHONE_NUMBER_ID="")
+                       WHATSAPP_ACCESS_TOKEN="test-token",
+                       WHATSAPP_PHONE_NUMBER_ID="12345")
     def test_no_staging_code_when_cloud_provider(self):
         # Cloud provider configured: code goes only on WhatsApp,
-        # never in the API response, and copy says so. Empty token
-        # keeps this test from sending anything real.
-        resp = self.client.post("/api/v1/auth/otp/request/",
-                                {"phone": "+14255550198"}, format="json")
+        # never in the API response, and copy says so. Meta call is
+        # mocked; nothing real is sent.
+        import io
+        import json as _json
+        from unittest.mock import patch
+
+        fake = io.BytesIO(_json.dumps(
+            {"messages": [{"id": "wamid.test"}]}).encode())
+        fake.__enter__ = lambda *_: fake
+        fake.__exit__ = lambda *_: False
+        with patch("urllib.request.urlopen", return_value=fake):
+            resp = self.client.post("/api/v1/auth/otp/request/",
+                                    {"phone": "+14255550198"},
+                                    format="json")
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("staging_demo_code", resp.data)
         self.assertNotIn("dev_code", resp.data)
@@ -659,7 +669,10 @@ class HealthzTests(AnnalakshmiAPITestCase):
     def test_healthz_ok_without_auth(self):
         resp = self.client.get("/healthz/")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"status": "ok", "database": "ok"})
+        self.assertEqual(resp.json()["status"], "ok")
+        self.assertEqual(resp.json()["database"], "ok")
+        self.assertIn("whatsapp", resp.json())
+        self.assertIn("configured", resp.json()["whatsapp"])
 
     def test_healthz_503_when_migrations_pending(self):
         # Regression: unmigrated Railway deploy passed SELECT 1 while

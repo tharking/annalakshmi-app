@@ -22,6 +22,7 @@ to the NEW number and must be verified before anything switches.
 History/memberships/assignments stay with the account and family;
 outstanding action links sent to the old number are revoked.
 """
+import re
 import secrets
 from datetime import timedelta
 
@@ -84,12 +85,24 @@ def _issue_code(phone, purpose, program=None, user=None):
         else stale.filter(phone=phone)
     stale.exclude(pk=challenge.pk).update(consumed_at=timezone.now())
     brand = program.brand_name if program else "Annalakshmi"
-    send_whatsapp(phone, settings.WHATSAPP_OTP_TEMPLATE,
+    log = send_whatsapp(phone, settings.WHATSAPP_OTP_TEMPLATE,
                   body=f"Your {brand} code is {code}. It expires in "
                        f"{settings.OTP_EXPIRY_MINUTES} minutes.",
                   payload={"code": code}, reference_type="otp",
                   reference_id=challenge.id, program=program,
                   template_kind="otp")
+    if getattr(log, "status", "") == "failed":
+        # Never claim "code sent" when the provider failed (Dec 22,
+        # 2026: Meta sent 0, app said sent). Delete the challenge so
+        # retry is not cooldown-blocked; surface only the Meta error
+        # code, never the code/token.
+        challenge.delete()
+        match = re.search(r'"code"\s*:\s*(\d+)', log.error or "")
+        suffix = f" (Meta error {match.group(1)})" if match else ""
+        raise OTPError(
+            f"WhatsApp code could not be sent{suffix}. "
+            "Please try again later.",
+            status=502, code="whatsapp_send_failed")
     return challenge, code
 
 

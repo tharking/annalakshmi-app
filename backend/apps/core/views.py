@@ -100,4 +100,20 @@ def healthz(request):
     except Exception:
         return JsonResponse({"status": "error", "database": "unavailable"},
                             status=503)
-    return JsonResponse({"status": "ok", "database": "ok"})
+    # WhatsApp config booleans only (never secrets): lets operators
+    # tell "provider not configured" from a Meta-side send error
+    # without shell access. Dec 22, 2026 OTPs silently failed.
+    from apps.communications.resolution import resolve_whatsapp
+
+    config = resolve_whatsapp(None)
+    return JsonResponse({
+        "status": "ok", "database": "ok",
+        "whatsapp": {
+            "source": config.source,
+            "configured": bool(config.access_token
+                               and config.phone_number_id),
+            "phone_number_id_set": bool(config.phone_number_id),
+            "template_language": config.template_language,
+            "api_version": config.api_version,
+        },
+    })
