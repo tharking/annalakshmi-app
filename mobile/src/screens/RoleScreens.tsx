@@ -1049,12 +1049,6 @@ export function VolunteerDetailScreen(
       setOptInError('Say how you know — it is recorded with your name.');
       return;
     }
-    if (optInChoice === 'auto' && !mainShelter) {
-      setOptInError('Pick the main shelter first. Auto-scheduling '
-        + 'offers Sundays at the main shelter, so it cannot be '
-        + 'turned on without one.');
-      return;
-    }
     const ok = await confirmAction(
       optInChoice === 'opted_out'
         ? 'Record WhatsApp opt-out?'
@@ -1072,61 +1066,9 @@ export function VolunteerDetailScreen(
     setOptInBusy(true); setOptInError(undefined); setOptInNotice(undefined);
     try {
       const result = await api.recordWhatsAppOptIn(
-        slug, familyId, optInChoice, optInBasis.trim(),
-        optInChoice === 'auto' ? mainShelter?.id : undefined);
+        slug, familyId, optInChoice, optInBasis.trim());
       const recorded = result.whatsapp_opt_in;
-      const offered = offeredSundayOf(result.auto_scheduling,
-        result, recorded);
-      const offerReason = ({
-        already_accepted: 'They already hold an upcoming Sunday '
-          + 'at the main shelter.',
-        no_open_sunday: 'There is no open Sunday at the main '
-          + 'shelter to offer yet.',
-        no_open_sunday_on_or_after_eligibility_date:
-          'Open Sundays at the main shelter fall inside the '
-          + 'one-week wait, so none was offered.',
-        unknown: 'WhatsApp agreement is still unknown, so no '
-          + 'Sunday message can be sent yet.',
-        opted_out: 'They have opted out of WhatsApp messages, so '
-          + 'no Sunday was offered.',
-        membership_not_active: 'Their membership is not active, '
-          + 'so no Sunday was offered.',
-        no_adult_contact: 'No adult contact number is on file, '
-          + 'so no Sunday was offered.',
-        minor_no_adult_contact: 'No adult contact number is on '
-          + 'file, so no Sunday was offered.',
-      } as Record<string, string>)[result.offer_reason ?? ''];
-      const eligibleFrom = autoSchedulingEligibleFrom({
-        info: recorded,
-        lastCookingPartyDate: result.last_successful_cooking_party_date
-          ?? lastSuccessfulCookingPartyDate({
-            serviceRecords: history.data?.service_records,
-            pastOffers: history.data?.past_shifts,
-          }),
-      });
-      setOptInNotice(
-        `Recorded: ${OPT_IN_LABEL[recorded.status]}`
-        + (recorded.status !== 'opted_out'
-          ? ` · ${schedulingModeOf(recorded) === 'manual_only'
-            ? 'auto-scheduling off (no Sunday invitations)'
-            : `auto-scheduling at ${result.main_shelter_name
-              ?? mainShelterOf(recorded).name
-              ?? mainShelter?.name ?? 'the main shelter'}`}`
-          : '')
-        + '.'
-        + (optInChoice === 'auto'
-          ? offered
-            ? ` Offered Sunday: ${offeredSundayText(offered)}.`
-            : ' No Sunday has been offered yet.'
-              + (offerReason ? ` ${offerReason}` : '')
-              + (eligibleFrom
-                && eligibleFrom > new Date().toISOString().slice(0, 10)
-                ? ` No offer before ${formatDate(eligibleFrom)} `
-                  + '(one week after the last successful cooking '
-                  + 'party).'
-                : ' The next open Sunday at the main shelter can '
-                  + 'be offered.')
-          : ''));
+      setOptInNotice(`Recorded: ${OPT_IN_LABEL[recorded.status]}.`);
       setOptInBasis('');
       setEditingConsent(false);
       await detail.reload();
@@ -1302,7 +1244,8 @@ export function VolunteerDetailScreen(
         <Text style={typography.heading}>WhatsApp consent</Text>
         {optIn ? (
           <>
-            <OptInChips status={optIn.status} mode={schedulingModeOf(optIn)} />
+            {/* Consent only here; auto-scheduling lives in its own card below. */}
+            <OptInChips status={optIn.status} />
             <Text style={typography.body}>{OPT_IN_HELP[optIn.status]}</Text>
             {optIn.basis ? (
               <Text style={typography.small}>Basis: {optIn.basis}</Text>
