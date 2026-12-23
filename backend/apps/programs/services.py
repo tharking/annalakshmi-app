@@ -409,6 +409,17 @@ def supervisor_family_payload(family, program):
 
     auto = auto_scheduling_payload(program, family)
 
+    # Organizer status per member (supervisor grant in this
+    # program), so the volunteer detail can offer promote/demote.
+    # Only organizers ever receive this payload.
+    from .models import ProgramSupervisor
+
+    organizer_user_ids = set(ProgramSupervisor.objects.filter(
+        program=program, is_active=True).values_list("user_id", flat=True))
+    organizer_phones = set(ProgramSupervisor.objects.filter(
+        program=program, is_active=True)
+        .values_list("user__phone", flat=True))
+
     # Distance vs the family's preferred shelter when one is set
     # (and in this program); the assign pool endpoint takes an
     # explicit ?shelter= for the Sunday being assigned.
@@ -434,6 +445,10 @@ def supervisor_family_payload(family, program):
             "is_primary": m.is_primary, "is_minor": m.is_minor,
             "is_minor_override": m.is_minor_override,
             "has_login": m.user_id is not None,
+            "is_organizer": bool(
+                (m.user_id and m.user_id in organizer_user_ids)
+                or (m.phone and normalize_phone(m.phone)
+                    in organizer_phones)),
             "profile_details_source": m.profile_details_source,
         } for m in family.members.all().order_by(
             "-is_primary", "name")],
