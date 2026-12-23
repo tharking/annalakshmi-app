@@ -6,11 +6,7 @@ stale preview can never create duplicates (dedupe re-checked at write).
 Columns (header row, case-insensitive): name, phone, email (optional),
 shelter / shelter_preference (optional, name or slug in this program),
 family_name (optional; defaults to name), area/city (optional),
-whatsapp_opt_in_basis (optional; the supervisor's attestation that
-this existing volunteer agreed to WhatsApp coordination — a
-confirm-level default basis may cover rows without their own column,
-and rows with no basis at all stay opt-in ``unknown`` and receive no
-shift messages), date_of_birth
+date_of_birth
 (optional, supervisor-supplied and therefore UNVERIFIED until the
 person claims and confirms them).
 
@@ -351,6 +347,56 @@ def resolve_duplicate_review(review, action, actor, note=""):
     return review
 
 
+def past_cook_photos_by_family(program, family_ids, limit=8):
+    """{family_id: [{url, date, caption}]} consent-confirmed past
+    cooking pics, newest first, capped per family. Party-host and
+    accepted-cook Sunday photos in this program only. Families
+    with none map to [] (UI shows nothing)."""
+    from django.db.models import Q
+
+    from apps.shifts.models import Photo
+
+    family_ids = list(family_ids)
+    out = {fid: [] for fid in family_ids}
+    if not family_ids or program is None:
+        return out
+    photos = (Photo.objects.filter(consent_confirmed=True)
+              .filter(Q(party__host_family_id__in=family_ids,
+                        party__program=program)
+                      | Q(shift__shelter__program=program,
+                          shift__offers__family_id__in=family_ids,
+                          shift__offers__status__in=(
+                              "accepted", "completed")))
+              .select_related("party", "shift")
+              .prefetch_related("shift__offers")
+              .order_by("-created_at").distinct())
+    seen = set()
+    for photo in photos:
+        url = photo.image.url if photo.image else photo.image_url
+        if not url or photo.id in seen:
+            continue
+        seen.add(photo.id)
+        owners = set()
+        if photo.party_id and photo.party.host_family_id in out:
+            owners.add(photo.party.host_family_id)
+        if photo.shift_id:
+            for offer in photo.shift.offers.all():
+                if offer.family_id in out and offer.status in (
+                        "accepted", "completed"):
+                    owners.add(offer.family_id)
+        when = (photo.party.date if photo.party_id else
+                photo.shift.date if photo.shift_id else
+                photo.created_at.date())
+        for fid in owners:
+            if len(out[fid]) < limit:
+                out[fid].append({
+                    "url": url,
+                    "date": when.isoformat() if when else None,
+                    "caption": photo.caption or "",
+                })
+    return out
+
+
 def supervisor_family_payload(family, program):
     """Privacy-safe supervisor view: contact fields needed to manage
     the volunteer list; never DOB, home address, minors."""
@@ -425,6 +471,8 @@ def supervisor_family_payload(family, program):
         } for m in family.shelter_mappings.select_related("shelter")
             if m.shelter.program_id == program.id],
         "fairness": fairness_for_family(family, shelter=preferred),
+        "past_cook_photos": past_cook_photos_by_family(
+            program, [family.id], limit=20)[family.id],
     }
 
 
