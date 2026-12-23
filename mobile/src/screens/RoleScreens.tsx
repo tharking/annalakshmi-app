@@ -1,23 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { displayName, isUnnamed } from '../utils/displayName';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { api, ApiError, IS_SIMULATION_ENV } from '../api/client';
 import type {
-  Id, ImportConfirm, ImportPreview, RecordableOptInStatus, Shelter,
+  Id, ImportConfirm, ImportPreview, PastCookPhoto, Shelter,
   SupervisorFamilyMember,
 } from '../api/types';
 import {
   autoSchedulingEligibleFrom, BatchSummary, eligibilityText,
   lastSuccessfulCookingPartyDate, mainShelterOf, offeredSundayOf,
-  offeredSundayText, OPT_IN_LABEL, OptInLine,
-  schedulingModeOf, welcomeBatchText,
+  offeredSundayText, schedulingModeOf,
 } from '../components/guardrails';
 import {
-  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, FilterRow, ListRow,
+  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, FilterRow, IconLabel, ListRow,
   Loading, LogoHeader, Notice, Screen, ShelterPicker, TextField, ToggleRow,
 } from '../components/ui';
 import { GenerateSundaysButton } from '../components/GenerateSundays';
@@ -34,6 +33,26 @@ type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
 const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
+
+/** Past cooking pics, horizontal scroll. No pics: renders
+ * nothing (graceful none, no empty placeholder). */
+function PastCookPhotos({ photos, size = 72 }: {
+  photos?: PastCookPhoto[]; size?: number;
+}) {
+  const pics = (photos ?? []).filter((p) => p.url);
+  if (!pics.length) return null;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+      {pics.map((photo, i) => (
+        <Image key={`${photo.url}-${i}`} source={{ uri: photo.url }}
+          style={{ width: size, height: size, borderRadius: 10 }}
+          accessibilityLabel={photo.caption
+            || `Past cooking photo${photo.date ? `, ${photo.date}` : ''}`} />
+      ))}
+    </ScrollView>
+  );
+}
 
 /**
  * Program-first entry: with several programs, choosing one is the first
@@ -545,8 +564,6 @@ export function VolunteersScreen() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [attest, setAttest] = useState(false);
-  const [attestBasis, setAttestBasis] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -578,25 +595,18 @@ export function VolunteersScreen() {
   const add = async () => {
     if (!slug) return;
     if (!looksLikePhone(phone)) { setError('Enter a valid mobile number with country code.'); return; }
-    if (attest && !attestBasis.trim()) {
-      setError('Write how you know they agreed, or untick the box. Without that, we do not know if they agreed to WhatsApp messages and no Sunday messages are sent.');
-      return;
-    }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const added = await api.addProgramMember(slug, {
         phone: phone.trim(),
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(email.trim() ? { email: email.trim() } : {}),
-        ...(attest ? { whatsapp_opt_in_basis: attestBasis.trim() } : {}),
       });
-      const optIn = added.whatsapp_opt_in?.status;
-      setNotice((name.trim()
-        ? `${name.trim()} added. If they have no account, they stay phone-only: Sundays and party links reach them on WhatsApp, no app needed.`
-        : 'Family added to this program.')
-        + (optIn ? ` WhatsApp: ${OPT_IN_LABEL[optIn]}.` : ''));
+      void added;
+      setNotice(name.trim()
+        ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Sundays and party links reach them on WhatsApp, no app needed.`
+        : 'Family added to this program.');
       setName(''); setPhone(''); setEmail('');
-      setAttest(false); setAttestBasis('');
       await members.reload();
     } catch (e) { setError(errText(e, 'Could not add that volunteer.')); }
     finally { setBusy(false); }
@@ -664,58 +674,39 @@ export function VolunteersScreen() {
                   : setNameFilter(nameFilter === 'named' ? 'needs_name' : 'named'))} />
             : visibleMembers.slice(0, showAll ? undefined : 50).map((m) => (
             <Pressable key={String(m.id)}
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${displayName(m.family_name ?? m.family?.name)} profile`}
               onPress={() => (m.family_id ?? m.family?.id) && navigation.navigate(
                 'VolunteerDetail', { familyId: (m.family_id ?? m.family!.id) })}>
               <Card>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <Avatar name={displayName(m.family_name ?? m.family?.name)} />
-                  <Text style={typography.body}>
-                    {displayName(m.family_name ?? m.family?.name)}
-                  </Text>
-                </View>
-                <Text style={typography.small}>
-                  {[m.family?.city, m.family?.area].filter(Boolean).join(' · ')}
-                  {m.family?.member_count ? ` · ${m.family.member_count} members` : ''}
-                  {joinedViaLabel(m.joined_via) ? ` · ${joinedViaLabel(m.joined_via)}` : ''}
-                  {m.status && m.status !== 'active' ? ` · ${statusLabel(m.status)}` : ''}
+                {/* Row shows only: family, member names, days
+                    since last Sunday, Sundays in last 12 months,
+                    main shelter if any (Kamal, Dec 23 2026). */}
+                <Text style={typography.body}>
+                  {displayName(m.family_name ?? m.family?.name)} — Edit ›
                 </Text>
-                {(m.shelter_mappings ?? []).some(s => s.is_active) ? (
-                  <Text style={typography.small}>
-                    Shelters:{' '}
-                    {(m.shelter_mappings ?? []).filter(s => s.is_active)
-                      .map(s => s.preferred
-                        ? `${s.shelter_name} (ask us first)` : s.shelter_name)
-                      .join(', ')}
-                  </Text>
+                {(m.member_names ?? []).length ? (
+                  <IconLabel icon="people"
+                    label={(m.member_names ?? []).join(', ')} />
                 ) : null}
-                <OptInLine
-                  status={m.whatsapp_opt_in_status ?? m.whatsapp_opt_in?.status}
-                  mode={m.whatsapp_scheduling_mode
-                    ?? schedulingModeOf(m.whatsapp_opt_in)} />
-                {(m.auto_scheduling?.auto_scheduling_requested
-                  || m.whatsapp_opt_in?.auto_scheduling_requested) ? (
-                  <Text style={typography.small}>
-                    Asked for auto-scheduling — set their main
-                    shelter to turn it on.
-                  </Text>
-                ) : null}
-                {mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name
-                  ? <Text style={typography.small}>
-                      Main shelter:{' '}
-                      {mainShelterOf(m.auto_scheduling,
-                        m.whatsapp_opt_in, m).name}
-                      {offeredSundayOf(m.auto_scheduling,
-                        m.whatsapp_opt_in, m)
-                        ? ` · offered ${offeredSundayText(
-                          offeredSundayOf(m.auto_scheduling,
-                            m.whatsapp_opt_in, m))}`
-                        : ''}
-                    </Text> : null}
-                {welcomeBatchText(m.whatsapp_opt_in) ? (
-                  <Text style={typography.small}>
-                    {welcomeBatchText(m.whatsapp_opt_in)}
-                  </Text>
-                ) : null}
+                <View style={{ flexDirection: 'row',
+                  flexWrap: 'wrap', gap: 14 }}>
+                  <IconLabel icon="time-outline"
+                    label={m.fairness?.days_since_last_served !== null
+                      && m.fairness?.days_since_last_served !== undefined
+                      ? `${m.fairness.days_since_last_served}d ago`
+                      : 'never'} />
+                  <IconLabel icon="restaurant-outline"
+                    label={`${m.fairness?.services_last_12m
+                      ?? m.fairness?.services_12m ?? 0} · 12 mo`} />
+                  {mainShelterOf(m.auto_scheduling,
+                    m.whatsapp_opt_in, m).name ? (
+                    <IconLabel icon="home-outline"
+                      label={mainShelterOf(m.auto_scheduling,
+                        m.whatsapp_opt_in, m).name!} />
+                  ) : null}
+                </View>
+                <PastCookPhotos photos={m.past_cook_photos} />
               </Card>
             </Pressable>))}
       {!showAll && visibleMembers.length > 50 ? (
@@ -736,22 +727,6 @@ export function VolunteersScreen() {
           placeholder="+1 425 555 0123" />
         <TextField label="Email (optional)" value={email} onChangeText={setEmail}
           keyboardType="email-address" autoCapitalize="none" />
-        <CheckboxRow
-          label="This existing volunteer agreed to WhatsApp coordination"
-          description="Your confirmation is recorded with your name and how you know, below. Without it, we do not know if they agreed to WhatsApp messages and no Sunday messages are sent."
-          value={attest} onChange={(v) => {
-            setAttest(v);
-            if (v && !attestBasis.trim()) {
-              setAttestBasis(
-                'Existing volunteer agreed to WhatsApp coordination '
-                + '(confirmed by an organizer)');
-            }
-          }} />
-        {attest ? (
-          <TextField label="How do you know they agreed?" value={attestBasis}
-            onChangeText={setAttestBasis} multiline
-            placeholder="Existing volunteer agreed to WhatsApp coordination (confirmed by an organizer)" />
-        ) : null}
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
         <Button title="Add volunteer" onPress={add} loading={busy} />
@@ -781,16 +756,9 @@ export function VolunteerDetailScreen(
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const [optInChoice, setOptInChoice] =
-    useState<RecordableOptInStatus>('attested');
-  const [optInBasis, setOptInBasis] = useState('');
-  const [optInBusy, setOptInBusy] = useState(false);
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoNotice, setAutoNotice] = useState<string | undefined>();
   const [autoError, setAutoError] = useState<string | undefined>();
-  const [optInNotice, setOptInNotice] = useState<string | undefined>();
-  const [optInError, setOptInError] = useState<string | undefined>();
-  const [editingConsent, setEditingConsent] = useState(false);
   // Family members section: one member form at a time
   // ('new' = adding, otherwise the member id being edited).
   const [editingMember, setEditingMember] =
@@ -1043,49 +1011,6 @@ export function VolunteerDetailScreen(
     } finally { setAutoBusy(false); }
   };
 
-  const recordOptIn = async () => {
-    if (!slug) return;
-    if (!optInBasis.trim()) {
-      setOptInError('Say how you know — it is recorded with your name.');
-      return;
-    }
-    const ok = await confirmAction(
-      optInChoice === 'opted_out'
-        ? 'Record WhatsApp opt-out?'
-        : 'Save WhatsApp status?',
-      optInChoice === 'opted_out'
-        ? 'This removes the family from the program and stops '
-          + 'all program messages. Only record this if the '
-          + 'family asked to opt out.'
-        : 'This records that the family agreed to WhatsApp '
-          + 'messages, with how you know and your name. If no '
-          + 'welcome message has been sent yet, saving may send '
-          + 'the welcome message on WhatsApp.',
-      optInChoice === 'opted_out' ? 'Record opt-out' : 'Save');
-    if (!ok) return;
-    setOptInBusy(true); setOptInError(undefined); setOptInNotice(undefined);
-    try {
-      const result = await api.recordWhatsAppOptIn(
-        slug, familyId, optInChoice, optInBasis.trim());
-      const recorded = result.whatsapp_opt_in;
-      setOptInNotice(`WhatsApp: ${OPT_IN_LABEL[recorded.status]}.`);
-      setOptInBasis('');
-      setEditingConsent(false);
-      await detail.reload();
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        // STOP/opt-out override refusal: surface it plainly, never
-        // as a generic failure or a fake success.
-        setOptInError(
-          'Cannot override this opt-out. '
-          + `${e.message} Nothing was changed.`);
-        await detail.reload();
-      } else {
-        setOptInError(errText(e, 'WhatsApp status was not recorded. Nothing was changed.'));
-      }
-    } finally { setOptInBusy(false); }
-  };
-
   if (detail.loading) return <Screen><Loading /></Screen>;
   if (detail.error) {
     return <Screen><ErrorState message={detail.error} onRetry={detail.reload} /></Screen>;
@@ -1120,6 +1045,7 @@ export function VolunteerDetailScreen(
         {joinedViaLabel(detail.data?.joined_via) ? ` · ${joinedViaLabel(detail.data?.joined_via)}` : ''}
         {detail.data?.member_count ? ` · ${detail.data.member_count} members` : ''}
       </Text>
+      <PastCookPhotos photos={detail.data?.past_cook_photos} size={96} />
       <Card>
         <Text style={typography.heading}>Family details</Text>
         <TextField label="Family name" value={form.name}
@@ -1240,74 +1166,6 @@ export function VolunteerDetailScreen(
             onPress={startAddMember} />
         )}
       </Card>
-      {/* WhatsApp agreement is implied by sign-in, so this is a
-          small plain line with an edit link, not a highlighted
-          card. The organizer record and opt-out protection stay. */}
-      <View style={{ gap: 4 }}>
-        <Text style={typography.small}>
-          WhatsApp: {optIn ? OPT_IN_LABEL[optIn.status]
-            : 'not recorded yet'}
-          {optIn?.status === 'confirmed' || optIn?.status === 'attested'
-            ? ' — WhatsApp is how they sign in.' : ''}
-          {optIn?.status === 'unknown' || !optIn
-            ? ' — no Sunday messages until recorded.' : ''}
-          {optIn?.status === 'opted_out'
-            ? ' — no program messages; an organizer cannot '
-              + 'override a STOP.' : ''}
-        </Text>
-        {optIn?.basis ? (
-          <Text style={typography.small}>
-            Recorded: {optIn.basis}
-            {optIn.recorded_by_name
-              ? ` (${optIn.recorded_by_name})` : ''}
-            {optIn.recorded_at
-              ? ` · ${new Date(optIn.recorded_at).toLocaleDateString()}` : ''}
-            {optIn.opted_out_at
-              ? ` · opted out ${new Date(optIn.opted_out_at).toLocaleDateString()}` : ''}
-          </Text>
-        ) : null}
-        {optIn && welcomeBatchText(optIn) ? (
-          <Text style={typography.small}>{welcomeBatchText(optIn)}</Text>
-        ) : null}
-        {optInNotice ? <Notice message={optInNotice} tone="success" /> : null}
-        {optInError ? <Notice message={optInError} tone="error" /> : null}
-        {editingConsent ? (
-          <>
-            <View style={{ flexDirection: 'row',
-              flexWrap: 'wrap', gap: 8 }}>
-              {([
-                ['attested', 'Agreed — organizer confirmed it'],
-                ['confirmed', 'Agreed — family confirmed it'],
-                ['opted_out', 'Opted out — family asked to stop'],
-              ] as [RecordableOptInStatus, string][]).map(
-                ([value, label]) => (
-                  <Chip key={value} label={label}
-                    selected={optInChoice === value}
-                    onPress={() => setOptInChoice(value)} />
-                ))}
-            </View>
-            <TextField label="How do you know? (required, recorded with your name)"
-              value={optInBasis} onChangeText={setOptInBasis}
-              multiline
-              placeholder="e.g. Agreed to WhatsApp coordination at the Sunday cooking party" />
-            <Button title="Save WhatsApp status"
-              loading={optInBusy}
-              onPress={() => void recordOptIn()} />
-            <Button title="Cancel" variant="ghost"
-              disabled={optInBusy}
-              onPress={() => setEditingConsent(false)} />
-          </>
-        ) : (
-          <Button title="Edit WhatsApp status" variant="ghost"
-            onPress={() => {
-              setOptInChoice(
-                optIn?.status === 'confirmed'
-                  ? 'confirmed' : 'attested');
-              setOptInError(undefined);
-              setEditingConsent(true);
-            }} />
-        )}
-      </View>
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8,
@@ -1490,9 +1348,9 @@ const IMPORT_STATUS_LABEL: Record<string, string> = {
   queued_for_review: 'Queued for duplicate-phone merge review',
 };
 
-/** Organizer: CSV upload — paste or pick a file, attest WhatsApp
- * consent for existing volunteers, preview, confirm. Duplicate phones
- * waiting list for merge review; welcomes send as a staged welcome message group. */
+/** Organizer: CSV upload — paste or pick a file, preview, confirm.
+ * Duplicate phones wait for merge review; each added volunteer gets
+ * the WhatsApp welcome (their opt-in notice) in staged groups. */
 export function VolunteerImportScreen() {
   const navigation = useNav();
   const { currentProgram } = useAuth();
@@ -1500,27 +1358,9 @@ export function VolunteerImportScreen() {
   const [csv, setCsv] = useState('');
   const [preview, setPreview] = useState<ImportPreview | undefined>();
   const [result, setResult] = useState<ImportConfirm | undefined>();
-  const [attest, setAttest] = useState(false);
-  const [basis, setBasis] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
-
-  // Confirmation they agreed payload for preview/confirm: edited basis text when
-  // present, else the attest flag (server's standard basis). No
-  // confirmation they agreed -> rows stay agreed to WhatsApp messages unknown, no Sunday messages.
-  const attestationPayload = () => {
-    if (!attest) return undefined;
-    return basis.trim()
-      ? { whatsapp_opt_in_basis: basis.trim() }
-      : { attest_whatsapp_opt_in: true };
-  };
-  const invalidatePreview = (why: string) => {
-    if (preview) {
-      setPreview(undefined);
-      setNotice(`${why} Preview again so the per-row agreed to WhatsApp messages states are exact before you confirm.`);
-    }
-  };
 
   const pickFile = async () => {
     setError(undefined);
@@ -1547,41 +1387,28 @@ export function VolunteerImportScreen() {
     if (!csv.trim()) { setError('Paste CSV rows or pick a CSV file first.'); return; }
     setBusy(true); setError(undefined); setNotice(undefined); setResult(undefined);
     try {
-      const next = await api.importVolunteersPreview(slug, csv, attestationPayload());
+      const next = await api.importVolunteersPreview(slug, csv);
       setPreview(next);
-      // Pre-fill the suggested basis so the organizer sees (and can
-      // edit) the exact confirmation they agreed wording before confirming.
-      if (!basis.trim() && next.suggested_whatsapp_opt_in_basis) {
-        setBasis(next.suggested_whatsapp_opt_in_basis);
-      }
     } catch (e) { setError(errText(e, 'Preview failed. Nothing was written.')); }
     finally { setBusy(false); }
   };
   const confirm = async () => {
     if (!slug || !preview) return;
-    if (attest && !basis.trim()) {
-      setError('How you know they agreed is empty. Preview fills in suggested wording — check it, or untick the box.');
-      return;
-    }
     const ok = await confirmAction(
       'Confirm volunteer upload?',
       `${preview.summary.create} new phone-only volunteers will be created. `
       + `${preview.summary.duplicate_review} duplicate-phone rows will be `
       + 'queued for merge review (not skipped, not merged). '
       + `${preview.summary.error} error rows will not be created. `
-      + (attest
-        ? 'Your confirmation that they agreed to WhatsApp messages '
-          + 'will be recorded for rows without their own basis. '
-          + 'Welcome messages send as a staged '
-          + 'welcome message group: the first batch sends, then sending pauses '
-          + 'for your review.'
-        : 'No confirmation that they agreed: we do not know if they agreed to WhatsApp messages, and no Sunday or '
-          + 'welcome messages are sent until a basis is recorded.'),
+      + 'Each added volunteer gets a WhatsApp welcome '
+      + '(reply YES to stay, MANUAL for manual-only, LEAVE or '
+      + 'STOP to opt out), sent in staged groups: the first '
+      + 'batch sends, then sending pauses for your review.',
       'Confirm upload');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      setResult(await api.importVolunteersConfirm(slug, csv, attestationPayload()));
+      setResult(await api.importVolunteersConfirm(slug, csv));
       setPreview(undefined);
     } catch (e) {
       setError(errText(e, 'Upload failed. Check the volunteer list before retrying, so nobody is uploaded twice.'));
@@ -1598,15 +1425,6 @@ export function VolunteerImportScreen() {
         {IMPORT_STATUS_LABEL[r.status] ?? r.status}
         {r.errors?.length ? ` — ${r.errors.join('; ')}` : ''}
       </Text>
-      {r.whatsapp_opt_in_status ? (
-        <OptInLine status={r.whatsapp_opt_in_status} />
-      ) : null}
-      {r.whatsapp_opt_in_status === 'unknown' ? (
-        <Text style={typography.small}>
-          No agreed to WhatsApp messages basis for this row: no welcome or Sunday messages
-          until a basis is recorded.
-        </Text>
-      ) : null}
     </View>
   );
 
@@ -1616,36 +1434,16 @@ export function VolunteerImportScreen() {
       <Text style={typography.body}>
         CSV columns: name, phone, email (optional), shelter (optional —
         shelter name or code in this program; also maps them to it),
-        whatsapp_opt_in_basis (optional, per row), date_of_birth /
-        date of birth (optional, stored unverified until
-        the person confirms their own details). New volunteers are
-        phone-only: no account is created.
+        date_of_birth / date of birth (optional, stored unverified
+        until the person confirms their own details). New volunteers
+        are phone-only: no account is created. Each gets a WhatsApp
+        welcome and can reply LEAVE or STOP to opt out.
       </Text>
       <Button title="Pick a CSV file" variant="secondary" onPress={pickFile} />
       <TextField label="…or paste CSV here" value={csv} onChangeText={(v) => {
         setCsv(v); setPreview(undefined); setResult(undefined);
       }} multiline autoCapitalize="none"
         placeholder={'name,phone,email,shelter\nPriya Sharma,+14255550123,priya@example.com,Sophia\'s Way'} />
-      <Card>
-        <Text style={typography.heading}>Did they agree to WhatsApp messages?</Text>
-        <CheckboxRow
-          label="These are existing volunteers who agreed to WhatsApp coordination"
-          description="You are recorded as confirming this, with how you know below. Rows with their own whatsapp_opt_in_basis column keep theirs. Without this confirmation, we do not know if they agreed to WhatsApp messages and no welcome or Sunday messages are sent."
-          value={attest}
-          onChange={(v) => {
-            setAttest(v);
-            invalidatePreview('WhatsApp agreement confirmation changed.');
-          }} />
-        <TextField label="How do you know they agreed? (pre-filled from preview; edit if needed)"
-          value={basis}
-          onChangeText={(v) => {
-            setBasis(v);
-            invalidatePreview('How you know they agreed changed.');
-          }}
-          multiline autoCapitalize="none"
-          placeholder="Preview fills in the suggested wording"
-          hint="Each added volunteer gets a WhatsApp welcome (approved list, reply YES to stay in the program, MANUAL for manual-only, LEAVE to leave the program, STOP to stop all messages), sent in staged welcome message groups. Auto-scheduling stays off unless an organizer or the family turns it on (a main shelter must be set first)." />
-      </Card>
       {notice ? <Notice message={notice} /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Preview (writes nothing)" variant="secondary"
@@ -1692,8 +1490,8 @@ export function VolunteerImportScreen() {
           ) : (
             <Text style={typography.body}>
               No welcome message group was started for this upload (for
-              example, no new volunteer had agreed to WhatsApp messages, welcomes
-              were already sent, or a batch is already awaiting your
+              example, welcomes were already sent, or a batch is
+              already awaiting your
               review).
             </Text>
           )}
