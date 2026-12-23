@@ -15,7 +15,7 @@ import type {
   ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftQueue, ShiftRole,
   AutoSchedulingInfo, OfferedSunday, SundayExceptionKind, SundayExceptionResult,
   SimulationLink, SimulationLinkCreate,
-  SupervisorFamily, UnlinkShiftResult, User, VolunteerHistory,
+  SupervisorFamily, SupervisorFamilyMember, UnlinkShiftResult, User, VolunteerHistory,
   WaitlistEntry, WhatsAppOptIn,
   WhatsAppSendBatch,
 } from './types';
@@ -240,6 +240,27 @@ export const api = {
     preferred_shelter_id: string | null; primary_name: string; primary_phone: string;
   }>) => request<SupervisorFamily>(
     `programs/${enc(slug)}/members/${familyId}/`, { method: 'PATCH', body }),
+  /** Organizer family-members section: add/edit/remove members.
+   * One number belongs to exactly one family (409 on clash);
+   * no WhatsApp message is sent when a member is added. */
+  addProgramFamilyMember: (slug: string, familyId: Id, body: {
+    name: string; relationship: string; phone?: string;
+    is_primary?: boolean; is_minor_override?: boolean | null;
+  }) => request<SupervisorFamilyMember>(
+    `programs/${enc(slug)}/members/${familyId}/family-members/`,
+    { method: 'POST', body }),
+  updateProgramFamilyMember: (
+    slug: string, familyId: Id, memberId: Id, body: Partial<{
+      name: string; relationship: string; phone: string;
+      is_primary: boolean; is_minor_override: boolean | null;
+    }>) => request<SupervisorFamilyMember>(
+    `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/`,
+    { method: 'PATCH', body }),
+  removeProgramFamilyMember: (
+    slug: string, familyId: Id, memberId: Id) =>
+    request<unknown>(
+      `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/`,
+      { method: 'DELETE' }),
   /** Soft-remove by default; hard=true only with no history (else 409). */
   removeProgramMember: (slug: string, familyId: Id, hard = false) =>
     request<unknown>(
