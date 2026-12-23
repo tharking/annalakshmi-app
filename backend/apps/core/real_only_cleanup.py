@@ -60,6 +60,7 @@ from apps.communications.models import (
     NotificationLog,
     WhatsAppPhoneSuppression,
     WhatsAppSendBatch,
+    WhatsAppSendBatchItem,
 )
 from apps.families.models import Family, FamilyMember
 from apps.imports.models import ImportBatch, ImportRecord
@@ -90,7 +91,7 @@ from apps.shifts.models import (
     WaitlistEntry,
 )
 
-CLEANUP_VERSION = "real-only-2026-12-22"
+CLEANUP_VERSION = "real-only-2026-12-22-v2"
 AUDIT_MARKER = "real_only_cleanup"
 
 # Fictional numbers: NANP 555-0100..0199 in any area code, the
@@ -164,14 +165,12 @@ def _plan():
 
     users = list(User.objects.all().values(
         "id", "phone", "is_staff", "is_superuser", "is_active", "name"))
+    # Every fictional-number login is a fixture, staff included:
+    # the real operator (Kamal) has a real number and is preserved
+    # by the organizer invariant check before commit.
     dummy_user_ids = [
-        u["id"] for u in users
-        if is_fictional_phone(u["phone"])
-        and not u["is_staff"] and not u["is_superuser"]]
-    staff_fictional = [
-        u["id"] for u in users
-        if is_fictional_phone(u["phone"])
-        and (u["is_staff"] or u["is_superuser"])]
+        u["id"] for u in users if is_fictional_phone(u["phone"])]
+    staff_fictional = []
 
     return {
         "program": program,
@@ -369,12 +368,37 @@ def cleanup_real_only(dry_run=True):
         "notification_logs_fictional_phone": sum(
             1 for phone in NotificationLog.objects.values_list(
                 "phone", flat=True) if is_fictional_phone(phone)),
+        "notification_logs_console_or_stale": NotificationLog.objects.filter(
+            status__in=[NotificationLog.Status.DEV,
+                        NotificationLog.Status.BLOCKED,
+                        NotificationLog.Status.QUEUED]).count(),
+        "send_batches_without_real_sends": WhatsAppSendBatch.objects.filter(
+            ~Exists(WhatsAppSendBatchItem.objects.filter(
+                batch=OuterRef("pk")).exclude(
+                    provider_message_id=""))).count(),
+    }
+    projected = {
+        "shelters_total": len(plan["real_shelters"]),
+        "families_total": Family.objects.exclude(
+            pk__in=dummy_family_ids).count(),
+        "volunteer_families_active": ProgramMembership.objects.filter(
+            program=program,
+            status=ProgramMembership.Status.ACTIVE).exclude(
+                family_id__in=dummy_family_ids).count(),
+        "users_total": User.objects.exclude(
+            pk__in=dummy_user_ids).count(),
+        "shifts_real_shelters": Shift.objects.exclude(
+            shelter_id__in=dummy_shelter_ids).count(),
+        "service_records_real_families": ServiceRecord.objects.exclude(
+            family_id__in=dummy_family_ids).exclude(
+                shelter_id__in=dummy_shelter_ids).count(),
     }
     report = {
         "cleanup_version": CLEANUP_VERSION,
         "mode": "dry-run" if dry_run else "run",
         "before": current_counts(),
         "would_remove": would,
+        "projected_after": projected,
         "organizers_before": _organizer_check(),
     }
     if dry_run:
@@ -416,8 +440,13 @@ def cleanup_real_only(dry_run=True):
                 | Q(existing_family_id__in=dummy_family_ids)))
         # Fictional-phone queues/logs (phone checked in Python;
         # volumes are staging-sized).
+        removed["notification_logs"], _ = _delete_counts(
+            NotificationLog.objects.filter(
+                Q(status__in=[NotificationLog.Status.DEV,
+                              NotificationLog.Status.BLOCKED,
+                              NotificationLog.Status.QUEUED])
+                | Q(user_id__in=dummy_user_ids)))
         for model, key in (
-                (NotificationLog, "notification_logs"),
                 (OTPChallenge, "otp_challenges"),
                 (VolunteerClaimConflict, "claim_conflicts"),
                 (VolunteerClaimEvent, "claim_events"),
@@ -426,6 +455,19 @@ def cleanup_real_only(dry_run=True):
                    if is_fictional_phone(getattr(row, "phone", ""))]
             removed[key], _ = _delete_counts(
                 model.objects.filter(pk__in=ids))
+        fictional_log_ids = [
+            row.id for row in NotificationLog.objects.all()
+            if is_fictional_phone(row.phone)]
+        extra_logs, _ = _delete_counts(
+            NotificationLog.objects.filter(pk__in=fictional_log_ids))
+        removed["notification_logs"] += extra_logs
+        removed["claim_events_dummy_user_or_family"], _ = _delete_counts(
+            VolunteerClaimEvent.objects.filter(
+                Q(user_id__in=dummy_user_ids)
+                | Q(family_id__in=dummy_family_ids)))
+        removed["claim_conflicts_dummy_user"], _ = _delete_counts(
+            VolunteerClaimConflict.objects.filter(
+                user_id__in=dummy_user_ids))
         removed["phone_change_logs"], _ = _delete_counts(
             PhoneChangeLog.objects.filter(
                 Q(user_id__in=dummy_user_ids)
@@ -456,19 +498,21 @@ def cleanup_real_only(dry_run=True):
         removed["dummy_user_cascade"] = per_model
         # Send batches left with no real items, import batches
         # left with no records.
-        removed["empty_send_batches"], _ = _delete_counts(
+        removed["send_batches_without_real_sends"], _ = _delete_counts(
             WhatsAppSendBatch.objects.filter(
-                ~Exists(WhatsAppSendBatch.items.rel.related_model.objects.filter(
-                    batch=OuterRef("pk")))))
+                ~Exists(WhatsAppSendBatchItem.objects.filter(
+                    batch=OuterRef("pk")).exclude(
+                        provider_message_id=""))))
         removed["empty_import_batches"], _ = _delete_counts(
             ImportBatch.objects.filter(
                 ~Exists(ImportRecord.objects.filter(
                     batch=OuterRef("pk")))))
         # Photos stranded by dummy shift/party/run deletion.
-        removed["stranded_photos"], _ = _delete_counts(
+        removed["stranded_or_dummy_photos"], _ = _delete_counts(
             Photo.objects.filter(
-                shift__isnull=True, party__isnull=True,
-                delivery_run__isnull=True))
+                Q(uploaded_by_id__in=dummy_user_ids)
+                | Q(shift__isnull=True, party__isnull=True,
+                    delivery_run__isnull=True)))
         # Parties hosted by real families but tied to a removed
         # dummy shift keep the host; total/title recomputed below
         # only when a real shift remains.
@@ -586,6 +630,7 @@ def cleanup_real_only(dry_run=True):
                 "backup_sha256": backup["sha256"],
                 "before": report["before"],
                 "would_remove": report["would_remove"],
+                "projected_after": report["projected_after"],
                 "removed": {
                     k: v for k, v in removed.items()
                     if isinstance(v, int)},
@@ -626,5 +671,6 @@ def record_dry_run_report(report):
             "mode": "dry-run",
             "before": report["before"],
             "would_remove": report["would_remove"],
+            "projected_after": report["projected_after"],
             "organizers_before": report["organizers_before"],
         }}])
