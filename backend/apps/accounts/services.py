@@ -394,6 +394,22 @@ def verify_otp_detailed(raw_phone, code, purpose="login", program=None,
                 _join_program_from_signup(user, program,
                                           shelter_slug=shelter_slug)
                 joined_program_slug = program.slug
+    if purpose == "login" and family is not None:
+        # Signing in with a WhatsApp code is opted in (Kamal,
+        # Dec 23 2026), for every program the family belongs to.
+        # An existing opt-out (STOP/LEAVE/profile toggle off) is
+        # never overridden by sign-in: ensure_opt_in guards it and
+        # a STOP suppression blocks it too.
+        from apps.communications.models import WhatsAppOptIn
+        from apps.communications.optin import ensure_opt_in
+        from apps.programs.models import Program
+
+        for prog in Program.objects.filter(
+                memberships__family=family).distinct():
+            ensure_opt_in(
+                prog, family, status=WhatsAppOptIn.Status.CONFIRMED,
+                basis="Signed in with a WhatsApp code",
+                source="signin", recorded_by=user)
     return {"user": user, "token": token, "created": created,
             "claimed_volunteer_record": claimed_member is not None,
             "claim_conflict": conflict is not None,
