@@ -14,6 +14,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.permissions import get_user_family
 from apps.core.utils import normalize_phone
 from apps.families.models import FamilyMember
 from apps.shelters.models import Shelter
@@ -525,6 +526,136 @@ class MemberWhatsAppOptInView(APIView):
             "offer_created": bool(offer_result and offer_result["created"]),
             "offer_reason": (offer_result["reason"]
                              if offer_result else None),
+            "last_successful_cooking_party_date":
+                auto["last_successful_cooking_party_date"],
+            "auto_scheduling_eligible_from":
+                auto["auto_scheduling_eligible_from"],
+            "eligible_from": auto["eligible_from"],
+        })
+
+
+class MyAutoSchedulingView(APIView):
+    """POST programs/{slug}/me/auto-scheduling/ {enabled: bool}
+
+    The family turns its own auto-scheduling on or off. Turning
+    off always works. Turning on requires an organizer-set main
+    shelter (preferred, eligible, active mapping the family did
+    not create by self-joining); without one, the request is
+    recorded for organizers and auto-scheduling stays off.
+    Turning on offers the next open Sunday at the main shelter,
+    subject to the one-week eligibility and WhatsApp opt-in
+    rules. A WhatsApp program opt-out cannot be overridden here.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        from django.db import transaction
+
+        from apps.communications.models import WhatsAppOptIn
+        from apps.communications.optin import (
+            get_opt_in,
+            request_auto_scheduling,
+            set_auto_scheduling_opt_out,
+        )
+        from apps.shelters.models import ShelterVolunteer
+        from apps.shifts.services import (
+            auto_scheduling_payload,
+            offered_sunday_payload,
+        )
+
+        program = _program_or_404(request, slug)
+        family = get_user_family(request.user)
+        if family is None or not ProgramMembership.objects.filter(
+                program=program, family=family,
+                status=ProgramMembership.Status.ACTIVE).exists():
+            from django.http import Http404
+
+            raise Http404("Program not found.")
+        enabled = request.data.get("enabled")
+        if enabled is None and request.data.get("status") in (
+                "auto", "manual_only"):
+            enabled = request.data["status"] == "auto"
+        if not isinstance(enabled, bool):
+            return Response(
+                {"detail": "Send enabled as true or false.",
+                 "code": "enabled_required"}, status=400)
+
+        record = get_opt_in(program, family)
+        if enabled and record is not None and (
+                record.status == WhatsAppOptIn.Status.OPTED_OUT):
+            return Response(
+                {"detail": "WhatsApp messages are opted out, so "
+                           "auto-scheduling cannot be turned on. "
+                           "Reply START on WhatsApp first.",
+                 "code": "whatsapp_opted_out"}, status=409)
+
+        mapping = (ShelterVolunteer.objects.filter(
+            family=family, shelter__program=program,
+            shelter__is_active=True, is_active=True, eligible=True,
+            preferred=True).exclude(
+                source=ShelterVolunteer.Source.SELF)
+            .select_related("shelter")
+            .order_by("-updated_at").first())
+        main_shelter = mapping.shelter if mapping else None
+        offer_result = None
+        request_pending = False
+        with transaction.atomic():
+            if not enabled:
+                set_auto_scheduling_opt_out(
+                    program, family, True, "family_self",
+                    recorded_by=request.user,
+                    basis="Family turned off auto-scheduling "
+                          "in the app")
+            elif main_shelter is None:
+                request_auto_scheduling(
+                    program, family, recorded_by=request.user)
+                request_pending = True
+            else:
+                set_auto_scheduling_opt_out(
+                    program, family, False, "family_self",
+                    recorded_by=request.user,
+                    basis="Family turned on auto-scheduling "
+                          f"in the app (main shelter: "
+                          f"{main_shelter.name})")
+                from apps.shifts.services import (
+                    offer_next_open_sunday_to_family,
+                )
+
+                offer_result = offer_next_open_sunday_to_family(
+                    program, family, main_shelter,
+                    actor=request.user)
+
+        family.refresh_from_db()
+        auto = auto_scheduling_payload(program, family)
+        offer = offer_result["offer"] if offer_result else None
+        offered = (offered_sunday_payload(offer) if offer_result
+                   else auto["offered_sunday"])
+        if offer_result:
+            auto["offered_sunday"] = offered
+            auto["next_offered_sunday"] = offered
+        detail = (
+            "Auto-scheduling is off. Your family can still pick "
+            "Sundays itself." if not enabled else
+            "Request sent to an organizer to set your main "
+            "shelter. Auto-scheduling stays off until then."
+            if request_pending else
+            f"Auto-scheduling is on for {main_shelter.name}.")
+        return Response({
+            "detail": detail,
+            "family_id": str(family.id),
+            "auto_scheduling": auto,
+            "main_shelter_id": auto["main_shelter_id"],
+            "main_shelter_name": auto["main_shelter_name"],
+            "main_shelter": auto["main_shelter"],
+            "offered_sunday": offered,
+            "next_offered_sunday": offered,
+            "offer_created": bool(
+                offer_result and offer_result["created"]),
+            "offer_reason": (
+                "main_shelter_required" if request_pending else
+                offer_result["reason"] if offer_result else None),
+            "request_pending": request_pending,
             "last_successful_cooking_party_date":
                 auto["last_successful_cooking_party_date"],
             "auto_scheduling_eligible_from":
