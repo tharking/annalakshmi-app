@@ -57,6 +57,7 @@ from apps.programs.role_views import (
     MyAutoSchedulingView,
     MyWhatsAppMessagesView,
     ProgramFamilyMemberDetailView,
+    ProgramFamilyMemberOrganizerView,
     ProgramFamilyMembersView,
     ProgramMemberDetailView,
     ProgramRosterView,
@@ -198,6 +199,10 @@ api = [
          "family-members/<uuid:member_id>/",
          ProgramFamilyMemberDetailView.as_view(),
          name="program-family-member-detail"),
+    path("programs/<slug:slug>/members/<uuid:family_id>/"
+         "family-members/<uuid:member_id>/organizer/",
+         ProgramFamilyMemberOrganizerView.as_view(),
+         name="program-family-member-organizer"),
     path("programs/<slug:slug>/members/<uuid:family_id>/history/",
          VolunteerHistoryView.as_view(), name="program-member-history"),
     path("programs/<slug:slug>/volunteers/import/preview/",
