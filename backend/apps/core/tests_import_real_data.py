@@ -325,7 +325,8 @@ class ImportRealDataTests(AnnalakshmiAPITestCase):
         self.assertEqual(entry["display_role_label"], "Volunteer")
         self.assertFalse(entry["can_manage_setup"])
 
-    @override_settings(DEBUG=False, APP_ENVIRONMENT="staging")
+    @override_settings(DEBUG=False, APP_ENVIRONMENT="staging",
+                       WHATSAPP_PROVIDER="console")
     def test_imported_organizer_claims_record_on_first_login(self):
         """Imported people are volunteers/organizers with history, just
         not users yet. First login (staging prefilled code) claims the

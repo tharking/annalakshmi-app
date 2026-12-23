@@ -15,18 +15,22 @@ from .services import (
 )
 
 
-def staging_code_shown():
-    """True only in the staging environment, for any phone number.
+def staging_code_shown(program=None):
+    """True only in staging while no real WhatsApp provider sends.
 
-    Kamal, Dec 20, 2026: while WhatsApp is not connected yet, staging
-    shows/prefills the login code for every user so real organizers
-    and volunteers can sign in. This deliberately makes staging
-    sign-in unauthenticated for anyone who has the link, so staging
-    must never be shared publicly. The code itself is unchanged:
-    hashed at rest, same expiry and attempt limits. Production and
-    local (non-DEBUG) never return a code in the response.
+    Kamal, Dec 20, 2026: while WhatsApp was not connected, staging
+    showed/prefilled the login code for every user. Once the cloud
+    provider (env account) or a program WhatsApp channel is active,
+    the code goes only to the phone on WhatsApp: never return it in
+    the API response, or anyone with the staging link could sign in
+    as any number. Production and local (non-DEBUG) never return a
+    code in the response either.
     """
-    return getattr(settings, "APP_ENVIRONMENT", "") == "staging"
+    if getattr(settings, "APP_ENVIRONMENT", "") != "staging":
+        return False
+    from apps.communications.resolution import resolve_whatsapp
+
+    return resolve_whatsapp(program).source == "console"
 
 
 def _otp_error_response(exc):
@@ -62,7 +66,7 @@ class OTPRequestView(APIView):
         if settings.DEBUG:
             # Local testing only. Never present when DEBUG is off.
             data["dev_code"] = code
-        if staging_code_shown():
+        if staging_code_shown(program):
             data["staging_demo_code"] = code
             data["detail"] = (
                 "Staging only: no WhatsApp message was sent. "
@@ -184,10 +188,12 @@ class PhoneChangeRequestView(APIView):
                 "expires_in_minutes": settings.OTP_EXPIRY_MINUTES}
         if settings.DEBUG:
             data["dev_code"] = code
-        if staging_code_shown():
-            # Same staging rule as login: no WhatsApp is connected,
-            # so show/prefill the code and say so honestly instead
-            # of claiming a message was sent.
+        if staging_code_shown(program):
+            # Same staging rule as login: only while no real
+            # WhatsApp provider sends, show/prefill the code and
+            # say so honestly instead of claiming a message was sent.
+            # With the cloud provider the detail above stands:
+            # "Code sent on WhatsApp to your new number."
             data["staging_demo_code"] = code
             data["detail"] = (
                 "Staging only: no WhatsApp message was sent. "

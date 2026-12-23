@@ -97,8 +97,10 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
       const result = await api.requestOtp(phone.trim(), params.programSlug);
       navigation.navigate('OtpVerify', {
         ...params, phone: phone.trim(),
-        devCode: __DEV__ ? result.dev_code
-          : IS_STAGING ? result.staging_demo_code : undefined,
+        // Backend returns a shown code only in dev, or in staging
+        // while no real WhatsApp provider sends. With the cloud
+        // provider there is no code here: it was sent on WhatsApp.
+        devCode: result.dev_code ?? result.staging_demo_code,
       });
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
     finally { setBusy(false); }
@@ -172,22 +174,17 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
 
 /** Staging-only sign-in help. Rendered only in staging builds
  * (EXPO_PUBLIC_APP_ENVIRONMENT=staging); production never shows it.
- * While WhatsApp is not connected, staging shows/prefills the login
- * code for any number (Kamal, Dec 20, 2026), so anyone with the
- * staging link can sign in as any number: never share it publicly.
- * Real accounts only: no demo shortcuts (removed Dec 20, 2026,
- * with the real-data import). */
+ * The login code is sent on WhatsApp to your own number; it is
+ * not shown in the app. Real accounts only: no demo shortcuts
+ * (removed Dec 20, 2026, with the real-data import). */
 export function StagingDemoCard() {
   if (!IS_STAGING) return null;
   return (
     <Card>
       <Text style={typography.heading}>Preview only — not the live app</Text>
       <Text style={typography.body}>
-        Preview only — code shown because WhatsApp is not connected
-        yet. Enter your own number: after you tap Send, your code
-        appears on the next screen, already filled in. Anyone with
-        this link can sign in as any number on staging, so do not
-        share it publicly.
+        Enter your own number: we send a one-time code on WhatsApp
+        to that number, and you enter it on the next screen.
       </Text>
     </Card>
   );
@@ -206,8 +203,10 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
         ...route.params, phone: phone.trim(),
         // Shown code: dev builds (DEBUG backend) or staging builds
         // (staging backend, any number). Never production.
-        devCode: __DEV__ ? result.dev_code
-          : IS_STAGING ? result.staging_demo_code : undefined,
+        // Backend returns a shown code only in dev, or in staging
+        // while no real WhatsApp provider sends. With the cloud
+        // provider there is no code here: it was sent on WhatsApp.
+        devCode: result.dev_code ?? result.staging_demo_code,
       });
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
     finally { setBusy(false); }
@@ -217,17 +216,15 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
       <LogoHeader compact />
       <Text style={typography.title}>Continue</Text>
       <Text style={typography.body}>
-        {IS_STAGING
-          ? 'Enter your number and tap Send.'
-          : 'We will send a one-time code to your WhatsApp. There is ' +
-            'no password, and we never send SMS codes.'}
+        {'We will send a one-time code to your WhatsApp. There is ' +
+          'no password, and we never send SMS codes.'}
       </Text>
       <StagingDemoCard />
       <TextField label="Mobile number (WhatsApp)" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel" placeholder="+1 425 555 0123"
         hint="Use the number your family coordinates on." />
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title={IS_STAGING ? "Send code" : "Send WhatsApp code"} onPress={sendCode} loading={busy} />
+      <Button title="Send WhatsApp code" onPress={sendCode} loading={busy} />
     </Screen>
   );
 }
@@ -235,9 +232,10 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
 export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerify'>) {
   const { phone } = route.params;
   const { signInWithOtp } = useAuth();
-  // Shown code (DEBUG dev builds, or staging any number): notice
-  // below and prefilled so sign-in needs no WhatsApp delivery yet.
-  const showDemoCode = __DEV__ || IS_STAGING;
+  // Shown code only if the backend returned one (dev, or staging
+  // with no real WhatsApp provider). With the cloud provider the
+  // code was sent on WhatsApp and nothing is prefilled.
+  const showDemoCode = Boolean(route.params.devCode);
   const [devCode, setDevCode] = useState<string | undefined>(
     showDemoCode ? route.params.devCode : undefined);
   const [code, setCode] = useState(
@@ -247,7 +245,7 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
   const [error, setError] = useState<string | undefined>();
   // Codes are 6 digits; the server allows a new code every 60s.
   // Show that wait instead of letting Resend fail with an error.
-  const [resendIn, setResendIn] = useState(IS_STAGING || __DEV__ ? 0 : 60);
+  const [resendIn, setResendIn] = useState(showDemoCode ? 0 : 60);
   useEffect(() => {
     if (resendIn <= 0) return;
     const timer = setTimeout(() => setResendIn((n) => n - 1), 1000);
@@ -276,17 +274,14 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
     setError(undefined);
     try {
       const result = await api.requestOtp(phone, route.params.programSlug);
-      setResendIn(IS_STAGING || __DEV__ ? 0 : 60);
-      const demo = __DEV__ ? result.dev_code
-        : IS_STAGING ? result.staging_demo_code : undefined;
+      const demo = result.dev_code ?? result.staging_demo_code;
+      setResendIn(demo ? 0 : 60);
       if (demo) {
         setDevCode(demo); setCode(demo);
         setNotice('A new code is shown below.');
       } else {
-        if (showDemoCode) setDevCode(undefined); // clear stale shown code
-        setNotice(IS_STAGING
-          ? 'No code came back. Try Resend again.'
-          : 'A new code was sent on WhatsApp.');
+        setDevCode(undefined); // clear any stale shown code
+        setNotice('Code sent on WhatsApp.');
       }
     }
     catch (e) {
@@ -301,9 +296,9 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       <LogoHeader compact />
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>
-        {IS_STAGING
+        {devCode
           ? `Code for •••${phone.slice(-4)} is filled in below.`
-          : `We sent a one-time code to •••${phone.slice(-4)} on WhatsApp.`}
+          : `Code sent on WhatsApp to •••${phone.slice(-4)}.`}
       </Text>
       {showDemoCode && devCode ? (
         <Notice message="Code filled in below." />

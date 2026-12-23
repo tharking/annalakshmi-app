@@ -214,7 +214,8 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
             f"/api/v1/applications/{app3.id}/withdraw/", {}, format="json")
         self.assertEqual(resp.status_code, 404, resp.data)
 
-    @override_settings(APP_ENVIRONMENT="staging", DEBUG=False)
+    @override_settings(APP_ENVIRONMENT="staging", DEBUG=False,
+                       WHATSAPP_PROVIDER="console")
     def test_phone_change_staging_code_returned_honestly(self):
         resp = self.client.post("/api/v1/me/phone-change/request/", {
             "new_phone": "+14255550611"}, format="json")
@@ -227,3 +228,17 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(User.objects.get(pk=self.me.pk).phone,
                          "+14255550611")
+
+    @override_settings(APP_ENVIRONMENT="staging", DEBUG=False,
+                       WHATSAPP_PROVIDER="cloud",
+                       WHATSAPP_ACCESS_TOKEN="",
+                       WHATSAPP_PHONE_NUMBER_ID="")
+    def test_phone_change_no_staging_code_when_cloud_provider(self):
+        resp = self.client.post("/api/v1/me/phone-change/request/", {
+            "new_phone": "+14255550612"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertNotIn("staging_demo_code", resp.data)
+        self.assertNotIn("dev_code", resp.data)
+        self.assertEqual(
+            resp.data["detail"],
+            "Code sent on WhatsApp to your new number.")

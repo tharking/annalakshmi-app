@@ -114,7 +114,8 @@ class OTPTests(AnnalakshmiAPITestCase):
                                 format="json")
         self.assertNotIn("dev_code", resp.data)
 
-    @override_settings(DEBUG=False, APP_ENVIRONMENT="staging")
+    @override_settings(DEBUG=False, APP_ENVIRONMENT="staging",
+                       WHATSAPP_PROVIDER="console")
     def test_staging_code_shown_for_any_number(self):
         # Kamal Dec 20, 2026: while WhatsApp is not connected, staging
         # shows/prefills the code for every user, not just demo numbers.
@@ -130,6 +131,21 @@ class OTPTests(AnnalakshmiAPITestCase):
                 {"phone": phone, "code": resp.data["staging_demo_code"]},
                 format="json")
             self.assertEqual(resp2.status_code, 200)
+
+    @override_settings(DEBUG=False, APP_ENVIRONMENT="staging",
+                       WHATSAPP_PROVIDER="cloud",
+                       WHATSAPP_ACCESS_TOKEN="",
+                       WHATSAPP_PHONE_NUMBER_ID="")
+    def test_no_staging_code_when_cloud_provider(self):
+        # Cloud provider configured: code goes only on WhatsApp,
+        # never in the API response, and copy says so. Empty token
+        # keeps this test from sending anything real.
+        resp = self.client.post("/api/v1/auth/otp/request/",
+                                {"phone": "+14255550198"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("staging_demo_code", resp.data)
+        self.assertNotIn("dev_code", resp.data)
+        self.assertEqual(resp.data["detail"], "Code sent on WhatsApp.")
 
     @override_settings(DEBUG=False, APP_ENVIRONMENT="production")
     def test_no_staging_code_in_production_for_any_number(self):
