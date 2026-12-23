@@ -212,12 +212,17 @@ wrong-role access inside your program returns `403`.
 Meta policy guardrails (Kamal, Dec 20 2026), implemented in
 `apps/communications/optin.py` + `batches.py`:
 
-- **Display (Kamal, Dec 23 2026):** WhatsApp agreement is implied
-  by sign-in (the code arrives on WhatsApp), so the app shows it
-  as a small plain line with an edit link on the volunteer
-  detail, never a highlighted chip or card. The record below and
-  opt-out protection are unchanged; only not-recorded and
-  opted-out need organizer attention.
+- **No organizer consent UX (Kamal, Dec 23 2026):** WhatsApp
+  agreement is implied by sign-in (the code arrives on WhatsApp)
+  and by no opt-out after the welcome message. Organizer list,
+  detail, add, and upload screens show no consent status or
+  attestation controls at all. The family toggles WhatsApp
+  messages itself in its profile (off stops program messages,
+  membership stays; on is its own re-opt-in and clears even a
+  STOP). STOP/LEAVE protection is unchanged. Volunteer list rows
+  show only family (tap name to edit profile), member names, days
+  since last Sunday, Sundays in the last 12 months, and main
+  shelter if any.
 - **Opt-in record per family per program** (`WhatsAppOptIn`):
   `unknown | attested | confirmed | opted_out`, with basis/source,
   timestamp, and recorded_by, plus an append-only event audit.
