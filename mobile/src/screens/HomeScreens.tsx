@@ -28,7 +28,7 @@ const useNav = () => useNavigation<Nav>();
 const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
   role?: 'cook' | 'delivery' | 'together', shelterId?: string) =>
   navigation.navigate('Tabs',
-    { screen: 'Shifts', params: { filter, role, shelterId } });
+    { screen: 'Shifts', params: { filter, role, shelterId, resetAt: Date.now() } });
 
 /** Role-first Home (Kamal, Dec 20 2026).
  *

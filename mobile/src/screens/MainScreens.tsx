@@ -785,7 +785,7 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
  */
 export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SundayFilter; role?: SundayRoleFilter;
-    shelterId?: string } };
+    shelterId?: string; resetAt?: number } };
 }) {
   const navigation = useNav();
   const {
@@ -859,10 +859,19 @@ export function ShiftsScreen({ route }: {
   const [moreError, setMoreError] = useState<string | undefined>();
   const [serverExhausted, setServerExhausted] = useState(false);
   useEffect(() => {
-    if (route?.params?.filter) setFilter(route.params.filter);
-    if (route?.params?.role) setRole(route.params.role);
-    if (route?.params?.shelterId) setShelterId(route.params.shelterId);
-  }, [route?.params?.filter, route?.params?.role, route?.params?.shelterId]);
+    // A shortcut that names a view is a fresh entry: filters it
+    // does not name reset instead of silently retaining a shelter
+    // or role filter from an earlier visit (#15).
+    if (route?.params?.filter) {
+      setFilter(route.params.filter);
+      setFilterTouched(true);
+      setRole(route.params.role ?? 'all');
+      setShelterId(route.params.shelterId ?? 'all');
+    } else {
+      if (route?.params?.role) setRole(route.params.role);
+      if (route?.params?.shelterId) setShelterId(route.params.shelterId);
+    }
+  }, [route?.params?.filter, route?.params?.role, route?.params?.shelterId, route?.params?.resetAt]);
 
   const canManage = (id?: string | number) => isSupervisor
     || (id !== undefined && (coordinatorShelterIds.includes(String(id))
@@ -1090,6 +1099,20 @@ export function ShiftsScreen({ route }: {
             ? ` · ${shelters.find(([id]) => id === shelterId)?.[1] ?? 'one shelter'}`
             : ''}`}
         onPress={() => setMoreFiltersOpen(!moreFiltersOpen)} />
+      {role !== 'all' || shelterId !== 'all' ? (
+        <TextLink
+          title={'Showing only: '
+            + [role !== 'all'
+              ? (role === 'cook' ? 'Cooking'
+                : role === 'delivery' ? 'Delivering' : 'Cook together')
+              : '',
+              shelterId !== 'all'
+                ? shelters.find(([id]) => id === shelterId)?.[1]
+                  ?? 'one shelter' : '']
+              .filter(Boolean).join(' · ')
+            + ' — Clear filters'}
+          onPress={() => { setRole('all'); setShelterId('all'); }} />
+      ) : null}
       {moreFiltersOpen ? (<>
         <FilterRow value={role} onChange={setRole} options={[
           ['all', 'All roles'], ['cook', 'Cooking'],

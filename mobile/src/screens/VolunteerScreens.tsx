@@ -151,7 +151,8 @@ export function MySheltersScreen() {
               shelterId: mainMapping
                 ? String(mainMapping.shelter_id)
                 : joinedMappings[0]
-                  ? String(joinedMappings[0].shelter_id) : undefined } })} />
+                  ? String(joinedMappings[0].shelter_id) : undefined,
+              resetAt: Date.now() } })} />
       ) : (
         <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Sunday yourself. An organizer sets your main shelter; your family turns auto-scheduling on or off above." />
       )}
@@ -165,7 +166,7 @@ export function MySheltersScreen() {
               message="Shelters appear here once an organizer adds them. Meanwhile, see Sundays or join a waitlist."
               actionTitle="See Sundays"
               onAction={() => navigation.navigate('Tabs',
-                { screen: 'Shifts', params: { filter: 'open' } })} />
+                { screen: 'Shifts', params: { filter: 'open', resetAt: Date.now() } })} />
           : (shelters.data ?? []).map((s) => {
             const mapping = byShelter.get(String(s.id));
             const isJoined = Boolean(mapping?.joined ?? mapping?.is_active);
@@ -187,7 +188,7 @@ export function MySheltersScreen() {
                   <Button title={`See Sundays at ${s.name}`} variant="ghost"
                     onPress={() => navigation.navigate('Tabs',
                       { screen: 'Shifts', params: { filter: 'open',
-                        shelterId: String(s.id) } })} />
+                        shelterId: String(s.id), resetAt: Date.now() } })} />
                 ) : null}
                 {isJoined && mapping?.preferred && !isMain
                   ? <Chip label="Ask us first" selected /> : null}
@@ -541,7 +542,7 @@ export function PhotoUploadScreen(
   ] : [];
   const missing = checklist.filter((item) => !item.done);
   const goToMine = () => navigation.navigate('Tabs',
-    { screen: 'Shifts', params: { filter: 'mine' } });
+    { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
 
   const pick = async () => {
     setError(undefined);
@@ -731,7 +732,7 @@ export function MyHistoryScreen() {
     <Pressable key={group.key} accessibilityRole="button"
       accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. See this Sunday in Sundays, Mine.`}
       onPress={() => navigation.navigate('Tabs',
-        { screen: 'Shifts', params: { filter: 'mine' } })}>
+        { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } })}>
       <Card>
         <Text style={typography.body}>
           {formatDate(group.date)}
@@ -766,7 +767,7 @@ export function MyHistoryScreen() {
               message="Serve a Sunday and it will appear here with your thank-you level."
               actionTitle="See open Sundays"
               onAction={() => navigation.navigate('Tabs',
-                { screen: 'Shifts', params: { filter: 'open' } })} />
+                { screen: 'Shifts', params: { filter: 'open', resetAt: Date.now() } })} />
           : (
             <>
               {totals ? (
