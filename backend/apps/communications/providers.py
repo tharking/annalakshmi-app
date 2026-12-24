@@ -211,6 +211,15 @@ def send_whatsapp(phone, template="", body="", payload=None, user=None,
 
     config = resolve_whatsapp(program)
     template = resolve_template(program, template_kind, fallback=template)
+    from apps.core.utils import is_test_phone, test_numbers_enabled
+    if is_test_phone(phone) and test_numbers_enabled():
+        # Fictional 555-01XX number: log only, never a real send,
+        # even when the cloud provider is configured (staging).
+        return ConsoleProvider().send(
+            phone, template, body=body, payload=payload, user=user,
+            reference_type=reference_type, reference_id=reference_id,
+            program=program, config=config,
+            template_kind=template_kind)
     if _force_console.get():
         return ConsoleProvider().send(
             phone, template, body=body, payload=payload, user=user,
