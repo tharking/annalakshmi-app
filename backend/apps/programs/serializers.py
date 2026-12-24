@@ -37,6 +37,10 @@ class ProgramSerializer(serializers.ModelSerializer):
         model = Program
         fields = ["id", "name", "slug", "description", "city", "region",
                   "brand_name", "tagline", "logo_url", "is_active",
+                  "auto_scheduling_enabled", "auto_gap_days",
+                  "auto_max_cooks_per_quarter",
+                  "auto_confirmation_wait_days",
+                  "auto_reminder_cadence_days",
                   "is_default", "signup_url", "shelter_count",
                   "member_family_count", "volunteer_count",
                   "volunteer_count_visible", "my_role", "roles",
