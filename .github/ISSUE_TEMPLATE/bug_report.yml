@@ -1,0 +1,30 @@
+name: Bug report
+description: Something is broken. Fictional data only — scrub names, phone numbers, and addresses.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps, starting from sign-in. Use fictional data in any screenshot or log.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Setup
+      description: Web / iOS / Android, browser or app version, Docker or local, staging or local.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I scrubbed real names, phone numbers, addresses, and secrets from this report.
+          required: true
