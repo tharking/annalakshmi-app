@@ -34,6 +34,7 @@ import {
 } from '../screens/VolunteerScreens';
 import { colors } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
+import { replaceWebUrl, stripSensitiveWebUrl } from '../utils/safeUrl';
 import type {
   AuthStackParamList, MainStackParamList, OnboardingStackParamList, TabParamList,
 } from './types';
@@ -66,7 +67,17 @@ const linking: LinkingOptions<AuthStackParamList> = {
   config: {
     screens: {
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
-      SignIn: 'signin', OtpVerify: 'verify',
+      SignIn: 'signin',
+      // Phone/code params stay in memory, never in the URL (#11):
+      // React Navigation would otherwise serialize them as a query.
+      OtpVerify: {
+        path: 'verify',
+        stringify: {
+          phone: () => undefined,
+          devCode: () => undefined,
+          isTestNumber: () => undefined,
+        },
+      },
     },
   },
 };
@@ -134,6 +145,8 @@ export function RootNavigator() {
   // parse the web pathname once and surface it on Home to join or
   // clear, instead of dropping it because linking is auth-only.
   React.useEffect(() => {
+    // Old links may carry ?phone=…; strip before anything reads it.
+    if (Platform.OS === 'web') stripSensitiveWebUrl();
     const fromUrl = signupFromWebUrl();
     if (fromUrl.programSlug
       && fromUrl.programSlug !== pendingSignup.programSlug) {
@@ -155,6 +168,15 @@ export function RootNavigator() {
   //  family goes straight to their capabilities, no registration wall)
   const needsProgramSelection = Boolean(user) && hasAnyRole
     && rolePrograms.length > 1 && !programChosen;
+  // After verification the address bar must not stay on /verify
+  // while the signed-in app renders (#11).
+  React.useEffect(() => {
+    if (Platform.OS !== 'web' || !user) return;
+    const path = (globalThis as { location?: { pathname: string } })
+      .location?.pathname ?? '';
+    if (/^\/(verify|signin|signup)(\/|$)/.test(path)) replaceWebUrl('/');
+    else stripSensitiveWebUrl();
+  }, [user]);
   return (
     <NavigationContainer linking={user ? undefined : linking}>
       {!user ? (
