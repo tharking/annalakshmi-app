@@ -1,0 +1,169 @@
+# AGENTS.md — rules for AI coding assistants
+
+This file is for AI assistants (and humans) working in this repo.
+Read it before changing code. Human workflow detail is in
+[CONTRIBUTING.md](CONTRIBUTING.md); product/privacy detail is in
+[docs/privacy.md](docs/privacy.md) and [docs/roles.md](docs/roles.md).
+
+## What this is
+
+Annalakshmi by Sewa Seattle coordinates Sunday home cooking, pickup,
+and delivery to homeless shelters. Families sign in with a WhatsApp
+code, host or join a cooking party, deliver meals, upload photos, and
+get a thank-you post. Organizers manage shelters, Sundays, volunteers,
+and the thank-you queue.
+
+Monorepo:
+
+- `backend/` — Django 5.1 + Django REST Framework, PostgreSQL, Redis,
+  token auth, OpenAPI at `/api/schema/`. Apps: accounts, families,
+  shelters, shifts, communications, recognition, imports, programs,
+  core.
+- `mobile/` — Expo SDK 52 / React Native 0.76 / TypeScript. One
+  codebase: web now, iOS/Android later. Same REST API.
+- `docs/` — architecture, data model, API, configuration, deployment,
+  WhatsApp setup/templates, privacy, roles, import.
+- Hosting: Railway staging only so far (backend, web, Postgres, Redis,
+  reminder cron). No production, no custom domain yet.
+- CI: GitHub Actions, backend checks/tests and mobile typecheck,
+  path-filtered (`.github/workflows/`).
+
+## Hard rules (never break these)
+
+1. **No real data in git.** No real names paired with phone numbers,
+   dates of birth, home addresses, photos of real families, or
+   production/staging exports — in code, tests, seed data, fixtures,
+   screenshots, issues, or PRs. Invent fictional data only
+   (`+1 555-0100` numbers, invented family names with no numbers in
+   them). Staging holds real volunteer data; never copy it anywhere.
+2. **No secrets in git.** No `.env`, tokens, WhatsApp access tokens,
+   database passwords, signing keys. `.env.example` holds names and
+   safe local defaults only. If a secret is committed, tell a
+   maintainer immediately; rotation is the fix, not deletion.
+3. **No real WhatsApp sends from dev or tests.** Local/test runs use
+   `WHATSAPP_PROVIDER=console` (codes print in backend logs). Tests
+   must mock the WhatsApp API. Never point a dev backend at the real
+   WhatsApp account or staging database to "try it".
+4. **WhatsApp code only.** Sign-in is a one-time code over WhatsApp.
+   No passwords, no email login, no SMS fallback. Do not add them.
+5. **Privacy is a feature.** Minors are never contacted or displayed
+   directly, never carry a phone, and never appear in posts without
+   guardian consent. A host's home address is shared only after the
+   host accepts a join request (or with the assigned delivery family
+   for that Sunday). Other volunteers see name/family/shelter/date
+   only. Do not widen any of this without maintainer approval.
+6. **One number, one family.** A phone number belongs to exactly one
+   family; any adult number in the family signs into the same family
+   account. Every family has at least one number. Members without
+   numbers are fine. Never silently merge families.
+7. **Branch + PR, never push to `main`.** One issue / one idea per
+   PR, small PRs, CI green, maintainer approval before merge. Do not
+   merge your own PR.
+8. **Verify before claiming.** "Done" means: tests/typecheck ran and
+   passed, and for deployed changes the live staging behaviour was
+   checked. Report failures plainly with the actual error.
+
+## Product decisions already made (do not re-litigate in code)
+
+- **Roles are two levels:** Organizer and Volunteer. Exactly five
+  organizers today; everyone else is a volunteer. Only an organizer
+  can promote/demote a volunteer number, in-app. There is no
+  volunteer-facing "become an organizer" flow or copy.
+- **Signup is minimal:** branding, phone number, Go. No sign-in vs
+  sign-up choice, no shelter pick at signup. Role/family status
+  decides the home screen after the code.
+- **No Facebook/Instagram ID collection.** Thank-you posts are
+  copy-pasted by an organizer; do not re-add social ID fields.
+- **Grouped Sundays:** confirming a host bundles nearby shelters
+  (within 10 miles) into one cooking party / one pickup. One Sunday
+  is primary, others link to it. Host/organizer can unlink a shelter;
+  removing the primary promotes a linked shelter. No meal cap.
+- **Auto-scheduling is OFF by default** for every volunteer. An
+  organizer turns it on and sets the family's main shelter; the
+  family can turn it on/off once a main shelter exists. Eligibility
+  starts one week after the last successful cooking party. Signup,
+  login, and joining a shelter never enable it.
+- **Sunday lifecycle:** Needs a family → Confirmed → Waiting for
+  pics → Ready for post → Completed.
+- **Five starting shelters**, add-a-shelter flow in-app. Do not
+  hard-code a sixth.
+- **WhatsApp consent is not organizer UX.** Sign-in with a WhatsApp
+  code (or not opting out after the welcome message) is the opt-in;
+  families toggle WhatsApp messages in their own profile. STOP /
+  LEAVE / profile-off are never overridden.
+- **UX style:** minimal, plain words, one clear action per screen,
+  large tap targets, no internal jargon shown to volunteers, no
+  descriptive clutter. Brand: Annalakshmi by Sewa Seattle; deep
+  purple, maroon, gold, cream. Use theme colours, no hard-coded hex
+  scattered in components.
+
+## Setup and verification commands
+
+Docker (recommended):
+
+```bash
+cp .env.example .env     # local defaults work as-is
+make up                  # Postgres, Redis, backend
+make migrate
+make seed                # fictional demo data only
+make backend-test        # backend tests in the container
+make logs                # OTP codes print here in console mode
+make down
+```
+
+Mobile (needs Node 20+):
+
+```bash
+cd mobile
+npm install
+npx expo start           # or: npm run web
+npm run typecheck        # must pass
+```
+
+Backend without Docker (Python 3.12+; SQLite works for tests):
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_demo
+python manage.py runserver
+```
+
+Before asking for review, run what CI runs:
+
+```bash
+cd backend && python manage.py check && python manage.py makemigrations --check --dry-run && python manage.py test
+ruff check backend        # if ruff is available
+cd mobile && npm run typecheck
+```
+
+`make check` wraps backend tests + mobile typecheck + compose sanity.
+
+## How to work here
+
+- **Migrations:** every model change ships its migration in the same
+  PR. Never edit a migration already merged to `main`.
+- **Tests:** new backend logic needs tests, especially permissions
+  (who sees whose family/address), OTP, scheduling/offers,
+  accept/decline, party-join, awards, imports. Bug fixes need a
+  regression test that fails before the fix. Fictional data only.
+- **API changes** update `docs/api.md`; data changes update
+  `docs/data-model.md`; privacy-affecting changes update
+  `docs/privacy.md`. Docs are part of the change, not a follow-up.
+- **Config, not code:** host, domain, WhatsApp account, storage, and
+  store identity are environment variables (see
+  `docs/configuration.md` and `.env.example`). Add new choices there,
+  with safe local defaults, instead of hard-coding.
+- **Match the file you edit.** Fat models/services, thin views,
+  serializers validate, permissions on every endpoint. Mobile:
+  functional components + hooks, API calls through the shared client,
+  TypeScript strict, avoid `any` (comment why if unavoidable).
+- **Screenshots** for UI changes use fictional data and realistic
+  names (no numbers in names, no "demo/test" wording).
+- **Stuck or unsure about privacy/product scope?** Ask in the issue
+  before building. A short plan comment beats a wrong PR.
+- **Known next work** (check issues first): core organizer testing
+  fixes, name cleanup for number-only volunteers, production
+  hardening, app stores last.
