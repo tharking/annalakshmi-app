@@ -804,7 +804,7 @@ class MemberWhatsAppOptInView(APIView):
                         except (TypeError, ValueError):
                             raise OptInError(
                                 f"{key} must be a whole number or null.",
-                                code="invalid_config")
+                                code="invalid_config") from None
                         if value < 0 or value > 365:
                             raise OptInError(
                                 f"{key} must be between 0 and 365.",
