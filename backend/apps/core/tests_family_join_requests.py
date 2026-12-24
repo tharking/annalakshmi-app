@@ -356,3 +356,5 @@ class FamilyJoinRequestTests(AnnalakshmiAPITestCase):
         self.assertEqual(members.count(), 1)
         self.assertEqual(members.get().pk, unlinked.pk)
         self.assertEqual(members.get().user, newcomer)
+
+# CI trigger: family join requests.
