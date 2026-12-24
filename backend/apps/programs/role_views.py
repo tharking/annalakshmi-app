@@ -778,7 +778,42 @@ class MemberWhatsAppOptInView(APIView):
         mapping = None
         offer_result = None
         try:
-            if status_value in ("manual_only", "auto"):
+            if status_value == "config":
+                # Family overrides of program auto-scheduling
+                # defaults. Null clears back to the program default.
+                from apps.communications.models import WhatsAppOptIn
+                record, _ = WhatsAppOptIn.objects.get_or_create(
+                    program=program, family=family)
+                fields = {
+                    "gap_days": "auto_gap_days",
+                    "max_cooks_per_quarter":
+                        "auto_max_cooks_per_quarter",
+                    "confirmation_wait_days":
+                        "auto_confirmation_wait_days",
+                    "reminder_cadence_days":
+                        "auto_reminder_cadence_days",
+                }
+                changed = []
+                for key, field in fields.items():
+                    if key not in request.data:
+                        continue
+                    value = request.data.get(key)
+                    if value is not None:
+                        try:
+                            value = int(value)
+                        except (TypeError, ValueError):
+                            raise OptInError(
+                                f"{key} must be a whole number or null.",
+                                code="invalid_config")
+                        if value < 0 or value > 365:
+                            raise OptInError(
+                                f"{key} must be between 0 and 365.",
+                                code="invalid_config")
+                    setattr(record, field, value)
+                    changed.append(field)
+                if changed:
+                    record.save(update_fields=changed + ["updated_at"])
+            elif status_value in ("manual_only", "auto"):
                 if not basis.strip():
                     raise OptInError("A basis is required.",
                                      code="basis_required")
