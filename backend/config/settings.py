@@ -10,6 +10,7 @@ APP_ENVIRONMENT=production, startup validation fails loudly if a
 required value is missing or still a placeholder.
 """
 import os
+import sys
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -139,7 +140,9 @@ else:
 # (rate limits in action links + Meta connect must be shared across
 # processes); unset -> per-process local memory (local dev/tests).
 REDIS_URL = os.environ.get("REDIS_URL", "")
-if REDIS_URL:
+# Tests must not share a real Redis: rate-limit keys would leak
+# across test cases (CI provides REDIS_URL).
+if REDIS_URL and "test" not in sys.argv:
     CACHES = {"default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": REDIS_URL,
