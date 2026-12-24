@@ -38,6 +38,43 @@ TARGET_MIN, TARGET_MAX = 2, 3
 # or after one week after its last successful cooking party.
 AUTO_SCHEDULING_ELIGIBILITY_DAYS = 7
 
+
+def auto_scheduling_config(program, family=None):
+    """Resolved auto-scheduling settings: family override (on the
+    WhatsAppOptIn record) wins over the organizer's program
+    defaults. Defaults preserve the original behaviour: gap 7 days,
+    no quarterly cap, 3-day confirmation wait, daily reminder."""
+    config = {
+        "program_enabled": True,
+        "gap_days": AUTO_SCHEDULING_ELIGIBILITY_DAYS,
+        "max_cooks_per_quarter": 0,
+        "confirmation_wait_days": 3,
+        "reminder_cadence_days": 1,
+    }
+    if program is not None:
+        config.update(
+            program_enabled=bool(program.auto_scheduling_enabled),
+            gap_days=program.auto_gap_days,
+            max_cooks_per_quarter=program.auto_max_cooks_per_quarter,
+            confirmation_wait_days=program.auto_confirmation_wait_days,
+            reminder_cadence_days=program.auto_reminder_cadence_days)
+    if program is not None and family is not None:
+        from apps.communications.optin import get_opt_in
+        record = get_opt_in(program, family)
+        if record is not None:
+            for key, field in (
+                    ("gap_days", "auto_gap_days"),
+                    ("max_cooks_per_quarter",
+                     "auto_max_cooks_per_quarter"),
+                    ("confirmation_wait_days",
+                     "auto_confirmation_wait_days"),
+                    ("reminder_cadence_days",
+                     "auto_reminder_cadence_days")):
+                value = getattr(record, field)
+                if value is not None:
+                    config[key] = value
+    return config
+
 _UNSET = object()
 
 
@@ -134,11 +171,13 @@ def last_successful_cooking_party_date(program, family, today=None):
         program, [family.id], today=today).get(family.id)
 
 
-def auto_scheduling_eligible_from_date(last_cooking_party_date):
+def auto_scheduling_eligible_from_date(last_cooking_party_date,
+                                       gap_days=None):
     if last_cooking_party_date is None:
         return None
     return last_cooking_party_date + timedelta(
-        days=AUTO_SCHEDULING_ELIGIBILITY_DAYS)
+        days=AUTO_SCHEDULING_ELIGIBILITY_DAYS if gap_days is None
+        else gap_days)
 
 
 def auto_scheduling_eligibility(program, family, today=None,
@@ -154,7 +193,8 @@ def auto_scheduling_eligibility(program, family, today=None,
     if last_date is _UNSET:
         last_date = last_successful_cooking_party_date(
             program, family, today=today)
-    eligible_from = auto_scheduling_eligible_from_date(last_date)
+    gap = auto_scheduling_config(program, family)["gap_days"]
+    eligible_from = auto_scheduling_eligible_from_date(last_date, gap)
     last_iso = last_date.isoformat() if last_date else None
     eligible_iso = eligible_from.isoformat() if eligible_from else None
     is_eligible = eligible_from is None or today >= eligible_from
@@ -263,6 +303,32 @@ def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
     }
     payload.update(auto_scheduling_eligibility(
         program, family, today=today, last_date=last_date))
+    config = auto_scheduling_config(program, family)
+    payload["config"] = config
+    payload["program_auto_scheduling_enabled"] = config["program_enabled"]
+    overrides = {}
+    if program is not None and family is not None:
+        from apps.communications.optin import get_opt_in
+        record = get_opt_in(program, family)
+        if record is not None:
+            overrides = {
+                "gap_days": record.auto_gap_days,
+                "max_cooks_per_quarter":
+                    record.auto_max_cooks_per_quarter,
+                "confirmation_wait_days":
+                    record.auto_confirmation_wait_days,
+                "reminder_cadence_days":
+                    record.auto_reminder_cadence_days,
+            }
+    payload["config_overrides"] = overrides
+    if program is not None:
+        payload["program_config"] = {
+            "gap_days": program.auto_gap_days,
+            "max_cooks_per_quarter": program.auto_max_cooks_per_quarter,
+            "confirmation_wait_days":
+                program.auto_confirmation_wait_days,
+            "reminder_cadence_days": program.auto_reminder_cadence_days,
+        }
     return payload
 
 
@@ -536,6 +602,40 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
     return None, report
 
 
+def cooks_this_quarter(program, family, today=None):
+    """Successful + already-accepted cooks in today's calendar
+    quarter, for the max-cooks-per-quarter cap."""
+    today = today or timezone.localdate()
+    quarter_start = today.replace(
+        month=((today.month - 1) // 3) * 3 + 1, day=1)
+    quarter_end = (quarter_start.replace(year=quarter_start.year + 1)
+                   if quarter_start.month == 10 else
+                   quarter_start.replace(month=quarter_start.month + 3))
+    dates = set()
+    for when in ServiceRecord.objects.filter(
+            family=family, verified=True,
+            service_date__gte=quarter_start,
+            service_date__lt=quarter_end,
+            kind__in=[ServiceRecord.Kind.COOK_DELIVERY,
+                      ServiceRecord.Kind.COOKING_PARTY_HOST,
+                      ServiceRecord.Kind.COOKING_PARTY_JOIN,
+                      ServiceRecord.Kind.IMPORTED],
+            ).values_list("service_date", flat=True):
+        dates.add(when)
+    for when in ShiftOffer.objects.filter(
+            family=family,
+            status__in=[ShiftOffer.Status.ACCEPTED,
+                        ShiftOffer.Status.COMPLETED],
+            role__in=[ShiftOffer.Role.COOK,
+                      ShiftOffer.Role.COOK_DELIVERY],
+            shift__shelter__program=program,
+            shift__date__gte=quarter_start,
+            shift__date__lt=quarter_end,
+            ).values_list("shift__date", flat=True):
+        dates.add(when)
+    return len(dates)
+
+
 @transaction.atomic
 def offer_next_open_sunday_to_family(program, family, main_shelter,
                                      actor=None, today=None):
@@ -599,8 +699,15 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
             return done("already_offered", offer=existing)
         return done("already_accepted")
 
+    config = auto_scheduling_config(program, family)
+    if not config["program_enabled"]:
+        return done("program_auto_scheduling_off")
+    if cooks_this_quarter(program, family, today) >= \
+            config["max_cooks_per_quarter"] > 0:
+        return done("max_cooks_per_quarter")
     eligible_from = auto_scheduling_eligible_from_date(
-        last_successful_cooking_party_date(program, family, today=today))
+        last_successful_cooking_party_date(program, family, today=today),
+        config["gap_days"])
     earliest = max(today, eligible_from) if eligible_from else today
     # Dates the family already holds (any shelter) or declined at
     # the main shelter are never re-offered.
@@ -2597,7 +2704,10 @@ OFFER_EXPIRY_DAYS = 3
 
 def offer_expires_at(offer):
     from datetime import timedelta
-    return offer.offered_at + timedelta(days=OFFER_EXPIRY_DAYS)
+    wait = auto_scheduling_config(
+        offer.shift.shelter.program, offer.family
+    )["confirmation_wait_days"]
+    return offer.offered_at + timedelta(days=wait)
 
 
 def withdraw_offer(offer):
@@ -2717,11 +2827,11 @@ def expire_stale_offers(now=None, today=None):
     Sunday has passed; reopen their Sundays. Returns count."""
     now = now or timezone.now()
     today = today or timezone.localdate()
-    cutoff = now - timedelta(days=OFFER_EXPIRY_DAYS)
-    stale = list(ShiftOffer.objects.filter(
-        status=ShiftOffer.Status.OFFERED).filter(
-            Q(offered_at__lte=cutoff) | Q(shift__date__lt=today))
-        .select_related("shift"))
+    candidates = (ShiftOffer.objects.filter(
+        status=ShiftOffer.Status.OFFERED)
+        .select_related("shift", "shift__shelter", "family"))
+    stale = [o for o in candidates
+             if o.shift.date < today or offer_expires_at(o) <= now]
     for offer in stale:
         offer.status = ShiftOffer.Status.EXPIRED
         offer.responded_at = now
@@ -2733,6 +2843,38 @@ def expire_stale_offers(now=None, today=None):
             shift.status = Shift.Status.OPEN
             shift.save(update_fields=["status", "updated_at"])
     return len(stale)
+
+
+def remind_waiting_offers(today=None):
+    """Nudge families whose offer is still waiting, at the
+    configured cadence (family override wins). One reminder per
+    cadence window; cadence 0 means never. Returns count sent
+    (console mode logs only)."""
+    today = today or timezone.localdate()
+    now = timezone.now()
+    sent = 0
+    waiting = (ShiftOffer.objects.filter(
+        status=ShiftOffer.Status.OFFERED, shift__date__gte=today)
+        .select_related("shift", "shift__shelter", "family"))
+    for offer in waiting:
+        program = offer.shift.shelter.program
+        config = auto_scheduling_config(program, offer.family)
+        cadence = config["reminder_cadence_days"]
+        if not config["program_enabled"] or cadence <= 0:
+            continue
+        last = offer.last_offer_reminder_at or offer.offered_at
+        if now - last < timedelta(days=cadence):
+            continue
+        if offer_expires_at(offer) <= now:
+            continue
+        try:
+            nudge_offer(offer)
+        except Exception:
+            continue
+        offer.last_offer_reminder_at = now
+        offer.save(update_fields=["last_offer_reminder_at", "updated_at"])
+        sent += 1
+    return sent
 
 
 def run_daily_auto_scheduling(today=None, dry_run=False):
@@ -2759,8 +2901,10 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
     def skip(reason):
         report["skipped"][reason] = report["skipped"].get(reason, 0) + 1
 
+    report["reminded"] = 0
     if not dry_run:
         report["expired"] = expire_stale_offers(today=today)
+        report["reminded"] = remind_waiting_offers(today=today)
 
     records = (WhatsAppOptIn.objects.filter(
         auto_scheduling_enabled=True, auto_scheduling_opted_out=False)
@@ -2778,6 +2922,9 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
         main_shelter = main_shelter_for_family(program, family)
         if main_shelter is None or not main_shelter.is_active:
             skip("no_main_shelter")
+            continue
+        if not program.auto_scheduling_enabled:
+            skip("program_auto_scheduling_off")
             continue
         eligibility = auto_scheduling_eligibility(
             program, family, today=today)

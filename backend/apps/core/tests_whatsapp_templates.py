@@ -84,7 +84,7 @@ class TemplateComponentTests(AnnalakshmiAPITestCase):
         with patch("apps.communications.providers.urllib.request.urlopen",
                    return_value=fake) as mock:
             log = send_whatsapp(
-                "+14255550101", "sunday_cooking_slot",
+                "+14255550201", "sunday_cooking_slot",
                 payload={"template_params": PARAMS["offer"],
                          "button_payloads": [
                              button_payload("offer", a, "ref")
@@ -96,7 +96,7 @@ class TemplateComponentTests(AnnalakshmiAPITestCase):
                              "sunday_cooking_slot")
             self.assertEqual(
                 len(sent["template"]["components"]), 3)
-            log = send_whatsapp("+14255550101", "phone_change",
+            log = send_whatsapp("+14255550201", "phone_change",
                                 body="internal")
             self.assertEqual(log.status, "failed")
             self.assertEqual(mock.call_count, 1)
@@ -174,7 +174,7 @@ class OTPFailureSurfacingTests(AnnalakshmiAPITestCase):
     def test_cloud_unconfigured_otp_502_not_sent_claim(self):
         resp = self.client.post(
             "/api/v1/auth/otp/request/",
-            {"phone": "+14255550130"}, format="json")
+            {"phone": "+14255550230"}, format="json")
         self.assertEqual(resp.status_code, 502)
         self.assertEqual(resp.data["code"], "whatsapp_send_failed")
         self.assertNotIn("staging_demo_code", resp.data)

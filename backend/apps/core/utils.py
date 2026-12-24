@@ -9,6 +9,51 @@ def normalize_phone(raw):
     return "+" + digits if digits else ""
 
 
+def is_test_phone(phone):
+    """Fictional NANP test number: +1 <area> 555-01XX.
+
+    555-0100..555-0199 are reserved for fictional use, so these
+    numbers can never belong to a real person."""
+    digits = re.sub(r"\D", "", str(phone or ""))
+    if len(digits) == 10:
+        digits = "1" + digits
+    return bool(re.fullmatch(r"1\d{3}55501\d{2}", digits))
+
+
+def test_numbers_enabled():
+    """Fictional-pattern test numbers: staging/local only."""
+    from django.conf import settings
+    if getattr(settings, "APP_ENVIRONMENT", "") == "production":
+        return False
+    return bool(settings.DEBUG
+                or getattr(settings, "APP_ENVIRONMENT", "")
+                in ("staging", "local", "test", ""))
+
+
+def is_listed_test_phone(phone, program=None):
+    """On the organizer-controlled explicit test list (any program
+    when program is None). This is the ONLY test-number path in
+    production."""
+    normalized = normalize_phone(phone)
+    if program is not None:
+        return normalized in [normalize_phone(n) for n in
+                              (program.test_phone_numbers or [])]
+    from apps.programs.models import Program
+    return any(normalized in [normalize_phone(n) for n in
+                              (numbers or [])]
+               for numbers in Program.objects.values_list(
+                   "test_phone_numbers", flat=True))
+
+
+def is_test_number(phone, program=None):
+    """Prefilled code + no WhatsApp: listed numbers everywhere
+    (organizer-controlled), fictional 555-01XX pattern in
+    staging/local only."""
+    if is_listed_test_phone(phone, program):
+        return True
+    return is_test_phone(phone) and test_numbers_enabled()
+
+
 def mask_phone(phone):
     digits = re.sub(r"\D", "", str(phone or ""))
     return ("***-***-" + digits[-4:]) if len(digits) >= 4 else "***"

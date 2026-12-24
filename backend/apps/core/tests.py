@@ -150,7 +150,7 @@ class OTPTests(AnnalakshmiAPITestCase):
         fake.__exit__ = lambda *_: False
         with patch("urllib.request.urlopen", return_value=fake):
             resp = self.client.post("/api/v1/auth/otp/request/",
-                                    {"phone": "+14255550198"},
+                                    {"phone": "+14255550298"},
                                     format="json")
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("staging_demo_code", resp.data)

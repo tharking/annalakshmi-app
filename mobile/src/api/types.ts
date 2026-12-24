@@ -34,6 +34,13 @@ export interface Program {
    * own shelters otherwise. */
   organizer_shelter_ids?: string[];
   shelters?: Shelter[]; selected_shelter_slug?: string;
+  /** Organizer auto-scheduling defaults (family overrides win). */
+  auto_scheduling_enabled?: boolean;
+  auto_gap_days?: number;
+  auto_max_cooks_per_quarter?: number;
+  auto_confirmation_wait_days?: number;
+  auto_reminder_cadence_days?: number;
+  test_phone_numbers?: string[];
 }
 
 /** One entry of auth/me `program_roles`. */
@@ -209,6 +216,18 @@ export interface AutoSchedulingInfo {
   auto_scheduling_eligible_from?: string | null;
   eligible_from?: string | null;
   eligibility_date?: string | null;
+  config?: AutoSchedulingConfig;
+  config_overrides?: Partial<Record<keyof AutoSchedulingConfig, number | null>>;
+  program_config?: Partial<AutoSchedulingConfig>;
+  program_auto_scheduling_enabled?: boolean;
+}
+
+export interface AutoSchedulingConfig {
+  program_enabled?: boolean;
+  gap_days: number;
+  max_cooks_per_quarter: number;
+  confirmation_wait_days: number;
+  reminder_cadence_days: number;
 }
 export type OptInStrictness = 'attestation_allowed' | 'confirmation_required';
 /** What a supervisor may record via whatsapp-opt-in/ (basis mandatory). */

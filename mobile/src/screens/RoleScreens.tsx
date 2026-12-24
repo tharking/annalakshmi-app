@@ -912,6 +912,8 @@ export function VolunteerDetailScreen(
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [autoBusy, setAutoBusy] = useState(false);
+  const [autoCfg, setAutoCfg] = useState({ gap: '', maxQuarter: '',
+    wait: '', cadence: '' });
   const [autoNotice, setAutoNotice] = useState<string | undefined>();
   const [autoError, setAutoError] = useState<string | undefined>();
   // Family members section: one member form at a time
@@ -941,6 +943,12 @@ export function VolunteerDetailScreen(
         contact_email: d.contact_email ?? '',
         primary_name: d.primary_name ?? '', primary_phone: d.primary_phone ?? '',
       });
+      const ov = d.auto_scheduling?.config_overrides ?? {};
+      const show = (v?: number | null) => (v == null ? '' : String(v));
+      setAutoCfg({ gap: show(ov.gap_days),
+        maxQuarter: show(ov.max_cooks_per_quarter),
+        wait: show(ov.confirmation_wait_days),
+        cadence: show(ov.reminder_cadence_days) });
     }
   }, [detail.data]);
 
@@ -1093,6 +1101,31 @@ export function VolunteerDetailScreen(
     } finally { setMemberBusy(false); }
   };
 
+
+  const saveAutoConfig = async () => {
+    if (!slug) return;
+    const parse = (v: string) => {
+      if (!v.trim()) return null;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 0 || n > 365) {
+        throw new Error('Numbers must be whole, 0 to 365, or blank.');
+      }
+      return n;
+    };
+    setAutoBusy(true); setAutoError(undefined); setAutoNotice(undefined);
+    try {
+      await api.setFamilyAutoConfig(slug, familyId, {
+        gap_days: parse(autoCfg.gap),
+        max_cooks_per_quarter: parse(autoCfg.maxQuarter),
+        confirmation_wait_days: parse(autoCfg.wait),
+        reminder_cadence_days: parse(autoCfg.cadence),
+      });
+      setAutoNotice('Family numbers saved.');
+      await detail.reload();
+    } catch (e) {
+      setAutoError(errText(e, 'Family numbers were not saved.'));
+    } finally { setAutoBusy(false); }
+  };
 
   /** Explicit organizer switch for auto-scheduling (off by
    * default). Turning on requires picking the main shelter first
@@ -1468,6 +1501,21 @@ export function VolunteerDetailScreen(
               onPress={() => void toggleAutoScheduling(true)} />
           </>
         )}
+        <Text style={typography.body}>This family only (blank = program default)</Text>
+        <TextField label="Gap after a cook (days)" value={autoCfg.gap}
+          keyboardType="number-pad"
+          onChangeText={(v) => setAutoCfg((a) => ({ ...a, gap: v }))} />
+        <TextField label="Max cooks per quarter (0 = no limit)"
+          value={autoCfg.maxQuarter} keyboardType="number-pad"
+          onChangeText={(v) => setAutoCfg((a) => ({ ...a, maxQuarter: v }))} />
+        <TextField label="Wait for reply (days)" value={autoCfg.wait}
+          keyboardType="number-pad"
+          onChangeText={(v) => setAutoCfg((a) => ({ ...a, wait: v }))} />
+        <TextField label="Remind every (days, 0 = never)"
+          value={autoCfg.cadence} keyboardType="number-pad"
+          onChangeText={(v) => setAutoCfg((a) => ({ ...a, cadence: v }))} />
+        <Button title="Save" variant="secondary" loading={autoBusy}
+          onPress={() => void saveAutoConfig()} />
       </Card>
       <Text style={typography.heading}>Sunday history</Text>
       {history.loading ? <Loading />

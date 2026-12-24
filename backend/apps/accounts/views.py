@@ -63,6 +63,13 @@ class OTPRequestView(APIView):
             return _otp_error_response(exc)
         data = {"detail": "Code sent on WhatsApp.", "phone": challenge.phone,
                 "expires_in_minutes": settings.OTP_EXPIRY_MINUTES}
+        from apps.core.utils import is_test_number
+        if is_test_number(challenge.phone, program):
+            data["is_test_number"] = True
+            data["test_code"] = code
+            data["detail"] = (
+                "Test number: no WhatsApp message was sent. "
+                "Use the prefilled code.")
         if settings.DEBUG:
             # Local testing only. Never present when DEBUG is off.
             data["dev_code"] = code
@@ -188,6 +195,13 @@ class PhoneChangeRequestView(APIView):
         data = {"detail": "Code sent on WhatsApp to your new number.",
                 "new_phone": challenge.phone,
                 "expires_in_minutes": settings.OTP_EXPIRY_MINUTES}
+        from apps.core.utils import is_test_number
+        if is_test_number(challenge.phone, program):
+            data["is_test_number"] = True
+            data["test_code"] = code
+            data["detail"] = (
+                "Test number: no WhatsApp message was sent. "
+                "Use the prefilled code.")
         if settings.DEBUG:
             data["dev_code"] = code
         if staging_code_shown(program):

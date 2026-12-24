@@ -74,6 +74,13 @@ class Command(BaseCommand):
             shelters[name] = shelter
         self.stdout.write(f"Shelters: {', '.join(shelters)}")
 
+        # Test organizer: prefilled code, no WhatsApp (see
+        # ensure_test_organizer warning; seed data is fictional).
+        test_organizer, _ = User.objects.get_or_create(
+            phone="+15555555555", defaults={"name": "Test Organizer"})
+        ProgramSupervisor.objects.update_or_create(
+            program=program, user=test_organizer,
+            defaults={"is_active": True})
         supervisor, _ = User.objects.get_or_create(
             phone="+15550100002",
             defaults={"name": "Meera Nair"})

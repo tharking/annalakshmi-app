@@ -277,7 +277,7 @@ class ProviderResolutionTests(AnnalakshmiAPITestCase):
         fake.__exit__ = lambda s, *a: False
         with patch("apps.communications.providers.urllib.request.urlopen",
                    return_value=fake) as mock_open:
-            log = send_whatsapp("+15125550100", body="code 123456",
+            log = send_whatsapp("+15125550200", body="code 123456",
                                 payload={"code": "123456"},
                                 program=self.program, template_kind="otp")
         self.assertEqual(log.status, "sent")

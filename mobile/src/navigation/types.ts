@@ -11,7 +11,7 @@ export type AuthStackParamList = {
   SignIn: SignupParams | undefined;
   /** devCode: demo OTP from the API, only ever set in __DEV__ builds
    * when the backend has DEBUG on (it withholds dev_code otherwise). */
-  OtpVerify: { phone: string; devCode?: string } & SignupParams;
+  OtpVerify: { phone: string; devCode?: string; isTestNumber?: boolean } & SignupParams;
 };
 /** Join-program path for a signed-in user with no roles/memberships.
  * Supervisor/coordinator users never see this as a wall. There is

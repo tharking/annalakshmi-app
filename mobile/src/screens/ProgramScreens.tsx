@@ -74,6 +74,9 @@ export function ProgramSettingsScreen() {
   const { currentProgram, refreshPrograms } = useAuth();
   const [form, setForm] = useState({ name: '', brand_name: '', tagline: '',
     city: '', region: '', description: '', logo_url: '' });
+  const [auto, setAuto] = useState({ enabled: true, gap: '7',
+    maxQuarter: '0', wait: '3', cadence: '1' });
+  const [testNumbers, setTestNumbers] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -89,6 +92,14 @@ export function ProgramSettingsScreen() {
         description: currentProgram.description ?? '',
         logo_url: currentProgram.logo_url ?? '',
       });
+      setAuto({
+        enabled: currentProgram.auto_scheduling_enabled !== false,
+        gap: String(currentProgram.auto_gap_days ?? 7),
+        maxQuarter: String(currentProgram.auto_max_cooks_per_quarter ?? 0),
+        wait: String(currentProgram.auto_confirmation_wait_days ?? 3),
+        cadence: String(currentProgram.auto_reminder_cadence_days ?? 1),
+      });
+      setTestNumbers((currentProgram.test_phone_numbers ?? []).join(', '));
     }
   }, [currentProgram]);
 
@@ -102,7 +113,23 @@ export function ProgramSettingsScreen() {
   const save = async () => {
     setBusy(true); setNotice(undefined); setError(undefined);
     try {
-      await api.updateProgram(currentProgram.slug, form);
+      const num = (v: string) => {
+        const n = Number(v);
+        if (!Number.isInteger(n) || n < 0 || n > 365) {
+          throw new Error('Auto-scheduling numbers must be whole, 0 to 365.');
+        }
+        return n;
+      };
+      await api.updateProgram(currentProgram.slug, {
+        ...form,
+        auto_scheduling_enabled: auto.enabled,
+        auto_gap_days: num(auto.gap),
+        auto_max_cooks_per_quarter: num(auto.maxQuarter),
+        auto_confirmation_wait_days: num(auto.wait),
+        auto_reminder_cadence_days: num(auto.cadence),
+        test_phone_numbers: testNumbers.split(',')
+          .map((n) => n.trim()).filter(Boolean),
+      });
       await refreshPrograms();
       setNotice('Settings saved. Signup links now show the update.');
     } catch (e) {
@@ -147,6 +174,42 @@ export function ProgramSettingsScreen() {
         onChangeText={(v) => set({ description: v })} />
       <TextField label="Logo URL (optional)" value={form.logo_url}
         onChangeText={(v) => set({ logo_url: v })} autoCapitalize="none" />
+      <Card>
+        <Text style={typography.heading}>Auto-scheduling</Text>
+        <ToggleRow label="Auto-scheduling on"
+          description="Off pauses all automatic Sunday offers."
+          value={auto.enabled}
+          onChange={(v) => setAuto((a) => ({ ...a, enabled: v }))} />
+        <TextField label="Gap after a cook (days)" value={auto.gap}
+          keyboardType="number-pad"
+          onChangeText={(v) => setAuto((a) => ({ ...a, gap: v }))} />
+        <TextField label="Max cooks per family per quarter (0 = no limit)"
+          value={auto.maxQuarter} keyboardType="number-pad"
+          onChangeText={(v) => setAuto((a) => ({ ...a, maxQuarter: v }))} />
+        <TextField label="Wait for reply (days)" value={auto.wait}
+          keyboardType="number-pad"
+          onChangeText={(v) => setAuto((a) => ({ ...a, wait: v }))} />
+        <TextField label="Remind every (days, 0 = never)" value={auto.cadence}
+          keyboardType="number-pad"
+          onChangeText={(v) => setAuto((a) => ({ ...a, cadence: v }))} />
+        <Text style={typography.small}>
+          Defaults for every family. A family can have its own
+          numbers from its volunteer page.
+        </Text>
+      </Card>
+      <Card>
+        <Text style={typography.heading}>Test numbers</Text>
+        <TextField label="Test numbers (comma separated)"
+          value={testNumbers} onChangeText={setTestNumbers}
+          keyboardType="phone-pad" autoCapitalize="none" />
+        <Text style={typography.small}>
+          Listed numbers sign in with a prefilled code and no
+          WhatsApp message. Warning: anyone who knows a listed
+          number can sign in as it, so a listed organizer number
+          exposes real data to anyone with the link. Keep the
+          list empty in production unless you mean it.
+        </Text>
+      </Card>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Save" onPress={save} loading={busy} />

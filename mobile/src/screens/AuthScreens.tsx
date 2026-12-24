@@ -84,7 +84,8 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
         // Backend returns a shown code only in dev, or in staging
         // while no real WhatsApp provider sends. With the cloud
         // provider there is no code here: it was sent on WhatsApp.
-        devCode: result.dev_code ?? result.staging_demo_code,
+        devCode: result.test_code ?? result.dev_code ?? result.staging_demo_code,
+        isTestNumber: Boolean(result.is_test_number),
       });
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
     finally { setBusy(false); }
@@ -136,7 +137,8 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
         // Backend returns a shown code only in dev, or in staging
         // while no real WhatsApp provider sends. With the cloud
         // provider there is no code here: it was sent on WhatsApp.
-        devCode: result.dev_code ?? result.staging_demo_code,
+        devCode: result.test_code ?? result.dev_code ?? result.staging_demo_code,
+        isTestNumber: Boolean(result.is_test_number),
       });
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
     finally { setBusy(false); }
@@ -203,7 +205,7 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
     setError(undefined);
     try {
       const result = await api.requestOtp(phone, route.params.programSlug);
-      const demo = result.dev_code ?? result.staging_demo_code;
+      const demo = result.test_code ?? result.dev_code ?? result.staging_demo_code;
       setResendIn(demo ? 0 : 60);
       if (demo) {
         setDevCode(demo); setCode(demo);
@@ -225,11 +227,16 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       <LogoHeader compact />
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>
-        {devCode
-          ? `Code for ${phone} is filled in below.`
-          : `Code sent on WhatsApp to ${phone}.`}
+        {route.params.isTestNumber
+          ? `Test number ${phone}: no WhatsApp message was sent. `
+            + 'The code is filled in below.'
+          : devCode
+            ? `Code for ${phone} is filled in below.`
+            : `Code sent on WhatsApp to ${phone}.`}
       </Text>
-      {showDemoCode && devCode ? (
+      {route.params.isTestNumber ? (
+        <Notice message="Test number — staging/local only. No WhatsApp sent." />
+      ) : showDemoCode && devCode ? (
         <Notice message="Code filled in below." />
       ) : null}
       <TextField label="6-digit code" value={code} onChangeText={onCodeChange}

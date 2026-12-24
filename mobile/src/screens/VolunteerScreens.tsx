@@ -861,9 +861,11 @@ export function PhoneChangeScreen() {
     try {
       const result = await api.requestPhoneChange(newPhone.trim(), currentProgram?.slug);
       setCodeSent(true);
-      const shownCode = result.staging_demo_code ?? result.dev_code;
+      const shownCode = result.test_code ?? result.staging_demo_code ?? result.dev_code;
       if (shownCode) setCode(shownCode);
-      setNotice(shownCode
+      setNotice(result.is_test_number
+        ? 'Test number: no WhatsApp message was sent. The code is filled in below — tap Verify to confirm the change.'
+        : shownCode
         ? 'Preview only: no WhatsApp message was sent. The code is filled in below — tap Verify to confirm the change.'
         : (result.detail
           ?? `A WhatsApp code was sent to ${newPhone.trim()}. Enter it to confirm the change.`));

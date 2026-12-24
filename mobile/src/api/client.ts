@@ -131,7 +131,7 @@ export const api = {
   // --- Auth: phone + WhatsApp OTP only. Signing in creates a user and
   // nothing else (no family/volunteer profile is forced).
   requestOtp: (phone: string, programSlug?: string) =>
-    request<{ detail?: string; dev_code?: string; staging_demo_code?: string }>('auth/otp/request/', {
+    request<{ detail?: string; dev_code?: string; staging_demo_code?: string; test_code?: string; is_test_number?: boolean }>('auth/otp/request/', {
       method: 'POST', auth: false,
       body: { phone, ...(programSlug ? { program_slug: programSlug } : {}) },
     }),
@@ -156,6 +156,7 @@ export const api = {
     request<{
       detail?: string; new_phone?: string;
       dev_code?: string; staging_demo_code?: string;
+      test_code?: string; is_test_number?: boolean;
     }>(
       'me/phone-change/request/', {
         method: 'POST',
@@ -332,6 +333,16 @@ export const api = {
       { method: 'POST', body: { status, basis,
         ...(mainShelterId !== undefined && mainShelterId !== null
           ? { main_shelter_id: mainShelterId } : {}) } }),
+  /** Family overrides of program auto-scheduling defaults.
+   * Null clears back to the program default. */
+  setFamilyAutoConfig: (slug: string, familyId: Id, body: {
+    gap_days?: number | null;
+    max_cooks_per_quarter?: number | null;
+    confirmation_wait_days?: number | null;
+    reminder_cadence_days?: number | null;
+  }) => request<{ auto_scheduling?: AutoSchedulingInfo }>(
+    `programs/${enc(slug)}/members/${familyId}/whatsapp-opt-in/`,
+    { method: 'POST', body: { status: 'config', ...body } }),
   duplicateReviews: (slug: string, status: 'open' | 'all' = 'open') =>
     list<DuplicatePhoneReview>(
       `programs/${enc(slug)}/duplicate-reviews/${qs({ status })}`),
