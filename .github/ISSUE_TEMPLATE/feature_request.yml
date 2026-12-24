@@ -1,0 +1,23 @@
+name: Feature request
+description: A volunteer or organizer problem worth solving.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: "As a volunteer/organizer, I need … so that … . Who hits this, and how often?"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed solution
+      description: Smallest change that would help. Note anything it must not break (privacy, WhatsApp-only sign-in, grouped Sundays).
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: This request contains no real volunteer data or secrets.
+          required: true
