@@ -1,7 +1,9 @@
 import React from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NavigationContainer, type LinkingOptions } from '@react-navigation/native';
+import {
+  NavigationContainer, getPathFromState, type LinkingOptions,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AppIcon } from '../components/ui';
@@ -34,7 +36,9 @@ import {
 } from '../screens/VolunteerScreens';
 import { colors } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
-import { replaceWebUrl, stripSensitiveWebUrl } from '../utils/safeUrl';
+import {
+  replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
+} from '../utils/safeUrl';
 import type {
   AuthStackParamList, MainStackParamList, OnboardingStackParamList, TabParamList,
 } from './types';
@@ -67,19 +71,13 @@ const linking: LinkingOptions<AuthStackParamList> = {
   config: {
     screens: {
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
-      SignIn: 'signin',
-      // Phone/code params stay in memory, never in the URL (#11):
-      // React Navigation would otherwise serialize them as a query.
-      OtpVerify: {
-        path: 'verify',
-        stringify: {
-          phone: () => undefined,
-          devCode: () => undefined,
-          isTestNumber: () => undefined,
-        },
-      },
+      SignIn: 'signin', OtpVerify: 'verify',
     },
   },
+  // Phone/code params stay in memory, never in the URL (#11):
+  // React Navigation would otherwise serialize them as a query.
+  getPathFromState: (state, options) =>
+    stripSensitiveParams(getPathFromState(state, options)),
 };
 
 /**
