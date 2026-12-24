@@ -114,6 +114,10 @@ def primary_to_group(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    # Data migration updates FK rows, then RemoveField ALTERs the
+    # same tables: inside one transaction Postgres refuses with
+    # "pending trigger events". Non-atomic lets each step commit.
+    atomic = False
 
     dependencies = [
         ("shifts", "0010_shelter_coords_shift_grouping"),
