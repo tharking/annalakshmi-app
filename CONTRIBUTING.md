@@ -9,7 +9,9 @@ contribution is easy — and so volunteer data stays safe.
 
 ## Before you start
 
-1. Read the [README](README.md) quickstart and get the app running.
+1. Read [AGENTS.md](AGENTS.md) (hard rules and settled product
+   decisions; AI assistants must follow it too), then the
+   [README](README.md) quickstart and get the app running.
 2. Skim [docs/architecture.md](docs/architecture.md) and
    [docs/privacy.md](docs/privacy.md). The privacy rules are not optional.
 3. Pick an issue. Issues labelled `good first issue` are sized for
