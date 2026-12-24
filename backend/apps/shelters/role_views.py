@@ -387,7 +387,7 @@ class ShelterCoordinatorDetailView(APIView):
                 {"detail": "Only an organizer with setup access can remove "
                            "organizers for a shelter."},
                 status=403)
-        assignment = get_object_or_404(
+        get_object_or_404(
             CoordinatorAssignment, shelter=shelter, user_id=user_id)
         program = shelter.program
         from apps.programs.models import ProgramSupervisor
