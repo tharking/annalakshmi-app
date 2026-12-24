@@ -13,7 +13,6 @@ from apps.communications.models import WhatsAppOptIn
 from apps.families.models import Consent
 from apps.programs.models import (
     Program,
-    ProgramMembership,
     ProgramSupervisor,
     get_default_program,
 )
