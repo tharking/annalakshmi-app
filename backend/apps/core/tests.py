@@ -525,7 +525,14 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
             "WHATSAPP_OTP_TEMPLATE": "otp", "WHATSAPP_OFFER_TEMPLATE": "offer",
             "WHATSAPP_REMINDER_1MONTH_TEMPLATE": "r1",
             "WHATSAPP_REMINDER_1WEEK_TEMPLATE": "r2",
-            "MEDIA_STORAGE_BACKEND": "local",
+            "MEDIA_STORAGE_BACKEND": "s3",
+            "AWS_STORAGE_BUCKET_NAME": "annalakshmi-prod", "AWS_ACCESS_KEY_ID": "key12345",
+            "AWS_SECRET_ACCESS_KEY": "secret12345",
+            "PROGRAM_SECRETS_ENCRYPTION_KEY": "encryption-key-123",
+            "WHATSAPP_WEBHOOK_VERIFY_TOKEN": "verify-token-123",
+            "WHATSAPP_APP_SECRET": "app-secret-123",
+            "WHATSAPP_BUSINESS_ACCOUNT_ID": "123456789",
+            "CORS_ALLOWED_ORIGINS": ["https://join.sewa.example.net"],
             "SOCIAL_POSTING_ENABLED": False, "SOCIAL_POSTING_MODE": "dry_run",
             "FACEBOOK_POSTING_ENABLED": False, "INSTAGRAM_POSTING_ENABLED": False,
         }
@@ -723,8 +730,12 @@ class HealthzTests(AnnalakshmiAPITestCase):
                 payload = {"id": "5555666677778888", "name": "Annalakshmi"}
             return io.BytesIO(json.dumps(payload).encode())
 
+        staff = make_user("+14255550199", staff=True)
+        token = Token.objects.create(user=staff)
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            resp = self.client.get("/healthz/?debug=whatsapp")
+            resp = self.client.get(
+                "/healthz/?debug=whatsapp",
+                HTTP_AUTHORIZATION=f"Token {token.key}")
         self.assertEqual(resp.status_code, 200)
         mgmt = resp.json()["whatsapp"]["management_api"]
         self.assertTrue(mgmt["waba_read"]["ok"])
@@ -750,7 +761,14 @@ class HealthzTests(AnnalakshmiAPITestCase):
             "WHATSAPP_OFFER_TEMPLATE": "shift_offer",
             "WHATSAPP_REMINDER_1MONTH_TEMPLATE": "reminder_1month",
             "WHATSAPP_REMINDER_1WEEK_TEMPLATE": "reminder_1week",
-            "MEDIA_STORAGE_BACKEND": "local",
+            "MEDIA_STORAGE_BACKEND": "s3",
+            "AWS_STORAGE_BUCKET_NAME": "annalakshmi-prod", "AWS_ACCESS_KEY_ID": "key12345",
+            "AWS_SECRET_ACCESS_KEY": "secret12345",
+            "PROGRAM_SECRETS_ENCRYPTION_KEY": "encryption-key-123",
+            "WHATSAPP_WEBHOOK_VERIFY_TOKEN": "verify-token-123",
+            "WHATSAPP_APP_SECRET": "app-secret-123",
+            "WHATSAPP_BUSINESS_ACCOUNT_ID": "123456789",
+            "CORS_ALLOWED_ORIGINS": ["https://join.sewa.example.net"],
         }
         self.assertEqual(production_config_errors(cfg), [])
 

@@ -128,10 +128,22 @@ def healthz(request):
     # debug_token app/scopes. Never token/secret values. Needed
     # Dec 22: Meta 190 and staff log unreachable while OTP fails.
     if (request.GET.get("debug") == "whatsapp"
-            and settings.APP_ENVIRONMENT == "staging"):
+            and settings.APP_ENVIRONMENT == "staging"
+            and _is_staff_request(request)):
         whatsapp.update(_whatsapp_debug(config))
     return JsonResponse({"status": "ok", "database": "ok",
                          "whatsapp": whatsapp})
+
+
+def _is_staff_request(request):
+    """Deep diagnostics need a staff session or staff API token."""
+    if getattr(request, "user", None) is not None and request.user.is_authenticated:
+        return bool(request.user.is_staff)
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Token "):
+        from rest_framework.authtoken.models import Token
+        return Token.objects.filter(key=auth[6:].strip(), user__is_staff=True).exists()
+    return False
 
 
 def _suffix(value):

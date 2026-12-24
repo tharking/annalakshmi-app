@@ -366,7 +366,9 @@ def production_config_errors(cfg=None):
             "INSTAGRAM_POSTING_ENABLED", "INSTAGRAM_BUSINESS_ACCOUNT_ID",
             "INSTAGRAM_ACCESS_TOKEN", "META_APP_ID", "META_APP_SECRET",
             "WHATSAPP_APP_SECRET", "META_EMBEDDED_SIGNUP_CONFIG_ID",
-            "META_FACEBOOK_LOGIN_CONFIG_ID", "META_CONNECT_REDIRECT_URI")}
+            "META_FACEBOOK_LOGIN_CONFIG_ID", "META_CONNECT_REDIRECT_URI",
+            "PROGRAM_SECRETS_ENCRYPTION_KEY", "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+            "WHATSAPP_BUSINESS_ACCOUNT_ID", "CORS_ALLOWED_ORIGINS")}
         cfg["DATABASE_CONFIGURED"] = bool(
             os.environ.get("DATABASE_URL") or os.environ.get("PGDATABASE"))
     errors = []
@@ -402,11 +404,19 @@ def production_config_errors(cfg=None):
                  "WHATSAPP_REMINDER_1WEEK_TEMPLATE"):
         if not cfg.get(name):
             errors.append(f"{name} is required in production")
-    if cfg.get("MEDIA_STORAGE_BACKEND") == "s3":
-        for name in ("AWS_STORAGE_BUCKET_NAME", "AWS_ACCESS_KEY_ID",
-                     "AWS_SECRET_ACCESS_KEY"):
-            if not cfg.get(name):
-                errors.append(f"{name} is required when MEDIA_STORAGE_BACKEND=s3")
+    if cfg.get("MEDIA_STORAGE_BACKEND") != "s3":
+        errors.append("MEDIA_STORAGE_BACKEND must be s3 in production "
+                      "(local/container media is not durable)")
+    for name in ("AWS_STORAGE_BUCKET_NAME", "AWS_ACCESS_KEY_ID",
+                 "AWS_SECRET_ACCESS_KEY", "PROGRAM_SECRETS_ENCRYPTION_KEY",
+                 "WHATSAPP_WEBHOOK_VERIFY_TOKEN", "WHATSAPP_APP_SECRET",
+                 "WHATSAPP_BUSINESS_ACCOUNT_ID"):
+        if _is_placeholder(cfg.get(name)) or len(str(cfg.get(name) or "")) < 8:
+            errors.append(f"{name} is required in production")
+    if "*" in (cfg.get("ALLOWED_HOSTS") or []):
+        errors.append("DJANGO_ALLOWED_HOSTS must not contain * in production")
+    if any("localhost" in str(o) or o == "*" for o in (cfg.get("CORS_ALLOWED_ORIGINS") or [])):
+        errors.append("CORS_ALLOWED_ORIGINS must list only production https origins")
     if cfg.get("SOCIAL_POSTING_ENABLED") and cfg.get("SOCIAL_POSTING_MODE") == "live":
         if cfg.get("FACEBOOK_POSTING_ENABLED") and not (
                 cfg.get("FACEBOOK_PAGE_ID") and cfg.get("FACEBOOK_PAGE_ACCESS_TOKEN")):
