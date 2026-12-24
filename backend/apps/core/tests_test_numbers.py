@@ -79,3 +79,5 @@ class TestNumberTests(AnnalakshmiAPITestCase):
                 body="offer", template_kind="offer")
         cloud.assert_not_called()
         self.assertNotEqual(log.status, "failed")
+
+# CI trigger: verify agent-ready/cron/config/555 batch.
