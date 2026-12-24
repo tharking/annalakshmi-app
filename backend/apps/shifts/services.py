@@ -611,7 +611,8 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
     ).values_list("shift__date", flat=True))
     declined_shift_ids = set(ShiftOffer.objects.filter(
         family=family, shift__shelter=main_shelter,
-        status=ShiftOffer.Status.DECLINED,
+        status__in=[ShiftOffer.Status.DECLINED,
+                    ShiftOffer.Status.EXPIRED],
     ).values_list("shift_id", flat=True))
 
     candidates = (Shift.objects.select_for_update(of=("self",))
@@ -2703,3 +2704,106 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
         "updated_at"])
     _propagate_status(shift)
     return shift
+
+
+# --- Daily auto-scheduling cron: expire stale offers, then scan
+# enabled families whose one-week wait has passed and offer the next
+# open Sunday. Run by `python manage.py run_auto_scheduling` daily.
+# Sends go through the normal policy-checked notify path; in
+# console mode (local/tests) nothing real is sent. ---
+
+def expire_stale_offers(now=None, today=None):
+    """Expire pending offers older than OFFER_EXPIRY_DAYS or whose
+    Sunday has passed; reopen their Sundays. Returns count."""
+    now = now or timezone.now()
+    today = today or timezone.localdate()
+    cutoff = now - timedelta(days=OFFER_EXPIRY_DAYS)
+    stale = list(ShiftOffer.objects.filter(
+        status=ShiftOffer.Status.OFFERED).filter(
+            Q(offered_at__lte=cutoff) | Q(shift__date__lt=today))
+        .select_related("shift"))
+    for offer in stale:
+        offer.status = ShiftOffer.Status.EXPIRED
+        offer.responded_at = now
+        offer.save(update_fields=["status", "responded_at", "updated_at"])
+        shift = offer.shift
+        if shift.status == Shift.Status.OFFERED and not shift.offers.filter(
+                status__in=[ShiftOffer.Status.OFFERED,
+                            ShiftOffer.Status.ACCEPTED]).exists():
+            shift.status = Shift.Status.OPEN
+            shift.save(update_fields=["status", "updated_at"])
+    return len(stale)
+
+
+def run_daily_auto_scheduling(today=None, dry_run=False):
+    """One cron pass. Returns a counts/reasons report (no names or
+    phone numbers, safe to log).
+
+    Order matters: expire first so a family whose offer went stale
+    can be offered a later Sunday in the same pass (the expired
+    Sunday itself is never re-offered to them). A family is scanned
+    only when auto-scheduling is explicitly enabled, a main shelter
+    is set, the one-week-after-last-party date has arrived, they
+    hold no live offer/assignment, and they have not declined in
+    the last DECLINE_COOLDOWN_DAYS. Sundays are generated 12 weeks
+    ahead at each enabled family's main shelter so a newly eligible
+    family is not blocked by missing shift rows.
+    """
+    from apps.communications.models import WhatsAppOptIn
+    from apps.programs.models import ProgramMembership
+
+    today = today or timezone.localdate()
+    report = {"expired": 0, "scanned": 0, "offered": 0,
+              "skipped": {}, "dry_run": dry_run}
+
+    def skip(reason):
+        report["skipped"][reason] = report["skipped"].get(reason, 0) + 1
+
+    if not dry_run:
+        report["expired"] = expire_stale_offers(today=today)
+
+    records = (WhatsAppOptIn.objects.filter(
+        auto_scheduling_enabled=True, auto_scheduling_opted_out=False)
+        .exclude(status=WhatsAppOptIn.Status.OPTED_OUT)
+        .select_related("program", "family")
+        .order_by("program_id", "family_id"))
+    for record in records:
+        program, family = record.program, record.family
+        report["scanned"] += 1
+        if not ProgramMembership.objects.filter(
+                program=program, family=family,
+                status=ProgramMembership.Status.ACTIVE).exists():
+            skip("membership_not_active")
+            continue
+        main_shelter = main_shelter_for_family(program, family)
+        if main_shelter is None or not main_shelter.is_active:
+            skip("no_main_shelter")
+            continue
+        eligibility = auto_scheduling_eligibility(
+            program, family, today=today)
+        if not eligibility["is_eligible"]:
+            skip("waiting_one_week_after_party")
+            continue
+        if ShiftOffer.objects.filter(
+                family=family, shift__date__gte=today,
+                status__in=[ShiftOffer.Status.OFFERED,
+                            ShiftOffer.Status.ACCEPTED]).exists():
+            skip("already_offered_or_accepted")
+            continue
+        cooldown_start = today - timedelta(days=DECLINE_COOLDOWN_DAYS)
+        if ShiftOffer.objects.filter(
+                family=family, status=ShiftOffer.Status.DECLINED,
+                responded_at__date__gte=cooldown_start).exists():
+            skip("decline_cooldown")
+            continue
+        if dry_run:
+            skip("would_offer")
+            continue
+        generate_shifts(main_shelter, weeks=12, start=today)
+        result = offer_next_open_sunday_to_family(
+            program, family, main_shelter, today=today)
+        if result["created"]:
+            report["offered"] += 1
+        else:
+            skip(result["reason"] or "not_offered")
+    return report
