@@ -51,6 +51,22 @@ class Program(TimeStampedUUIDModel):
     is_active = models.BooleanField(default=True, db_index=True)
     is_default = models.BooleanField(
         default=False, help_text="Fallback program for legacy links/rows.")
+    # Organizer auto-scheduling defaults. Family overrides live on
+    # WhatsAppOptIn (null = use these). Program off pauses all
+    # auto-offers; families stay enabled for when it resumes.
+    auto_scheduling_enabled = models.BooleanField(default=True)
+    auto_gap_days = models.PositiveSmallIntegerField(
+        default=7, help_text="Days after a cooking party before the "
+        "next auto-offer.")
+    auto_max_cooks_per_quarter = models.PositiveSmallIntegerField(
+        default=0, help_text="Max auto-scheduled cooks per family "
+        "per calendar quarter (0 = no limit).")
+    auto_confirmation_wait_days = models.PositiveSmallIntegerField(
+        default=3, help_text="Days an offer waits for a reply before "
+        "expiring.")
+    auto_reminder_cadence_days = models.PositiveSmallIntegerField(
+        default=1, help_text="Remind about a waiting offer every N "
+        "days (0 = no reminders).")
 
     class Meta:
         ordering = ["name"]
@@ -88,18 +104,33 @@ def get_default_program():
     working unchanged for the single starting program.
     """
     slug = getattr(settings, "DEFAULT_PROGRAM_SLUG", "") or DEFAULT_PROGRAM_SLUG
-    program = (Program.objects.filter(is_default=True).first()
-               or Program.objects.filter(slug=slug).first())
+    # values() so this also works mid-migration, before newer
+    # Program columns exist (FK default callables run then).
+    row = (Program.objects.filter(is_default=True)
+           .values("id", "is_default").first()
+           or Program.objects.filter(slug=slug)
+           .values("id", "is_default").first())
+    program = (Program.objects.only("id", "is_default").filter(pk=row["id"]).first() if row else None)
+    if row and not row["is_default"]:
+        Program.objects.filter(pk=row["id"]).update(is_default=True)
+        return program
     if program is None:
-        program = Program.objects.create(
-            name=DEFAULT_PROGRAM_NAME, slug=slug,
-            brand_name="Annalakshmi", tagline="Together We Serve Better",
-            description="Sewa Seattle's Sunday food cooking, pickup and "
-                        "delivery program for homeless shelters.",
-            city="Seattle", region="Puget Sound", is_default=True)
-    elif not program.is_default:
-        program.is_default = True
-        program.save(update_fields=["is_default", "updated_at"])
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                program = Program.objects.create(
+                name=DEFAULT_PROGRAM_NAME, slug=slug,
+                brand_name="Annalakshmi", tagline="Together We Serve Better",
+                description="Sewa Seattle's Sunday food cooking, pickup and "
+                            "delivery program for homeless shelters.",
+                    city="Seattle", region="Puget Sound", is_default=True)
+        except Exception:
+            # Mid-migration (newer columns not yet added) and no
+            # program row exists: FK defaults only need an id, and
+            # no shelter rows can reference a program that does not
+            # exist yet. Real creation happens on first normal use.
+            import uuid
+            return Program(id=uuid.uuid4(), slug=slug, is_default=True)
     return program
 
 
