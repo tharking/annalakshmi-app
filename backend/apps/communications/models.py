@@ -112,6 +112,15 @@ class WhatsAppOptIn(TimeStampedUUIDModel):
     auto_scheduling_opted_out = models.BooleanField(default=False, db_index=True)
     auto_scheduling_changed_at = models.DateTimeField(null=True, blank=True)
     auto_scheduling_source = models.CharField(max_length=40, blank=True)
+    # Family overrides of program auto-scheduling defaults.
+    # Null = use the program default.
+    auto_gap_days = models.PositiveSmallIntegerField(null=True, blank=True)
+    auto_max_cooks_per_quarter = models.PositiveSmallIntegerField(
+        null=True, blank=True)
+    auto_confirmation_wait_days = models.PositiveSmallIntegerField(
+        null=True, blank=True)
+    auto_reminder_cadence_days = models.PositiveSmallIntegerField(
+        null=True, blank=True)
 
     class Meta:
         ordering = ["program__name", "family__name"]
