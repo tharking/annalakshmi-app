@@ -188,7 +188,13 @@ Production uses the WhatsApp Cloud API; see
 work in staging/local only. The sign-in code is prefilled with a
 clear test label and no WhatsApp message is sent to them, even when
 the cloud provider is configured. Production never returns a test
-code. Use these for demos and UI testing instead of real numbers.
+code. Organizers control an explicit test-number list in Setup
+settings (default `+15555555555`, the test organizer in seed data);
+in production only listed numbers get prefilled codes. Warning:
+anyone who knows a listed number can sign in as it, so a listed
+organizer number exposes real staging data to anyone with the link.
+Use these for demos and UI testing instead of real numbers, and
+clear the list before public/production use unless intended.
 
 ## Seed / demo data
 
