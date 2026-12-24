@@ -40,7 +40,7 @@ class ProgramSerializer(serializers.ModelSerializer):
                   "auto_scheduling_enabled", "auto_gap_days",
                   "auto_max_cooks_per_quarter",
                   "auto_confirmation_wait_days",
-                  "auto_reminder_cadence_days",
+                  "auto_reminder_cadence_days", "test_phone_numbers",
                   "is_default", "signup_url", "shelter_count",
                   "member_family_count", "volunteer_count",
                   "volunteer_count_visible", "my_role", "roles",
