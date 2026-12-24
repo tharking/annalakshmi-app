@@ -21,7 +21,9 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   isolation boundary. A Program
   Supervisor manages their program in-app, including channel tokens
   (encrypted, write-only). Signup links carry the program:
-  `/signup/<program-slug>/<shelter-slug>`.
+  `/signup/<program-slug>`. Volunteers never pick a shelter at
+  signup; an organizer sets a family's main shelter when turning on
+  auto-scheduling for them.
 - **Five starting shelters** (Sewa Annalakshmi program) — Porchlight,
   Helen's Place, Auburn Shelter, Friends of Youth, and Sophia's Way —
   with an add-a-shelter flow so the list can grow without code changes.
@@ -29,23 +31,33 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   volunteer's WhatsApp number. There are no passwords and no SMS fallback,
   by design. See [docs/whatsapp-setup.md](docs/whatsapp-setup.md).
 - **Family registration** (optional, but recommended). A family registers
-  as one unit; each member can add name, relationship, phone, date of
-  birth, and Facebook / Instagram / WhatsApp IDs, and can finish later.
-  Adults verify their own phone; minors are protected and never contacted
-  or displayed directly. See [docs/privacy.md](docs/privacy.md).
+  as one unit; each member can add name, relationship, and phone, and
+  can finish later. One number belongs to exactly one family, and any
+  adult number in the family signs into the same family account. No
+  Facebook/Instagram IDs are collected. Adults verify their own phone;
+  minors are protected and never contacted or displayed directly.
+  See [docs/privacy.md](docs/privacy.md).
 - **Fair scheduling.** Each family unit is offered roughly 2–3
-  cook-and-delivery shifts per year. Offers arrive on WhatsApp with
-  Yes / No and up to 3 alternate dates. Reminders go out about 1 month
-  and 1 week ahead, with a replacement flow if a family has to drop out.
+  cook-and-delivery shifts per year. Auto-scheduling is off by
+  default: an organizer (or the family, once an organizer has set
+  their main shelter) turns it on, eligibility starts one week after
+  the last successful cooking party, and a daily cron offers the
+  next open Sunday. Confirming a host bundles nearby shelters into
+  one cooking party. Offers arrive on WhatsApp with Yes / No and up
+  to 3 alternate dates, and expire after 3 days. Reminders go out
+  about 1 month and 1 week ahead, with a replacement flow if a
+  family has to drop out.
 - **Menus, cooking parties, and delivery.** A menu library, a party card
   for each cooking party, and delivery-run tracking from pickup to
   shelter drop-off.
 - **Public signup from social links.** Recognition posts carry signup
-  links. New volunteers verify on WhatsApp, complete a basic profile,
-  pick a shelter, and are auto-assigned a shift. If no shift is available
-  within 3 months, they join a waitlist or request to join an existing
-  cooking party. A host must accept a join request before their address
-  is shared, and joining a party counts as a service.
+  links. Signup is minimal: branding, phone number, Go, then the
+  WhatsApp code. No shelter pick and no organizer-access flow for
+  volunteers; organizers promote a volunteer number in-app when
+  needed. Volunteers can pick an open Sunday, join a waitlist, or
+  request to join an existing cooking party. A host must accept a
+  join request before their address is shared, and joining a party
+  counts as a service.
 - **Recognition and awards.** Recognition posts name the volunteers who
   served. Awards are per shelter on a rolling 12-month window: top 5
   families Platinum, next 10 Gold, the rest Silver.
@@ -69,7 +81,8 @@ annalakshmi-app/
 │   └── app.json             Expo configuration
 ├── docs/                    Architecture, data model, API, deployment,
 │                            WhatsApp setup, and privacy docs
-├── .github/workflows/       CI: backend checks and mobile typecheck
+├── .github/                 CI workflows, issue and PR templates
+├── AGENTS.md                Rules for AI coding assistants (read first)
 ├── docker-compose.yml       Local Postgres + Redis + backend
 ├── Makefile                 Shortcuts for common commands (make help)
 ├── .env.example             Every environment variable, no real secrets
@@ -231,6 +244,7 @@ are explained step by step in
 
 | Doc | What is in it |
 | --- | --- |
+| [AGENTS.md](AGENTS.md) | Rules for AI coding assistants: hard privacy rules, settled product decisions, setup/test commands. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branch / PR / review workflow, code style, testing, safeguarding rules. Read this before your first PR. |
 | [docs/architecture.md](docs/architecture.md) | System diagram, components, auth and scheduling flows, key decisions |
 | [docs/data-model.md](docs/data-model.md) | Entities, relationships, and state lifecycles (shifts, offers, parties, imports) |
