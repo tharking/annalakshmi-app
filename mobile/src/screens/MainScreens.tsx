@@ -785,7 +785,7 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
  */
 export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SundayFilter; role?: SundayRoleFilter;
-    shelterId?: string } };
+    shelterId?: string; resetAt?: number } };
 }) {
   const navigation = useNav();
   const {
@@ -871,7 +871,7 @@ export function ShiftsScreen({ route }: {
       if (route?.params?.role) setRole(route.params.role);
       if (route?.params?.shelterId) setShelterId(route.params.shelterId);
     }
-  }, [route?.params?.filter, route?.params?.role, route?.params?.shelterId]);
+  }, [route?.params?.filter, route?.params?.role, route?.params?.shelterId, route?.params?.resetAt]);
 
   const canManage = (id?: string | number) => isSupervisor
     || (id !== undefined && (coordinatorShelterIds.includes(String(id))
