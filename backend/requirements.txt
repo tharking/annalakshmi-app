@@ -7,5 +7,5 @@ gunicorn==23.0.0
 whitenoise==6.8.2
 Pillow==11.0.0
 django-storages[s3]==1.14.4
-cryptography==44.0.0
+cryptography==51.0.1
 redis==5.2.1
