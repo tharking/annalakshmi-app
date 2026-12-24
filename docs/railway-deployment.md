@@ -27,6 +27,7 @@ Services in each environment:
 | `Postgres` | Railway Postgres plugin | Provides `DATABASE_URL` reference variable |
 | `Redis` | Railway Redis plugin | Provides `REDIS_URL`; shared cache for rate limits |
 | `cron-reminders` | Same repo/image, cron schedule | Daily `send_reminders`; see Cron below |
+| `cron-auto-scheduling` | Same repo/image, cron schedule | Daily `run_auto_scheduling` (offer expiry + eligible-family scan); see Cron below |
 | `web` | GitHub repo, Root Directory `mobile`, `Dockerfile.web` | Expo web export + same-origin `/api` proxy to backend; see Step 4b |
 
 Staging first. Production is a copy of staging with its own database,
@@ -190,10 +191,17 @@ billed only while running.
    `0 16 * * *` (daily 16:00 UTC = 08:00 PST; Railway cron is UTC).
    **Start Command:** `python manage.py send_reminders`.
    Remove its public domain; it serves no traffic.
-3. Known gap: offer expiry / waitlist promotion have no management
-   command yet (`send_reminders` is the only scheduled command).
-   Add `expire_offers` before production relies on offer timeouts;
-   until then offers expire only when acted on.
+3. Duplicate the backend service again as `cron-auto-scheduling`
+   (same variables, no public domain). Settings → **Cron Schedule:**
+   `30 16 * * *` (daily 16:30 UTC, after reminders). **Start
+   Command:** `python manage.py run_auto_scheduling`. This expires
+   stale offers (3 days, or Sunday passed), then scans families
+   with auto-scheduling explicitly enabled whose one-week-after-
+   last-party date has arrived and offers each the next open Sunday
+   at their main shelter (generating Sundays 12 weeks ahead there).
+   Off-by-default families are never scanned. `--dry-run` reports
+   counts and sends nothing; the log line carries counts/reasons
+   only, no names or numbers. Waitlist promotion is still manual.
 
 ## Step 6 — Production environment [Kamal approves, Either executes]
 
@@ -235,7 +243,9 @@ produce a surprise bill.
 - GitHub upload of the Railway-prep commit needs Kamal's bootstrap
   paste (integration cannot push); Railway deploys from GitHub, so
   this lands before Step 2's first deploy.
-- Offer-expiry cron command does not exist yet (Step 5).
+- `cron-auto-scheduling` service must be created in the Railway
+  dashboard (Step 5); the command exists and is tested, but no
+  schedule runs it until the service is added.
 - Meta app / WhatsApp number / templates: not needed for staging
   console mode; required before production messaging.
 - App-store builds come after backend validation (Kamal, Dec 20).
