@@ -303,3 +303,5 @@ export function IncomingFamilyJoinCard({ onDecided }: {
     </Card>
   );
 }
+
+// CI trigger: family join requests.
