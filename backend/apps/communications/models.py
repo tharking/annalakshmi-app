@@ -145,7 +145,7 @@ class WhatsAppOptInEvent(TimeStampedUUIDModel):
     kind = models.CharField(max_length=20, choices=Kind.choices,
                             default=Kind.OPT_IN)
     from_status = models.CharField(max_length=20, blank=True)
-    to_status = models.CharField(max_length=20)
+    to_status = models.CharField(max_length=40)
     basis = models.TextField(blank=True)
     source = models.CharField(max_length=40, blank=True)
     recorded_by = models.ForeignKey(
