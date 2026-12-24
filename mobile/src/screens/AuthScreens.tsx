@@ -157,16 +157,16 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
 }
 
 export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerify'>) {
-  const { phone } = route.params;
+  const phone = route.params?.phone ?? '';
   const { signInWithOtp } = useAuth();
   // Shown code only if the backend returned one (dev, or staging
   // with no real WhatsApp provider). With the cloud provider the
   // code was sent on WhatsApp and nothing is prefilled.
-  const showDemoCode = Boolean(route.params.devCode);
+  const showDemoCode = Boolean(route.params?.devCode);
   const [devCode, setDevCode] = useState<string | undefined>(
-    showDemoCode ? route.params.devCode : undefined);
+    showDemoCode ? route.params?.devCode : undefined);
   const [code, setCode] = useState(
-    showDemoCode ? route.params.devCode ?? '' : '');
+    showDemoCode ? route.params?.devCode ?? '' : '');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -204,7 +204,7 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
     if (resendIn > 0) return;
     setError(undefined);
     try {
-      const result = await api.requestOtp(phone, route.params.programSlug);
+      const result = await api.requestOtp(phone, route.params?.programSlug);
       const demo = result.test_code ?? result.dev_code ?? result.staging_demo_code;
       setResendIn(demo ? 0 : 60);
       if (demo) {
@@ -222,19 +222,33 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       setError(message);
     }
   };
+  if (!phone) {
+    // Direct /verify link with no number in route params (phone is
+    // never in the URL, #11): send them to phone entry, no dead end.
+    return (
+      <Screen>
+        <LogoHeader compact />
+        <Text style={typography.title}>Enter your phone number first</Text>
+        <Text style={typography.body}>
+          We send your sign-in code on WhatsApp.
+        </Text>
+        <Button title="Go" onPress={() => navigation.navigate('SignIn')} />
+      </Screen>
+    );
+  }
   return (
     <Screen>
       <LogoHeader compact />
       <Text style={typography.title}>Enter your code</Text>
       <Text style={typography.body}>
-        {route.params.isTestNumber
+        {route.params?.isTestNumber
           ? `Test number ${phone}: no WhatsApp message was sent. `
             + 'The code is filled in below.'
           : devCode
             ? `Code for ${phone} is filled in below.`
             : `Code sent on WhatsApp to ${phone}.`}
       </Text>
-      {route.params.isTestNumber ? (
+      {route.params?.isTestNumber ? (
         <Notice message="Test number — staging/local only. No WhatsApp sent." />
       ) : showDemoCode && devCode ? (
         <Notice message="Code filled in below." />
