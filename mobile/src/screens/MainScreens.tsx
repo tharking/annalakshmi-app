@@ -836,7 +836,14 @@ export function ShiftsScreen({ route }: {
       family: pick(6, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
     };
   }, [slug, hasFamily]);
-  const [filter, setFilter] = useState<SundayFilter>(route?.params?.filter ?? 'needs');
+  const [filter, setFilter] = useState<SundayFilter>(route?.params?.filter ?? 'open');
+  // Until the user picks a view themselves, Needs action only
+  // leads when it is populated; otherwise Open leads (#14).
+  const [filterTouched, setFilterTouched] = useState(
+    Boolean(route?.params?.filter));
+  const pickFilter = (f: SundayFilter) => {
+    setFilterTouched(true); setFilter(f);
+  };
   const [role, setRole] = useState<SundayRoleFilter>(route?.params?.role ?? 'all');
   const [shelterId, setShelterId] = useState<string>(route?.params?.shelterId ?? 'all');
   // Role + shelter filters collapse behind one toggle so the first
@@ -1051,6 +1058,14 @@ export function ShiftsScreen({ route }: {
       && matchesShelter(s)).length + partyVisibleFor(f).length;
   const memberNames = (data?.family?.members ?? [])
     .map((m) => m.name).filter(Boolean);
+  const needsCount = bundle.loading ? undefined : countFor('needs');
+  useEffect(() => {
+    if (filterTouched || needsCount === undefined) return;
+    setFilter(needsCount > 0 ? 'needs' : 'open');
+  }, [filterTouched, needsCount]);
+  // Loading counts are unknown, not zero (#14).
+  const countLabel = (f: SundayFilter) =>
+    bundle.loading ? '…' : String(countFor(f));
 
   return (
     <Screen>
@@ -1060,13 +1075,13 @@ export function ShiftsScreen({ route }: {
         One list for serving, cooking together, substitutes and delivery.
         Fair turns: every family is offered 2 to 3 Sundays a year.
       </Text>
-      <FilterRow value={filter} onChange={setFilter} options={[
-        ['needs', `Needs action (${countFor('needs')})`],
-        ['mine', `Mine (${countFor('mine')})`],
-        ['open', `Open (${countFor('open')})`],
-        ['cook', `Cook together (${countFor('cook')})`],
-        ['upcoming', `Upcoming (${countFor('upcoming')})`],
-        ['all', `All (${countFor('all')})`],
+      <FilterRow value={filter} onChange={pickFilter} options={[
+        ['needs', `Needs action (${countLabel('needs')})`],
+        ['mine', `Mine (${countLabel('mine')})`],
+        ['open', `Open (${countLabel('open')})`],
+        ['cook', `Cook together (${countLabel('cook')})`],
+        ['upcoming', `Upcoming (${countLabel('upcoming')})`],
+        ['all', `All (${countLabel('all')})`],
       ]} />
       <TextLink
         title={`${moreFiltersOpen ? 'Hide' : 'More'} filters`
@@ -1109,7 +1124,7 @@ export function ShiftsScreen({ route }: {
                 ? 'Open Manage' : 'See Sundays that need action'}
               onAction={() => (filter === 'needs' || filter === 'open'
                 ? navigation.navigate('Tabs', { screen: 'Manage' })
-                : setFilter('needs'))} />
+                : pickFilter('needs'))} />
           ) : (
             <EmptyState
               title={filter === 'needs' ? 'Nothing needs you right now'
@@ -1122,7 +1137,7 @@ export function ShiftsScreen({ route }: {
               actionTitle={filter === 'open' ? 'Join a shelter waitlist' : 'See open Sundays'}
               onAction={() => (filter === 'open'
                 ? navigation.navigate('Waitlist')
-                : setFilter('open'))} />
+                : pickFilter('open'))} />
           ))
           : (<>
               {filter === 'needs' && !organizer ? (<>
