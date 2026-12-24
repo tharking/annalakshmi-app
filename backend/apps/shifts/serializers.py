@@ -567,9 +567,6 @@ class PhotoSerializer(serializers.ModelSerializer):
         elif obj.party_id:
             program = obj.party.program
         return bool(program and is_coordinator(user, program=program))
-        extra_kwargs = {"shift": {"required": False, "allow_null": True},
-                        "party": {"required": False, "allow_null": True},
-                        "delivery_run": {"required": False, "allow_null": True}}
 
 
 class ServiceRecordSerializer(serializers.ModelSerializer):
