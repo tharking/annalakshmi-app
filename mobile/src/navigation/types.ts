@@ -68,7 +68,7 @@ export type TabParamList = {
   Home: undefined;
   /** The one Sundays list, preset by state/role/shelter filter. */
   Shifts: { filter?: SundayFilter; role?: SundayRoleFilter;
-    shelterId?: string } | undefined;
+    shelterId?: string; resetAt?: number } | undefined;
   Manage: undefined; Profile: undefined;
 };
 
