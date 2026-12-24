@@ -35,6 +35,10 @@ DEFAULT_PROGRAM_SLUG = "sewa-annalakshmi"
 DEFAULT_PROGRAM_NAME = "Sewa Annalakshmi"
 
 
+def default_test_phone_numbers():
+    return ["+15555555555"]
+
+
 class Program(TimeStampedUUIDModel):
     name = models.CharField(max_length=160)
     slug = models.SlugField(max_length=180, unique=True, blank=True,
@@ -67,6 +71,15 @@ class Program(TimeStampedUUIDModel):
     auto_reminder_cadence_days = models.PositiveSmallIntegerField(
         default=1, help_text="Remind about a waiting offer every N "
         "days (0 = no reminders).")
+    # Organizer-controlled test numbers: prefilled sign-in code, no
+    # WhatsApp sent. In production ONLY numbers on this explicit
+    # list get that treatment; staging/local also accept the
+    # fictional 555-01XX pattern. WARNING: anyone who knows a
+    # listed number can sign in as it (code is shown), so a listed
+    # organizer number exposes real data to anyone with the link.
+    test_phone_numbers = models.JSONField(
+        default=default_test_phone_numbers, blank=True,
+        help_text="Explicit test numbers, e.g. [+15555555555].")
 
     class Meta:
         ordering = ["name"]
