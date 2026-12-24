@@ -366,3 +366,14 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
 - **Minors** never receive WhatsApp directly: shift/welcome
   messages route to the adult primary/parent contact, and block
   (logged) when no adult has a phone.
+
+## Auto-scheduling configuration
+
+Organizers set program defaults in Setup → Annalakshmi settings →
+Auto-scheduling: program on/off, gap days after a cook (default 7),
+max cooks per family per quarter (0 = no limit), confirmation wait
+days before an offer expires (default 3), and reminder cadence days
+for a waiting offer (0 = never). A family's own numbers, set on its
+volunteer page (blank = program default), override the defaults.
+The daily `run_auto_scheduling` cron respects all of it; program off
+pauses offers without changing any family's on/off state.
