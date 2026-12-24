@@ -258,6 +258,7 @@ are explained step by step in
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Rules for AI coding assistants: hard privacy rules, settled product decisions, setup/test commands. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branch / PR / review workflow, code style, testing, safeguarding rules. Read this before your first PR. |
+| [docs/collaboration.md](docs/collaboration.md) | Collaborative setup checklist: staging/production separation, access and secrets, backups, branch protection, releases, monitoring |
 | [docs/architecture.md](docs/architecture.md) | System diagram, components, auth and scheduling flows, key decisions |
 | [docs/data-model.md](docs/data-model.md) | Entities, relationships, and state lifecycles (shifts, offers, parties, imports) |
 | [docs/api.md](docs/api.md) | REST API contract under `/api/v1/`, auth, errors, examples |
