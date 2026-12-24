@@ -143,7 +143,9 @@ export function RootNavigator() {
   // parse the web pathname once and surface it on Home to join or
   // clear, instead of dropping it because linking is auth-only.
   React.useEffect(() => {
-    // Old links may carry ?phone=…; strip before anything reads it.
+    // Old links may carry ?phone=…; strip before anything reads
+    // it, and again after linking settles (it rewrites the URL
+    // from navigation state on mount).
     if (Platform.OS === 'web') stripSensitiveWebUrl();
     const fromUrl = signupFromWebUrl();
     if (fromUrl.programSlug
@@ -153,6 +155,21 @@ export function RootNavigator() {
     // Once on mount only: the URL does not change under us.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // After verification the address bar must not stay on /verify
+  // while the signed-in app renders (#11). Hooks stay above the
+  // restoring return or hook order changes between renders.
+  React.useEffect(() => {
+    if (Platform.OS !== 'web' || !user) return;
+    const path = (globalThis as { location?: { pathname: string } })
+      .location?.pathname ?? '';
+    if (/^\/(verify|signin|signup)(\/|$)/.test(path)) replaceWebUrl('/');
+    else stripSensitiveWebUrl();
+  }, [user]);
+  // Linking rewrites the URL from state after mount; strip again
+  // after every render so an old ?phone= link cannot reappear.
+  React.useEffect(() => {
+    if (Platform.OS === 'web' && !user) stripSensitiveWebUrl();
+  });
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
       <ActivityIndicator color={colors.purple} size="large" />
@@ -166,15 +183,6 @@ export function RootNavigator() {
   //  family goes straight to their capabilities, no registration wall)
   const needsProgramSelection = Boolean(user) && hasAnyRole
     && rolePrograms.length > 1 && !programChosen;
-  // After verification the address bar must not stay on /verify
-  // while the signed-in app renders (#11).
-  React.useEffect(() => {
-    if (Platform.OS !== 'web' || !user) return;
-    const path = (globalThis as { location?: { pathname: string } })
-      .location?.pathname ?? '';
-    if (/^\/(verify|signin|signup)(\/|$)/.test(path)) replaceWebUrl('/');
-    else stripSensitiveWebUrl();
-  }, [user]);
   return (
     <NavigationContainer linking={user ? undefined : linking}>
       {!user ? (
