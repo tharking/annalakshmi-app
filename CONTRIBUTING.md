@@ -14,6 +14,8 @@ contribution is easy — and so volunteer data stays safe.
    [README](README.md) quickstart and get the app running.
 2. Skim [docs/architecture.md](docs/architecture.md) and
    [docs/privacy.md](docs/privacy.md). The privacy rules are not optional.
+   Maintainers setting up access, environments, or releases: see
+   [docs/collaboration.md](docs/collaboration.md).
 3. Pick an issue. Issues labelled `good first issue` are sized for
    newcomers. Comment "I'd like to take this" so two people don't build
    the same thing.
