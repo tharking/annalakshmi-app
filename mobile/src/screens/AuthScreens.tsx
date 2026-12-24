@@ -75,12 +75,14 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const sendCode = async () => {
-    if (!looksLikePhone(phone)) { setError('Please enter a valid mobile number, including country code.'); return; }
+    const normalized = phone.replace(/[\s().-]/g, '');
+    if (!phone.trim()) { setError('Enter your mobile number.'); return; }
+    if (!looksLikePhone(normalized)) { setError('That number looks incomplete. Use country code, like +1 425 555 0123.'); return; }
     setBusy(true); setError(undefined);
     try {
-      const result = await api.requestOtp(phone.trim(), params.programSlug);
+      const result = await api.requestOtp(normalized, params.programSlug);
       navigation.navigate('OtpVerify', {
-        ...params, phone: phone.trim(),
+        ...params, phone: normalized,
         // Backend returns a shown code only in dev, or in staging
         // while no real WhatsApp provider sends. With the cloud
         // provider there is no code here: it was sent on WhatsApp.
@@ -92,10 +94,11 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   };
   return (
     <Screen>
-      <LogoHeader compact={false} />
-      <TextField value={phone} onChangeText={setPhone}
+      <LogoHeader compact />
+      <TextField label="Mobile number" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel"
-        placeholder="Phone number" accessibilityLabel="Phone number"
+        placeholder="+1 425 555 0123" accessibilityLabel="Mobile number"
+        hint="WhatsApp code to this number. Example: +1 425 555 0123."
         returnKeyType="go" onSubmitEditing={() => void sendCode()} />
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Go" onPress={sendCode} loading={busy} />
@@ -126,12 +129,14 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const sendCode = async () => {
-    if (!looksLikePhone(phone)) { setError('Please enter a valid mobile number, including country code.'); return; }
+    const normalized = phone.replace(/[\s().-]/g, '');
+    if (!phone.trim()) { setError('Enter your mobile number.'); return; }
+    if (!looksLikePhone(normalized)) { setError('That number looks incomplete. Use country code, like +1 425 555 0123.'); return; }
     setBusy(true); setError(undefined);
     try {
-      const result = await api.requestOtp(phone.trim(), route.params?.programSlug);
+      const result = await api.requestOtp(normalized, route.params?.programSlug);
       navigation.navigate('OtpVerify', {
-        ...route.params, phone: phone.trim(),
+        ...route.params, phone: normalized,
         // Shown code: dev builds (DEBUG backend) or staging builds
         // (staging backend, any number). Never production.
         // Backend returns a shown code only in dev, or in staging
@@ -145,10 +150,11 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
   };
   return (
     <Screen>
-      <LogoHeader compact={false} />
-      <TextField value={phone} onChangeText={setPhone}
+      <LogoHeader compact />
+      <TextField label="Mobile number" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel"
-        placeholder="Phone number" accessibilityLabel="Phone number"
+        placeholder="+1 425 555 0123" accessibilityLabel="Mobile number"
+        hint="WhatsApp code to this number. Example: +1 425 555 0123."
         returnKeyType="go" onSubmitEditing={() => void sendCode()} />
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Go" onPress={sendCode} loading={busy} />
