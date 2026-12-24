@@ -375,7 +375,7 @@ def decide_join_request(join_request, approver_member, approve, via):
     no longer free to join; the request then stays pending for a
     human to decline/withdraw rather than merging on stale facts.
     """
-    join_request = (FamilyJoinRequest.objects.select_for_update()
+    join_request = (FamilyJoinRequest.objects.select_for_update(of=("self",))
                     .select_related("target_family", "requester_user",
                                     "requester_family")
                     .get(pk=join_request.pk))
