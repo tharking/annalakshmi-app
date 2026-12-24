@@ -1,0 +1,7 @@
+# Interim single owner until Kamal names second admin/reviewers.
+* @tharking
+/backend/apps/accounts/ @tharking
+/backend/apps/communications/ @tharking
+/backend/apps/programs/ @tharking
+/docs/privacy.md @tharking
+/.github/ @tharking
