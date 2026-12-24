@@ -184,6 +184,12 @@ on WhatsApp. Never enable console mode outside local development.
 Production uses the WhatsApp Cloud API; see
 [docs/whatsapp-setup.md](docs/whatsapp-setup.md).
 
+**Test numbers:** fictional 555-01XX numbers (e.g. `+1 425-555-0123`)
+work in staging/local only. The sign-in code is prefilled with a
+clear test label and no WhatsApp message is sent to them, even when
+the cloud provider is configured. Production never returns a test
+code. Use these for demos and UI testing instead of real numbers.
+
 ## Seed / demo data
 
 `make seed` (or `python manage.py seed_demo`) loads fictional demo data:
