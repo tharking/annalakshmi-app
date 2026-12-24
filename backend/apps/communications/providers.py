@@ -49,6 +49,10 @@ TEMPLATE_SPECS = {
     "reminder_1week": (3, 2),
     "replacement": (3, 2),
     "family_invite": (2, 2),
+    # Pending Meta approval (see docs/whatsapp-templates.md):
+    # approver first name, requester name, family name; buttons
+    # Approve / Decline.
+    "family_join_request": (3, 2),
     "party_join": (4, 0),
     "service_completed": (3, 0),
 }

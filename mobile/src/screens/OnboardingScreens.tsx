@@ -6,6 +6,7 @@ import {
   Button, Card, Chip, confirmAction, LogoHeader, Notice, Screen,
   TextField, ToggleRow,
 } from '../components/ui';
+import { FindYourFamilyCard } from '../components/FamilyJoin';
 import { FALLBACK_SHELTERS } from '../data/shelters';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -173,6 +174,8 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
         everyone can be thanked. Organizers
         never need a family profile.
       </Text>
+      <FindYourFamilyCard
+        onJoined={() => navigation.navigate('AddMembers')} />
       <TextField label="Family name" value={name} onChangeText={setName}
         placeholder="e.g. Sharma family" hint={fields.name} />
       <TextField label="Your name" value={yourName}

@@ -24,6 +24,13 @@ from apps.core.admin_views import (
     MergeDuplicatesView,
     NotificationLogsView,
 )
+from apps.families.join_views import (
+    FamilyJoinRequestActionView,
+    FamilyJoinRequestCreateView,
+    FamilyJoinRequestsForMeView,
+    FamilySearchView,
+    MyFamilyJoinRequestsView,
+)
 from apps.families.organizer_views import FamilyMergeView, OrphanCleanupView
 from apps.families.views import (
     FamilyCreateView,
@@ -294,6 +301,28 @@ api = [
     path("me/phone-change/verify/", PhoneChangeVerifyView.as_view(),
          name="me-phone-change-verify"),
     path("families/", FamilyCreateView.as_view(), name="family-create"),
+    # Find/request to join an existing family (phone-free search;
+    # adult member approves in-app or on WhatsApp, history merges).
+    path("families/search/", FamilySearchView.as_view(),
+         name="family-search"),
+    path("families/join-requests/",
+         FamilyJoinRequestCreateView.as_view(),
+         name="family-join-request-create"),
+    path("families/join-requests/mine/",
+         MyFamilyJoinRequestsView.as_view(),
+         name="family-join-requests-mine"),
+    path("families/join-requests/<uuid:request_id>/approve/",
+         FamilyJoinRequestActionView.as_view(action="approve"),
+         name="family-join-request-approve"),
+    path("families/join-requests/<uuid:request_id>/decline/",
+         FamilyJoinRequestActionView.as_view(action="decline"),
+         name="family-join-request-decline"),
+    path("families/join-requests/<uuid:request_id>/withdraw/",
+         FamilyJoinRequestActionView.as_view(action="withdraw"),
+         name="family-join-request-withdraw"),
+    path("families/me/join-requests/",
+         FamilyJoinRequestsForMeView.as_view(),
+         name="family-join-requests-for-me"),
     path("families/me/", MyFamilyView.as_view(), name="family-me"),
     path("families/me/members/", FamilyMemberListCreateView.as_view(), name="member-create"),
     path("families/me/members/<uuid:member_id>/", FamilyMemberDetailView.as_view(),

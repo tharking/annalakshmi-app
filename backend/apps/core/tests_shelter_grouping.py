@@ -511,8 +511,9 @@ class PrimaryShiftMigrationTests(TransactionTestCase):
             executor.loader.build_graph()
             # Postgres: flush pending FK trigger events or the
             # ALTER TABLE in 0011 fails with ObjectInUse.
-            with connection.cursor() as cursor:
-                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            if connection.vendor == "postgresql":
+                with connection.cursor() as cursor:
+                    cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             executor.migrate(
                 [("shifts", "0011_primary_shift_grouping")])
         finally:

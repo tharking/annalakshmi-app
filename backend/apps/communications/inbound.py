@@ -54,6 +54,32 @@ def handle_button_payload(phone, payload, program=None):
             return {"action": "family_invite_confirmed", "programs": []}
         if action == "stop":
             return handle_inbound_keyword(phone, "STOP", program=program)
+    if kind == "family_join":
+        # "X asked to join your family": only an adult member of the
+        # target family, tapping from their own number, can decide.
+        # The requester (or a forwarded payload) does nothing.
+        from apps.families.join_requests import (
+            JoinRequestError,
+            decide_join_request,
+        )
+        from apps.families.models import FamilyJoinRequest, FamilyMember
+
+        join_request = FamilyJoinRequest.objects.filter(
+            pk=reference_id, target_family=family).first()
+        member = FamilyMember.objects.filter(
+            family=family, phone=normalize_phone(phone or "")).first()
+        if join_request is None or member is None or member.is_minor:
+            return {"action": "ignored", "programs": []}
+        if action not in ("approve", "decline"):
+            return {"action": "ignored", "programs": []}
+        try:
+            decide_join_request(
+                join_request, member, approve=action == "approve",
+                via=FamilyJoinRequest.DecidedVia.WHATSAPP)
+        except JoinRequestError as exc:
+            return {"action": f"family_join_{exc.code}",
+                    "programs": []}
+        return {"action": f"family_join_{action}d", "programs": []}
     if kind in ("offer", "reminder_1month", "reminder_1week"):
         from apps.shifts import services
         from apps.shifts.models import ShiftOffer

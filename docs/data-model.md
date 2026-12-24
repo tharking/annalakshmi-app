@@ -109,6 +109,25 @@ volunteer is a family of one for scheduling purposes.
 | `is_minor` | Derived from DOB where known; minors are never contacted or displayed directly |
 | `profile_completed_at` | Null while finish-later fields are outstanding |
 
+### FamilyJoinRequest
+
+A signed-up user asks to join an existing family (found by name
+search; search never exposes or matches phone numbers). Any adult
+member of the target family approves/declines in-app or on WhatsApp.
+Approval merges the requester's one-adult family (history included)
+into the target family; the requester family row is deleted by the
+merge, so name snapshots keep the request readable.
+
+| Field | Notes |
+| --- | --- |
+| `requester_user`, `requester_family` | Who asked; family FK is `SET_NULL` (merge deletes it) |
+| `target_family` | The family asked to join |
+| `requester_name`, `requester_family_name` | Display snapshots, never a phone |
+| `relationship`, `message` | Optional; relationship applies on approval |
+| `adults_joining`, `children_joining` | Headcount snapshot for the approver; children's names never shown |
+| `status` | `pending` → `approved` / `declined` / `withdrawn`; one pending request per user (unique constraint) |
+| `decided_by_member`, `decided_via`, `decided_at` | Adult member who decided, `app` or `whatsapp` |
+
 ### Shelter
 
 Starting five: Porchlight, Helen's Place, Auburn Shelter, Friends of

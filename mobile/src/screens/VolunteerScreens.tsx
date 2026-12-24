@@ -14,6 +14,9 @@ import {
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
 } from '../components/guardrails';
+import {
+  FindYourFamilyCard, IncomingFamilyJoinCard,
+} from '../components/FamilyJoin';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -1050,6 +1053,9 @@ export function FamilyProfileScreen() {
         <Text style={typography.title}>Family profile</Text>
         <EmptyState title="No family profile yet"
           message="Enter your family name below to start volunteering." />
+        <FindYourFamilyCard onJoined={() => {
+          void family.reload(); void refreshSession();
+        }} />
         <TextField label="Family name" value={form.name}
           onChangeText={(v) => setForm((f) => ({ ...f, name: v }))}
           placeholder="e.g. Sharma family" />
@@ -1072,6 +1078,15 @@ export function FamilyProfileScreen() {
   return (
     <Screen>
       <Text style={typography.title}>Family profile</Text>
+      <IncomingFamilyJoinCard onDecided={() => {
+        void family.reload(); void refreshSession();
+      }} />
+      {family.data.needs_family_name
+        || isPlaceholderFamilyName(family.data.name) ? (
+          <FindYourFamilyCard onJoined={() => {
+            void family.reload(); void refreshSession();
+          }} />
+        ) : null}
       <Card>
         <Text style={typography.heading}>WhatsApp messages</Text>
         <ToggleRow label="WhatsApp messages"

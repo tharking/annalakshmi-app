@@ -65,6 +65,22 @@ Backend serializers must enforce this table; the mobile app hiding a
 field is not enforcement. Add permission tests for every row when
 touching serializers.
 
+### Finding and joining an existing family
+
+A signed-up user can search families by family name or an adult
+member's name and ask to join; an adult member of that family
+approves or declines (in-app or WhatsApp) before anything merges.
+Search is signed-in only and returns family name, city, and adult
+first names only — never a phone number, email, home address, or a
+child's name — and a phone-like query matches nothing, so search
+cannot be used to look a number up or confirm one exists. The
+approver sees the requester's name, relationship, note, and how
+many adults/children would join, never the requester's phone or
+children's names. Approval merges the requester's own one-adult
+family record and history into the target family (one number, one
+family); a family with another adult is never merged by one person
+asking. Decline/withdraw change nothing.
+
 ## Minors
 
 - Minors do not get accounts, OTP codes, or WhatsApp messages. All

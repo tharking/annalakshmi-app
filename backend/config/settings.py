@@ -246,6 +246,12 @@ WHATSAPP_RECOGNITION_TEMPLATE = os.environ.get(
     "WHATSAPP_RECOGNITION_TEMPLATE", "recognition_thank_you")
 WHATSAPP_FAMILY_INVITE_TEMPLATE = os.environ.get(
     "WHATSAPP_FAMILY_INVITE_TEMPLATE", "family_invite")
+# "X asked to join your family" with Approve/Decline quick replies.
+# New template: must be created and approved in Meta before cloud
+# sends succeed (docs/whatsapp-templates.md); until then sends log
+# as failed and the in-app approve/decline card carries the flow.
+WHATSAPP_FAMILY_JOIN_REQUEST_TEMPLATE = os.environ.get(
+    "WHATSAPP_FAMILY_JOIN_REQUEST_TEMPLATE", "family_join_request")
 # First business message to a non-user volunteer: introduces the
 # program, why they are receiving messages, and STOP to opt out.
 WHATSAPP_INTRO_TEMPLATE = os.environ.get(

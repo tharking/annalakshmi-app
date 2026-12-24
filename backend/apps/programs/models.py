@@ -257,6 +257,8 @@ class ProgramChannelConfig(TimeStampedUUIDModel):
     whatsapp_reminder_1week_template = models.CharField(max_length=120, blank=True)
     whatsapp_recognition_template = models.CharField(max_length=120, blank=True)
     whatsapp_family_invite_template = models.CharField(max_length=120, blank=True)
+    whatsapp_family_join_request_template = models.CharField(
+        max_length=120, blank=True)
     whatsapp_intro_template = models.CharField(max_length=120, blank=True)
     whatsapp_service_completed_template = models.CharField(
         max_length=120, blank=True)

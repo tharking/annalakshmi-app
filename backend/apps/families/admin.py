@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Consent, Family, FamilyMember
+from .models import Consent, Family, FamilyJoinRequest, FamilyMember
 
 
 class MemberInline(admin.TabularInline):
@@ -29,3 +29,12 @@ class FamilyMemberAdmin(admin.ModelAdmin):
 class ConsentAdmin(admin.ModelAdmin):
     list_display = ["member", "kind", "granted", "updated_at"]
     list_filter = ["kind", "granted"]
+
+
+@admin.register(FamilyJoinRequest)
+class FamilyJoinRequestAdmin(admin.ModelAdmin):
+    list_display = ["requester_name", "target_family", "status",
+                    "decided_via", "created_at"]
+    list_filter = ["status", "decided_via"]
+    search_fields = ["requester_name", "target_family__name"]
+    readonly_fields = ["id", "created_at", "updated_at"]

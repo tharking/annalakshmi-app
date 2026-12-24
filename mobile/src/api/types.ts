@@ -655,6 +655,30 @@ export interface FamilyMember {
 export interface ConfirmDetailsResult extends FamilyMember {
   confirmed_fields?: string[];
 }
+/** Privacy-safe family search result: name/city/adult first names
+ * only. Never a phone, address, email, or a child's name. */
+export interface FamilySearchResult {
+  id: Id; name: string; city?: string;
+  adult_first_names: string[]; already_requested?: boolean;
+}
+export type FamilyJoinStatus =
+  'pending' | 'approved' | 'declined' | 'withdrawn';
+/** My request to join an existing family (requester's view). */
+export interface FamilyJoinRequest {
+  id: Id; status: FamilyJoinStatus;
+  family: { id: Id; name: string; city?: string };
+  relationship?: string; message?: string;
+  created_at?: string; decided_at?: string | null;
+}
+/** A request to join my family (adult member's view). No phone. */
+export interface IncomingFamilyJoinRequest {
+  id: Id; status: FamilyJoinStatus;
+  requester_name: string; requester_family_name?: string;
+  adults_joining: number; children_joining: number;
+  relationship?: string; message?: string;
+  created_at?: string; decided_at?: string | null;
+  decided_via?: string; merged?: boolean;
+}
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
   home_address?: string; contact_email?: string;

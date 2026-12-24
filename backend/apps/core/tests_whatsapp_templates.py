@@ -29,6 +29,7 @@ PARAMS = {
     "reminder_1week": ["Priya", "Porchlight", "Sunday, January 11"],
     "replacement": ["Priya", "Porchlight", "Sunday, January 11"],
     "family_invite": ["Priya", "Kamal"],
+    "family_join_request": ["Ananya", "Priya Sharma", "Sharma family"],
     "party_join": ["Priya", "your request was accepted",
                    "Sunday, January 11", "Porchlight"],
     "service_completed": ["Priya", "Porchlight", "Sunday, January 11"],
@@ -40,11 +41,14 @@ ACTIONS = {
     "reminder_1week": ["confirm", "substitute"],
     "replacement": ["cover", "decline"],
     "family_invite": ["confirm", "stop"],
+    "family_join_request": ["approve", "decline"],
 }
 
 
 class TemplateComponentTests(AnnalakshmiAPITestCase):
-    def test_all_ten_approved_templates_build(self):
+    def test_all_templates_build(self):
+        # 10 approved templates + family_join_request, which is
+        # pending Meta approval (in-app decision works without it).
         self.assertEqual(set(TEMPLATE_SPECS), set(PARAMS))
         for kind, (want_params, want_buttons) in TEMPLATE_SPECS.items():
             payload = {"template_params": PARAMS[kind],

@@ -128,3 +128,80 @@ class Consent(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.member.name}: {self.kind}={'yes' if self.granted else 'no'}"
+
+
+class FamilyJoinRequest(TimeStampedUUIDModel):
+    """A signed-up user asks to join an existing family.
+
+    The requester searches by family/member name (never by phone;
+    search results carry no phone, address, or minor names) and
+    sends a request. Any existing adult member of the target family
+    approves or declines, in the app or by WhatsApp quick-reply.
+    Approval merges the requester's own (one-adult) family record
+    and history into the target family via merge_families, so the
+    number ends up in exactly one family with history together.
+    Decline/withdraw change nothing. See join_requests.py.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        DECLINED = "declined", "Declined"
+        WITHDRAWN = "withdrawn", "Withdrawn"
+
+    class DecidedVia(models.TextChoices):
+        APP = "app", "In the app"
+        WHATSAPP = "whatsapp", "WhatsApp"
+
+    requester_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="family_join_requests")
+    # The requester's family at request time. SET_NULL because an
+    # approved merge deletes it (history moves to the target); the
+    # name snapshot below keeps the record readable afterwards.
+    requester_family = models.ForeignKey(
+        Family, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="outgoing_join_requests")
+    target_family = models.ForeignKey(
+        Family, on_delete=models.CASCADE, related_name="join_requests")
+    # Snapshots for display/audit; never a phone number.
+    requester_name = models.CharField(max_length=120, blank=True)
+    requester_family_name = models.CharField(max_length=160, blank=True)
+    # How the requester is related to the family (spouse/parent/...),
+    # applied to their member record on approval when given.
+    relationship = models.CharField(
+        max_length=20, blank=True, choices=FamilyMember.Relationship.choices)
+    message = models.CharField(max_length=300, blank=True)
+    # Snapshot at request time, shown to the approver ("2 adults and
+    # 1 child would join"); minor names are never shown.
+    adults_joining = models.PositiveSmallIntegerField(default=1)
+    children_joining = models.PositiveSmallIntegerField(default=0)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING,
+        db_index=True)
+    decided_by_member = models.ForeignKey(
+        FamilyMember, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="family_join_decisions")
+    decided_via = models.CharField(
+        max_length=20, blank=True, choices=DecidedVia.choices)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            # One open request per person: withdraw before asking
+            # another family, so families are never spammed in
+            # parallel and approval can never race itself.
+            models.UniqueConstraint(
+                fields=["requester_user"],
+                condition=models.Q(status="pending"),
+                name="uniq_pending_family_join_per_user"),
+        ]
+        indexes = [
+            models.Index(fields=["target_family", "status"],
+                         name="family_join_target_status_idx"),
+        ]
+
+    def __str__(self):
+        return (f"{self.requester_name or self.requester_user_id} -> "
+                f"{self.target_family.name} ({self.status})")

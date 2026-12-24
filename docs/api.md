@@ -103,10 +103,20 @@ Rules:
 | POST | `/families/me/members` | user | Add member (name, relationship, phone, DOB, FB/IG/WhatsApp IDs — finish-later allowed) |
 | PATCH | `/families/me/members/{id}` | user | Update member; adults verify their own phone |
 | DELETE | `/families/me/members/{id}` | user | Remove member |
+| GET | `/families/search/?q=` | user | Find an existing family by family/adult-member name (min 3 letters). Results: id, family name, city, adult first names, `already_requested` only — never phone/email/address or a child's name; a phone-like query matches nothing |
+| POST | `/families/join-requests/` | user | Ask to join a family (`{family_id, relationship?, message?}`). One pending request per person; a family with another adult cannot be merged by one person asking (`409 established_family`). Adult members are notified on WhatsApp (Approve/Decline buttons) and in-app |
+| GET | `/families/join-requests/mine/` | user | My join requests, newest first (status only, no approver phone) |
+| GET | `/families/me/join-requests/` | adult member | Pending requests to join my family: requester name, adults/children joining, relationship, message — never the requester's phone or children's names |
+| POST | `/families/join-requests/{id}/approve/` | adult member of target family | Approve: the requester's family record and history merge into this family (one number, one family); requester is notified on WhatsApp |
+| POST | `/families/join-requests/{id}/decline/` | adult member of target family | Decline: nothing changes; the requester may ask again later |
+| POST | `/families/join-requests/{id}/withdraw/` | requester | Withdraw a pending request |
 
 A volunteer can only ever access their own family through these
 endpoints. Coordinator access to all families is via admin/coordinator
-endpoints with audit logging.
+endpoints with audit logging. Join-request approval also works from
+the WhatsApp quick-reply buttons (`family_join:approve|decline`);
+only an adult member of the target family, tapping from their own
+number, can decide.
 
 ### Shelters
 

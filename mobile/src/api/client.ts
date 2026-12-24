@@ -3,7 +3,9 @@ import type {
   ActionLink, Award, ChannelConfig, ChannelTestResult, ClaimEvent,
   ClaimEventAction, ConfirmDetailsResult, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
-  FamilyMember, FamilyMergeResult, HistoryImportBatch, Id,
+  FamilyJoinRequest, FamilyMember, FamilyMergeResult,
+  FamilySearchResult, HistoryImportBatch, Id,
+  IncomingFamilyJoinRequest,
   ImportConfirm, ImportPreview,
   HomeSummary, HostSubmitPrefill, NudgeResult, OrphanCleanupResult,
   JoinRequest, Menu, MetaConnectChannel, MetaConnectSelectPayload,
@@ -173,6 +175,30 @@ export const api = {
 
   // --- Family profile (volunteer unit; optional for supervisor/coordinator)
   createFamily: (body: Partial<Family>) => request<Family>('families/', { method: 'POST', body }),
+  /** Find an existing family by name to ask to join it. Results
+   * carry no phone/address/email or children's names, and a
+   * phone-like query matches nothing. */
+  searchFamilies: (q: string) =>
+    list<FamilySearchResult>(`families/search/${qs({ q })}`),
+  requestJoinFamily: (body: {
+    family_id: Id; relationship?: string; message?: string;
+  }) => request<FamilyJoinRequest>('families/join-requests/', {
+    method: 'POST', body,
+  }),
+  myFamilyJoinRequests: () =>
+    list<FamilyJoinRequest>('families/join-requests/mine/'),
+  withdrawFamilyJoinRequest: (requestId: Id) =>
+    request<FamilyJoinRequest>(
+      `families/join-requests/${enc(String(requestId))}/withdraw/`,
+      { method: 'POST', body: {} }),
+  /** Pending requests to join my family (adult members decide). */
+  incomingFamilyJoinRequests: () =>
+    list<IncomingFamilyJoinRequest>('families/me/join-requests/'),
+  decideFamilyJoinRequest: (requestId: Id, approve: boolean) =>
+    request<IncomingFamilyJoinRequest>(
+      `families/join-requests/${enc(String(requestId))}/`
+      + `${approve ? 'approve' : 'decline'}/`,
+      { method: 'POST', body: {} }),
   myFamily: () => request<Family>('families/me/'),
   updateMyFamily: (body: Partial<Family>) => request<Family>('families/me/', { method: 'PATCH', body }),
   addMember: (body: FamilyMember) => request<FamilyMember>('families/me/members/', { method: 'POST', body }),
