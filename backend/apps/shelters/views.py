@@ -95,6 +95,7 @@ class ShelterListCreateView(APIView):
         # organizers), so nobody new is created and no current
         # organizer is locked out of the new shelter.
         from apps.programs.models import ProgramSupervisor
+
         from .models import CoordinatorAssignment
         organizer_ids = set(ProgramSupervisor.objects.filter(
             program=program, is_active=True).values_list(
