@@ -1,7 +1,9 @@
 import React from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NavigationContainer, type LinkingOptions } from '@react-navigation/native';
+import {
+  NavigationContainer, getPathFromState, type LinkingOptions,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AppIcon } from '../components/ui';
@@ -34,6 +36,9 @@ import {
 } from '../screens/VolunteerScreens';
 import { colors } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
+import {
+  replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
+} from '../utils/safeUrl';
 import type {
   AuthStackParamList, MainStackParamList, OnboardingStackParamList, TabParamList,
 } from './types';
@@ -69,6 +74,10 @@ const linking: LinkingOptions<AuthStackParamList> = {
       SignIn: 'signin', OtpVerify: 'verify',
     },
   },
+  // Phone/code params stay in memory, never in the URL (#11):
+  // React Navigation would otherwise serialize them as a query.
+  getPathFromState: (state, options) =>
+    stripSensitiveParams(getPathFromState(state, options)),
 };
 
 /**
@@ -134,6 +143,8 @@ export function RootNavigator() {
   // parse the web pathname once and surface it on Home to join or
   // clear, instead of dropping it because linking is auth-only.
   React.useEffect(() => {
+    // Old links may carry ?phone=…; strip before anything reads it.
+    if (Platform.OS === 'web') stripSensitiveWebUrl();
     const fromUrl = signupFromWebUrl();
     if (fromUrl.programSlug
       && fromUrl.programSlug !== pendingSignup.programSlug) {
@@ -155,6 +166,15 @@ export function RootNavigator() {
   //  family goes straight to their capabilities, no registration wall)
   const needsProgramSelection = Boolean(user) && hasAnyRole
     && rolePrograms.length > 1 && !programChosen;
+  // After verification the address bar must not stay on /verify
+  // while the signed-in app renders (#11).
+  React.useEffect(() => {
+    if (Platform.OS !== 'web' || !user) return;
+    const path = (globalThis as { location?: { pathname: string } })
+      .location?.pathname ?? '';
+    if (/^\/(verify|signin|signup)(\/|$)/.test(path)) replaceWebUrl('/');
+    else stripSensitiveWebUrl();
+  }, [user]);
   return (
     <NavigationContainer linking={user ? undefined : linking}>
       {!user ? (
