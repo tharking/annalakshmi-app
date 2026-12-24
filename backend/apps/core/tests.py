@@ -730,8 +730,12 @@ class HealthzTests(AnnalakshmiAPITestCase):
                 payload = {"id": "5555666677778888", "name": "Annalakshmi"}
             return io.BytesIO(json.dumps(payload).encode())
 
+        staff = make_user("+14255550199", staff=True)
+        token = Token.objects.create(user=staff)
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            resp = self.client.get("/healthz/?debug=whatsapp")
+            resp = self.client.get(
+                "/healthz/?debug=whatsapp",
+                HTTP_AUTHORIZATION=f"Token {token.key}")
         self.assertEqual(resp.status_code, 200)
         mgmt = resp.json()["whatsapp"]["management_api"]
         self.assertTrue(mgmt["waba_read"]["ok"])
