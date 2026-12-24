@@ -499,7 +499,15 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           )) : null}
       </>) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label={s.lifecycle_label ?? statusLabel(stage)} selected />
+        <Chip selected label={!isPast
+          && ['open', 'unassigned', 'assigned', 'confirmed'].includes(stage)
+          ? s.cook_family && !s.delivery_family
+            ? 'Cook confirmed · Driver needed'
+            : s.delivery_family && !s.cook_family
+              ? 'Driver confirmed · Cook needed'
+              : s.cook_family && s.delivery_family
+                ? 'Confirmed' : 'Needs a family'
+          : s.lifecycle_label ?? statusLabel(stage)} />
         {offer?.status === 'offered' ? <Chip label="Waiting for your reply" /> : null}
         {application?.status === 'pending'
           ? <Chip label="You asked — waiting for organizer" /> : null}
