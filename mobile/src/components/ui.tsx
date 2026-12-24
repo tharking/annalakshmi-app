@@ -61,7 +61,8 @@ export function AppIcon({ name, size = 24, color }: {
   name: keyof typeof Ionicons.glyphMap; size?: number; color: string;
 }) {
   if (Platform.OS === 'web') {
-    return <Text style={{ fontSize: size - 4, color, lineHeight: size }}>
+    return <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ fontSize: size - 4, color, lineHeight: size }}>
       {WEB_SYMBOLS[name] ?? '•'}</Text>;
   }
   return <Ionicons name={name} size={size} color={color} />;
@@ -516,10 +517,10 @@ export function Notice({ message, tone = 'info' }: { message: string; tone?: 'in
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   scroll: { flexGrow: 1 },
-  footer: { borderTopWidth: 1, borderTopColor: colors.border,
+  footer: { width: '100%', maxWidth: 720, alignSelf: 'center', borderTopWidth: 1, borderTopColor: colors.border,
     backgroundColor: colors.surface, padding: spacing.md,
     gap: spacing.sm },
-  content: { padding: spacing.md, gap: spacing.md },
+  content: { padding: spacing.md, gap: spacing.md, width: '100%', maxWidth: 720, alignSelf: 'center' },
   logoWrap: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.md },
   logoWrapCompact: { paddingVertical: spacing.sm },
   logo: { width: 150, height: 150 }, logoSmall: { width: 88, height: 88 },
