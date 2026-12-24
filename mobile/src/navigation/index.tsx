@@ -115,21 +115,21 @@ function MainTabs() {
       },
     })}>
       <Tabs.Screen name="Home" component={HomeScreen} options={{
-        tabBarLabel: 'Home',
+        tabBarLabel: 'Home', tabBarAccessibilityLabel: 'Home',
         title: currentProgram
           ? `${currentProgram.brand_name ?? currentProgram.name}`
           : 'Annalakshmi',
       }} />
       <Tabs.Screen name="Shifts" component={ShiftsScreen} options={{
-        tabBarLabel: 'Sundays', title: 'Sundays',
+        tabBarLabel: 'Sundays', tabBarAccessibilityLabel: 'Sundays', title: 'Sundays',
       }} />
       {showManage ? (
         <Tabs.Screen name="Manage" component={ManageHubScreen} options={{
-          tabBarLabel: 'Manage', title: 'Manage',
+          tabBarLabel: 'Manage', tabBarAccessibilityLabel: 'Manage', title: 'Manage',
         }} />
       ) : null}
       <Tabs.Screen name="Profile" component={ProfilePrivacyScreen}
-        options={{ tabBarLabel: 'Profile', title: 'Profile' }} />
+        options={{ tabBarLabel: 'Profile', tabBarAccessibilityLabel: 'Profile', title: 'Profile' }} />
     </Tabs.Navigator>
   );
 }
