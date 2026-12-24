@@ -212,6 +212,7 @@ class ShiftOffer(TimeStampedUUIDModel):
     reminder_1month_sent_at = models.DateTimeField(null=True, blank=True)
     reminder_1week_sent_at = models.DateTimeField(null=True, blank=True)
     replacement_requested_at = models.DateTimeField(null=True, blank=True)
+    last_offer_reminder_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-offered_at"]
