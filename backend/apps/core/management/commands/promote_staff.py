@@ -1,6 +1,8 @@
 import os
+
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
+
 
 class Command(BaseCommand):
     help = "Promote PROMOTE_STAFF_PHONE user to staff/superuser (staging ops)."
