@@ -765,6 +765,7 @@ class DisplayNameTests(TestCase):
         self.assertEqual(display_name(""), "Volunteer family")
 
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class PublicLegalPagesTests(TestCase):
     def test_privacy_and_terms_are_public(self):
         for url, text in [
