@@ -43,7 +43,11 @@ Monorepo:
 3. **No real WhatsApp sends from dev or tests.** Local/test runs use
    `WHATSAPP_PROVIDER=console` (codes print in backend logs). Tests
    must mock the WhatsApp API. Never point a dev backend at the real
-   WhatsApp account or staging database to "try it".
+   WhatsApp account or staging database to "try it". Fictional
+   555-01XX numbers (e.g. +1 425-555-0123) are test numbers in
+   staging/local only: the sign-in code is prefilled with a clear
+   test label and no WhatsApp is ever sent to them, even with the
+   cloud provider configured. Production never returns a test code.
 4. **WhatsApp code only.** Sign-in is a one-time code over WhatsApp.
    No passwords, no email login, no SMS fallback. Do not add them.
 5. **Privacy is a feature.** Minors are never contacted or displayed
