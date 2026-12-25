@@ -1,13 +1,155 @@
 import React, { useEffect, useState } from 'react';
-import { Text } from 'react-native';
+import {
+  ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, IS_STAGING } from '../api/client';
-import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen, TextField } from '../components/ui';
+import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
-import { typography } from '../theme';
-import { looksLikePhone } from '../utils/format';
+import { colors, fonts, radius, spacing, typography } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
+
+/**
+ * US numbers only (Kamal, Dec 25): volunteers type the 10 digits and
+ * the field formats them xxx-xxx-xxxx as they go. Pasting a full
+ * +1 number works too; the country code is shown as a fixed +1
+ * prefix and added back before the code is requested, so the
+ * backend still receives +1xxxxxxxxxx (555 test numbers included).
+ */
+export function formatUsPhone(value: string): string {
+  let digits = value.replace(/\D/g, '');
+  if (digits.length > 10 && digits.startsWith('1')) digits = digits.slice(1);
+  digits = digits.slice(0, 10);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 6) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
+/**
+ * The one entry screen for everyone (Kamal, Dec 22 + Dec 25): full
+ * transparent Annalakshmi logo with tagline and the by Sewa Seattle
+ * lockup, one brief line on what the app does (from the designer
+ * mock Kamal liked), then the phone widget. No shelter names, no
+ * sign-in/sign-up choice.
+ */
+function PhoneEntry({ busy, error, onSubmit }: {
+  busy: boolean; error?: string;
+  onSubmit: (phoneE164: string) => Promise<void>;
+}) {
+  const [phone, setPhone] = useState('');
+  const [focused, setFocused] = useState(false);
+  const [localError, setLocalError] = useState<string | undefined>();
+  const digits = phone.replace(/\D/g, '');
+  const complete = digits.length === 10;
+  const submit = () => {
+    if (busy) return;
+    if (!complete) {
+      setLocalError('Enter your 10-digit mobile number, like 425-555-0123.');
+      return;
+    }
+    setLocalError(undefined);
+    void onSubmit(`+1${digits}`);
+  };
+  const shownError = localError ?? error;
+  return (
+    <Screen>
+      <LogoHeader compact={false} />
+      <View style={styles.intro}>
+        <Text style={styles.introTitle}>Cook together. Serve with love.</Text>
+        <Text style={styles.introBody}>
+          Families host or join Sunday cooking parties and deliver
+          warm meals to neighbors in need.
+        </Text>
+      </View>
+      <View style={styles.field}>
+        <Text style={styles.label}>Mobile number</Text>
+        <View style={[styles.phoneRow, focused && styles.phoneRowFocused]}>
+          <Text style={styles.prefix} accessibilityElementsHidden>+1</Text>
+          <TextInput
+            value={phone}
+            onChangeText={(value) => { setPhone(formatUsPhone(value)); setLocalError(undefined); }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber"
+            placeholder="425-555-0123" placeholderTextColor={colors.muted}
+            accessibilityLabel="Mobile number"
+            accessibilityHint="Enter your 10-digit US mobile number"
+            returnKeyType="go" onSubmitEditing={submit}
+            maxLength={12} style={styles.phoneInput} />
+          <Pressable onPress={submit} disabled={busy}
+            accessibilityRole="button" accessibilityLabel="Send WhatsApp code"
+            accessibilityState={{ disabled: busy, busy }}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.arrow,
+              complete ? styles.arrowReady : styles.arrowIdle,
+              pressed && styles.arrowPressed,
+            ]}>
+            {busy
+              ? <ActivityIndicator color="#fff" />
+              : <Ionicons name="arrow-forward" size={24} color="#fff"
+                  accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />}
+          </Pressable>
+        </View>
+        <View style={styles.whatsappRow}>
+          <Ionicons name="logo-whatsapp" size={16} color="#1E7B34"
+            accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+          <Text style={styles.whatsappText}>
+            We will send a WhatsApp code to this number.
+          </Text>
+        </View>
+      </View>
+      {shownError ? <Notice message={shownError} tone="error" /> : null}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  intro: {
+    alignItems: 'center', gap: spacing.sm,
+    paddingHorizontal: spacing.md, marginTop: -spacing.sm,
+  },
+  introTitle: {
+    fontFamily: fonts.bold, fontSize: 22, lineHeight: 28,
+    letterSpacing: -0.3, color: colors.purpleDeep, textAlign: 'center',
+  },
+  introBody: {
+    ...typography.body, color: colors.muted, textAlign: 'center',
+    maxWidth: 340,
+  },
+  field: { gap: spacing.sm, marginTop: spacing.sm },
+  label: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text },
+  phoneRow: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    backgroundColor: colors.inputFill, borderWidth: 1.5,
+    borderColor: 'transparent', borderRadius: radius.lg,
+    paddingLeft: spacing.md, paddingRight: 6, paddingVertical: 6,
+    minHeight: 64,
+  },
+  phoneRowFocused: { borderColor: colors.purple, backgroundColor: colors.surface },
+  prefix: {
+    fontFamily: fonts.semibold, fontSize: 18, color: colors.muted,
+  },
+  phoneInput: {
+    flex: 1, fontFamily: fonts.semibold, fontSize: 20,
+    letterSpacing: 0.5, color: colors.text, minHeight: 52,
+    paddingVertical: 0,
+  },
+  arrow: {
+    width: 52, height: 52, borderRadius: 26,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  arrowReady: { backgroundColor: colors.purple },
+  arrowIdle: { backgroundColor: colors.purpleLight, opacity: 0.55 },
+  arrowPressed: { opacity: 0.8 },
+  whatsappRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 2,
+  },
+  whatsappText: { ...typography.small, flex: 1 },
+});
 
 /**
  * Landing screen for public signup links shared on Facebook / Instagram /
@@ -24,7 +166,7 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   const [program, setProgram] = useState<Program | undefined>();
   const [resolvedShelter, setResolvedShelter] = useState<string | undefined>(shelterSlug);
   // A link that matches nothing is dropped silently: the initial
-  // page stays branding + phone + Go, and continuing still works.
+  // page stays branding + phone + arrow, and continuing still works.
   const [linkFailed, setLinkFailed] = useState(false);
 
   useEffect(() => {
@@ -71,13 +213,9 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   // One entry for everyone (Kamal, Dec 22): no sign-in/sign-up
   // choice. Phone + WhatsApp code only; after verify, role/family
   // profile routes to organizer home, family home, or joining.
-  const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const sendCode = async () => {
-    const normalized = phone.replace(/[\s().-]/g, '');
-    if (!phone.trim()) { setError('Enter your mobile number.'); return; }
-    if (!looksLikePhone(normalized)) { setError('That number looks incomplete. Use country code, like +1 425 555 0123.'); return; }
+  const sendCode = async (normalized: string) => {
     setBusy(true); setError(undefined);
     try {
       const result = await api.requestOtp(normalized, params.programSlug);
@@ -92,18 +230,7 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
     finally { setBusy(false); }
   };
-  return (
-    <Screen>
-      <LogoHeader compact={false} />
-      <TextField label="Mobile number" value={phone} onChangeText={setPhone}
-        keyboardType="phone-pad" autoComplete="tel"
-        placeholder="+1 425 555 0123" accessibilityLabel="Mobile number"
-        hint="WhatsApp code to this number. Example: +1 425 555 0123."
-        returnKeyType="go" onSubmitEditing={() => void sendCode()} />
-      {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Go" onPress={sendCode} loading={busy} />
-    </Screen>
-  );
+  return <PhoneEntry busy={busy} error={error} onSubmit={sendCode} />;
 }
 
 /** Staging-only sign-in help. Rendered only in staging builds
@@ -125,13 +252,9 @@ export function StagingDemoCard() {
 }
 
 export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
-  const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const sendCode = async () => {
-    const normalized = phone.replace(/[\s().-]/g, '');
-    if (!phone.trim()) { setError('Enter your mobile number.'); return; }
-    if (!looksLikePhone(normalized)) { setError('That number looks incomplete. Use country code, like +1 425 555 0123.'); return; }
+  const sendCode = async (normalized: string) => {
     setBusy(true); setError(undefined);
     try {
       const result = await api.requestOtp(normalized, route.params?.programSlug);
@@ -148,18 +271,7 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the code.'); }
     finally { setBusy(false); }
   };
-  return (
-    <Screen>
-      <LogoHeader compact={false} />
-      <TextField label="Mobile number" value={phone} onChangeText={setPhone}
-        keyboardType="phone-pad" autoComplete="tel"
-        placeholder="+1 425 555 0123" accessibilityLabel="Mobile number"
-        hint="WhatsApp code to this number. Example: +1 425 555 0123."
-        returnKeyType="go" onSubmitEditing={() => void sendCode()} />
-      {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Go" onPress={sendCode} loading={busy} />
-    </Screen>
-  );
+  return <PhoneEntry busy={busy} error={error} onSubmit={sendCode} />;
 }
 
 export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerify'>) {
@@ -238,7 +350,7 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
         <Text style={typography.body}>
           We send your sign-in code on WhatsApp.
         </Text>
-        <Button title="Go" onPress={() => navigation.navigate('SignIn')} />
+        <Button title="Enter mobile number" onPress={() => navigation.navigate('SignIn')} />
       </Screen>
     );
   }
