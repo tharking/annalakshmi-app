@@ -34,7 +34,8 @@ class ReleaseTrackTests(TestCase):
         gate = beta_gate_error("+14255550103", self.program)
         self.assertEqual(gate[1], "beta_not_invited")
         resp = self.client.post("/api/v1/auth/otp/request/",
-                                {"phone": "+14255550103"}, format="json")
+                                {"phone": "+14255550103"}, format="json",
+                                secure=True)
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(resp.json()["code"], "beta_not_invited")
 
@@ -67,7 +68,7 @@ class ReleaseTrackTests(TestCase):
                        LATEST_APP_VERSION="0.3.0",
                        FEATURE_PROFILE_PICTURE=False)
     def test_app_config_payload(self):
-        resp = self.client.get("/api/v1/app-config/")
+        resp = self.client.get("/api/v1/app-config/", secure=True)
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertEqual(data["release_track"], "beta")
