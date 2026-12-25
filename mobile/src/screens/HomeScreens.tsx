@@ -290,13 +290,15 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                   accessibilityLabel={`${formatDate(s.date)}, ${s.shelter.name}${s.open_roles?.length ? `, ${openLabel(s.open_roles)}` : ''}`}
                   onPress={() => sundays(navigation, 'open', undefined, s.shelter.id)}
                   style={styles.accentRow}>
-                  <View style={styles.flex}>
-                    <Text style={typography.small}>{formatDate(s.date)}</Text>
-                    <Text style={typography.bodyStrong}>{s.shelter.name}</Text>
+                  <View style={styles.accentRowTop}>
+                    <View style={styles.flex}>
+                      <Text style={typography.small}>{formatDate(s.date)}</Text>
+                      <Text style={typography.bodyStrong}>{s.shelter.name}</Text>
+                    </View>
+                    <Text style={typography.body}>›</Text>
                   </View>
                   {s.open_roles?.length
                     ? <Chip label={openLabel(s.open_roles)} /> : null}
-                  <Text style={typography.body}>›</Text>
                 </Pressable>
               ))}
           </>
@@ -943,9 +945,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.goldBright },
   heroActions: { flexDirection: 'row', gap: spacing.sm },
   heroAction: { flex: 1 },
-  accentRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  accentRow: { alignItems: 'flex-start', gap: spacing.sm,
     borderLeftWidth: 4, borderLeftColor: colors.maroon,
     paddingLeft: spacing.sm, paddingVertical: 6, minHeight: 52 },
+  accentRowTop: { flexDirection: 'row', alignItems: 'center',
+    alignSelf: 'stretch', gap: spacing.sm },
   homeHeader: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },
@@ -953,7 +957,7 @@ const styles = StyleSheet.create({
   rowBetween: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   manageLink: { color: colors.purple, fontWeight: '700' },
   attention: { fontSize: 14, fontWeight: '600', color: colors.warning },
 });
