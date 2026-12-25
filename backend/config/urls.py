@@ -542,6 +542,10 @@ urlpatterns = [
 # and API listings stay consent/permission gated.
 if getattr(settings, "MEDIA_STORAGE_BACKEND", "local") == "local" \
         and settings.MEDIA_URL.startswith("/"):
+    def _serve_media(request, path):
+        return media_serve(request, path,
+                           document_root=settings.MEDIA_ROOT)
+
     urlpatterns += [re_path(
         rf"^{settings.MEDIA_URL.lstrip('/')}(?P<path>.*)$",
-        media_serve, {"document_root": settings.MEDIA_ROOT})]
+        _serve_media)]
