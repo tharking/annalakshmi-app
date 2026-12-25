@@ -17,7 +17,7 @@ import {
 } from '../components/guardrails';
 import {
   AppIcon, Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow,
-  Loading, LogoHeader, Notice, Screen, ShelterPicker, TextField, ToggleRow,
+  Loading, LogoHeader, Notice, Screen, ScreenHeader, ShelterPicker, StatTiles, TextField, ToggleRow,
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { roleSummary, useAuth } from '../context/AuthContext';
@@ -293,48 +293,63 @@ export function ManageHubScreen() {
       actionTitle="Choose where you serve"
       onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
   }
+  const needsAction = (att?.applications_pending ?? 0)
+    + (att?.unfilled_14d ?? 0);
+  const thankYouWaiting = (att?.ready_for_post ?? 0)
+    + (att?.waiting_for_pics ?? 0) + (att?.recognition_drafts ?? 0)
+    + (att?.approved_unpublished ?? 0);
   return (
     <Screen>
-      <Text style={typography.title}>Manage</Text>
-      <Text style={typography.body}>
-        {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
-      </Text>
+      <ScreenHeader eyebrow="Organizer home" title="Manage"
+        subtitle={`${currentProgram.brand_name ?? currentProgram.name} · ${roleSummary(currentProgram)}`} />
+      <StatTiles tiles={[
+        { value: needsAction, label: 'Signups need action',
+          onPress: () => navigation.navigate('Tabs',
+            { screen: 'Shifts', params: { filter: 'needs' } }) },
+        { value: thankYouWaiting, label: 'Thank-you posts',
+          onPress: () => navigation.navigate('RecognitionQueue') },
+        { value: myShelters.filter((sh) => sh.is_active !== false).length,
+          label: isSupervisor ? 'Shelters' : 'Your shelters' },
+      ]} />
       {isSupervisor ? (<>
-        <ListRow icon="calendar" title="Signups"
+        <ListRow tone="maroon" icon="calendar" title="Signups"
           subtitle="One list: needs action, open, cook together"
           badgeCount={(att?.applications_pending ?? 0)
             + (att?.unfilled_14d ?? 0)}
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'needs' } })} />
-        <ListRow icon="people" title="Volunteers"
+        <ListRow tone="purple" icon="people" title="Volunteers"
+          subtitle="Families, names to fix, auto-scheduling"
           badgeCount={(att?.auto_scheduling_requests ?? 0)
             + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
           onPress={() => navigation.navigate('Volunteers')} />
-        <ListRow icon="heart" title="Thank-you posts"
+        <ListRow tone="gold" icon="heart" title="Thank-you posts"
           subtitle="Ready to post, waiting for pics, drafts to approve"
           badgeCount={(att?.ready_for_post ?? 0)
             + (att?.waiting_for_pics ?? 0)
             + (att?.recognition_drafts ?? 0)
             + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
-        <ListRow icon="settings" title="Setup"
+        <ListRow tone="green" icon="settings" title="Setup"
+          subtitle="Uploads, imports, program settings"
           badgeCount={(att?.duplicate_reviews_open ?? 0)
             + (att?.claim_conflicts_open ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
         <GenerateSignupsButton onDone={() => shelters.reload()} />
       </>) : null}
       {!isSupervisor && (isCoordinator || isOrganizer) ? (<>
-        <ListRow icon="calendar" title="Signups"
+        <ListRow tone="maroon" icon="calendar" title="Signups"
           subtitle="One list: needs action, open, cook together"
           badgeCount={(att?.applications_pending ?? 0)
             + (att?.unfilled_14d ?? 0)}
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'needs' } })} />
-        <ListRow icon="people" title="Volunteers"
+        <ListRow tone="purple" icon="people" title="Volunteers"
+          subtitle="Families, names to fix, auto-scheduling"
           badgeCount={(att?.auto_scheduling_requests ?? 0)
             + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
           onPress={() => navigation.navigate('Volunteers')} />
-        <ListRow icon="camera" title="Thank-you posts"
+        <ListRow tone="gold" icon="camera" title="Thank-you posts"
           subtitle="Ready to post, waiting for pics, drafts for your shelters"
           badgeCount={(att?.ready_for_post ?? 0)
             + (att?.waiting_for_pics ?? 0)
@@ -366,7 +381,7 @@ export function ManageHubScreen() {
                   { screen: 'Shifts', params: { filter: 'needs' } }))} />
           : (<>
               {myShelters.filter((sh) => sh.is_active !== false).map(s => (
-                <ListRow icon="home" key={String(s.id)} title={s.name}
+                <ListRow tone="purple" icon="home" key={String(s.id)} title={s.name}
                   subtitle={[s.city, s.area].filter(Boolean).join(' · ')
                     + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')}
                   onPress={() => navigation.navigate('ShelterManage',
@@ -398,10 +413,8 @@ export function SetupHubScreen() {
   const att = waiting.data;
   return (
     <Screen>
-      <Text style={typography.title}>Setup</Text>
-      <Text style={typography.body}>
-        Occasional jobs, kept out of day-to-day Manage.
-      </Text>
+      <ScreenHeader eyebrow="Organizer" title="Setup"
+        subtitle="Occasional jobs, kept out of day-to-day Manage." />
       <ListRow icon="cloud-upload" title="Upload volunteers"
         subtitle="Add many families from a list"
         onPress={() => navigation.navigate('VolunteerImport')} />

@@ -126,8 +126,64 @@ export function TextField({ label, hint, ...props }: { label?: string; hint?: st
   );
 }
 
-export function Card({ children }: { children: React.ReactNode }) {
-  return <View style={styles.card}>{children}</View>;
+export type CardAccent = 'maroon' | 'purple' | 'gold' | 'green' | 'none';
+/** Card with an optional left accent bar (designer-mock Signup rows):
+ * maroon = needs a family, gold = waiting, green = confirmed,
+ * purple = partially covered / grouped. Status text always says
+ * the state too; colour only ranks. */
+export function Card({ children, accent = 'none' }: {
+  children: React.ReactNode; accent?: CardAccent;
+}) {
+  return (
+    <View style={[styles.card,
+      accent !== 'none' && styles[`cardAccent_${accent}`]]}>
+      {children}
+    </View>
+  );
+}
+
+/** Screen header hierarchy from the designer mocks: maroon eyebrow,
+ * large title, one-line subtitle, gold rule. Used on Signups and
+ * Manage so every tab ranks the same way Home does. */
+export function ScreenHeader({ eyebrow, title, subtitle }: {
+  eyebrow: string; title: string; subtitle?: string;
+}) {
+  return (
+    <View style={styles.screenHeader}>
+      <Text style={styles.screenEyebrow}>{eyebrow}</Text>
+      <Text style={typography.largeTitle}>{title}</Text>
+      {subtitle ? <Text style={typography.small}>{subtitle}</Text> : null}
+      <View style={styles.goldRule} />
+    </View>
+  );
+}
+
+/** Cooking / Delivering as two tinted one-job tiles (mock widget
+ * treatment) instead of one flat text line. A missing family reads
+ * as an amber tile, so the open role is visible at a glance. */
+export function RoleTiles({ cook, delivery }: {
+  cook: { label: string; name?: string; avatar?: React.ReactNode };
+  delivery: { label: string; name?: string; avatar?: React.ReactNode };
+}) {
+  const tile = (r: typeof cook) => (
+    <View style={[styles.roleTile,
+      r.name ? styles.roleTileFilled : styles.roleTileOpen]}>
+      <Text style={styles.roleTileLabel}>{r.label}</Text>
+      <View style={styles.roleTileRow}>
+        {r.avatar}
+        <Text style={[styles.roleTileName,
+          !r.name && styles.roleTileNameOpen]} numberOfLines={2}>
+          {r.name ?? 'Needs a family'}
+        </Text>
+      </View>
+    </View>
+  );
+  return (
+    <View style={styles.roleTiles}>
+      {tile(cook)}
+      {tile(delivery)}
+    </View>
+  );
 }
 
 export type ChipTone = 'needs' | 'confirmed' | 'partial' | 'award' | 'waiting' | 'neutral';
@@ -208,11 +264,14 @@ export function RecipeDetails({ item, meals }: { item: Menu; meals?: number | nu
  * a waiting-count badge and a chevron, instead of equal-weight buttons.
  * The badge only shows when there is work waiting (count > 0).
  */
-export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disabled, icon, avatarName }: {
+export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disabled, icon, avatarName, tone = 'plain' }: {
   title: string; subtitle?: string;
   badgeCount?: number; badgeLabel?: string;
   onPress?: () => void; disabled?: boolean;
   icon?: keyof typeof Ionicons.glyphMap; avatarName?: string;
+  /** Tinted widget surface (Manage hub ranking): purple/maroon/
+   * gold/green destinations read as different jobs, not one list. */
+  tone?: WidgetTone;
 }) {
   const showBadge = badgeCount !== undefined && badgeCount > 0;
   const label = [title, subtitle,
@@ -222,9 +281,12 @@ export function ListRow({ title, subtitle, badgeCount, badgeLabel, onPress, disa
     <Pressable onPress={onPress} disabled={disabled || !onPress}
       accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(disabled) }}
-      style={({ pressed }) => [styles.listRow, pressed && styles.pressed, disabled && styles.disabled]}>
+      style={({ pressed }) => [styles.listRow, styles[`listRow_${tone}`],
+        showBadge && styles.listRowWaiting,
+        pressed && styles.pressed, disabled && styles.disabled]}>
       {avatarName ? <Avatar name={avatarName} /> : icon ? (
-        <View style={styles.listRowIcon}>
+        <View style={[styles.listRowIcon,
+          tone !== 'plain' && styles.listRowIconTinted]}>
           <AppIcon name={icon} size={24} color={colors.purple} />
         </View>) : null}
       <View style={styles.listRowText}>
@@ -588,6 +650,25 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.surface, borderRadius: radius.lg,
     padding: spacing.md, gap: spacing.sm, borderWidth: 1,
     borderColor: colors.hairline, ...shadow },
+  cardAccent_maroon: { borderLeftWidth: 5, borderLeftColor: colors.maroon },
+  cardAccent_purple: { borderLeftWidth: 5, borderLeftColor: colors.purple },
+  cardAccent_gold: { borderLeftWidth: 5, borderLeftColor: colors.goldBright },
+  cardAccent_green: { borderLeftWidth: 5, borderLeftColor: colors.success },
+  screenHeader: { gap: 4 },
+  screenEyebrow: { ...typography.sectionLabel, color: colors.maroon },
+  goldRule: { width: 36, height: 3, borderRadius: 2, marginTop: 4,
+    backgroundColor: colors.goldBright },
+  roleTiles: { flexDirection: 'row', gap: spacing.sm },
+  roleTile: { flex: 1, borderRadius: radius.md, padding: spacing.sm,
+    gap: 4, minHeight: 64 },
+  roleTileFilled: { backgroundColor: colors.purpleTint },
+  roleTileOpen: { backgroundColor: colors.warningTint },
+  roleTileLabel: { ...typography.sectionLabel, fontSize: 11,
+    color: colors.purple },
+  roleTileRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  roleTileName: { flex: 1, fontFamily: fonts.semibold, fontSize: 14.5,
+    lineHeight: 19, color: colors.text },
+  roleTileNameOpen: { color: colors.warning },
   chip: { backgroundColor: colors.surface, borderWidth: 1,
     borderColor: colors.hairline, borderRadius: radius.pill,
     minHeight: 44, paddingHorizontal: 16, paddingVertical: 8,
@@ -622,6 +703,13 @@ const styles = StyleSheet.create({
     minHeight: 64, backgroundColor: colors.surface, borderWidth: 1,
     borderColor: colors.hairline, borderRadius: radius.lg,
     paddingHorizontal: spacing.md, paddingVertical: spacing.sm, ...shadow },
+  listRow_plain: { backgroundColor: colors.surface },
+  listRow_purple: { backgroundColor: colors.purpleTint, borderColor: 'transparent' },
+  listRow_maroon: { backgroundColor: colors.maroonTint, borderColor: 'transparent' },
+  listRow_gold: { backgroundColor: colors.goldTint, borderColor: 'transparent' },
+  listRow_green: { backgroundColor: colors.successTint, borderColor: 'transparent' },
+  listRowWaiting: { borderLeftWidth: 5, borderLeftColor: colors.maroon },
+  listRowIconTinted: { backgroundColor: colors.surface },
   listRowText: { flex: 1, gap: 2 },
   listRowIcon: { width: 44, height: 44, borderRadius: 14,
     backgroundColor: colors.purpleTint, alignItems: 'center', justifyContent: 'center' },
