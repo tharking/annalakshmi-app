@@ -220,6 +220,9 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
     AutoSchedulingInfo | undefined>();
   const [shelters, setShelters] = useState<Shelter[]>([]);
   const [pickedId, setPickedId] = useState<Id | undefined>();
+  const shown = localInfo ?? info;
+  const mode = explicitSchedulingMode(shown) ?? 'manual_only';
+  const on = mode === 'auto';
   const shownMainName = mainShelterName
     ?? mainShelterOf(shown).name;
   useEffect(() => {
@@ -230,9 +233,6 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       .catch(() => undefined);
     return () => { live = false; };
   }, [expanded, on, shownMainName, programSlug]);
-  const shown = localInfo ?? info;
-  const mode = explicitSchedulingMode(shown) ?? 'manual_only';
-  const on = mode === 'auto';
   const offered = offeredSignup ?? offeredSignupOf(shown);
   const eligibleFrom = autoSchedulingEligibleFrom(
     { info: shown, lastCookingPartyDate });
