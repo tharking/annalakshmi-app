@@ -32,22 +32,31 @@ export function Screen({ children, scroll = true, footer }: {
  * row. Compact is the default so the first screen is content, not
  * branding (audit §4).
  */
-export function LogoHeader({ compact = true }: { compact?: boolean }) {
+export function SewaByline({ large = false }: { large?: boolean }) {
+  return (
+    <View style={[styles.sewaRow, large && styles.sewaRowLarge]}
+      accessibilityLabel="Annalakshmi by Sewa Seattle">
+      <Text style={[styles.byline, large && styles.bylineLarge]}>by</Text>
+      <Image source={require('../../assets/sewa-seattle-logo.jpg')}
+        style={[styles.sewaLogo, large && styles.sewaLogoLarge]}
+        resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
+      <Text style={[styles.bylineStrong, large && styles.bylineStrongLarge]}>
+        Sewa Seattle
+      </Text>
+    </View>
+  );
+}
+
+export function LogoHeader({ compact = true, large = false, showSewa = true }: {
+  compact?: boolean; large?: boolean; showSewa?: boolean;
+}) {
   return (
     <View style={[styles.logoWrap, compact && styles.logoWrapCompact]}>
       <Image source={require('../../assets/annalakshmi-logo.png')}
-        style={compact ? styles.logoSmall : styles.logo} resizeMode="contain"
+        style={compact ? styles.logoSmall : large ? styles.logoLarge : styles.logo}
+        resizeMode="contain"
         accessibilityLabel="Annalakshmi logo" />
-      <View style={[styles.sewaRow, !compact && styles.sewaRowLarge]}
-        accessibilityLabel="Annalakshmi by Sewa Seattle">
-        <Text style={[styles.byline, !compact && styles.bylineLarge]}>by</Text>
-        <Image source={require('../../assets/sewa-seattle-logo.jpg')}
-          style={[styles.sewaLogo, !compact && styles.sewaLogoLarge]}
-          resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
-        <Text style={[styles.bylineStrong, !compact && styles.bylineStrongLarge]}>
-          Sewa Seattle
-        </Text>
-      </View>
+      {showSewa ? <SewaByline large={!compact} /> : null}
     </View>
   );
 }
@@ -604,8 +613,9 @@ const styles = StyleSheet.create({
     maxWidth: 720, alignSelf: 'center' },
   logoWrap: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.md },
   logoWrapCompact: { paddingVertical: spacing.sm },
-  logo: { width: 220, height: 220 }, logoSmall: { width: 88, height: 88 },
-  sewaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  logo: { width: 220, height: 220 }, logoLarge: { width: 280, height: 280 },
+  logoSmall: { width: 88, height: 88 },
+  sewaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   // Landing lockup matches the WhatsApp profile composition:
   // by + official square Sewa Seattle logo (whole, uncropped) + name.
   sewaRowLarge: { gap: 10, marginTop: spacing.xs },
