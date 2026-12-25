@@ -782,14 +782,6 @@ export function HomeScreen() {
                       'check', 'checks')} waiting for your decision.
                   </AttentionLine>
                 ) : null}
-                {(att?.auto_scheduling_requests ?? 0) > 0 ? (
-                  <AttentionLine onPress={() => navigation.navigate(
-                    'Volunteers', { filter: 'auto_requested' })}>
-                    {att!.auto_scheduling_requests}{' '}
-                    {plural(att!.auto_scheduling_requests, 'family', 'families')}{' '}
-                    asked for auto-scheduling. Set their main shelter.
-                  </AttentionLine>
-                ) : null}
                 {(att?.needs_name ?? 0) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate(
                     'Volunteers', { filter: 'needs_name' })}>
@@ -877,7 +869,7 @@ export function HomeScreen() {
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
                 message={hasFamily
-                  ? 'Join a shelter to serve there, or pick an open Signup yourself. An organizer sets your main shelter for automatic Signup offers.'
+                  ? 'Join a shelter to serve there, or pick an open Signup yourself. Your family picks its main shelter for automatic Signup offers.'
                   : 'Add your family to volunteer.'}
                 actionTitle={hasFamily ? 'Join a shelter' : 'Add your family'}
                 onAction={() => navigation.navigate(

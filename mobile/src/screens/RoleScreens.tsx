@@ -1458,10 +1458,6 @@ export function VolunteerDetailScreen(
         <Text style={typography.body}>
           Main shelter: {autoMainName ?? 'not set'}
         </Text>
-        {(detail.data?.auto_scheduling?.auto_scheduling_requested
-          || optIn?.auto_scheduling_requested) && !autoOn ? (
-          <Notice message="This family asked to turn on auto-scheduling. Pick their main shelter below and turn it on." />
-        ) : null}
         {autoOn ? (
           <>
             {autoOffered ? (

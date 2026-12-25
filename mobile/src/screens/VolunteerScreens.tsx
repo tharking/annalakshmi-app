@@ -99,13 +99,12 @@ export function MySheltersScreen() {
       await family.reload();
       setNotice(join
         ? `Joined ${name}. You can see and ask for open Signups `
-          + 'there. Joining does not change your main shelter: an '
-          + 'organizer sets that, and your family turns '
-          + 'auto-scheduling on or off.'
+          + 'there. Joining does not change your main shelter. Your '
+          + 'family picks it when turning auto-scheduling on.'
         : wasMain
           ? `Left ${name}, your main shelter. Automatic Signup `
-            + 'offers stop until an organizer sets another main '
-            + 'shelter. You can rejoin any time.'
+            + 'offers stop until you pick another main shelter '
+            + 'above. You can rejoin any time.'
           : `Left ${name}. Your main shelter is unchanged. `
             + 'You can rejoin any time.');
     } catch (e) { setError(errText(e, 'That did not go through.')); }
@@ -118,9 +117,9 @@ export function MySheltersScreen() {
       <Text style={typography.body}>
         Join the shelters your family wants to serve at with{' '}
         {currentProgram?.brand_name ?? currentProgram?.name ?? 'Annalakshmi'}.
-        Joining is your choice and you can leave any time. An
-        organizer sets your main shelter; your family can turn
-        auto-scheduling on or off below.
+        Joining is your choice and you can leave any time. Your
+        family picks its main shelter and turns
+        auto-scheduling on or off below, no approval needed.
       </Text>
       {isVolunteer && !mappings.loading ? (
         <AutoSchedulingStatusCard
@@ -159,7 +158,7 @@ export function MySheltersScreen() {
                   ? String(joinedMappings[0].shelter_id) : undefined,
               resetAt: Date.now() } })} />
       ) : (
-        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Signup yourself. An organizer sets your main shelter; your family turns auto-scheduling on or off above." />
+        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Signup yourself. Your family picks its main shelter and turns auto-scheduling on or off above." />
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -187,7 +186,7 @@ export function MySheltersScreen() {
                 </Text>
                 {isJoined ? <Chip label="Joined" selected /> : null}
                 {isMain ? (
-                  <Chip label="Main shelter (set by an organizer)" selected />
+                  <Chip label="Main shelter" selected />
                 ) : null}
                 {isJoined ? (
                   <Button title={`See Signups at ${s.name}`} variant="ghost"
@@ -207,8 +206,8 @@ export function MySheltersScreen() {
                       const ok = await confirmAction(`Leave ${s.name}?`,
                         isMain
                           ? 'This is your main shelter. Leaving stops '
-                            + 'automatic Signup offers until an '
-                            + 'organizer sets another main shelter. '
+                            + 'automatic Signup offers until you '
+                            + 'pick another main shelter above. '
                             + 'You can rejoin any time.'
                           : 'Your family will no longer be joined to this shelter. Your main shelter is unchanged. You can rejoin any time.',
                         'Leave shelter');

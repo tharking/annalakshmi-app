@@ -644,8 +644,8 @@ class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
 
 
 class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
-    """Family turns its own auto-scheduling on/off; organizer-set
-    main shelter required to turn on, otherwise request recorded."""
+    """Family turns its own auto-scheduling on/off, no organizer
+    approval; picks main shelter in-flow when unset (#54)."""
 
     def toggle(self, enabled):
         auth(self.client, self.family_user)
@@ -685,74 +685,48 @@ class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
         self.assertFalse(record.auto_scheduling_enabled)
         self.assertTrue(record.auto_scheduling_opted_out)
 
-    def test_family_on_without_main_records_request_for_organizer(self):
-        Shift.objects.create(shelter=self.main, date=self.sundays[1])
+    def test_family_on_without_main_picks_shelter_in_flow(self):
+        target = Shift.objects.create(shelter=self.main,
+                                      date=self.sundays[1])
+        # No pick yet: clear 400, nothing enabled, no request.
         resp = self.toggle(True)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertTrue(resp.data["request_pending"])
-        self.assertEqual(resp.data["offer_reason"],
-                         "main_shelter_required")
-        self.assertFalse(
-            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
-        self.assertTrue(
-            resp.data["auto_scheduling"]
-            ["auto_scheduling_requested"])
-        self.assertFalse(ShiftOffer.objects.filter(
-            family=self.family).exists())
-        self.assertFalse(ShelterVolunteer.objects.filter(
-            family=self.family).exists())
-        record = WhatsAppOptIn.objects.get(
-            program=self.program, family=self.family)
-        self.assertIsNotNone(record.auto_scheduling_requested_at)
-        requested_at = record.auto_scheduling_requested_at
-
-        # Repeat request is idempotent; organizer sees it.
-        resp = self.toggle(True)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        record.refresh_from_db()
-        self.assertEqual(record.auto_scheduling_requested_at,
-                         requested_at)
-        auth(self.client, self.organizer)
-        detail = self.client.get(
-            f"/api/v1/programs/{self.program.slug}/members/"
-            f"{self.family.id}/")
-        self.assertTrue(
-            detail.data["auto_scheduling"]
-            ["auto_scheduling_requested"])
-        self.assertTrue(
-            detail.data["whatsapp_opt_in"]
-            ["auto_scheduling_requested"])
-
-        # Organizer sets main + turns on: request clears.
-        resp = self.set_mode(self.family, "auto", self.main.id)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        record.refresh_from_db()
-        self.assertTrue(record.auto_scheduling_enabled)
-        self.assertIsNone(record.auto_scheduling_requested_at)
-
-    def test_family_cancel_request_and_self_join_is_not_main(self):
-        # Self-joining (even preferred-looking legacy data with
-        # source=self) never counts as organizer-set main shelter.
-        ShelterVolunteer.objects.create(
-            shelter=self.main, family=self.family, eligible=True,
-            preferred=True, source=ShelterVolunteer.Source.SELF)
-        self.family.preferred_shelter = self.main
-        self.family.save(update_fields=["preferred_shelter"])
-        resp = self.toggle(True)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertTrue(resp.data["request_pending"])
-        self.assertFalse(
-            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
-
-        resp = self.toggle(False)
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "main_shelter_required")
+        # Pick main shelter in the same flow: on + offered.
+        auth(self.client, self.family_user)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
+            {"enabled": True, "main_shelter_id": str(self.main.id)},
+            format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(resp.data["request_pending"])
-        self.assertFalse(
-            resp.data["auto_scheduling"]
-            ["auto_scheduling_requested"])
+        self.assertTrue(
+            resp.data["auto_scheduling"]["auto_scheduling_enabled"])
+        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
+        self.assertTrue(resp.data["offer_created"])
+        self.assertEqual(resp.data["offered_sunday"]["shift_id"],
+                         str(target.id))
+        mapping = ShelterVolunteer.objects.get(
+            family=self.family, shelter=self.main)
+        self.assertTrue(mapping.preferred)
+        self.assertEqual(mapping.source,
+                         ShelterVolunteer.Source.SELF)
         record = WhatsAppOptIn.objects.get(
             program=self.program, family=self.family)
         self.assertIsNone(record.auto_scheduling_requested_at)
+
+    def test_family_blocked_cannot_self_enable(self):
+        from apps.programs.access import block_number
+        block_number(self.program, self.organizer, "+14255550702")
+        auth(self.client, self.family_user)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
+            {"enabled": True, "main_shelter_id": str(self.main.id)},
+            format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "number_blocked")
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family).exists())
 
     def test_family_toggle_permissions_and_opted_out(self):
         # Organizer with no volunteer family cannot use family route.
