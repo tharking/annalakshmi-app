@@ -9,7 +9,9 @@
             "env": {
                 "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
                 "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
-                "EXPO_PUBLIC_RELEASE_TRACK": "alpha"
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha"
             }
         },
         "alpha-simulator": {
@@ -18,7 +20,9 @@
             "env": {
                 "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
                 "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
-                "EXPO_PUBLIC_RELEASE_TRACK": "alpha"
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha"
             },
             "ios": {
                 "simulator": true
@@ -43,7 +47,9 @@
             "env": {
                 "EXPO_PUBLIC_API_BASE_URL": "http://localhost:8000/api/v1",
                 "EXPO_PUBLIC_APP_ENVIRONMENT": "local",
-                "EXPO_PUBLIC_RELEASE_TRACK": "alpha"
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha"
             }
         },
         "production": {

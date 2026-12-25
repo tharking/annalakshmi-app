@@ -10,7 +10,7 @@ const env = (name: string, fallback: string): string =>
 
 const config: ExpoConfig = {
   name: env('EXPO_PUBLIC_APP_NAME', 'Annalakshmi'),
-  slug: env('EXPO_SLUG', 'annalakshmi'),
+  slug: env('EXPO_SLUG', 'annalakshmi-alpha'),
   scheme: env('EXPO_SCHEME', 'annalakshmi'),
   version: env('EXPO_PUBLIC_APP_VERSION', '0.1.0'),
   orientation: 'portrait',
@@ -87,18 +87,15 @@ const config: ExpoConfig = {
     appVersion: env('EXPO_PUBLIC_APP_VERSION', '0.1.0'),
     apiBaseUrl: env('EXPO_PUBLIC_API_BASE_URL', 'http://localhost:8000/api/v1'),
     eas: {
-      // Set EAS_PROJECT_ID after `eas init` under whichever Expo
-      // account/organisation owns the project.
+      // Alpha EAS project: @tharkings-team/annalakshmi-alpha.
+      // Set EAS_PROJECT_ID from `eas init`/`eas project:info`
+      // after Expo auth; the ID is not a secret, tokens are.
       projectId: process.env.EAS_PROJECT_ID?.trim() || undefined,
     },
   },
 };
 
-// Expo account/organisation that owns the EAS project (optional until
-// the account is chosen; EAS CLI prompts/links on first build).
-const owner = process.env.EXPO_OWNER?.trim();
-if (owner) {
-  config.owner = owner;
-}
+// Expo organisation that owns the alpha EAS project.
+config.owner = env('EXPO_OWNER', 'tharkings-team');
 
 export default config;

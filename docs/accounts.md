@@ -1,0 +1,40 @@
+# Service accounts
+
+Accounts used to host, build, and deploy Annalakshmi. This page
+records account names and ownership only.
+
+**Never add secrets here.** No passwords, access tokens, API keys,
+signing keys, payment details, or phone numbers. Secrets live in
+the service's secret manager / environment variables (see
+[configuration.md](configuration.md)).
+
+| Service | Account / owner | Used for | Status |
+|---|---|---|---|
+| GitHub | `tharking` | Source repo `tharking/annalakshmi-app`, issues, PRs, CI | Active |
+| Railway | Kamal, signed in with GitHub (`tharking`); workspace "tharking's Projects" | Alpha/staging backend, web, Postgres, Redis, crons | Active, staging only; no beta/production environment yet |
+| Meta / WhatsApp | Business portfolio **Annalakshmi**; WhatsApp Business account **Annalakshmi**; developer app **Annalakshmi** | WhatsApp Cloud API sign-in codes and utility templates, business profile | Active; App Review approved |
+| Google (dev) | `annalakshmi.app.dev@gmail.com` | Development Google account | Created; Google Voice number was not assigned |
+| Expo / EAS | Signed in with GitHub `tharking`; organisation `tharkings-team`; project `annalakshmi-alpha` | Alpha internal builds, OTA updates, push registration | Project created; link repo with EAS project ID after Expo auth |
+| Apple Developer / App Store | Planned publisher name: **Nakul Choudhary** | iOS builds, TestFlight, App Store | Planned; account/enrolment not confirmed |
+| Google Play | Planned publisher name: **Parth Choudhary** | Android internal testing and Play Store | Planned; account not confirmed |
+
+## Notes
+
+- Railway deploys from GitHub `main`. Alpha is the staging
+  environment; beta and production are separate environments to
+  create later (see [release-tracks.md](release-tracks.md)).
+- Expo alpha project: `@tharkings-team/annalakshmi-alpha`.
+  `mobile/app.config.ts` defaults `owner` to `tharkings-team` and
+  `slug` to `annalakshmi-alpha`. The EAS project ID still needs to
+  be copied from Expo (`eas init` or `eas project:info` after
+  `eas login` / `EXPO_TOKEN`) into `EAS_PROJECT_ID`; OTA updates
+  and push registration turn on once it is set. The project ID is
+  an identifier, not a secret. `EXPO_TOKEN` is a secret and must
+  never be committed.
+- Store publisher names are a maintainer decision recorded here so
+  enrolment uses the right names: Apple **Nakul Choudhary**,
+  Google Play **Parth Choudhary**. Do not enrol under a different
+  name without updating this page first.
+- WhatsApp sender/profile details are in
+  [whatsapp-setup.md](whatsapp-setup.md). Keep phone numbers out
+  of this page.
