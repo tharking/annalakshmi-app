@@ -187,6 +187,9 @@ export function RootNavigator() {
   React.useEffect(() => {
     if (Platform.OS === 'web' && !user) stripSensitiveWebUrl();
   });
+  React.useEffect(() => {
+    if (user) void registerForPushNotifications();
+  }, [user]);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
       <ActivityIndicator color={colors.purple} size="large" />
@@ -198,9 +201,6 @@ export function RootNavigator() {
   //  signed in, no roles/memberships -> join-program path
   //  otherwise -> role-driven main app (supervisor/coordinator with no
   //  family goes straight to their capabilities, no registration wall)
-  React.useEffect(() => {
-    if (user) void registerForPushNotifications();
-  }, [user]);
   const needsProgramSelection = Boolean(user) && hasAnyRole
     && rolePrograms.length > 1 && !programChosen;
   return (
