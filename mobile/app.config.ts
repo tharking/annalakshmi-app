@@ -29,6 +29,13 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: env('IOS_BUNDLE_IDENTIFIER', 'org.sewaseattle.annalakshmi'),
+    infoPlist: {
+      // Only standard HTTPS/TLS encryption is used, so the app is
+      // exempt from export-compliance documentation. Declaring it
+      // here stops App Store Connect asking on every TestFlight
+      // upload.
+      ITSAppUsesNonExemptEncryption: false,
+    },
   },
   android: {
     package: env('ANDROID_PACKAGE', 'org.sewaseattle.annalakshmi'),

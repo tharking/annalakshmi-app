@@ -30,6 +30,40 @@
                 "simulator": true
             }
         },
+        "alpha-testflight": {
+            "autoIncrement": true,
+            "channel": "alpha",
+            "distribution": "store",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha",
+                "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
+            },
+            "ios": {
+                "image": "latest"
+            },
+            "environment": "preview"
+        },
+        "play-internal": {
+            "android": {
+                "buildType": "app-bundle"
+            },
+            "autoIncrement": true,
+            "channel": "alpha",
+            "distribution": "store",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha",
+                "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
+            },
+            "environment": "preview"
+        },
         "beta": {
             "android": {
                 "buildType": "apk"
@@ -76,6 +110,14 @@
             },
             "ios": {}
         },
-        "production": {}
+        "production": {},
+        "alpha-testflight": {
+            "ios": {}
+        },
+        "play-internal": {
+            "android": {
+                "track": "internal"
+            }
+        }
     }
 }
