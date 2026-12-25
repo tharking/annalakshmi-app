@@ -143,6 +143,33 @@ class OptInAttestationTests(GuardrailFixture):
         self.assertIn("days_since_last_served", row["fairness"])
         self.assertIn("services_last_12m", row["fairness"])
 
+    def test_member_names_skip_phone_as_name_members(self):
+        # A member whose name is their phone has no name to show
+        # or search; the display fallback must not leak into
+        # member_names as a label shared by every unnamed family.
+        family, member = make_family("+14255554096",
+                                     phone="+14255554096")
+        member.name = "+14255554096"
+        member.save(update_fields=["name"])
+        join_program(family, self.program)
+        named, _ = make_family("Named Family",
+                               phone="+14255554095")
+        FamilyMember.objects.create(
+            family=named, name="Priya Sharma",
+            phone="+14255554094")
+        join_program(named, self.program)
+        auth(self.client, self.supervisor)
+        listing = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/members/")
+        rows = {r["family_name"]: r for r in listing.data}
+        self.assertEqual(
+            rows["+14255554096"]["member_names"], [])
+        self.assertIn(
+            "Priya Sharma", rows["Named Family"]["member_names"])
+        self.assertNotIn(
+            "Volunteer family",
+            rows["Named Family"]["member_names"])
+
     def test_family_profile_toggle_off_on_and_stop_protection(self):
         user = make_user("+14255554080", "Toggle Parent")
         family, _ = make_family("Toggle Family",

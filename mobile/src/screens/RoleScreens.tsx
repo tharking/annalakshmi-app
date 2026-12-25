@@ -648,14 +648,31 @@ export function VolunteersScreen({ route }: {
   const mainShelterName = (m: (typeof allMembers)[number]) =>
     mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name;
   const matchesQuery = (m: (typeof allMembers)[number]) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    const digits = q.replace(/\D/g, '');
-    return [memberName(m), m.family?.city, m.family?.area,
+    // Every word must match somewhere (family, member, city,
+    // shelter, or phone digits), so "Sharma Priya" and
+    // "Priya Bellevue" find the family, not only exact phrases.
+    const tokens = query.trim().toLowerCase().split(/\s+/)
+      .filter(Boolean);
+    if (!tokens.length) return true;
+    const fields = [memberName(m), m.family?.city, m.family?.area,
       ...(m.member_names ?? []), mainShelterName(m)]
-      .some((value) => (value ?? '').toLowerCase().includes(q))
-      || (digits.length >= 3 && (m.member_phones ?? []).some(
-        (p) => p.replace(/\D/g, '').includes(digits)));
+      .map((value) => (value ?? '').toLowerCase());
+    const phones = (m.member_phones ?? [])
+      .map((p) => p.replace(/\D/g, ''));
+    // A formatted phone ("+1 425 555 0123") is one number, not
+    // separate words: match its digits as a whole.
+    const allDigits = query.replace(/\D/g, '');
+    if (allDigits.length >= 3
+      && /^[\d\s+().-]+$/.test(query.trim())) {
+      return phones.some((p) => p.includes(allDigits)
+        || p.includes(allDigits.replace(/^1(?=\d{10}$)/, '')));
+    }
+    return tokens.every((token) => {
+      const digits = token.replace(/\D/g, '');
+      return fields.some((value) => value.includes(token))
+        || (digits.length >= 3
+          && phones.some((p) => p.includes(digits)));
+    });
   };
   const mainShelters = [...new Set(allMembers
     .map(mainShelterName).filter(Boolean))] as string[];
