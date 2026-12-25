@@ -716,20 +716,19 @@ export function BatchSummary({ batch, onRefreshUnlock }: {
 const styles = StyleSheet.create({
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   warningBox: {
-    backgroundColor: '#FDECEA', borderWidth: 2, borderColor: colors.danger,
+    backgroundColor: colors.dangerTint,
     borderRadius: radius.md, padding: spacing.md, gap: spacing.xs,
   },
   warningTitle: { fontSize: 17, fontWeight: '700', color: colors.danger },
   warningBody: { fontSize: 15, color: colors.text },
   lockBox: {
-    backgroundColor: '#FFF4D6', borderWidth: 2, borderColor: colors.warning,
+    backgroundColor: colors.warningTint,
     borderRadius: radius.md, padding: spacing.md, gap: spacing.xs,
   },
   lockTitle: { fontSize: 17, fontWeight: '700', color: colors.warning },
   metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   metricCell: {
-    width: '31%', backgroundColor: colors.cream, borderWidth: 1,
-    borderColor: colors.border, borderRadius: radius.md,
+    width: '31%', backgroundColor: colors.inputFill, borderRadius: radius.md,
     padding: spacing.sm, alignItems: 'center',
   },
   metricValue: { fontSize: 20, fontWeight: '700', color: colors.purple },

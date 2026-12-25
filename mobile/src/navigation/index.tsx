@@ -34,7 +34,7 @@ import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
-import { colors } from '../theme';
+import { colors, fonts } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 import {
   replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
@@ -48,10 +48,17 @@ const OnboardingStack = createNativeStackNavigator<OnboardingStackParamList>();
 const MainStack = createNativeStackNavigator<MainStackParamList>();
 const Tabs = createBottomTabNavigator<TabParamList>();
 
+// No purple bar: ink title on warm paper, hairline under it. The
+// page title lives once, in the header or the content, not both.
 const headerOptions = {
-  headerStyle: { backgroundColor: colors.purple },
-  headerTintColor: '#fff',
-  headerTitleStyle: { fontWeight: '700' as const },
+  headerStyle: { backgroundColor: colors.paper },
+  headerTintColor: colors.purple,
+  // Large title lives in content; header is only the back affordance.
+  headerTitle: '',
+  headerTitleStyle: {
+    fontFamily: fonts.bold, fontSize: 17, color: colors.text,
+  },
+  headerShadowVisible: false,
 };
 
 /**
@@ -103,15 +110,24 @@ function MainTabs() {
       tabBarStyle: {
         height: 60 + Math.max(insets.bottom, Platform.OS === 'web' ? 10 : 8),
         paddingBottom: Math.max(insets.bottom, Platform.OS === 'web' ? 10 : 8),
-        paddingTop: 6,
+        paddingTop: 6, backgroundColor: colors.surface,
+        borderTopWidth: 1, borderTopColor: colors.hairline,
       },
-      tabBarLabelStyle: { fontSize: 12, fontWeight: '600', lineHeight: 15 },
+      tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15 },
       tabBarIcon: ({ color, size }) => {
         const icons = {
           Home: 'home', Shifts: 'calendar',
           Manage: 'grid', Profile: 'person-circle',
         } as const;
-        return <AppIcon name={icons[route.name]} size={size} color={color} />;
+        return (
+          <View style={{ alignItems: 'center' }}>
+            <AppIcon name={icons[route.name]} size={size} color={color} />
+            {color === colors.purple ? (
+              <View style={{ width: 5, height: 5, borderRadius: 3,
+                backgroundColor: colors.goldBright, marginTop: 2 }} />
+            ) : <View style={{ width: 5, height: 5, marginTop: 2 }} />}
+          </View>
+        );
       },
     })}>
       <Tabs.Screen name="Home" component={HomeScreen} options={{
@@ -187,9 +203,9 @@ export function RootNavigator() {
     <NavigationContainer linking={user ? undefined : linking}>
       {!user ? (
         <AuthStack.Navigator screenOptions={headerOptions}>
-          <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi' }} />
-          <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Continue' }} />
-          <AuthStack.Screen name="OtpVerify" component={OtpVerifyScreen} options={{ title: 'WhatsApp code' }} />
+          <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi', headerShown: false }} />
+          <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Continue', headerShown: false }} />
+          <AuthStack.Screen name="OtpVerify" component={OtpVerifyScreen} options={{ title: 'WhatsApp code', headerShown: false }} />
         </AuthStack.Navigator>
       ) : needsProgramSelection ? (
         <MainStack.Navigator screenOptions={headerOptions}>

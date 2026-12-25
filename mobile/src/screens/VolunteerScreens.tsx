@@ -9,7 +9,7 @@ import type {
 } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
-  Notice, RecipeDetails, Screen, TextField, TextLink, ToggleRow,
+  Notice, RecipeDetails, Screen, SuppliesChecklist, TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
@@ -358,8 +358,10 @@ export function PartyDetailScreen(
   const partyDate = String(card?.date ?? p.date ?? '');
   const isPastParty = Boolean(partyDate) && partyDate < localTodayISO();
   const isFullParty = spotsLeft !== undefined && spotsLeft <= 0;
-  const canUpload = isHost || isSupervisor || isCoordinator
-    || p.my_join_status === 'accepted';
+  // Pics only once the Sunday has arrived, never before it.
+  const canUpload = Boolean(partyDate) && partyDate <= localTodayISO()
+    && (isHost || isSupervisor || isCoordinator
+      || p.my_join_status === 'accepted');
   return (
     <Screen>
       <Text style={typography.title}>{p.title ?? 'Cook together'}</Text>
@@ -408,6 +410,17 @@ export function PartyDetailScreen(
             : isFullParty
               ? <Notice message="This cook-together is full — no guest spots are open. See Sundays for another family to cook with." />
               : <GuestAskForm party={p} onDone={party.reload} />
+      ) : null}
+      {p.supplies_checklist?.length ? (
+        <SuppliesChecklist lines={p.supplies_checklist}
+          readOnly={!isHost && !isSupervisor && !isCoordinator}
+          onToggle={(key, checked) => {
+            const shiftId = p.primary_shift_id ?? p.shift;
+            if (!shiftId) return;
+            void api.setSupplyCheck(shiftId, key, checked)
+              .then(() => party.reload())
+              .catch(() => undefined);
+          }} />
       ) : null}
       <Text style={typography.heading}>Menu and quantities</Text>
       {menu.length === 0

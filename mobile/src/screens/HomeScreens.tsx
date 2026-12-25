@@ -8,8 +8,8 @@ import type {
   HomeSupervisorShelter, HomeVolunteer,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, IconLabel, Loading,
-  Notice, Screen, TextLink,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, HeroCard, heroText,
+  IconLabel, Loading, Notice, Screen, TextLink,
 } from '../components/ui';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
@@ -93,22 +93,22 @@ const stillOpenToAsk = (date: string, startTime?: string | null) => {
   return Date.now() < start.getTime();
 };
 
-function ShiftLine({ shift }: { shift: HomeShiftRef }) {
+function ShiftLine({ shift, light }: { shift: HomeShiftRef; light?: boolean }) {
   return (
     <>
-      <Text style={typography.heading}>
+      <Text style={light ? heroText.title : typography.heading}>
         {[shift.shelter.name, ...(shift.linked_shifts ?? []).map((g) => g.name)].join(' + ')}
         {shift.is_today ? ' · Today' : ''}
       </Text>
-      <Text style={typography.body}>
+      <Text style={light ? heroText.body : typography.body}>
         {formatDate(shift.date)}
         {shift.start_time ? ` · ${formatTime(shift.start_time)}` : ''}
         {shift.role ? ` · ${roleLabel(shift.role)}` : ''}
         {shift.total_meals && shift.linked_shifts?.length ? ` · ${shift.total_meals} meals total` : shift.meals_needed ? ` · ${shift.meals_needed} meals` : ''}
       </Text>
       {shift.menu?.length
-        ? <Text style={typography.small}>Menu: {shift.menu.join(', ')}</Text>
-        : <Text style={typography.small}>Menu not chosen yet — tap Menu below to choose.</Text>}
+        ? <Text style={light ? heroText.small : typography.small}>Menu: {shift.menu.join(', ')}</Text>
+        : <Text style={light ? heroText.small : typography.small}>Menu not chosen yet — tap Menu below to choose.</Text>}
       {shift.open_roles?.length
         ? <Chip label={openLabel(shift.open_roles)} /> : null}
     </>
@@ -146,7 +146,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {/* Joining a shelter is the family's choice. The family
           can turn auto-scheduling on/off here; only an
           organizer sets the main shelter. */}
-      {(vol.waiting_for_pics_items ?? []).map((w) => (
+      {(vol.waiting_for_pics_items ?? []).filter((w) => String(w.date) <= localTodayISO()).map((w) => (
         <Card key={w.shift_id}>
           <Text style={typography.heading}>Waiting for your pics</Text>
           <Text style={typography.body}>
@@ -203,27 +203,35 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {next ? (
-        <Card>
-          <ShiftLine shift={next} />
-          {next.replacement_requested
-            ? <Chip label="Looking for a substitute" selected /> : null}
-          {next.party_id ? (
-            <Button title="Cook together: invite card" variant="secondary"
-              onPress={() => navigation.navigate('PartyDetail',
-                { partyId: next.party_id! })} />
+        <>
+          <HeroCard>
+            <Text style={heroText.label}>Your next Sunday</Text>
+            <ShiftLine shift={next} light />
+            {next.replacement_requested
+              ? <Chip label="Looking for a substitute" /> : null}
+            <Button title="Menu for your Sunday" variant="gold"
+              onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
+          </HeroCard>
+          {next.party_id || next.role?.includes('delivery')
+            || !next.replacement_requested ? (
+            <Card>
+              {next.party_id ? (
+                <Button title="Cook together: invite card" variant="secondary"
+                  onPress={() => navigation.navigate('PartyDetail',
+                    { partyId: next.party_id! })} />
+              ) : null}
+              {next.role?.includes('delivery') ? (
+                <Button title="Delivery details in Sundays" variant="secondary"
+                  onPress={() => sundays(navigation, 'mine', 'delivery')} />
+              ) : null}
+              {!next.replacement_requested ? (
+                <Button title="Can't make it? Find a substitute"
+                  variant="ghost" loading={busy}
+                  onPress={() => void requestReplacement()} />
+              ) : null}
+            </Card>
           ) : null}
-          <Button title="Menu for your Sunday" variant="secondary"
-            onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
-          {next.role?.includes('delivery') ? (
-            <Button title="Delivery details in Sundays" variant="secondary"
-              onPress={() => sundays(navigation, 'mine', 'delivery')} />
-          ) : null}
-          {!next.replacement_requested ? (
-            <Button title="Can't make it? Find a substitute"
-              variant="ghost" loading={busy}
-              onPress={() => void requestReplacement()} />
-          ) : null}
-        </Card>
+        </>
       ) : (
         <EmptyState title="No Sunday assigned yet"
           message="When a Sunday is offered to your family it appears here and on WhatsApp. Ask for an open Sunday, or cook together with another family."
@@ -896,10 +904,7 @@ export function HomeScreen() {
 
 const styles = StyleSheet.create({
   sectionTitle: { marginTop: spacing.sm },
-  cardLabel: {
-    fontSize: 14, fontWeight: '700', color: colors.maroon,
-    textTransform: 'uppercase', letterSpacing: 0.5,
-  },
+  cardLabel: { ...typography.sectionLabel, color: colors.maroon },
   rowBetween: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },

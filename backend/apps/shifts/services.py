@@ -1832,6 +1832,95 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
     return linked
 
 
+DEFAULT_MENU_NAMES = ("Rajma Masala", "Jeera Rice", "Mixed Vegetable Sabzi")
+
+
+def ensure_default_menu(primary):
+    """When a cook is confirmed and no menu is chosen yet, assign a
+    sensible default so the host starts from something real: the
+    shelter's own selection first, else Rajma + Jeera Rice + Mixed
+    Vegetable Sabzi from the shared library. Never overwrites a
+    menu the host/organizer already chose; host can change it any
+    time before the Sunday."""
+    if primary.menu_items.exists():
+        return list(primary.menu_items.all())
+    from .models import MenuItem, ShelterMenuSelection
+
+    items = [sel.menu_item for sel in ShelterMenuSelection.objects
+             .filter(shelter=primary.shelter, is_active=True)
+             .select_related("menu_item").order_by("sort_order")]
+    if not items:
+        by_name = {m.name: m for m in MenuItem.objects.filter(
+            name__in=DEFAULT_MENU_NAMES, is_active=True)}
+        items = [by_name[n] for n in DEFAULT_MENU_NAMES if n in by_name]
+    if items:
+        primary.menu_items.set(items)
+    return items
+
+
+def _scaled_line(line, batches):
+    """Scale the first quantity in a recipe line by batches:
+    'Rajma (kidney beans) 4 kg' x3 -> 'Rajma (kidney beans) 12 kg'.
+    Lines without a quantity pass through unchanged."""
+    import re as _re
+
+    def repl(m):
+        value = float(m.group(1)) * batches
+        text = f"{value:.1f}".rstrip("0").rstrip(".")
+        return text
+    return _re.sub(r"(\d+(?:\.\d+)?)", repl, line, count=1)
+
+
+def supplies_checklist(primary):
+    """Scaled ingredients + supplies for the grouped total meals,
+    one checkable line each, with persisted checkoff state."""
+    import math
+
+    grouped = grouped_shifts(primary)
+    total_meals = sum(g.meals_needed for g in grouped)
+    checks = primary.supply_checks or {}
+    lines = []
+    for item in primary.menu_items.all():
+        batches = max(1, math.ceil(total_meals / (item.serves or 50)))
+        for kind, text in (("ingredient", item.ingredients),
+                           ("supply", item.supplies)):
+            for raw in (text or "").splitlines():
+                raw = raw.strip()
+                if not raw:
+                    continue
+                key = f"{item.id}:{kind}:{raw}"
+                lines.append({
+                    "key": key, "menu_item": item.name, "kind": kind,
+                    "label": _scaled_line(raw, batches),
+                    "batches": batches, "total_meals": total_meals,
+                    "checked": bool(checks.get(key)),
+                })
+    # Packing for delivery, scaled to grouped meals + shelter count.
+    shelters = len(grouped)
+    trays = max(1, math.ceil(total_meals / 25))
+    packing = [
+        ("foil-trays", f"Foil trays {trays}"),
+        ("foil-tray-covers", f"Foil tray covers {trays}"),
+        ("bento-boxes", f"Bento boxes {total_meals}"),
+        ("serving-spoons", f"Serving spoons {2 * shelters}"),
+        ("gloves", f"Gloves (pairs) {max(4, math.ceil(total_meals / 25))}"),
+        ("labels", f"Labels {total_meals}"),
+        ("marker", "Marker 1"),
+        ("transport", f"Transport bags/boxes {trays}"),
+        ("napkins", f"Napkins {total_meals} (if shelter needs)"),
+        ("utensils", f"Utensils {total_meals} (if shelter needs)"),
+    ]
+    for slug, label in packing:
+        key = f"packing:{slug}"
+        lines.append({
+            "key": key, "menu_item": "Packing", "kind": "packing",
+            "label": label, "batches": trays,
+            "total_meals": total_meals,
+            "checked": bool(checks.get(key)),
+        })
+    return lines
+
+
 def _sync_party(shift):
     """Ensure ONE cooking party, on the primary Sunday, hosted by the
     cook family. Its address is the single delivery pickup (host
@@ -1849,6 +1938,7 @@ def _sync_party(shift):
             party.join_requests.filter(status="pending").update(
                 status="cancelled")
         return None
+    ensure_default_menu(primary)
     if party is None or party.status == CookingParty.Status.CANCELLED:
         if party is not None and party.host_family_id == cook.id:
             party.status = CookingParty.Status.OPEN

@@ -95,6 +95,10 @@ class Shift(TimeStampedUUIDModel):
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="sunday_posts_confirmed")
     menu_items = models.ManyToManyField(MenuItem, blank=True, related_name="shifts")
+    # Supplies checklist checkoff, keyed by checklist line key.
+    # Host/organizer ticks persist across devices; menu changes keep
+    # ticks for lines that still exist.
+    supply_checks = models.JSONField(default=dict, blank=True)
     notes = models.TextField(blank=True)
     # Nearby-shelter grouping: same-date shelters within 10 miles
     # share ONE primary Sunday (the host-assigned shift). The primary
@@ -160,6 +164,15 @@ class Shift(TimeStampedUUIDModel):
             return self.primary_sunday.lifecycle_stage
         if self.status == self.Status.CANCELLED:
             return self.Stage.CANCELLED
+        # Past stages cannot exist before the Sunday arrives: a
+        # future date stored as waiting/ready/completed still reads
+        # as Confirmed (or Unassigned), so no upload-pics / ready /
+        # post action can surface early.
+        if self.date > timezone.localdate() and self.status in (
+            self.Status.COMPLETED, self.Status.READY_FOR_POST,
+            self.Status.WAITING_FOR_PICS,
+        ):
+            return self.Stage.CONFIRMED
         if self.status == self.Status.COMPLETED:
             return self.Stage.COMPLETED
         if self.status == self.Status.READY_FOR_POST:
