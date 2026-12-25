@@ -650,8 +650,9 @@ class DuplicateReviewResolveView(APIView):
         return Response(DuplicatePhoneReviewSerializer(review).data)
 
 
-def _set_main_shelter(program, family, shelter, actor):
-    """Organizer-set main shelter for auto-scheduling, stored in the
+def _set_main_shelter(program, family, shelter, actor, source=None):
+    """Main shelter for auto-scheduling (organizer- or family-set),
+    stored in the
     existing compatible fields: family.preferred_shelter plus the
     preferred (eligible, active) shelter mapping. Other preferred
     mappings in this program are demoted, never deleted."""
@@ -664,7 +665,7 @@ def _set_main_shelter(program, family, shelter, actor):
         shelter=shelter, family=family,
         defaults={"is_active": True, "eligible": True,
                   "preferred": True,
-                  "source": ShelterVolunteer.Source.SUPERVISOR,
+                  "source": source or ShelterVolunteer.Source.SUPERVISOR,
                   "added_by": actor})
     if family.preferred_shelter_id != shelter.id:
         family.preferred_shelter = shelter
@@ -864,15 +865,15 @@ class MemberWhatsAppOptInView(APIView):
 
 
 class MyAutoSchedulingView(APIView):
-    """POST programs/{slug}/me/auto-scheduling/ {enabled: bool}
+    """POST programs/{slug}/me/auto-scheduling/
+    {enabled: bool, main_shelter_id?}
 
-    The family turns its own auto-scheduling on or off. Turning
-    off always works. Turning on requires an organizer-set main
-    shelter (preferred, eligible, active mapping the family did
-    not create by self-joining); without one, the request is
-    recorded for organizers and auto-scheduling stays off.
-    Turning on offers the next open Signup at the main shelter,
-    subject to the one-week eligibility and WhatsApp opt-in
+    The family turns its own auto-scheduling on or off, no
+    organizer approval (Kamal, Dec 25 2026). Turning on with no
+    main shelter yet: the family picks one in the same flow via
+    main_shelter_id. Blocked families get no offers and cannot
+    turn it on. Turning on offers the next open Signup at the
+    main shelter, subject to gap/config and WhatsApp opt-in
     rules. A WhatsApp program opt-out cannot be overridden here.
     """
 
@@ -884,7 +885,6 @@ class MyAutoSchedulingView(APIView):
         from apps.communications.models import WhatsAppOptIn
         from apps.communications.optin import (
             get_opt_in,
-            request_auto_scheduling,
             set_auto_scheduling_opt_out,
         )
         from apps.shelters.models import ShelterVolunteer
@@ -928,11 +928,31 @@ class MyAutoSchedulingView(APIView):
         mapping = (ShelterVolunteer.objects.filter(
             family=family, shelter__program=program,
             shelter__is_active=True, is_active=True, eligible=True,
-            preferred=True).exclude(
-                source=ShelterVolunteer.Source.SELF)
+            preferred=True)
             .select_related("shelter")
             .order_by("-updated_at").first())
         main_shelter = mapping.shelter if mapping else None
+        chosen_id = (request.data.get("main_shelter_id")
+                     or request.data.get("shelter_id"))
+        if enabled and chosen_id:
+            from django.core.exceptions import ValidationError
+            try:
+                chosen = Shelter.objects.filter(
+                    pk=chosen_id, program=program,
+                    is_active=True).first()
+            except (ValidationError, ValueError, TypeError):
+                chosen = None
+            if chosen is None:
+                return Response(
+                    {"detail": "Choose an active shelter in "
+                               "this program as your main shelter.",
+                     "code": "invalid_main_shelter"}, status=400)
+            main_shelter = chosen
+        if enabled and main_shelter is None:
+            return Response(
+                {"detail": "Pick your main shelter to turn on "
+                           "auto-scheduling.",
+                 "code": "main_shelter_required"}, status=400)
         offer_result = None
         request_pending = False
         with transaction.atomic():
@@ -942,11 +962,11 @@ class MyAutoSchedulingView(APIView):
                     recorded_by=request.user,
                     basis="Family turned off auto-scheduling "
                           "in the app")
-            elif main_shelter is None:
-                request_auto_scheduling(
-                    program, family, recorded_by=request.user)
-                request_pending = True
             else:
+                if chosen_id:
+                    _set_main_shelter(
+                        program, family, main_shelter, request.user,
+                        source=ShelterVolunteer.Source.SELF)
                 set_auto_scheduling_opt_out(
                     program, family, False, "family_self",
                     recorded_by=request.user,
@@ -972,9 +992,6 @@ class MyAutoSchedulingView(APIView):
         detail = (
             "Auto-scheduling is off. Your family can still pick "
             "Signups itself." if not enabled else
-            "Request sent to an organizer to set your main "
-            "shelter. Auto-scheduling stays off until then."
-            if request_pending else
             f"Auto-scheduling is on for {main_shelter.name}.")
         return Response({
             "detail": detail,
@@ -988,7 +1005,6 @@ class MyAutoSchedulingView(APIView):
             "offer_created": bool(
                 offer_result and offer_result["created"]),
             "offer_reason": (
-                "main_shelter_required" if request_pending else
                 offer_result["reason"] if offer_result else None),
             "request_pending": request_pending,
             "last_successful_cooking_party_date":

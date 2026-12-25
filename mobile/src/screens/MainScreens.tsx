@@ -1696,8 +1696,8 @@ export function ProfilePrivacyScreen() {
                   ? <Text style={typography.small}>
                       No shelter joined yet. Join one to serve
                       there, or pick an open Signup yourself. An
-                      organizer sets your main shelter; your
-                      family turns auto-scheduling on or off.
+                      your family picks its main shelter and turns
+                      auto-scheduling on or off.
                     </Text>
                   : joined.map((m) => (
                     <ListRow key={String(m.id)} title={m.shelter_name}
@@ -1710,7 +1710,7 @@ export function ProfilePrivacyScreen() {
                         .filter(Boolean).join(' · ')
                         + ((m.is_main_shelter || m.is_main
                             || m.main_shelter)
-                          ? ' · main shelter (set by an organizer)'
+                          ? ' · main shelter'
                           : '')} />
                   ))}
             <Button title={joined.length

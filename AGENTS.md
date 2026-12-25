@@ -88,9 +88,11 @@ Monorepo:
   (within 10 miles) into one cooking party / one pickup. One Signup
   is primary, others link to it. Host/organizer can unlink a shelter;
   removing the primary promotes a linked shelter. No meal cap.
-- **Auto-scheduling is OFF by default** for every volunteer. An
-  organizer turns it on and sets the family's main shelter; the
-  family can turn it on/off once a main shelter exists. Eligibility
+- **Auto-scheduling is OFF by default** for every volunteer. The
+  family turns it on/off itself, picking its main shelter in the
+  same flow; no organizer approval (Dec 25 2026). An organizer
+  can also set it; blocked families get no offers and cannot
+  sign up. Eligibility
   starts one week after the last successful cooking party. Signup,
   login, and joining a shelter never enable it.
 - **Terminology is Signups** (Kamal, Dec 24 2026): people host a

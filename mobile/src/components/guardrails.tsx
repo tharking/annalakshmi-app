@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type {
-  AutoSchedulingInfo, Offer, OfferedSignup, SchedulingMode, ServiceRecord,
+  AutoSchedulingInfo, Id, Offer, OfferedSignup, SchedulingMode,
+  ServiceRecord, Shelter,
   WhatsAppBatchStatus, WhatsAppOptIn,
   WhatsAppSendBatch,
 } from '../api/types';
@@ -191,11 +192,10 @@ export function eligibilityText(input: {
 }
 
 /** Family auto-scheduling card: clear On/Off status and main
- * shelter, with an explicit Turn on / Turn off button. Turning
- * on needs an organizer-set main shelter; without one the
- * button asks an organizer to set it (request recorded, stays
- * off). Joining/leaving shelters stays the family's own choice
- * (My shelters) and never sets the main shelter. */
+ * shelter, explicit Turn on / Turn off. No organizer approval
+ * (Kamal, Dec 25 2026): with no main shelter yet the family
+ * picks one here in the same flow. Blocked families are
+ * refused by the API and get no offers. */
 export function AutoSchedulingStatusCard({ info, mainShelterName,
   joinedShelterNames, offeredSignup, lastCookingPartyDate,
   onJoinShelter, programSlug, onChanged, collapsed }: {
@@ -218,73 +218,68 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
   // before the parent reload lands.
   const [localInfo, setLocalInfo] = useState<
     AutoSchedulingInfo | undefined>();
+  const [shelters, setShelters] = useState<Shelter[]>([]);
+  const [pickedId, setPickedId] = useState<Id | undefined>();
+  const shownMainName = mainShelterName
+    ?? mainShelterOf(shown).name;
+  useEffect(() => {
+    if (!expanded || on || shownMainName || !programSlug) return;
+    let live = true;
+    api.shelters(programSlug)
+      .then((rows) => { if (live) setShelters(rows); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [expanded, on, shownMainName, programSlug]);
   const shown = localInfo ?? info;
   const mode = explicitSchedulingMode(shown) ?? 'manual_only';
   const on = mode === 'auto';
-  const requested = Boolean(shown?.auto_scheduling_requested) && !on;
   const offered = offeredSignup ?? offeredSignupOf(shown);
   const eligibleFrom = autoSchedulingEligibleFrom(
     { info: shown, lastCookingPartyDate });
 
   const toggle = async (turnOn: boolean) => {
     if (!programSlug) return;
+    const picked = shelters.find(
+      (s) => String(s.id) === String(pickedId));
+    const effectiveMain = shownMainName ?? picked?.name;
+    if (turnOn && !effectiveMain) {
+      setError('Pick your main shelter first, then turn on.');
+      return;
+    }
     const ok = await confirmAction(
+      turnOn ? 'Turn on auto-scheduling?'
+        : 'Turn off auto-scheduling?',
       turnOn
-        ? (mainShelterName
-          ? 'Turn on auto-scheduling?'
-          : 'Ask an organizer to set your main shelter?')
-        : (requested
-          ? 'Cancel your request?' : 'Turn off auto-scheduling?'),
-      turnOn
-        ? (mainShelterName
-          ? `Main shelter: ${mainShelterName}\n\n`
-            + 'Signups at your main shelter may be offered to '
-            + 'your family automatically on WhatsApp, starting '
-            + 'with the next open Signup. Nearby shelters that '
-            + 'still need a family that Signup are grouped into '
-            + 'the same cooking party when you accept. No offer '
-            + 'before one week after your last successful '
-            + 'cooking party. Nothing is booked without your '
-            + 'reply, and you can turn this off any time.'
-          : 'An organizer sets your main shelter for automatic '
-            + 'Signup offers. We will record your request for '
-            + 'an organizer. Auto-scheduling stays off until '
-            + 'they set it. You can still pick Signups '
-            + 'yourselves any time.')
-        : (requested
-          ? 'Your request to an organizer will be cancelled. '
-            + 'Auto-scheduling stays off.'
-          : 'No Signups will be offered automatically. Your '
-            + 'family can still pick Signups itself and will '
-            + 'still get confirmations and reminders for Signups '
-            + 'you chose. You can turn auto-scheduling back on '
-            + 'any time.'),
-      turnOn
-        ? (mainShelterName ? 'Turn on' : 'Ask organizer')
-        : (requested ? 'Cancel request' : 'Turn off'));
+        ? `Main shelter: ${effectiveMain}\n\n`
+          + 'Signups at your main shelter may be offered to '
+          + 'your family automatically on WhatsApp, starting '
+          + 'with the next open Signup. Nearby shelters that '
+          + 'still need a family that Signup are grouped into '
+          + 'the same cooking party when you accept. Nothing '
+          + 'is booked without your reply, and you can turn '
+          + 'this off any time.'
+        : 'No Signups will be offered automatically. Your '
+          + 'family can still pick Signups itself and will '
+          + 'still get confirmations and reminders for Signups '
+          + 'you chose. You can turn auto-scheduling back on '
+          + 'any time.',
+      turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const result = await api.setMyAutoScheduling(
-        programSlug, turnOn);
+        programSlug, turnOn, turnOn ? pickedId : undefined);
       if (result.auto_scheduling) setLocalInfo(result.auto_scheduling);
       const resultOffered = result.offered_sunday
         ?? offeredSignupOf(result.auto_scheduling);
-      setNotice(result.request_pending
-        ? 'Request sent to an organizer to set your main '
-          + 'shelter. Auto-scheduling stays off until then.'
-        : turnOn
-          ? `Auto-scheduling is on`
-            + `${result.main_shelter_name ?? mainShelterName
-              ? ` for ${result.main_shelter_name
-                ?? mainShelterName}` : ''}.`
-            + (resultOffered
-              ? ` Offered Signup: ${offeredSignupText(resultOffered)}.`
-              : ' No Signup offered yet.')
-          : requested
-            ? 'Request cancelled. Auto-scheduling is off.'
-            : 'Auto-scheduling is off. Your family can still '
-              + 'pick Signups itself.');
+      setNotice(turnOn
+        ? `Auto-scheduling is on for `
+          + `${result.main_shelter_name ?? effectiveMain}.`
+          + (resultOffered
+            ? ` Offered Signup: ${offeredSignupText(resultOffered)}.`
+            : ' No Signup offered yet.')
+        : 'Auto-scheduling is off. Your family can still '
+          + 'pick Signups itself.');
       await onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message
@@ -297,8 +292,8 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
         <Text style={typography.body}>
-          {on ? 'On' : requested ? 'Asked an organizer for a main shelter' : 'Off'}
-          {mainShelterName ? ` · main shelter ${mainShelterName}` : ' · no main shelter set yet'}
+          {on ? 'On' : 'Off'}
+          {shownMainName ? ` · main shelter ${shownMainName}` : ' · pick a main shelter to turn on'}
         </Text>
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
@@ -312,38 +307,25 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       <Text style={typography.heading}>Auto-scheduling</Text>
       <View style={styles.chipRow}>
         <Chip label={on ? 'On' : 'Off'} selected={on} />
-        {requested
-          ? <Chip label="Asked an organizer for a main shelter" />
-          : null}
       </View>
       <Text style={typography.body}>
-        Main shelter: {mainShelterName ?? 'not set yet'}
-        {mainShelterName ? ' (set by an organizer)' : ''}
+        Main shelter: {shownMainName ?? 'not picked yet'}
       </Text>
       <Text style={typography.body}>
         {on
-          ? (mainShelterName
-            ? 'Signups at your main shelter may be offered to '
-              + 'your family automatically on WhatsApp. Reply to '
-              + 'accept or pass — nothing is booked without '
-              + 'your reply.'
-            : 'On, but no main shelter is set yet, so no '
-              + 'Signups can be offered automatically. An '
-              + 'organizer sets the main shelter.')
-          : requested
-            ? 'Off for now. An organizer has your request to '
-              + 'set a main shelter. Once they set it, you can '
-              + 'turn auto-scheduling on here. You can still '
-              + 'pick Signups yourselves any time.'
-            : mainShelterName
-              ? 'Off: no Signups are offered automatically. '
-                + 'Your family picks Signups itself, and still '
-                + 'gets confirmations and reminders for Signups '
-                + 'you chose. Turn it on any time.'
-              : 'Off: no Signups are offered automatically. '
-                + 'Your family picks Signups itself. To turn '
-                + 'auto-scheduling on, an organizer first sets '
-                + 'your main shelter — ask them below.'}
+          ? 'Signups at your main shelter may be offered to '
+            + 'your family automatically on WhatsApp. Reply to '
+            + 'accept or pass — nothing is booked without '
+            + 'your reply.'
+          : shownMainName
+            ? 'Off: no Signups are offered automatically. '
+              + 'Your family picks Signups itself, and still '
+              + 'gets confirmations and reminders for Signups '
+              + 'you chose. Turn it on any time, no approval '
+              + 'needed.'
+            : 'Off: no Signups are offered automatically. '
+              + 'Pick your main shelter below and turn it on '
+              + 'yourselves, no approval needed.'}
       </Text>
       {joinedShelterNames.length ? (
         <Text style={typography.small}>
@@ -351,8 +333,8 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         </Text>
       ) : (
         <Text style={typography.small}>
-          Your family has not joined a shelter yet. Joining is
-          your choice and does not set your main shelter.
+          Your family has not joined a shelter yet. Picking a
+          main shelter above joins it for auto-scheduling.
         </Text>
       )}
       {offered && on ? (
@@ -368,20 +350,23 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {!on && !shownMainName && shelters.length ? (
+        <View style={styles.chipRow}>
+          {shelters.map((s) => (
+            <Chip key={String(s.id)} label={s.name}
+              selected={String(pickedId) === String(s.id)}
+              onPress={() => setPickedId(s.id)} />
+          ))}
+        </View>
+      ) : null}
       {programSlug ? (
         on ? (
           <Button title="Turn off auto-scheduling"
             variant="secondary" loading={busy}
             onPress={() => void toggle(false)} />
-        ) : requested ? (
-          <Button title="Cancel request" variant="secondary"
-            loading={busy} onPress={() => void toggle(false)} />
-        ) : mainShelterName ? (
+        ) : (
           <Button title="Turn on auto-scheduling" loading={busy}
             onPress={() => void toggle(true)} />
-        ) : (
-          <Button title="Ask organizer to set main shelter"
-            loading={busy} onPress={() => void toggle(true)} />
         )
       ) : null}
       {onJoinShelter && joinedShelterNames.length === 0 ? (

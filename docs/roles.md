@@ -308,9 +308,10 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   family itself (`POST programs/<slug>/me/auto-scheduling/`
   `{enabled: true}`) explicitly enables it; only then are
   Signups offered automatically. The family can turn it off any
-  time. Turning it on requires an organizer-set main shelter:
-  without one, the family's request is recorded for organizers
-  (`auto_scheduling_requested`) and it stays off. Sunday, login,
+  time. No organizer approval (Dec 25 2026): with no main
+  shelter yet the family picks one in the same flow
+  (`main_shelter_id`). Blocked families get no offers and
+  cannot sign up. Signup, login,
   shelter joining, YES and START never enable it.
 - **Two-level opt-out.** (1) **Auto-scheduling opt-out**
   (MANUAL / manual-only, and the default off state): no

@@ -264,9 +264,8 @@ export const api = {
   /** Role-first Home payload: sections only for roles held here. */
   homeSummary: (slug: string) =>
     request<HomeSummary>(`programs/${enc(slug)}/home-summary/`),
-  /** Family turns its own auto-scheduling on/off. Turning on
-   * needs an organizer-set main shelter; without one the API
-   * records a request for organizers (request_pending). */
+  /** Family turns its own auto-scheduling on/off, no organizer
+   * approval; mainShelterId picks the main shelter in-flow. */
   /** Family profile WhatsApp toggle: on by default (sign-in /
    * welcome-no-opt-out); off stops program messages. */
   myWhatsAppMessages: (slug: string) =>
@@ -277,7 +276,8 @@ export const api = {
       `programs/${enc(slug)}/me/whatsapp-messages/`, {
         method: 'POST', body: { enabled },
       }),
-  setMyAutoScheduling: (slug: string, enabled: boolean) =>
+  setMyAutoScheduling: (slug: string, enabled: boolean,
+    mainShelterId?: Id) =>
     request<{
       detail?: string; auto_scheduling?: AutoSchedulingInfo;
       main_shelter_id?: Id | null; main_shelter_name?: string | null;
@@ -285,7 +285,8 @@ export const api = {
       offer_created?: boolean; offer_reason?: string | null;
       request_pending?: boolean;
     }>(`programs/${enc(slug)}/me/auto-scheduling/`, {
-      method: 'POST', body: { enabled },
+      method: 'POST', body: { enabled,
+        ...(mainShelterId ? { main_shelter_id: mainShelterId } : {}) },
     }),
 
   // --- Program volunteers. The members list is readable by the
