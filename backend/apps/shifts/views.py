@@ -1185,6 +1185,47 @@ class SundayMenuView(APIView):
             shift, context={"request": request}).data)
 
 
+
+class SundaySuppliesView(APIView):
+    """POST shifts/<id>/supplies/ {key, checked}
+    Host family or organizer ticks a supplies-checklist line; the
+    checkoff persists on the primary Sunday."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program")
+            .prefetch_related("offers__family", "menu_items"),
+            pk=shift_id)
+        shift = services.primary_of(shift)
+        fam = get_user_family(request.user)
+        cook = services.slot_family(shift, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        if not is_host and not can_coordinate_program(
+                request.user, shift.shelter.program):
+            return Response(
+                {"detail": "Only the host family or an organizer can "
+                           "tick the supplies list."}, status=403)
+        if shift.date < timezone.localdate():
+            return Response(
+                {"detail": "That Sunday has passed."}, status=409)
+        key = str(request.data.get("key") or "")
+        valid = {line["key"] for line in services.supplies_checklist(shift)}
+        if key not in valid:
+            return Response({"detail": "That supplies line is not on "
+                                       "this Sunday's list."}, status=400)
+        checks = dict(shift.supply_checks or {})
+        if request.data.get("checked"):
+            checks[key] = True
+        else:
+            checks.pop(key, None)
+        shift.supply_checks = checks
+        shift.save(update_fields=["supply_checks", "updated_at"])
+        return Response(ShiftSerializer(
+            shift, context={"request": request}).data)
+
+
 class ShiftUnlinkView(APIView):
     """POST shifts/<id>/unlink/ {note?} — host family or organizer
     removes one shelter from a grouped Sunday (the host cannot cook

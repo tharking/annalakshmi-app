@@ -94,6 +94,7 @@ class ShiftSerializer(serializers.ModelSerializer):
     post_caption = serializers.SerializerMethodField()
     menu_items_detail = serializers.SerializerMethodField()
     menu_names = serializers.SerializerMethodField()
+    supplies_checklist = serializers.SerializerMethodField()
     pending_applications = serializers.SerializerMethodField()
     delivery_details = serializers.SerializerMethodField()
 
@@ -105,7 +106,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "host_attendees", "host_meal", "host_meals_count",
                   "host_submitted_at", "posted_at", "photo_count",
                   "post_caption",
-                  "menu_items", "menu_items_detail", "menu_names", "notes",
+                  "menu_items", "menu_items_detail", "menu_names", "supplies_checklist", "notes",
                   "assigned_family", "cook_family", "delivery_family",
                   "party_id", "primary_shift_id", "is_primary",
                   "is_linked", "linked_shifts", "group_basis", "group",
@@ -272,6 +273,11 @@ class ShiftSerializer(serializers.ModelSerializer):
     def get_menu_names(self, obj) -> list:
         return [m.name for m in self._primary(obj).menu_items.all()]
 
+    def get_supplies_checklist(self, obj) -> list:
+        from .services import supplies_checklist
+
+        return supplies_checklist(self._primary(obj))
+
     def get_menu_items_detail(self, obj) -> list:
         return MenuItemSerializer(
             self._primary(obj).menu_items.all(), many=True).data
@@ -434,6 +440,7 @@ class CookingPartySerializer(serializers.ModelSerializer):
     group_shelters = serializers.SerializerMethodField()
     primary_shift_id = serializers.SerializerMethodField()
     linked_shifts = serializers.SerializerMethodField()
+    supplies_checklist = serializers.SerializerMethodField()
 
     class Meta:
         model = CookingParty
@@ -442,7 +449,7 @@ class CookingPartySerializer(serializers.ModelSerializer):
                   "linked_shifts", "title", "date",
                   "start_time",
                   "address", "city", "area", "capacity_guests", "accepted_guest_count",
-                  "status", "menu_items", "notes", "my_join_status",
+                  "status", "menu_items", "supplies_checklist", "notes", "my_join_status",
                   "my_join_request_id",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "host_family", "program", "status",
@@ -475,6 +482,13 @@ class CookingPartySerializer(serializers.ModelSerializer):
     def get_linked_shifts(self, obj) -> list:
         return [g for g in self.get_group_shelters(obj)
                 if not g["is_primary"]]
+
+    def get_supplies_checklist(self, obj) -> list:
+        if not obj.shift_id:
+            return []
+        from .services import primary_of, supplies_checklist
+
+        return supplies_checklist(primary_of(obj.shift))
 
     def get_my_join_status(self, obj) -> str | None:
         request = self.context.get("request")

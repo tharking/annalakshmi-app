@@ -691,6 +691,9 @@ export const api = {
     menu_item_ids: Id[]; custom_menu?: string; custom_serves?: number;
   }) =>
     request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body }),
+  setSupplyCheck: (id: Id, key: string, checked: boolean) =>
+    request<Shift>(`shifts/${id}/supplies/`,
+      { method: 'POST', body: { key, checked } }),
   myDeliveryRuns: () => list<DeliveryRun>('delivery-runs/mine/'),
   updateDeliveryStatus: (id: Id, status: string) =>
     request<DeliveryRun>(`delivery-runs/${id}/status/`, { method: 'PATCH', body: { status } }),

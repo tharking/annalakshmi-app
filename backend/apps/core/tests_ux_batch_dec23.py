@@ -420,3 +420,88 @@ class FamilyEditChildTests(Dec23Base):
         member.refresh_from_db()
         self.assertTrue(member.is_minor)
         self.assertFalse(member.phone)
+
+
+class SundayStageDateTests(Dec23Base):
+    """Actions are a strict function of stage + date: a future
+    Sunday never reads as waiting/ready/completed."""
+
+    def test_future_past_stages_read_confirmed(self):
+        for i, status in enumerate((Shift.Status.WAITING_FOR_PICS,
+                       Shift.Status.READY_FOR_POST,
+                       Shift.Status.COMPLETED)):
+            shift = self.sunday(days=7 + i, status=status)
+            self.assertEqual(shift.lifecycle_stage, "confirmed", status)
+            self.assertEqual(shift.lifecycle_label, "Confirmed")
+
+    def test_past_stages_still_read_past(self):
+        for i, (status, stage) in enumerate((
+                (Shift.Status.WAITING_FOR_PICS, "waiting_for_pics"),
+                (Shift.Status.READY_FOR_POST, "ready_for_post"),
+                (Shift.Status.COMPLETED, "completed"))):
+            shift = self.sunday(days=-7 - i, status=status)
+            self.assertEqual(shift.lifecycle_stage, stage, status)
+
+    def test_future_assigned_confirmed_past_assigned_waiting(self):
+        self.assertEqual(
+            self.sunday(days=7, status=Shift.Status.ASSIGNED)
+            .lifecycle_stage, "confirmed")
+        self.assertEqual(
+            self.sunday(days=-7, status=Shift.Status.ASSIGNED)
+            .lifecycle_stage, "waiting_for_pics")
+        self.assertEqual(
+            self.sunday(days=14).lifecycle_stage, "unassigned")
+
+
+class DefaultMenuSuppliesTests(Dec23Base):
+    def test_cook_confirmed_gets_default_menu_and_checklist(self):
+        from apps.shifts.models import MenuItem
+        for name, cat in (("Rajma Masala", "main"),
+                          ("Jeera Rice", "bread"),
+                          ("Mixed Vegetable Sabzi", "side")):
+            MenuItem.objects.update_or_create(
+                name=name, program=None, defaults={
+                    "category": cat, "serves": 50,
+                    "ingredients": "Rajma (kidney beans, dry) 4 kg",
+                    "supplies": "Large cooking pot 1"})
+        shift = self.sunday(days=7)
+        shift.meals_needed = 120
+        shift.save(update_fields=["meals_needed"])
+        assign_family(shift, self.host, "cook_delivery", notify=False)
+        shift.refresh_from_db()
+        self.assertEqual(
+            {m.name for m in shift.menu_items.all()},
+            {"Rajma Masala", "Jeera Rice", "Mixed Vegetable Sabzi"})
+        auth(self.client, self.host_user)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        lines = resp.data["supplies_checklist"]
+        labels = [line["label"] for line in lines]
+        # 120 meals / 50 per batch = 3 batches, quantities scale.
+        self.assertIn("Rajma (kidney beans, dry) 12 kg", labels)
+        # Packing scaled to meals.
+        self.assertIn("Bento boxes 120", labels)
+        self.assertIn("Foil trays 5", labels)
+        self.assertIn("Foil tray covers 5", labels)
+        self.assertIn("Napkins 120 (if shelter needs)", labels)
+        # Checkoff persists.
+        key = next(line["key"] for line in lines
+                   if line["label"] == "Bento boxes 120")
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/supplies/",
+            {"key": key, "checked": True}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        checked = {line["key"]: line["checked"]
+                   for line in resp.data["supplies_checklist"]}
+        self.assertTrue(checked[key])
+
+    def test_default_menu_never_overwrites_host_choice(self):
+        from apps.shifts.models import MenuItem
+        pizza, _ = MenuItem.objects.get_or_create(
+            name="Pizza (restaurant order)", program=None,
+            defaults={"category": "main", "serves": 50})
+        shift = self.sunday(days=7)
+        shift.menu_items.set([pizza])
+        assign_family(shift, self.host, "cook", notify=False)
+        self.assertEqual([m.name for m in shift.menu_items.all()],
+                         ["Pizza (restaurant order)"])

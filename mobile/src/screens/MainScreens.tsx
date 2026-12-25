@@ -9,7 +9,7 @@ import type {
 } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, FilterRow,
-  ListRow, Loading, Notice, RecipeDetails, Screen, ShelterPicker,
+  ListRow, Loading, Notice, RecipeDetails, Screen, ShelterPicker, SuppliesChecklist,
   TextField, TextLink,
 } from '../components/ui';
 import {
@@ -20,6 +20,7 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
+import { sundayActions } from '../utils/sundayActions';
 import { displayName } from '../utils/displayName';
 import { groupOffers } from '../utils/historyGroups';
 import { useShelters } from './OnboardingScreens';
@@ -172,7 +173,9 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
 }) {
   const navigation = useNav();
   const { party, offer, application, replacement, deliveryRun } = extras;
-  const stage = stageOf(s);
+  const actions = sundayActions(stageOf(s), String(s.date),
+    localTodayISO(), Boolean(s.cook_family));
+  const stage = actions.stage;
   const linked = s.linked_shifts ?? s.group?.linked_shifts ?? [];
   const grouped = linked.length > 0;
   const totalMeals = s.total_meals ?? s.group?.total_meals
@@ -217,7 +220,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   // meal from the menu, meals from the delivery run. Fields the host
   // already typed in are never overwritten; confirm waits for the
   // prefill so guest families are not silently dropped.
-  const hostSubmitStage = stage === 'waiting_for_pics' && (isHost || canManage);
+  const hostSubmitStage = actions.hostSubmit && (isHost || canManage);
   useEffect(() => {
     if (!hostSubmitStage) return;
     let live = true;
@@ -331,13 +334,13 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       || canManage
       || canManageShelter?.(replacement.shelter?.id)));
   const deliveryMine = Boolean(deliveryRun && isDelivery
-    && deliveryRun.status !== 'delivered');
-  const hostSubmit = stage === 'waiting_for_pics' && (isHost || canManage);
-  const readyManage = stage === 'ready_for_post' && canManage;
+    && deliveryRun.status !== 'delivered' && actions.delivery);
+  const hostSubmit = actions.hostSubmit && (isHost || canManage);
+  const readyManage = actions.readyForPost && canManage;
 
   // The one gold action, by urgency.
   let primary: React.ReactNode = null;
-  if (offer?.status === 'offered') {
+  if (offer?.status === 'offered' && actions.ask) {
     primary = <Button title="Yes, we can serve" loading={busy}
       onPress={() => void confirmServe(
         (offer.role as ShiftRole) ?? 'cook_delivery', 'accept')} />;
@@ -595,14 +598,14 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
         </View>
       ) : null}
       {primary}
-      {offer?.status === 'offered' ? (
+      {offer?.status === 'offered' && actions.ask ? (
         <TextLink danger title="We can't this Sunday" disabled={busy}
           onPress={() => void confirmThen("We can't this Sunday?",
             'We will offer this Sunday to another family and show you other Sundays to choose from.',
             "We can't", () => api.declineOffer(offer.id),
             'No problem. We will offer this Sunday to another family.')} />
       ) : null}
-      {alternates.length && offer ? (
+      {alternates.length && offer && actions.ask ? (
         <View style={{ gap: 4 }}>
           <Text style={typography.small}>Or choose another Sunday:</Text>
           {alternates.slice(0, 3).map((alt) => (
@@ -616,8 +619,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       ) : null}
       {/* Upload pics is a main job after serving, not a detail:
           surface it on the card, not behind the Details toggle. */}
-      {(isHost || canManage) && stage !== 'completed'
-        && stage !== 'cancelled' ? (
+      {(isHost || canManage) && actions.uploadPics ? (
         <TextLink title={`Upload pics${s.photo_count ? ` (${s.photo_count} added)` : ''}`}
           onPress={() => navigation.navigate('PhotoUpload',
             { shiftId: s.id, partyId: s.party_id ?? undefined })} />
@@ -658,13 +660,12 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               card once it appears here.
             </Text>
           ) : null}
-          {(isHost || canManage) && s.cook_family && !isPast
-            && stage !== 'completed' && stage !== 'cancelled' ? (
+          {(isHost || canManage) && s.cook_family && actions.menu ? (
             <TextLink title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
               onPress={() => navigation.navigate('MenuPartyCard',
                 { shiftId: s.id })} />
           ) : null}
-          {offer?.status === 'accepted' && !replacement ? (
+          {offer?.status === 'accepted' && !replacement && actions.substitute ? (
             <TextLink title="Can't make it? Find a substitute" disabled={busy}
               onPress={() => void confirmThen('Find a substitute?',
                 'Your family keeps this Sunday until another family confirms they can take it.',
@@ -949,7 +950,9 @@ export function ShiftsScreen({ route }: {
   const canManageAny = (s: Shift) => canManage(s.shelter?.id)
     || (s.linked_shifts ?? []).some((g) => canManage(g.shelter_id));
   const needsAction = (s: Shift) => {
-    const stage = stageOf(s);
+    const actions = sundayActions(stageOf(s), String(s.date),
+    localTodayISO(), Boolean(s.cook_family));
+  const stage = actions.stage;
     const ex = extrasFor(s);
     if (stage === 'waiting_for_pics' && (mine(s) || canManage(s.shelter?.id))) return true;
     if (stage === 'ready_for_post' && canManage(s.shelter?.id)) return true;
@@ -981,7 +984,9 @@ export function ShiftsScreen({ route }: {
     || Boolean(extrasFor(s).replacement?.is_mine)
     || Boolean(extrasFor(s).replacement?.is_claimed_by_me);
   const matchesStateFor = (s: Shift, f: SundayFilter) => {
-    const stage = stageOf(s);
+    const actions = sundayActions(stageOf(s), String(s.date),
+    localTodayISO(), Boolean(s.cook_family));
+  const stage = actions.stage;
     switch (f) {
       case 'needs': return needsAction(s);
       case 'mine': return isMineState(s);
@@ -1477,6 +1482,15 @@ export function MenuPartyCardScreen(
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {shift.data?.supplies_checklist?.length && shiftId ? (
+        <SuppliesChecklist lines={shift.data.supplies_checklist}
+          onToggle={(key, checked) => {
+            void api.setSupplyCheck(shiftId, key, checked)
+              .then(() => shift.reload())
+              .catch((e) => setError(
+                e instanceof Error ? e.message : 'Could not save that tick.'));
+          }} />
+      ) : null}
       <TextField label="Search menu" value={menuQuery}
         onChangeText={setMenuQuery} placeholder="e.g. rajma, salad, pizza" />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

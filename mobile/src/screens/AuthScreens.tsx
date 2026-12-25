@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Text } from 'react-native';
 import { api, ApiError, IS_STAGING } from '../api/client';
-import { Button, Card, LogoHeader, Notice, Screen, TextField } from '../components/ui';
+import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen, TextField } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
@@ -94,7 +94,7 @@ export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'Publi
   };
   return (
     <Screen>
-      <LogoHeader compact />
+      <LogoHeader compact={false} />
       <TextField label="Mobile number" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel"
         placeholder="+1 425 555 0123" accessibilityLabel="Mobile number"
@@ -150,7 +150,7 @@ export function SignInScreen({ route, navigation }: AuthScreenProps<'SignIn'>) {
   };
   return (
     <Screen>
-      <LogoHeader compact />
+      <LogoHeader compact={false} />
       <TextField label="Mobile number" value={phone} onChangeText={setPhone}
         keyboardType="phone-pad" autoComplete="tel"
         placeholder="+1 425 555 0123" accessibilityLabel="Mobile number"
@@ -259,13 +259,12 @@ export function OtpVerifyScreen({ route, navigation }: AuthScreenProps<'OtpVerif
       ) : showDemoCode && devCode ? (
         <Notice message="Code filled in below." />
       ) : null}
-      <TextField label="6-digit code" value={code} onChangeText={onCodeChange}
-        keyboardType="number-pad" autoComplete="one-time-code" placeholder="123456"
-        maxLength={6} returnKeyType="go"
-        onSubmitEditing={() => void verify()}
-        hint={busy ? 'Checking your code…'
+      <CodeBoxes value={code} onChangeText={onCodeChange} autoFocus={!devCode} />
+      <Text style={typography.small}>
+        {busy ? 'Checking your code…'
           : 'WhatsApp only, no text message. The code expires in '
-            + '10 minutes. Enter all 6 digits and we check it right away.'} />
+            + '10 minutes. Enter all 6 digits and we check it right away.'}
+      </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="Verify and continue" onPress={() => void verify()}

@@ -6,7 +6,7 @@ import {
 import { NavigationContext } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, radius, spacing, typography } from '../theme';
+import { colors, fonts, radius, shadow, spacing, typography } from '../theme';
 import type { Menu, Shelter } from '../api/types';
 
 export function Screen({ children, scroll = true, footer }: {
@@ -48,28 +48,15 @@ export function LogoHeader({ compact = true }: { compact?: boolean }) {
   );
 }
 
-/** Ionicons font does not load in the web bundle (empty circles in
- * E2E screenshots); web falls back to a plain symbol glyph. */
-const WEB_SYMBOLS: Record<string, string> = {
-  calendar: '▦', people: '👥', heart: '♥', settings: '⚙', home: '⌂',
-  grid: '▦', 'person-circle': '◉', 'cloud-upload': '⬆',
-  'logo-whatsapp': '✆', copy: '⧉', link: '🔗', 'people-circle': '👥',
-  'add-circle': '+', options: '⚙', 'share-social': '↗', restaurant: '🍽', flask: '🧪',
-  refresh: '↻', camera: '📷', checkmark: '✓',
-};
 export function AppIcon({ name, size = 24, color }: {
   name: keyof typeof Ionicons.glyphMap; size?: number; color: string;
 }) {
-  if (Platform.OS === 'web') {
-    return <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ fontSize: size - 4, color, lineHeight: size }}>
-      {WEB_SYMBOLS[name] ?? '•'}</Text>;
-  }
-  return <Ionicons name={name} size={size} color={color} />;
+  return <Ionicons name={name} size={size} color={color}
+    accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />;
 }
 
 export function Button({ title, onPress, variant = 'primary', disabled, loading, icon }: {
-  title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'gold';
   disabled?: boolean; loading?: boolean; icon?: keyof typeof Ionicons.glyphMap;
 }) {
   const busy = disabled || loading;
@@ -78,21 +65,25 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading,
       accessibilityLabel={title}
       accessibilityState={{ disabled: Boolean(busy), busy: Boolean(loading) }}
       style={({ pressed }) => [styles.button, styles[variant], pressed && styles.pressed, busy && styles.disabled]}>
-      {loading ? <ActivityIndicator color={variant === 'danger' ? colors.danger : colors.purple} />
+      {loading ? <ActivityIndicator
+          color={variant === 'primary' ? '#fff' : variant === 'gold' ? colors.purpleDeep
+            : variant === 'danger' ? colors.danger : colors.purple} />
         : <View style={styles.buttonInner}>
             {icon ? <AppIcon name={icon} size={20}
-              color={variant === 'danger' ? colors.danger : colors.purple} /> : null}
+              color={variant === 'primary' ? '#fff' : variant === 'gold' ? colors.purpleDeep
+                : variant === 'danger' ? colors.danger : colors.purple} /> : null}
             <Text style={[styles.buttonText,
-              variant !== 'primary' && styles.buttonTextLink,
+              variant === 'secondary' && styles.buttonTextSecondary,
+              variant === 'gold' && styles.buttonTextGold,
+              variant === 'ghost' && styles.buttonTextGhost,
               variant === 'danger' && { color: colors.danger }]}>{title}</Text>
           </View>}
     </Pressable>
   );
 }
 
-/** Secondary action: a plain text link. Screens get ONE primary
- * (gold) Button; everything else is a TextLink (or Button
- * variant secondary/ghost/danger, which render the same way). */
+/** Quiet tertiary action: chevron link, no underline. Screens get
+ * ONE solid-purple primary Button; secondary is tinted purple. */
 export function TextLink({ title, onPress, disabled, danger }: {
   title: string; onPress: () => void; disabled?: boolean; danger?: boolean;
 }) {
@@ -105,21 +96,26 @@ export function FilterRow<T extends string>({ options, value, onChange }: {
   options: [T, string][]; value: T; onChange: (v: T) => void;
 }) {
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.filterRow}>
       {options.map(([key, label]) => (
         <Chip key={key} label={label} selected={value === key}
           onPress={() => onChange(key)} />
       ))}
-    </View>
+    </ScrollView>
   );
 }
 
 export function TextField({ label, hint, ...props }: { label?: string; hint?: string } & TextInputProps) {
+  const [focused, setFocused] = useState(false);
   return (
     <View style={styles.field}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
       <TextInput {...props} accessibilityLabel={props.accessibilityLabel ?? label}
-        placeholderTextColor={colors.muted} style={styles.input} />
+        placeholderTextColor={colors.muted}
+        onFocus={(e) => { setFocused(true); props.onFocus?.(e); }}
+        onBlur={(e) => { setFocused(false); props.onBlur?.(e); }}
+        style={[styles.input, focused && styles.inputFocused]} />
       {hint ? <Text style={typography.small}>{hint}</Text> : null}
     </View>
   );
@@ -129,12 +125,29 @@ export function Card({ children }: { children: React.ReactNode }) {
   return <View style={styles.card}>{children}</View>;
 }
 
-export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress?: () => void }) {
+export type ChipTone = 'needs' | 'confirmed' | 'partial' | 'award' | 'waiting' | 'neutral';
+/** Status is never colour alone: the label always says the state;
+ * tone only ranks it (amber needs, green confirmed, purple partial,
+ * gold award, red waiting). */
+export function statusTone(label: string): ChipTone {
+  const l = label.toLowerCase();
+  if (/needs a family|needs attention|needs a check|unassigned|open roles|looking for/.test(l)) return 'needs';
+  if (/waiting|not confirmed|not set|pending|asked/.test(l)) return 'waiting';
+  if (/cook confirmed|driver confirmed|partial/.test(l)) return 'partial';
+  if (/confirmed|on track|joined|completed|approved|last used|on this shelter|main shelter|^on$/.test(l)) return 'confirmed';
+  if (/platinum|gold|silver|award/.test(l)) return 'award';
+  return 'neutral';
+}
+export function Chip({ label, selected, onPress, tone }: {
+  label: string; selected?: boolean; onPress?: () => void; tone?: ChipTone;
+}) {
   if (!onPress) {
+    const t = tone ?? statusTone(label);
     return (
       <View accessibilityRole="text" accessibilityLabel={label}
-        style={[styles.chip, selected && styles.chipSelected]}>
-        <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
+        style={[styles.statusPill, styles[`status_${t}`]]}>
+        <View style={[styles.statusDot, styles[`statusDot_${t}`]]} />
+        <Text style={[styles.statusText, styles[`statusText_${t}`]]}>{label}</Text>
       </View>
     );
   }
@@ -354,7 +367,7 @@ export function CheckboxRow({ label, description, value, onChange, disabled }: {
 /** Shared loading / empty / error states so every screen behaves the same. */
 export function Loading() { return <View style={styles.state}><ActivityIndicator color={colors.purple} size="large" /></View>; }
 /** Empty state always names the next action: pass actionTitle +
- * onAction for the one gold next step (or a message that says
+ * onAction for the one next step (or a message that says
  * exactly what to do next when the action is already on screen). */
 export function EmptyState({ title, message, actionTitle, onAction }: {
   title: string; message?: string;
@@ -515,88 +528,220 @@ export function Notice({ message, tone = 'info' }: { message: string; tone?: 'in
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.cream },
+  screen: { flex: 1, backgroundColor: colors.paper },
   scroll: { flexGrow: 1 },
-  footer: { width: '100%', maxWidth: 720, alignSelf: 'center', borderTopWidth: 1, borderTopColor: colors.border,
-    backgroundColor: colors.surface, padding: spacing.md,
-    gap: spacing.sm },
-  content: { padding: spacing.md, gap: spacing.md, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  footer: { width: '100%', maxWidth: 720, alignSelf: 'center',
+    borderTopWidth: 1, borderTopColor: colors.hairline,
+    backgroundColor: colors.surface, padding: spacing.md, gap: spacing.sm },
+  content: { padding: spacing.md, gap: spacing.md, width: '100%',
+    maxWidth: 720, alignSelf: 'center' },
   logoWrap: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.md },
   logoWrapCompact: { paddingVertical: spacing.sm },
-  logo: { width: 150, height: 150 }, logoSmall: { width: 88, height: 88 },
+  logo: { width: 220, height: 220 }, logoSmall: { width: 88, height: 88 },
   sewaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  sewaLogo: { width: 28, height: 28, borderRadius: 0 },
+  sewaLogo: { width: 28, height: 28, borderRadius: 6 },
   byline: { ...typography.small, color: colors.muted },
-  bylineStrong: { ...typography.small, fontWeight: '700', color: colors.purple },
+  bylineStrong: { ...typography.small, fontFamily: fonts.bold, color: colors.text },
   sewaText: { fontSize: 13, color: colors.muted },
-  button: { borderRadius: radius.md, minHeight: 48, paddingVertical: 14, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
-  // The one primary action per screen is gold; purple text on
-  // goldLight passes AA. Secondary/danger/ghost are text links.
-  primary: { backgroundColor: colors.goldLight, borderWidth: 1, borderColor: colors.gold },
-  secondary: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10, paddingHorizontal: 4, alignItems: 'flex-start' },
-  danger: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10, paddingHorizontal: 4, alignItems: 'flex-start' },
-  ghost: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10, paddingHorizontal: 4, alignItems: 'flex-start' },
-  pressed: { opacity: 0.8 }, disabled: { opacity: 0.5 },
+  // Primary leads: solid deep purple. Secondary tinted, danger
+  // tinted, ghost a quiet chevron-style link (no underline).
+  button: { borderRadius: radius.md, minHeight: 52, paddingVertical: 14,
+    paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
+  primary: { backgroundColor: colors.purple, ...shadow },
+  secondary: { backgroundColor: colors.purpleTint },
+  gold: { backgroundColor: colors.goldBright },
+  danger: { backgroundColor: colors.dangerTint },
+  ghost: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10,
+    paddingHorizontal: 4, alignItems: 'flex-start' },
+  pressed: { opacity: 0.82 }, disabled: { opacity: 0.45 },
   buttonInner: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  buttonText: { color: colors.purple, fontSize: 16, fontWeight: '700' },
-  buttonTextLink: { color: colors.purple, fontWeight: '600', textDecorationLine: 'underline' },
+  buttonText: { color: '#fff', fontFamily: fonts.bold, fontSize: 16 },
+  buttonTextSecondary: { color: colors.purple },
+  buttonTextGold: { color: colors.purpleDeep },
+  buttonTextGhost: { color: colors.purple, fontFamily: fonts.semibold },
+  filterRow: { flexDirection: 'row', gap: 8, paddingVertical: 2, paddingRight: spacing.md },
   field: { gap: spacing.sm },
-  label: { fontSize: 15, fontWeight: '600', color: colors.purple },
-  input: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
-    borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 12, fontSize: 16, color: colors.text },
-  card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md,
-    gap: spacing.sm, borderWidth: 1, borderColor: colors.border },
-  chip: { borderWidth: 1, borderColor: colors.gold, borderRadius: 999,
-    minHeight: 44, paddingHorizontal: 14, paddingVertical: 8,
+  label: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text },
+  input: { backgroundColor: colors.inputFill, borderWidth: 1.5,
+    borderColor: 'transparent', borderRadius: radius.md,
+    paddingHorizontal: spacing.md, paddingVertical: 13,
+    fontFamily: fonts.regular, fontSize: 16, color: colors.text, minHeight: 52 },
+  inputFocused: { borderColor: colors.purple, backgroundColor: colors.surface },
+  card: { backgroundColor: colors.surface, borderRadius: radius.lg,
+    padding: spacing.md, gap: spacing.sm, borderWidth: 1,
+    borderColor: colors.hairline, ...shadow },
+  chip: { backgroundColor: colors.surface, borderWidth: 1,
+    borderColor: colors.hairline, borderRadius: radius.pill,
+    minHeight: 44, paddingHorizontal: 16, paddingVertical: 8,
     alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'center' },
   chipSelected: { backgroundColor: colors.purple, borderColor: colors.purple },
-  chipText: { color: colors.purple, fontWeight: '600' }, chipTextSelected: { color: '#fff' },
+  chipText: { color: colors.text, fontFamily: fonts.semibold, fontSize: 14 },
+  chipTextSelected: { color: '#fff' },
+  statusPill: { flexDirection: 'row', alignItems: 'center', gap: 6,
+    borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6,
+    alignSelf: 'flex-start', minHeight: 32 },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  statusText: { fontFamily: fonts.semibold, fontSize: 13 },
+  status_needs: { backgroundColor: colors.warningTint },
+  statusDot_needs: { backgroundColor: colors.warning },
+  statusText_needs: { color: colors.warning },
+  status_confirmed: { backgroundColor: colors.successTint },
+  statusDot_confirmed: { backgroundColor: colors.success },
+  statusText_confirmed: { color: colors.success },
+  status_partial: { backgroundColor: colors.purpleTint },
+  statusDot_partial: { backgroundColor: colors.purple },
+  statusText_partial: { color: colors.purple },
+  status_award: { backgroundColor: colors.goldTint },
+  statusDot_award: { backgroundColor: colors.gold },
+  statusText_award: { color: colors.gold },
+  status_waiting: { backgroundColor: colors.dangerTint },
+  statusDot_waiting: { backgroundColor: colors.danger },
+  statusText_waiting: { color: colors.danger },
+  status_neutral: { backgroundColor: colors.inputFill },
+  statusDot_neutral: { backgroundColor: colors.muted },
+  statusText_neutral: { color: colors.muted },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-    minHeight: 60, backgroundColor: colors.surface, borderWidth: 1,
-    borderColor: colors.border, borderRadius: radius.md,
-    paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+    minHeight: 64, backgroundColor: colors.surface, borderWidth: 1,
+    borderColor: colors.hairline, borderRadius: radius.lg,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.sm, ...shadow },
   listRowText: { flex: 1, gap: 2 },
-  listRowIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F3EAFB',
-    alignItems: 'center', justifyContent: 'center' },
+  listRowIcon: { width: 44, height: 44, borderRadius: 14,
+    backgroundColor: colors.purpleTint, alignItems: 'center', justifyContent: 'center' },
   avatar: { backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  avatarText: { color: '#fff', fontFamily: fonts.bold, fontSize: 15 },
   iconLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  listRowTitle: { fontSize: 16, fontWeight: '600', color: colors.text },
+  listRowTitle: { fontFamily: fonts.semibold, fontSize: 16, color: colors.text },
   badge: { minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 8,
     backgroundColor: colors.maroon, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  badgeText: { color: '#fff', fontFamily: fonts.bold, fontSize: 14 },
   chevron: { fontSize: 24, color: colors.muted },
-  shelterRow: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
-    borderRadius: radius.md, padding: spacing.md, minHeight: 48, justifyContent: 'center' },
-  shelterSelected: { borderColor: colors.purple, borderWidth: 2, backgroundColor: '#F3EAFB' },
-  warning: { color: colors.warning, fontSize: 14 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, minHeight: 48 },
+  shelterRow: { backgroundColor: colors.surface, borderWidth: 1.5,
+    borderColor: colors.hairline, borderRadius: radius.md,
+    padding: spacing.md, minHeight: 52, justifyContent: 'center' },
+  shelterSelected: { borderColor: colors.purple, backgroundColor: colors.purpleTint },
+  warning: { color: colors.warning, fontFamily: fonts.regular, fontSize: 14 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    paddingVertical: spacing.sm, minHeight: 52 },
   toggleText: { flex: 1, gap: 2 },
-  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.sm, minHeight: 48 },
-  checkBox: { width: 26, height: 26, borderRadius: 6, borderWidth: 2,
+  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md,
+    paddingVertical: spacing.sm, minHeight: 52 },
+  checkBox: { width: 26, height: 26, borderRadius: 8, borderWidth: 2,
     borderColor: colors.purple, alignItems: 'center', justifyContent: 'center',
     backgroundColor: colors.surface, marginTop: 2 },
   checkBoxChecked: { backgroundColor: colors.purple },
   checkMark: { color: '#fff', fontSize: 16, fontWeight: '700', lineHeight: 18 },
   state: { padding: spacing.xl, alignItems: 'center' },
-  noticeBox: { borderWidth: 1, borderRadius: radius.md, padding: spacing.md },
-  notice_info: { backgroundColor: '#F3EAFB', borderColor: colors.purpleLight },
-  notice_success: { backgroundColor: '#E6F4EA', borderColor: colors.success },
-  notice_error: { backgroundColor: '#FDECEA', borderColor: colors.danger },
-  notice: { fontSize: 15, lineHeight: 21, color: colors.purple },
-  confirmBackdrop: { flex: 1, backgroundColor: 'rgba(42, 24, 54, 0.55)',
+  noticeBox: { borderRadius: radius.md, padding: spacing.md },
+  notice_info: { backgroundColor: colors.purpleTint },
+  notice_success: { backgroundColor: colors.successTint },
+  notice_error: { backgroundColor: colors.dangerTint },
+  notice: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: colors.purple },
+  confirmBackdrop: { flex: 1, backgroundColor: 'rgba(33, 22, 49, 0.55)',
     alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
   confirmBackdropTap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   confirmCard: { width: '100%', maxWidth: 420, backgroundColor: colors.surface,
-    borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
-  confirmTitle: { fontSize: 19, lineHeight: 25, fontWeight: '700', color: colors.purple },
-  confirmMessage: { fontSize: 16, lineHeight: 23, color: colors.text },
+    borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md, ...shadow },
+  confirmTitle: { fontFamily: fonts.bold, fontSize: 19, lineHeight: 25, color: colors.text },
+  confirmMessage: { fontFamily: fonts.regular, fontSize: 16, lineHeight: 23, color: colors.text },
   confirmButtons: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  confirmButton: { flex: 1, minHeight: 48, borderRadius: radius.md,
+  confirmButton: { flex: 1, minHeight: 52, borderRadius: radius.md,
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
-  confirmCancel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  confirmCancelText: { fontSize: 16, fontWeight: '600', color: colors.purple },
+  confirmCancel: { backgroundColor: colors.purpleTint },
+  confirmCancelText: { fontFamily: fonts.semibold, fontSize: 16, color: colors.purple },
   confirmPrimary: { backgroundColor: colors.purple },
   confirmDanger: { backgroundColor: colors.danger },
-  confirmPrimaryText: { fontSize: 16, fontWeight: '600', color: '#fff', textAlign: 'center' },
+  confirmPrimaryText: { fontFamily: fonts.semibold, fontSize: 16, color: '#fff', textAlign: 'center' },
 });
+
+/** Family-home hero: next Sunday on a purple-to-maroon gradient
+ * (two layered panels; no gradient dependency), gold action inside.
+ * Children render in light text — pass light styles. */
+export function HeroCard({ children }: { children: React.ReactNode }) {
+  return (
+    <View style={heroStyles.outer}>
+      <View style={heroStyles.maroonBand} />
+      <View style={heroStyles.inner}>{children}</View>
+    </View>
+  );
+}
+export const heroText = {
+  label: { ...typography.sectionLabel, color: colors.goldLight },
+  title: { ...typography.title, color: '#fff' },
+  body: { ...typography.body, color: '#F3EAFB' },
+  small: { ...typography.small, color: '#D9C8EC' },
+};
+const heroStyles = StyleSheet.create({
+  outer: { borderRadius: radius.lg, overflow: 'hidden',
+    backgroundColor: colors.purpleDeep, ...shadow },
+  maroonBand: { position: 'absolute', right: -60, bottom: -70, width: 220,
+    height: 220, borderRadius: 110, backgroundColor: colors.maroon, opacity: 0.55 },
+  inner: { padding: spacing.lg, gap: spacing.sm },
+});
+
+/** Six-box WhatsApp code entry. One hidden input drives the boxes,
+ * so paste/autofill/auto-verify keep working exactly as before. */
+export function CodeBoxes({ value, onChangeText, autoFocus }: {
+  value: string; onChangeText: (v: string) => void; autoFocus?: boolean;
+}) {
+  const inputRef = React.useRef<TextInput>(null);
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable onPress={() => inputRef.current?.focus()}
+      accessibilityRole="button" accessibilityLabel="Enter the 6-digit code">
+      <View style={codeStyles.row}>
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <View key={i} style={[codeStyles.box,
+            focused && i === Math.min(value.length, 5) && codeStyles.boxActive]}>
+            <Text style={codeStyles.digit}>{value[i] ?? ''}</Text>
+          </View>
+        ))}
+      </View>
+      <TextInput ref={inputRef} value={value} onChangeText={onChangeText}
+        autoFocus={autoFocus} keyboardType="number-pad" maxLength={6}
+        textContentType="oneTimeCode" autoComplete="sms-otp"
+        accessibilityLabel="6-digit code"
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        style={codeStyles.hidden} />
+    </Pressable>
+  );
+}
+const codeStyles = StyleSheet.create({
+  row: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'center' },
+  box: { width: 48, height: 58, borderRadius: radius.md,
+    backgroundColor: colors.inputFill, borderWidth: 1.5,
+    borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  boxActive: { borderColor: colors.purple, backgroundColor: colors.surface },
+  digit: { fontFamily: fonts.bold, fontSize: 24, color: colors.text },
+  hidden: { position: 'absolute', opacity: 0, width: 1, height: 1 },
+});
+
+/** Scaled ingredients + packing checklist with persisted checkoff.
+ * Grouped by menu item; Packing (trays, bento boxes, gloves,
+ * labels, transport, napkins/utensils) always last. */
+export function SuppliesChecklist({ lines, onToggle, readOnly }: {
+  lines: import('../api/types').SupplyLine[];
+  onToggle?: (key: string, checked: boolean) => void;
+  readOnly?: boolean;
+}) {
+  if (!lines.length) return null;
+  const groups = [...new Set(lines.map((l) => l.menu_item))];
+  const done = lines.filter((l) => l.checked).length;
+  return (
+    <Card>
+      <Text style={typography.heading}>Supplies checklist</Text>
+      <Text style={typography.small}>
+        Scaled for {lines[0].total_meals} meals · {done} of {lines.length} ready
+      </Text>
+      {groups.map((group) => (
+        <View key={group} style={{ gap: 2 }}>
+          <Text style={typography.sectionLabel}>{group}</Text>
+          {lines.filter((l) => l.menu_item === group).map((line) => (
+            <CheckboxRow key={line.key} label={line.label}
+              value={line.checked} disabled={readOnly || !onToggle}
+              onChange={(v) => onToggle?.(line.key, v)} />
+          ))}
+        </View>
+      ))}
+    </Card>
+  );
+}

@@ -736,6 +736,11 @@ export interface ShiftGroup {
     address?: string | null; city?: string; area?: string;
   } | null;
 }
+export interface SupplyLine {
+  key: string; menu_item: string;
+  kind: 'ingredient' | 'supply' | 'packing';
+  label: string; batches: number; total_meals: number; checked: boolean;
+}
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
@@ -745,6 +750,7 @@ export interface Shift {
   posted_at?: string | null; photo_count?: number;
   post_caption?: string | null;
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
+  supplies_checklist?: SupplyLine[];
   assigned_family?: PublicFamily | null;
   cook_family?: PublicFamily | null;
   delivery_family?: PublicFamily | null;
@@ -878,7 +884,7 @@ export interface Party {
   date?: string; start_time?: string; capacity_guests?: number;
   accepted_guest_count?: number; status?: string; my_join_status?: string | null;
   my_join_request_id?: string | null;
-  menu_items?: Menu[];
+  menu_items?: Menu[]; supplies_checklist?: SupplyLine[];
   // Address is only sent by the API to host / accepted guests / coordinator.
   address?: string | null; city?: string; area?: string; notes?: string;
   invite_card?: InviteCard; join_requests?: JoinRequest[];

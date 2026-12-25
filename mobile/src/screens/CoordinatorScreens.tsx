@@ -974,7 +974,7 @@ export function ShiftManageScreen(
             onPress={() => navigation.navigate('PartyDetail',
               { partyId: s.party_id! })} />
         ) : null}
-        {s.cook_family && s.delivery_family ? (<>
+        {String(s.date) >= localTodayISO() && s.cook_family && s.delivery_family ? (<>
           <Button title="Unassign cook + delivery" variant="secondary"
             disabled={busy}
             onPress={() => void act(
@@ -993,7 +993,7 @@ export function ShiftManageScreen(
             onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
               'Delivery job freed. Cook stays assigned.',
               ['Free the delivery job only?', 'The family will no longer be assigned to deliver this Sunday. The cook stays as it is.', 'Free delivery job'])} />
-        </>) : (<>
+        </>) : String(s.date) >= localTodayISO() ? (<>
           {s.cook_family ? (
             <Button title="Unassign cook" variant="ghost" disabled={busy}
               onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
@@ -1006,7 +1006,7 @@ export function ShiftManageScreen(
                 'Delivery job freed.',
                 ['Free the delivery job?', 'The family will no longer be assigned to deliver this Sunday.', 'Free job'])} />
           ) : null}
-        </>)}
+        </>) : null}
       </Card>
       {String(s.date) < localTodayISO() ? (
         <Card><Text style={typography.body}>
@@ -1452,7 +1452,10 @@ export function RecognitionQueueScreen(
     caption: i.caption ?? i.post_caption ?? null,
     photos: i.photos ?? [],
   });
-  const queueItems = (home.data?.items ?? []).map(toItem);
+  // Thank-you queue is past work only: a future Sunday never
+  // appears here, whatever stage its stored data carries.
+  const queueItems = (home.data?.items ?? []).map(toItem)
+    .filter((i) => i.date <= localTodayISO());
   const readyItems = queueItems.filter((i) => i.stage === 'ready_for_post');
   const waitingItems = queueItems.filter(
     (i) => i.stage === 'waiting_for_pics');
