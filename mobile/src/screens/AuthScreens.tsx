@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, Image, Keyboard, PixelRatio, Platform, Pressable,
-  StyleSheet, Text, TextInput, View, useWindowDimensions,
+  ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,10 +31,12 @@ export function formatUsPhone(value: string): string {
 
 /**
  * Approved modest-headline relative layout (Kamal, Dec 25).
- * Every size derives from the available height/width; the only
- * fixed numbers are clamp guardrails and flex ratios. Five flex
- * spacers absorb leftover height, so logo, phone, description,
- * and footer always fit, including above the keyboard.
+ * Every size derives from the full available height/width; the
+ * only fixed numbers are clamp guardrails and flex ratios. Five
+ * flex spacers absorb leftover height, so logo, phone,
+ * description, and footer always fit. When the keyboard opens
+ * the layout does not shrink or change: the page scrolls up so
+ * the phone block sits above the keyboard (Kamal, Dec 25).
  */
 const clamp = (v: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, v));
@@ -43,7 +45,6 @@ function useSigninLayout() {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [keyboardH, setKeyboardH] = useState(0);
-  const [containerH, setContainerH] = useState(0);
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -52,20 +53,19 @@ function useSigninLayout() {
     const hide = Keyboard.addListener(hideEvent, () => setKeyboardH(0));
     return () => { show.remove(); hide.remove(); };
   }, []);
-  // Android resizes the window for the keyboard, so the measured
-  // container already excludes it; iOS overlays it, so subtract.
-  const fallback = height - insets.top - insets.bottom
-    - (Platform.OS === 'ios' ? keyboardH : 0);
-  const availH = Math.max(0, (containerH || fallback)
-    - (Platform.OS === 'ios' && containerH ? keyboardH : 0));
+  // Layout tokens always come from the full height, keyboard or
+  // not: nothing shrinks when the keyboard opens. The keyboard
+  // height only becomes scroll padding (both platforms; Android
+  // edge-to-edge overlays the keyboard instead of resizing).
+  const availH = Math.max(0, height - insets.top - insets.bottom);
   const fontScale = Math.min(PixelRatio.getFontScale(), 1.3);
   const font = (v: number, lo: number, hi: number) =>
     clamp(v, lo, hi) * fontScale;
   const inputH = clamp(0.078 * availH, 50, 64);
   return {
     availH,
-    keyboardPad: Platform.OS === 'ios' ? keyboardH : 0,
-    onLayout: (h: number) => setContainerH(h),
+    keyboardH,
+    keyboardPad: keyboardH,
     sidePadding: clamp(0.06 * width, 16, 28),
     logo: Math.min(clamp(0.32 * availH, 118, 292), 0.88 * width),
     headline: font(0.0235 * availH, 16, 20),
@@ -96,6 +96,21 @@ function PhoneEntry({ busy, error, onSubmit }: {
   const [focused, setFocused] = useState(false);
   const [localError, setLocalError] = useState<string | undefined>();
   const L = useSigninLayout();
+  const scrollRef = useRef<ScrollView>(null);
+  const phoneBlock = useRef({ y: 0, height: 0 });
+  // Scroll up (layout unchanged) so the phone block, arrow, and
+  // WhatsApp note sit above the keyboard with a small relative
+  // margin; scroll back to the top when the keyboard closes.
+  useEffect(() => {
+    if (L.keyboardH > 0 && focused) {
+      const visibleH = L.availH - L.keyboardH;
+      const blockBottom = phoneBlock.current.y + phoneBlock.current.height;
+      const y = Math.max(0, blockBottom + 0.02 * L.availH - visibleH);
+      scrollRef.current?.scrollTo({ y, animated: true });
+    } else if (L.keyboardH === 0) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+  }, [L.keyboardH, L.availH, focused]);
   const digits = phone.replace(/\D/g, '');
   const complete = digits.length === 10;
   const submit = () => {
@@ -110,10 +125,15 @@ function PhoneEntry({ busy, error, onSubmit }: {
   const shownError = localError ?? error;
   return (
     <SafeAreaView style={styles.entryScreen} edges={['top', 'bottom', 'left', 'right']}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.entryScroll}
+        contentContainerStyle={{ paddingBottom: L.keyboardPad }}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
       <View
-        style={[styles.entry, { paddingHorizontal: L.sidePadding,
-          paddingBottom: L.keyboardPad }]}
-        onLayout={(e) => L.onLayout(e.nativeEvent.layout.height)}>
+        style={[styles.entry, { height: L.availH,
+          paddingHorizontal: L.sidePadding }]}>
         <View style={{ flex: 1.15 }} />
         <Image source={require('../../assets/annalakshmi-logo.png')}
           style={{ width: L.logo, height: L.logo, alignSelf: 'center',
@@ -122,7 +142,13 @@ function PhoneEntry({ busy, error, onSubmit }: {
             transform: [{ translateY: 0.066 * L.logo }] }}
           resizeMode="contain" accessibilityLabel="Annalakshmi logo" />
         <View style={{ flex: 1 }} />
-        <View style={{ gap: L.innerGap }}>
+        <View style={{ gap: L.innerGap }}
+          onLayout={(e) => {
+            phoneBlock.current = {
+              y: e.nativeEvent.layout.y,
+              height: e.nativeEvent.layout.height,
+            };
+          }}>
           <Text allowFontScaling={false}
             style={[styles.label, { fontSize: L.label }]}>Mobile number</Text>
           <View style={[styles.phoneRow, focused && styles.phoneRowFocused,
@@ -198,13 +224,15 @@ function PhoneEntry({ busy, error, onSubmit }: {
         </View>
         <View style={{ flex: 0.65 }} />
       </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   entryScreen: { flex: 1, backgroundColor: colors.paper },
-  entry: { flex: 1, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  entryScroll: { flex: 1 },
+  entry: { width: '100%', maxWidth: 720, alignSelf: 'center' },
   intro: { alignItems: 'center', alignSelf: 'center' },
   introTitle: {
     fontFamily: fonts.semibold, color: colors.purpleDeep, textAlign: 'center',
