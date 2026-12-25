@@ -7,8 +7,8 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.accounts.views import (
     MeView,
-    MyProfilePictureView,
     MyHistoryView,
+    MyProfilePictureView,
     OTPRequestView,
     OTPVerifyView,
     PhoneChangeRequestView,
