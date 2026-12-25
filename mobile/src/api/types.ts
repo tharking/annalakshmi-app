@@ -79,6 +79,8 @@ export interface Shelter {
 /** Privacy-safe family view used in lists (no phone/address/DOB). */
 export interface PublicFamily {
   id: Id; name: string; city?: string; area?: string; member_count?: number;
+  /** Primary adult's profile picture; null = character placeholder. */
+  avatar_url?: string | null;
 }
 
 /** One shelter mapping inside a program-member row (this program

@@ -163,11 +163,32 @@ class PublicFamilySerializer(serializers.ModelSerializer):
     """Safe view for other volunteers: no address/phone/DOB, ever."""
 
     member_count = serializers.SerializerMethodField()
+    avatar_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Family
-        fields = ["id", "name", "city", "area", "member_count"]
+        fields = ["id", "name", "city", "area", "member_count",
+                  "avatar_url"]
         read_only_fields = fields
+
+    def get_avatar_url(self, obj) -> str | None:
+        """Primary adult's uploaded profile picture, if any.
+
+        Shown beside the family on Signups (host/cook/delivery/
+        joiners). Minors never contribute a picture; with none the
+        app renders the family's animated character placeholder."""
+        from apps.core.utils import public_media_url
+        members = obj.members.select_related("user").order_by(
+            "-is_primary", "name")
+        for member in members:
+            if member.is_minor:
+                continue
+            user = member.user
+            if user is not None and user.profile_picture:
+                return public_media_url(user.profile_picture.url)
+            if member.is_primary:
+                break
+        return None
 
     def get_name(self, obj) -> str:
         from apps.core.utils import display_name

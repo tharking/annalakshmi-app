@@ -11,6 +11,7 @@ import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
   Notice, RecipeDetails, Screen, SuppliesChecklist, TextField, TextLink, ToggleRow,
 } from '../components/ui';
+import { FamilyAvatar } from '../components/ProfilePicture';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
 } from '../components/guardrails';
@@ -301,7 +302,11 @@ export function PartyDetailScreen(
             onAction={() => void shareInvite()} />
         : joinRequests.map((j) => (
           <Card key={String(j.id)}>
-            <Text style={typography.body}>{displayName(j.family?.name, 'Guest family')}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <FamilyAvatar name={displayName(j.family?.name, 'Guest family')}
+                avatarUrl={j.family?.avatar_url} size={36} />
+              <Text style={typography.body}>{displayName(j.family?.name, 'Guest family')}</Text>
+            </View>
             <Text style={typography.small}>
               {j.guest_count
                 ? `${j.guest_count} ${plural(j.guest_count, 'guest', 'guests')} · ` : ''}
@@ -387,10 +392,16 @@ export function PartyDetailScreen(
               Area: {[card?.area ?? p.area, card?.city ?? p.city]
                 .filter(Boolean).join(', ')}
             </Text> : null}
-        <Text style={typography.body}>
-          Host family: {displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
-          {isHost ? ' (you)' : ''}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <FamilyAvatar
+            name={displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
+            avatarUrl={p.host_family?.avatar_url ?? card?.host_family?.avatar_url}
+            size={40} />
+          <Text style={typography.body}>
+            Host family: {displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
+            {isHost ? ' (you)' : ''}
+          </Text>
+        </View>
         {card?.meals_needed
           ? <Text style={typography.body}>{card.meals_needed} meals needed</Text> : null}
         {spotsLeft !== undefined
