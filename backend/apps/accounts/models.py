@@ -2,15 +2,15 @@ import uuid
 from pathlib import Path
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
+from django.contrib.auth.models import PermissionsMixin
+from django.db import models
+from django.utils import timezone
 
 
 def profile_picture_upload_to(instance, filename):
     """Unguessable media name (see shifts photo_upload_to)."""
     ext = Path(filename or "").suffix.lower()[:10]
     return f"profile-pictures/{timezone.now():%Y/%m}/{uuid.uuid4().hex}{ext}"
-from django.contrib.auth.models import PermissionsMixin
-from django.db import models
-from django.utils import timezone
 
 from apps.core.models import TimeStampedUUIDModel
 

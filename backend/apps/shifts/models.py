@@ -2,15 +2,15 @@ import uuid
 from pathlib import Path
 
 from django.conf import settings
+from django.db import models
+from django.utils import timezone
 
 
 def photo_upload_to(instance, filename):
     """Unguessable media name: /media/ is served by URL, so the
     original camera filename (IMG_1234.jpg) must never be the key."""
-    from django.utils import timezone
     ext = Path(filename or "").suffix.lower()[:10]
     return f"photos/{timezone.now():%Y/%m}/{uuid.uuid4().hex}{ext}"
-from django.db import models
 
 from apps.core.models import TimeStampedUUIDModel
 

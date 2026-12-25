@@ -1,9 +1,8 @@
 """URL routing. API contract is versioned under /api/v1/ (see README)."""
 from django.conf import settings
-from django.urls import re_path
-from django.views.static import serve as media_serve
 from django.contrib import admin
-from django.urls import path
+from django.urls import path, re_path
+from django.views.static import serve as media_serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.accounts.views import (
