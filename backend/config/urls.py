@@ -13,6 +13,14 @@ from apps.accounts.views import (
     PhoneChangeRequestView,
     PhoneChangeVerifyView,
 )
+from apps.communications.notification_views import (
+    MyNotificationActionView,
+    MyNotificationPreferencesView,
+    MyNotificationReadView,
+    MyNotificationsReadAllView,
+    MyNotificationsView,
+    MyPushDevicesView,
+)
 from apps.communications.views import WhatsAppWebhookView
 from apps.core import views as web
 from apps.core.admin_views import (
@@ -297,6 +305,21 @@ api = [
     path("auth/otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
     path("me/history/", MyHistoryView.as_view(), name="me-history"),
+    path("me/notifications/", MyNotificationsView.as_view(),
+         name="me-notifications"),
+    path("me/notifications/read-all/",
+         MyNotificationsReadAllView.as_view(),
+         name="me-notifications-read-all"),
+    path("me/notifications/preferences/",
+         MyNotificationPreferencesView.as_view(),
+         name="me-notification-preferences"),
+    path("me/notifications/<uuid:notification_id>/read/",
+         MyNotificationReadView.as_view(), name="me-notification-read"),
+    path("me/notifications/<uuid:notification_id>/action/",
+         MyNotificationActionView.as_view(),
+         name="me-notification-action"),
+    path("me/push-devices/", MyPushDevicesView.as_view(),
+         name="me-push-devices"),
     path("me/shelter-mappings/", MyShelterMappingsView.as_view(),
          name="me-shelter-mappings"),
     path("me/phone-change/request/", PhoneChangeRequestView.as_view(),

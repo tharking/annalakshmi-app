@@ -219,18 +219,22 @@ def send_whatsapp(phone, template="", body="", payload=None, user=None,
     if is_test_number(phone, program):
         # Fictional 555-01XX number: log only, never a real send,
         # even when the cloud provider is configured (staging).
-        return ConsoleProvider().send(
-            phone, template, body=body, payload=payload, user=user,
-            reference_type=reference_type, reference_id=reference_id,
-            program=program, config=config,
-            template_kind=template_kind)
-    if _force_console.get():
-        return ConsoleProvider().send(
-            phone, template, body=body, payload=payload, user=user,
-            reference_type=reference_type, reference_id=reference_id,
-            program=program, config=config,
-            template_kind=template_kind)
-    return get_provider(program=program, config=config).send(
+        provider = ConsoleProvider()
+    elif _force_console.get():
+        provider = ConsoleProvider()
+    else:
+        provider = get_provider(program=program, config=config)
+    log = provider.send(
         phone, template, body=body, payload=payload, user=user,
         reference_type=reference_type, reference_id=reference_id,
         program=program, config=config, template_kind=template_kind)
+    # Mirror into the in-app inbox with the same actions (OTP and
+    # channel tests excluded inside). Never breaks the send.
+    from .app_notifications import mirror_whatsapp_send
+
+    mirror_whatsapp_send(
+        log, phone=phone, template=template, body=body,
+        payload=payload, user=user, reference_type=reference_type,
+        reference_id=reference_id, program=program,
+        template_kind=template_kind)
+    return log

@@ -1121,3 +1121,16 @@ export interface AccessSettings {
   audit: { action: string; phone: string; actor_name: string;
     created_at: string }[];
 }
+
+export interface AppNotification {
+  id: string; kind: string; title: string; body: string;
+  actions: { action: string; label: string }[];
+  deep_link: { route?: string; params?: Record<string, string> };
+  program_slug?: string | null;
+  read: boolean; actioned: boolean;
+  action_taken?: string; action_channel?: string;
+  created_at: string;
+}
+export interface AppNotificationsResponse {
+  unread_count: number; notifications: AppNotification[];
+}

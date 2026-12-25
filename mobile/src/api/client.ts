@@ -16,6 +16,7 @@ import type {
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterClosureResult,
   ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftQueue, ShiftRole,
+  AppNotification, AppNotificationsResponse,
   AutoSchedulingInfo, OfferedSignup, SignupExceptionKind, SignupExceptionResult,
   SimulationLink, SimulationLinkCreate,
   SupervisorFamily, SupervisorFamilyMember, UnlinkShiftResult, User, VolunteerHistory,
@@ -145,6 +146,31 @@ export const api = {
         ...(programSlug ? { program_slug: programSlug } : {}) },
     }),
   me: () => request<User>('auth/me/'),
+  // --- In-app notifications mirroring WhatsApp (same actions)
+  myNotifications: () =>
+    request<AppNotificationsResponse>('me/notifications/'),
+  markNotificationRead: (id: Id) =>
+    request<AppNotification>(`me/notifications/${enc(String(id))}/read/`,
+      { method: 'POST', body: {} }),
+  markAllNotificationsRead: () =>
+    request<{ marked_read: number; unread_count: number }>(
+      'me/notifications/read-all/', { method: 'POST', body: {} }),
+  notificationAction: (id: Id, action: string) =>
+    request<{ result: { action: string }; already_done: boolean;
+      notification: AppNotification }>(
+      `me/notifications/${enc(String(id))}/action/`,
+      { method: 'POST', body: { action } }),
+  notificationPreferences: () =>
+    request<{ push_enabled: boolean }>('me/notifications/preferences/'),
+  setNotificationPreferences: (pushEnabled: boolean) =>
+    request<{ push_enabled: boolean }>('me/notifications/preferences/', {
+      method: 'POST', body: { push_enabled: pushEnabled },
+    }),
+  registerPushDevice: (expoPushToken: string, platform: string) =>
+    request<{ registered: boolean }>('me/push-devices/', {
+      method: 'POST',
+      body: { expo_push_token: expoPushToken, platform },
+    }),
   updateMe: (body: { name: string }) =>
     request<User>('auth/me/', { method: 'PATCH', body }),
 

@@ -27,6 +27,7 @@ export type MainStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   ProgramSelect: undefined;
   PartyDetail: { partyId: Id };
+  Notifications: undefined;
   MenuPartyCard: { shiftId?: Id } | undefined;
   AddMembers: undefined;
   FamilyProfile: undefined;
