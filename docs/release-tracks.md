@@ -130,3 +130,35 @@ all from environment variables. The app sends
    `EAS_PROJECT_ID`; OTA and push turn on from that.
 5. Beta: invite the first families in Program settings, publish
    OTA to `beta`, watch, then promote to `production`.
+
+## iOS alpha on TestFlight
+
+Apple Developer enrolment is complete (individual, seller
+Kamal Choudhary; see [accounts.md](accounts.md)). The alpha
+iOS build goes to TestFlight, not ad-hoc, so testers install
+from the TestFlight app with no device registration:
+
+- Build: `eas build --profile alpha-testflight --platform ios`
+  (store distribution, `alpha` OTA channel, staging API, same
+  env as the Android alpha APK). Profile `alpha` remains
+  internal distribution: Android APK, and iOS only for
+  registered devices.
+- Submit: `eas submit --profile alpha-testflight --platform ios`
+  once the App Store Connect app record exists. Set its
+  numeric Apple ID as `ascAppId` in the submit profile then;
+  it is an identifier, not a secret.
+- One-time credential steps, Kamal only, never in this repo:
+  create the App Store Connect app record for bundle ID
+  `org.sewaseattle.annalakshmi`; let EAS sign in to Apple
+  interactively once to create the distribution certificate,
+  provisioning profile, and APNs push key (or store an App
+  Store Connect API key in EAS secrets instead); add internal
+  TestFlight testers by Apple Account email.
+- Alpha points at staging with real volunteer data, so
+  TestFlight testers stay internal (organizers/builders) and
+  the build is never promoted to external testing or the
+  App Store as-is. Beta/production iOS builds use their own
+  profiles, environments, and review.
+- `ITSAppUsesNonExemptEncryption: false` is declared in
+  `mobile/app.config.ts` (standard HTTPS only), so uploads do
+  not stop for export-compliance questions.

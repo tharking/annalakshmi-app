@@ -15,10 +15,10 @@ the service's secret manager / environment variables (see
 | Meta / WhatsApp | Business portfolio **Annalakshmi**; WhatsApp Business account **Annalakshmi**; developer app **Annalakshmi** | WhatsApp Cloud API sign-in codes and utility templates, business profile | Active; App Review approved |
 | Google (dev) | `annalakshmi.app.dev@gmail.com` | Development Google account; current Google Play account (below) | Created; Google Voice number was not assigned |
 | Expo / EAS | Signed in with GitHub `tharking`; organisation `tharkings-team`; project `annalakshmi-alpha` | Alpha internal builds, OTA updates, push registration | Project created; repo linked with EAS project ID (PR #60); alpha Android APK built Dec 25, 2026 |
-| Apple Developer / App Store | Kamal Choudhary, individual enrolment chosen Dec 25, 2026 | iOS builds, TestFlight, App Store | Enrolment pending sign-in. Seller/developer name will be **Kamal Choudhary**: Apple shows an individual account holder's exact legal name and does not allow a different display name such as Nakul & Kamal Choudhary |
+| Apple Developer / App Store | Kamal Choudhary, individual enrolment; Apple Account `annalakshmi.app.dev@gmail.com` (same dev account as Google Play) | iOS builds, TestFlight, App Store | **Enrolled Dec 25, 2026**: US$99/year individual membership paid, auto-renew on, order W1626973951. Seller/developer name is **Kamal Choudhary**: Apple shows an individual account holder's exact legal name and does not allow a different display name such as Nakul & Kamal Choudhary. No App Store Connect app record or TestFlight build yet |
 | Google Play (Parth attempt) | `zorro.parth@gmail.com`; developer name **Parth Choudhary** | Android internal testing and Play Store | Account created Dec 25, 2026; identity verification pending. Age risk: Parth is 12, so verification may not pass. Do not rely on this account until Google approves it |
 | Google Play (Kamal original) | `kamal.choudhary@gmail.com`; developer name **Kamal Choudhary** | Former Play developer account | Closed Jul 26, 2022 for inactivity. Google says it cannot be reactivated, and a new developer account cannot be created under the same Google account. The developer name **Kamal Choudhary** is already registered, so it cannot be reused |
-| Google Play (current) | `annalakshmi.app.dev@gmail.com`; developer name **Nakul & Parth Choudhary**; payments/legal profile **Kamal Choudhary** (Kamal's name and card) | Android internal testing and Play Store | Account created Dec 25, 2026; $25 registration fee paid. Trader status declared **Non-trader**; identity verified, Android-device verification done, and contact phone verified Dec 25, 2026. Create app is available; no app has been created or published yet |
+| Google Play (current) | `annalakshmi.app.dev@gmail.com`; developer name **Nakul & Parth Choudhary**; payments/legal profile **Kamal Choudhary** (Kamal's name and card) | Android internal testing and Play Store | Account created Dec 25, 2026; $25 registration fee paid. Trader status declared **Non-trader**; identity verified, Android-device verification done, and contact phone verified Dec 25, 2026. Android draft app **Annalakshmi** (`org.sewaseattle.annalakshmi`) created Dec 25, 2026; internal-testing AAB, store listing, real-UI screenshots, and declarations saved as draft. Not rolled out to testers, not sent for review, not production-published |
 
 ## Notes
 
@@ -40,9 +40,22 @@ the service's secret manager / environment variables (see
   `annalakshmi.app.dev@gmail.com` with Kamal Choudhary as the
   payments/legal profile. For Apple, **Nakul Choudhary** as seller
   would require Nakul himself to enrol as an adult; Kamal chose
-  individual enrolment on Dec 25, 2026, so the App Store seller
-  will be **Kamal Choudhary**. Do not enrol under a different name
+  individual enrolment on Dec 25, 2026 (US$99/year, auto-renew
+  on, order W1626973951), so the App Store seller is
+  **Kamal Choudhary**. Do not enrol under a different name
   without updating this page first.
+- iOS alpha/TestFlight: bundle ID `org.sewaseattle.annalakshmi`.
+  EAS profile `alpha-testflight` (store distribution, alpha
+  channel, staging API) builds for TestFlight; profile `alpha`
+  stays internal/ad-hoc for Android APK and registered iOS
+  devices. First TestFlight build still needs, in order: an
+  App Store Connect app record for the bundle ID, Apple
+  credentials for EAS signing (interactive Apple sign-in by
+  Kamal, or an App Store Connect API key stored in EAS
+  secrets), and an APNs key for iOS push (EAS can create it
+  during that same interactive sign-in). None of those
+  credentials belong in this repo. See
+  [release-tracks.md](release-tracks.md).
 - WhatsApp sender/profile details are in
   [whatsapp-setup.md](whatsapp-setup.md). Keep phone numbers out
   of this page.
