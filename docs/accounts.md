@@ -15,10 +15,10 @@ the service's secret manager / environment variables (see
 | Meta / WhatsApp | Business portfolio **Annalakshmi**; WhatsApp Business account **Annalakshmi**; developer app **Annalakshmi** | WhatsApp Cloud API sign-in codes and utility templates, business profile | Active; App Review approved |
 | Google (dev) | `annalakshmi.app.dev@gmail.com` | Development Google account; current Google Play account (below) | Created; Google Voice number was not assigned |
 | Expo / EAS | Signed in with GitHub `tharking`; organisation `tharkings-team`; project `annalakshmi-alpha` | Alpha internal builds, OTA updates, push registration | Project created; repo linked with EAS project ID (PR #60); alpha Android APK built Dec 25, 2026 |
-| Apple Developer / App Store | Planned publisher name: **Nakul Choudhary** | iOS builds, TestFlight, App Store | Planned; account/enrolment not confirmed |
+| Apple Developer / App Store | Kamal Choudhary, individual enrolment chosen Dec 25, 2026 | iOS builds, TestFlight, App Store | Enrolment pending sign-in. Seller/developer name will be **Kamal Choudhary**: Apple shows an individual account holder's exact legal name and does not allow a different display name such as Nakul & Kamal Choudhary |
 | Google Play (Parth attempt) | `zorro.parth@gmail.com`; developer name **Parth Choudhary** | Android internal testing and Play Store | Account created Dec 25, 2026; identity verification pending. Age risk: Parth is 12, so verification may not pass. Do not rely on this account until Google approves it |
 | Google Play (Kamal original) | `kamal.choudhary@gmail.com`; developer name **Kamal Choudhary** | Former Play developer account | Closed Jul 26, 2022 for inactivity. Google says it cannot be reactivated, and a new developer account cannot be created under the same Google account. The developer name **Kamal Choudhary** is already registered, so it cannot be reused |
-| Google Play (current signup) | `annalakshmi.app.dev@gmail.com`; developer name **Nakul & Parth Choudhary**; payments/legal profile **Kamal Choudhary** (Kamal's name and card) | Android internal testing and Play Store | Account created Dec 25, 2026; $25 registration fee paid. Identity, trader-status, Android-device and contact-phone verification pending; Create app disabled until they finish |
+| Google Play (current) | `annalakshmi.app.dev@gmail.com`; developer name **Nakul & Parth Choudhary**; payments/legal profile **Kamal Choudhary** (Kamal's name and card) | Android internal testing and Play Store | Account created Dec 25, 2026; $25 registration fee paid. Trader status declared **Non-trader**; identity verified, Android-device verification done, and contact phone verified Dec 25, 2026. Create app is available; no app has been created or published yet |
 
 ## Notes
 
@@ -32,13 +32,16 @@ the service's secret manager / environment variables (see
   beta/production. The project ID is an identifier, not a secret.
   `EXPO_TOKEN` is a secret and must never be committed.
 - Store publisher names are a maintainer decision recorded here so
-  enrolment uses the right names: Apple **Nakul Choudhary**.
-  Google Play was planned as **Parth Choudhary**, but that account
-  has the identity/age risk above and Kamal's original Play account
-  is permanently closed, so the current Play account uses developer
-  name **Nakul & Parth Choudhary** under
+  enrolment uses the right names. Google Play was planned as
+  **Parth Choudhary**, but that account has the identity/age risk
+  above and Kamal's original Play account is permanently closed, so
+  the current Play account uses developer name
+  **Nakul & Parth Choudhary** under
   `annalakshmi.app.dev@gmail.com` with Kamal Choudhary as the
-  payments/legal profile. Do not enrol under a different name
+  payments/legal profile. For Apple, **Nakul Choudhary** as seller
+  would require Nakul himself to enrol as an adult; Kamal chose
+  individual enrolment on Dec 25, 2026, so the App Store seller
+  will be **Kamal Choudhary**. Do not enrol under a different name
   without updating this page first.
 - WhatsApp sender/profile details are in
   [whatsapp-setup.md](whatsapp-setup.md). Keep phone numbers out
