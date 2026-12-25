@@ -171,7 +171,8 @@ class Shift(TimeStampedUUIDModel):
         if self.date > timezone.localdate() and self.status in (
             self.Status.COMPLETED, self.Status.READY_FOR_POST,
             self.Status.WAITING_FOR_PICS,
-        ):
+        ) and not self.host_submitted_at and not DeliveryRun.objects.filter(
+                shift=self, status__in=("delivered", "confirmed")).exists():
             return self.Stage.CONFIRMED
         if self.status == self.Status.COMPLETED:
             return self.Stage.COMPLETED
