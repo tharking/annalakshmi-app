@@ -5,6 +5,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from './src/context/AuthContext';
 import { RootNavigator } from './src/navigation';
+import { configurePushPresentation } from './src/utils/push';
+
+configurePushPresentation();
 
 export default function App() {
   // Inter bundled with the app (no runtime web-font request) and the

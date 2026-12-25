@@ -14,6 +14,7 @@ import {
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
 } from '../components/guardrails';
+import { NotificationBell } from '../components/NotificationBell';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -600,9 +601,12 @@ export function HomeScreen() {
     (coord?.totals.party_join_pending ?? 0) - partyJoinShown);
   return (
     <Screen>
-      <Text style={typography.title}>
-        Namaste{user?.name ? `, ${user.name}` : ''}
-      </Text>
+      <View style={styles.homeHeader}>
+        <Text style={[typography.title, styles.flex]}>
+          Namaste{user?.name ? `, ${user.name}` : ''}
+        </Text>
+        <NotificationBell />
+      </View>
       {currentProgram ? (
         <Text style={typography.small}>
           {currentProgram.brand_name ?? currentProgram.name} ·{' '}
@@ -888,6 +892,9 @@ export function HomeScreen() {
 
 const styles = StyleSheet.create({
   sectionTitle: { marginTop: spacing.sm },
+  homeHeader: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  },
   cardLabel: { ...typography.sectionLabel, color: colors.maroon },
   rowBetween: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,

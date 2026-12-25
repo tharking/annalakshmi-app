@@ -418,3 +418,98 @@ class WhatsAppSendBatchEvent(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.batch}: {self.action}"
+
+
+class AppNotification(TimeStampedUUIDModel):
+    """In-app mirror of a WhatsApp message, with the same actions.
+
+    One row per recipient phone per WhatsApp send. The WhatsApp
+    button payloads are stored verbatim so an in-app tap and a
+    WhatsApp tap run the exact same handler; whichever lands first
+    marks the row actioned and the other becomes a no-op
+    (dedupe across channels). OTP codes and channel tests are
+    never mirrored. Bodies are sanitized before storage: secure
+    action links / URLs never land in the inbox.
+    """
+
+    recipient_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="app_notifications")
+    recipient_phone = models.CharField(max_length=20, db_index=True)
+    family = models.ForeignKey(
+        "families.Family", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="app_notifications")
+    program = models.ForeignKey(
+        "programs.Program", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="app_notifications")
+    notification_log = models.OneToOneField(
+        NotificationLog, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="app_notification")
+    kind = models.CharField(max_length=40, db_index=True)
+    title = models.CharField(max_length=160)
+    body = models.TextField(blank=True)
+    # [{kind, action, label, payload}] — payload is the exact
+    # WhatsApp quick-reply payload for that button.
+    actions = models.JSONField(default=list, blank=True)
+    # {route, params} mobile deep-link target, e.g.
+    # {"route": "signups", "params": {"filter": "needs"}}.
+    deep_link = models.JSONField(default=dict, blank=True)
+    reference_type = models.CharField(max_length=60, blank=True)
+    reference_id = models.CharField(max_length=64, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    actioned_at = models.DateTimeField(null=True, blank=True)
+    action_taken = models.CharField(max_length=60, blank=True)
+    # app | whatsapp — which channel resolved the action first.
+    action_channel = models.CharField(max_length=20, blank=True)
+    push_status = models.CharField(max_length=20, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["recipient_phone", "-created_at"]),
+            models.Index(fields=["family", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.kind} -> {self.recipient_phone}"
+
+
+class PushDevice(TimeStampedUUIDModel):
+    """Expo push token for one signed-in device.
+
+    Tokens are per user + device; signing in on a shared phone
+    reassigns the token to the new user so pushes never reach the
+    previous account. No token exists until the native build runs
+    with an EAS project id and the user grants permission.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="push_devices")
+    expo_push_token = models.CharField(max_length=200, unique=True)
+    platform = models.CharField(max_length=20, blank=True)
+    enabled = models.BooleanField(default=True, db_index=True)
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        return f"{self.user} {self.platform} push device"
+
+
+class AppNotificationPreference(TimeStampedUUIDModel):
+    """Push preference, separate from WhatsApp opt-in.
+
+    The in-app inbox is the account record and always exists;
+    this only gates push delivery. Turning WhatsApp off never
+    silently turns push on, and vice versa.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="app_notification_preference")
+    push_enabled = models.BooleanField(default=True)
+
+    def __str__(self):
+        return f"{self.user} push={'on' if self.push_enabled else 'off'}"

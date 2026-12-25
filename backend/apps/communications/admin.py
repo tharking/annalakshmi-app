@@ -1,7 +1,9 @@
 from django.contrib import admin
 
 from .models import (
+    AppNotification,
     NotificationLog,
+    PushDevice,
     WhatsAppOptIn,
     WhatsAppOptInEvent,
     WhatsAppPhoneSuppression,
@@ -72,3 +74,17 @@ class WhatsAppSendBatchEventAdmin(admin.ModelAdmin):
     list_display = ["batch", "action", "actor", "created_at"]
     readonly_fields = ["id", "batch", "action", "actor", "detail",
                        "created_at", "updated_at"]
+
+
+@admin.register(AppNotification)
+class AppNotificationAdmin(admin.ModelAdmin):
+    list_display = ["kind", "program", "recipient_phone", "read_at",
+                    "action_taken", "push_status", "created_at"]
+    list_filter = ["kind", "program", "push_status"]
+    readonly_fields = ["id", "created_at", "updated_at"]
+
+
+@admin.register(PushDevice)
+class PushDeviceAdmin(admin.ModelAdmin):
+    list_display = ["user", "platform", "enabled", "last_seen_at"]
+    readonly_fields = ["id", "created_at", "updated_at"]

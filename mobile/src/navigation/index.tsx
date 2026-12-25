@@ -33,6 +33,8 @@ import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
+import { NotificationsScreen } from '../screens/NotificationScreens';
+import { registerForPushNotifications } from '../utils/push';
 import { colors, fonts } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 import {
@@ -196,6 +198,9 @@ export function RootNavigator() {
   //  signed in, no roles/memberships -> join-program path
   //  otherwise -> role-driven main app (supervisor/coordinator with no
   //  family goes straight to their capabilities, no registration wall)
+  React.useEffect(() => {
+    if (user) void registerForPushNotifications();
+  }, [user]);
   const needsProgramSelection = Boolean(user) && hasAnyRole
     && rolePrograms.length > 1 && !programChosen;
   return (
@@ -232,6 +237,7 @@ export function RootNavigator() {
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
+          <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
           <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu and invite card' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}

@@ -21,6 +21,19 @@ def _family_for_phone(phone):
 
 
 def handle_button_payload(phone, payload, program=None):
+    result = _handle_button_payload(phone, payload, program=program)
+    outcome = result.get("action", "")
+    if outcome and not outcome.startswith("ignored"):
+        # Cross-channel dedupe: the inbox copy of this message is
+        # resolved too, so its buttons become "already done".
+        from .app_notifications import mark_payload_actioned
+
+        mark_payload_actioned(phone, payload, channel="whatsapp",
+                              result=outcome)
+    return result
+
+
+def _handle_button_payload(phone, payload, program=None):
     parts = (payload or "").split(":", 4)
     if len(parts) != 5 or parts[0] != "annalakshmi" or parts[1] != "v1":
         return {"action": "ignored", "programs": []}

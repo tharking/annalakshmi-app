@@ -28,10 +28,17 @@ const config: ExpoConfig = {
   android: {
     package: env('ANDROID_PACKAGE', 'org.sewaseattle.annalakshmi'),
     adaptiveIcon: {
-      foregroundImage: './assets/icon.png',
+      foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#FFF8E7',
     },
+    // No microphone use anywhere; keep the permission out.
+    blockedPermissions: ['android.permission.RECORD_AUDIO'],
   },
+  notification: {
+    icon: './assets/notification-icon.png',
+    color: '#4B1E6E',
+  },
+  runtimeVersion: { policy: 'appVersion' },
   web: {
     favicon: './assets/favicon.png',
   },
@@ -39,6 +46,11 @@ const config: ExpoConfig = {
     'expo-secure-store',
     ['expo-image-picker', {
       photosPermission: 'Allow Annalakshmi to access your photos so you can upload cooking party pictures.',
+    }],
+    ['expo-notifications', {
+      icon: './assets/notification-icon.png',
+      color: '#4B1E6E',
+      mode: 'production',
     }],
   ],
   extra: {
