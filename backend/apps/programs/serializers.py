@@ -251,7 +251,10 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         members = cached if cached is not None else obj.family.members.all()
         names = []
         for member in members:
-            name = display_name(member.name)
+            # No fallback: a phone-as-name member has no name to
+            # show or search, not a shared "Volunteer family" label
+            # (that made 175 staging families match one search).
+            name = display_name(member.name, fallback="")
             if name and not is_placeholder_person_name(name) \
                     and name not in names:
                 names.append(name)
