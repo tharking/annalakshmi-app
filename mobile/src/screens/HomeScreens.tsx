@@ -633,7 +633,8 @@ export function HomeScreen() {
   return (
     <Screen>
       <Eyebrow>{organizerLabel(currentProgram?.roles,
-        currentProgram?.my_role)} home</Eyebrow>
+        currentProgram?.my_role).includes('Organizer')
+        ? 'Organizer home' : 'Volunteer home'}</Eyebrow>
       <View style={styles.homeHeader}>
         <Text style={[typography.largeTitle, styles.flex]}>
           Namaste{user?.name ? `, ${user.name}` : ''}
