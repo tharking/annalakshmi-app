@@ -48,7 +48,7 @@ class ConsentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Choose one of: birthday wishes, tagging in thank-you "
                 "posts, using a photo in thank-you posts, or sharing a "
-                "phone number with the Sunday team.")
+                "phone number with the Signup team.")
         return kind
 
 

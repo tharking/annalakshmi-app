@@ -3,10 +3,10 @@ import type { Offer, ServiceRecord } from '../api/types';
 /**
  * History rows, grouped the way a family served them.
  *
- * A grouped Sunday (nearby shelters cooked in one go) can arrive
+ * A grouped Signup (nearby shelters cooked in one go) can arrive
  * as one offer per shelter. Shown raw, that reads as several
- * separate Sundays with the meals split across rows. These
- * helpers fold offers that share a primary Sunday and date into
+ * separate Signups with the meals split across rows. These
+ * helpers fold offers that share a primary Signup and date into
  * one row: shelter names joined, meals totalled once (linked
  * shelters are never double-counted), roles and statuses kept.
  * Service records from the same date and kind combine the same
@@ -19,7 +19,7 @@ export interface OfferGroup {
   /** Shelter names, primary first, each once. */
   shelterNames: string[];
   /** Grouped total when the API sends one, else the sum over the
-   * distinct Sundays in the group. Undefined when unknown. */
+   * distinct Signups in the group. Undefined when unknown. */
   totalMeals?: number;
   roles: string[];
   statuses: string[];
@@ -57,8 +57,8 @@ export function groupOffers(offers: Offer[]): OfferGroup[] {
     const primaryId = offer.primary_shift_id
       ?? shift?.primary_shift_id
       ?? (shift?.is_linked ? undefined : shift?.id);
-    // Group by primary Sunday + date. Without a primary, only the
-    // same Sunday can fold together, so unrelated shelters on the
+    // Group by primary Signup + date. Without a primary, only the
+    // same Signup can fold together, so unrelated shelters on the
     // same date stay separate rows.
     const key = primaryId !== undefined && primaryId !== null
       ? `primary:${primaryId}|${date ?? ''}`

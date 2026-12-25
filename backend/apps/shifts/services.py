@@ -29,12 +29,11 @@ from .models import (
     ServiceRecord,
     Shift,
     ShiftOffer,
-    WaitlistEntry,
 )
 
 DECLINE_COOLDOWN_DAYS = 30
 TARGET_MIN, TARGET_MAX = 2, 3
-# A family is eligible for an auto-scheduling offer for a Sunday on
+# A family is eligible for an auto-scheduling offer for a Signup on
 # or after one week after its last successful cooking party.
 AUTO_SCHEDULING_ELIGIBILITY_DAYS = 7
 
@@ -86,7 +85,7 @@ def last_successful_cooking_party_dates(program, family_ids, today=None):
     future signup: a verified cooking service record (cook+delivery,
     hosted/joined cooking party, or an imported past meal), a
     completed cooking party the family hosted or was accepted into,
-    or a past Sunday the family cooked for that reached the
+    or a past Signup the family cooked for that reached the
     confirmed/waiting-for-pics/ready/completed stage. Delivery-only
     service does not start the one-week wait. Future-dated records
     (a party-join record is written when the join is accepted,
@@ -184,7 +183,7 @@ def auto_scheduling_eligibility(program, family, today=None,
                                 last_date=_UNSET):
     """Eligibility fields (ISO dates) for organizer/volunteer APIs.
 
-    ``auto_scheduling_eligible_from`` is the earliest Sunday date an
+    ``auto_scheduling_eligible_from`` is the earliest Signup date an
     auto-scheduling offer may be for: last successful cooking party
     + 7 days, or null when the family has not cooked yet (no wait).
     ``is_eligible`` says whether that date has arrived as of today.
@@ -252,7 +251,7 @@ def offered_sunday_payload(offer):
 
 
 def pending_offer_for_family(program, family, today=None):
-    """Earliest live (offered, not yet answered) future Sunday."""
+    """Earliest live (offered, not yet answered) future Signup."""
     if program is None or family is None:
         return None
     today = today or timezone.localdate()
@@ -266,7 +265,7 @@ def pending_offer_for_family(program, family, today=None):
 def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
                             offered_offer=_UNSET, main_shelter=_UNSET):
     """One auto-scheduling shape for organizer and volunteer APIs:
-    mode, main shelter, currently offered Sunday, pending family
+    mode, main shelter, currently offered Signup, pending family
     request, and the one-week eligibility date. The family or an
     organizer changes the mode; only an organizer sets the main
     shelter."""
@@ -444,14 +443,14 @@ def rank_families(shelter=None, today=None, families=None):
 
 
 def next_sundays(start, count):
-    """The next `count` Sundays on/after start (start itself if it is Sunday)."""
+    """The next `count` Signups on/after start (start itself if it is Signup)."""
     offset = (6 - start.weekday()) % 7  # Monday=0 ... Sunday=6
     first = start + timedelta(days=offset)
     return [first + timedelta(weeks=i) for i in range(count)]
 
 
 def generate_shifts(shelter, weeks=12, start=None):
-    """Create missing Sunday shifts for a shelter. Idempotent."""
+    """Create missing signups for a shelter. Idempotent."""
     start = start or timezone.localdate()
     created = []
     for sunday in next_sundays(start, weeks):
@@ -464,12 +463,12 @@ def generate_shifts(shelter, weeks=12, start=None):
 
 
 def fix_non_sunday_shifts(shelters, today=None):
-    """Move future non-Sunday shifts to the following Sunday. Idempotent.
+    """Move future non-signups to the following Signup. Idempotent.
 
-    Service day is Sunday. Demo/staging data seeded with a wrong
+    Service day is Signup. Demo/staging data seeded with a wrong
     weekday (e.g. Saturday) is corrected in place so offers,
     applications and parties keep pointing at the same shift. If the
-    target Sunday already has a shift for that shelter, the stray is
+    target Signup already has a shift for that shelter, the stray is
     deleted only when nothing references it; otherwise it is left
     alone and reported as skipped. Past shifts are history and are
     never touched.
@@ -511,29 +510,18 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
     """Offer an open shift, preferring this shelter's mapped
     families, and report who was offered / who was skipped and why.
 
-    Order: mapped-here families first (waitlisted first within the
-    tier, then fairness score), then everyone else. Families who
-    cannot receive a WhatsApp offer (opt-in unknown/opted out,
-    manual-only) are skipped, never silently offered an unreachable
-    Sunday; mapped/waitlisted skips are named in the report so the
-    organizer can record a basis instead of wondering.
+    Order: mapped-here families first (then fairness score), then
+    everyone else. Blocked families and families who cannot receive
+    a WhatsApp offer are skipped, never silently offered an
+    unreachable signup.
     """
     from apps.communications.optin import can_send_business_message
     from apps.core.utils import display_name
 
-    waiting_ids = list(WaitlistEntry.objects.filter(
-        status=WaitlistEntry.Status.WAITING)
-        .filter(Q(shelter=shift.shelter)
-                | Q(shelter__isnull=True,
-                    program=shift.shelter.program))
-        .exclude(family_id__in=exclude_family_ids)
-        .order_by("created_at").values_list("family_id", flat=True))
-    waiting_set = set(waiting_ids)
     ranked = [r for r in rank_families(shelter=shift.shelter)
               if r["family"].id not in exclude_family_ids]
     ranked.sort(key=lambda r: (
         0 if r.get("mapped_here") else 1,
-        0 if r["family"].id in waiting_set else 1,
         -r["score"], r["family"].name))
     report = {
         "shelter_name": shift.shelter.name,
@@ -548,23 +536,27 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
             report["skipped_counts"].get(reason, 0) + 1
         # Name the regulars the organizer expects to hear about;
         # count the rest so the notice stays readable at 400 families.
-        if cand.get("mapped_here") or cand["family"].id in waiting_set:
+        if cand.get("mapped_here"):
             report["skipped"].append({
                 "family_name": display_name(cand["family"].name),
                 "reason": reason, "reason_label": label,
                 "mapped_here": bool(cand.get("mapped_here")),
-                "waitlisted": cand["family"].id in waiting_set,
             })
+
+    from apps.programs.access import family_blocked
 
     for cand in ranked:
         fam = cand["family"]
+        if family_blocked(shift.shelter.program, fam):
+            skip(cand, "number_blocked", "number is blocked from signups")
+            continue
         if cand.get("manual_only"):
             skip(cand, "manual_only",
                  "auto-scheduling off or no main shelter set yet")
             continue
         eligible_from = cand.get("auto_scheduling_eligible_from")
         if eligible_from is not None and shift.date < eligible_from:
-            # No auto-scheduling offer for a Sunday before one week
+            # No auto-scheduling offer for a Signup before one week
             # after the family's last successful cooking party.
             skip(cand, "recent_cooking_party",
                  "cooked recently; auto-scheduling eligible from "
@@ -582,7 +574,7 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
             continue
         if ShiftOffer.objects.filter(shift=shift, family=fam,
                                      status__in=["offered", "accepted"]).exists():
-            skip(cand, "already_offered", "already offered this Sunday")
+            skip(cand, "already_offered", "already offered this Signup")
             continue
         offer = ShiftOffer.objects.create(shift=shift, family=fam)
         shift.status = Shift.Status.OFFERED
@@ -590,13 +582,12 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
         _notify_family(fam, settings.WHATSAPP_OFFER_TEMPLATE,
                        f"Namaste {fam.name}! Would your family like to cook + deliver "
                        f"for {shift.shelter.name} on Sunday {shift.date:%b %d}? "
-                       f"Reply YES to accept or NO and we will suggest 3 other Sundays.",
+                       f"Reply YES to accept or NO and we will suggest 3 other Signups.",
                        reference_id=offer.id, program=shift.shelter.program,
                        template_kind="offer", shift=shift)
         report["offered"] = {
             "family_name": display_name(fam.name),
             "mapped_here": bool(cand.get("mapped_here")),
-            "waitlisted": fam.id in waiting_set,
         }
         return offer, report
     return None, report
@@ -639,17 +630,17 @@ def cooks_this_quarter(program, family, today=None):
 @transaction.atomic
 def offer_next_open_sunday_to_family(program, family, main_shelter,
                                      actor=None, today=None):
-    """Offer this family the next open Sunday at its main shelter.
+    """Offer this family the next open Signup at its main shelter.
 
     Used when an organizer switches a family to auto-scheduling:
-    the earliest future Sunday at the main shelter that still needs
+    the earliest future Signup at the main shelter that still needs
     a family, is not before the family's one-week eligibility date
     (last successful cooking party + 7 days), and does not clash
-    with a Sunday the family already holds or declined. WhatsApp
+    with a Signup the family already holds or declined. WhatsApp
     opt-in policy is checked first: unknown/opted-out families,
     and families an organizer has not enabled auto-scheduling
-    for, are never offered an unreachable Sunday. Accepting the
-    offer groups nearby unassigned shelters that Sunday through the
+    for, are never offered an unreachable Signup. Accepting the
+    offer groups nearby unassigned shelters that Signup through the
     existing accept path (accept_offer -> assign_family).
 
     Returns {offer, created, reason, eligibility...}; ``offer`` is
@@ -671,6 +662,10 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         result.update(reason=reason, offer=offer, created=created)
         return result
 
+    from apps.programs.access import family_blocked
+
+    if family_blocked(program, family):
+        return done("number_blocked")
     if not ProgramMembership.objects.filter(
             program=program, family=family,
             status=ProgramMembership.Status.ACTIVE).exists():
@@ -742,7 +737,7 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         shift = candidate
         break
     if shift is None:
-        # Say plainly when Sundays exist but all sit inside the
+        # Say plainly when Signups exist but all sit inside the
         # one-week wait, so the organizer is not left guessing.
         if eligible_from is not None and eligible_from > today and \
                 Shift.objects.filter(
@@ -763,16 +758,16 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         f"Namaste {family.name}! Would your family like to cook + "
         f"deliver for {main_shelter.name} on Sunday "
         f"{shift.date:%b %d}? Nearby shelters that still need a "
-        f"family that Sunday will be grouped with it when you "
+        f"family that Signup will be grouped with it when you "
         f"accept, so you cook for them in one go. Reply YES to "
-        f"accept or NO and we will suggest 3 other Sundays.",
+        f"accept or NO and we will suggest 3 other Signups.",
         reference_id=offer.id, program=program,
         template_kind="offer", shift=shift)
     return done("offered", offer=offer, created=True)
 
 
 def alternate_shifts(offer, limit=3):
-    """Three other open Sundays to offer after a decline (same shelter first)."""
+    """Three other open Signups to offer after a decline (same shelter first)."""
     # Alternates stay inside the same program.
     base = Shift.objects.filter(status=Shift.Status.OPEN, date__gt=timezone.localdate(),
                                 primary_shift__isnull=True,
@@ -788,13 +783,11 @@ def accept_offer(offer, group_nearby=True):
     """Family accepts an offer: assign its role slot (cook/delivery/both).
 
     A cook+delivery host also takes nearby unassigned shelters the
-    same Sunday by default (group_nearby=False opts out)."""
+    same Signup by default (group_nearby=False opts out)."""
     assign_family(offer.shift, offer.family, offer.role, notify=False,
                   group_nearby=group_nearby)
     offer.refresh_from_db()
     shift = offer.shift
-    WaitlistEntry.objects.filter(family=offer.family, status=WaitlistEntry.Status.WAITING) \
-        .update(status=WaitlistEntry.Status.PLACED)
     _notify_family(offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
                    f"Thank you! Your family is confirmed for {shift.shelter.name} "
                    f"on Sunday {shift.date:%b %d}."
@@ -826,7 +819,7 @@ def complete_delivery(run, meals=None):
     Grouped: one run on the primary, stage propagates to linked,
     offers complete on every grouped shift, and a service record
     lands per shelter with that shelter's own meals (per-shelter
-    meals preserved; a solo Sunday uses meals_delivered)."""
+    meals preserved; a solo Signup uses meals_delivered)."""
     primary = primary_of(run.shift)
     if run.shift_id != primary.pk:
         existing = DeliveryRun.objects.filter(shift=primary).first()
@@ -840,7 +833,7 @@ def complete_delivery(run, meals=None):
         run.meals_delivered = meals
     run.save()
     grouped = grouped_shifts(primary)
-    # Lifecycle: delivered Sunday waits for host pics/details, then
+    # Lifecycle: delivered Signup waits for host pics/details, then
     # organizer post, only then Completed.
     primary.status = Shift.Status.WAITING_FOR_PICS
     primary.save(update_fields=["status", "updated_at"])
@@ -900,7 +893,7 @@ def send_due_reminders(today=None):
         if days <= 7 and offer.reminder_1week_sent_at is None:
             log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1WEEK_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
-                           f"this Sunday {offer.shift.date:%b %d}. "
+                           f"this Signup {offer.shift.date:%b %d}. "
                            f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}."
                            + group_summary_text(offer.shift) + " "
                            "Need a substitute? Reply and we will help.",
@@ -945,7 +938,7 @@ def notify_replacement_candidates(req, families):
         logs.append(_notify_family(
             family, settings.WHATSAPP_REPLACEMENT_TEMPLATE,
             f"Coverage is needed for {req.shift.shelter.name} on "
-            f"Sunday {req.shift.date:%b %d}. Reply YES if your family "
+            f"Signup {req.shift.date:%b %d}. Reply YES if your family "
             f"can cover, or NO if not available.",
             reference_id=req.id, program=req.shift.shelter.program,
             template_kind="replacement", shift=req.shift,
@@ -1161,8 +1154,8 @@ def _sync_delivery_run(shift):
     return run
 
 
-# --- Nearby-shelter grouping: one primary Sunday ---------------------
-# When a host family (cook + delivery) is assigned a Sunday, that
+# --- Nearby-shelter grouping: one primary Signup ---------------------
+# When a host family (cook + delivery) is assigned a Signup, that
 # shift becomes the PRIMARY. Other unassigned shelters the same date
 # in the same program within 10 miles become LINKED shifts pointing
 # at the primary (Shift.primary_shift): same host, meals cooked in
@@ -1210,7 +1203,7 @@ def shelter_group_basis(shelter, other):
 
 
 def primary_of(shift):
-    """The primary Sunday for any shift (itself when primary/solo)."""
+    """The primary Signup for any shift (itself when primary/solo)."""
     if shift is None or not shift.is_linked:
         return shift
     return shift.primary_sunday
@@ -1228,7 +1221,7 @@ def linked_shifts(shift):
 
 
 def grouped_shifts(shift):
-    """[primary, *linked] for a grouped Sunday; [shift] when solo."""
+    """[primary, *linked] for a grouped Signup; [shift] when solo."""
     primary = primary_of(shift)
     return [primary] + linked_shifts(primary)
 
@@ -1307,7 +1300,7 @@ def detach_shift(shift):
       delete): the first linked shift is promoted to primary and
       inherits the party, delivery run, menu, pics and host details,
       so the remaining shelters stay covered by the same host. The
-      detached former primary becomes a solo Sunday; the caller
+      detached former primary becomes a solo Signup; the caller
       decides its offers/status.
     """
     shift = Shift.objects.select_related("shelter").get(pk=shift.pk)
@@ -1330,7 +1323,7 @@ def detach_shift(shift):
     promoted.primary_shift = None
     promoted.group_basis = ""
     # Host details / lifecycle already propagated; copy the
-    # primary-only fields the promoted Sunday now owns.
+    # primary-only fields the promoted Signup now owns.
     promoted.host_attendees = shift.host_attendees
     promoted.host_meal = shift.host_meal
     promoted.host_meals_count = shift.host_meals_count
@@ -1362,7 +1355,7 @@ def detach_shift(shift):
 
 def _dissolve_group(primary):
     """Unlink every linked shift (host cancel / no-show: the whole
-    grouped Sunday ends, each shelter is a solo Sunday again)."""
+    grouped Signup ends, each shelter is a solo Signup again)."""
     primary = primary_of(primary)
     linked = linked_shifts(primary)
     for other in linked:
@@ -1404,20 +1397,20 @@ def _notify_organizers_unlinked(primary, unlinked, host, meals_removed,
         body = (
             f"Update: {host_name} removed {unlinked.shelter.name} "
             f"({meals_removed} meals), the main shelter, from the "
-            f"grouped Sunday on {primary.date:%b %d}, so "
+            f"grouped Signup on {primary.date:%b %d}, so "
             f"{unlinked.shelter.name} now needs a family. "
             f"{promoted.shelter.name} is now the main shelter for "
-            f"the remaining grouped Sunday. The grouped total drops "
+            f"the remaining grouped Signup. The grouped total drops "
             f"from {previous_total} to {new_total} meals; the rest "
-            f"of the Sunday is unchanged.")
+            f"of the Signup is unchanged.")
     else:
         body = (
             f"Update: {host_name} unlinked {unlinked.shelter.name} "
-            f"({meals_removed} meals) from the grouped Sunday on "
+            f"({meals_removed} meals) from the grouped Signup on "
             f"{primary.date:%b %d} at {primary.shelter.name}, so "
             f"{unlinked.shelter.name} now needs a family. The grouped "
             f"total drops from {previous_total} to {new_total} meals; "
-            f"the rest of the Sunday is unchanged.")
+            f"the rest of the Signup is unchanged.")
     notified = 0
     for user in recipients.values():
         if actor is not None and user.id == actor.id:
@@ -1438,15 +1431,15 @@ def _notify_organizers_unlinked(primary, unlinked, host, meals_removed,
 
 @transaction.atomic
 def unlink_linked_shift(shift, actor=None, note=""):
-    """Host (or organizer) removes ONE shelter from a grouped Sunday,
+    """Host (or organizer) removes ONE shelter from a grouped Signup,
     e.g. the host cannot cook that much. Returns a summary. The
     shelter may be a linked one, or the primary itself.
 
-    The removed Sunday returns to Needs a family (unassigned): its
+    The removed Signup returns to Needs a family (unassigned): its
     host offer (and any separate delivery offer on it) is cancelled,
     stale replacement requests close, and it keeps only its shelter
     and meals_needed. When the primary is removed, the first linked
-    Sunday is promoted to primary and inherits the party, delivery
+    Signup is promoted to primary and inherits the party, delivery
     run, menu, pics and host details (see detach_shift); the
     remaining linked shelters are unchanged apart from pointing at
     the promoted primary. The party total/title refresh to the
@@ -1458,7 +1451,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
     removed, and cook-together guest/host service meals drop by the
     removed meals. Organizers are notified; when an organizer (not
     the host) removes, the host family is told too. Refused for a
-    solo Sunday and once the Sunday is delivered/past the confirmed
+    solo Signup and once the Signup is delivered/past the confirmed
     stage: history (pics, post, service credit) is never rewritten.
     """
     shift = Shift.objects.select_for_update().select_related(
@@ -1466,8 +1459,8 @@ def unlink_linked_shift(shift, actor=None, note=""):
     was_primary = not shift.is_linked
     if was_primary and not shift.linked_shifts.exists():
         raise ValueError(
-            "Only a shelter in a grouped Sunday can be removed from "
-            "it. This Sunday is not grouped with another shelter.")
+            "Only a shelter in a grouped Signup can be removed from "
+            "it. This Signup is not grouped with another shelter.")
     primary = Shift.objects.select_for_update().select_related(
         "shelter", "shelter__program").get(
             pk=shift.pk if was_primary else shift.primary_shift_id)
@@ -1476,17 +1469,17 @@ def unlink_linked_shift(shift, actor=None, note=""):
                           Shift.Status.COMPLETED,
                           Shift.Status.CANCELLED):
         raise ValueError(
-            "This grouped Sunday is already delivered or finished, "
+            "This grouped Signup is already delivered or finished, "
             "so a shelter can no longer be removed from it.")
     if primary.date < timezone.localdate():
         raise ValueError(
-            "That Sunday has passed, so a shelter can no longer be "
+            "That Signup has passed, so a shelter can no longer be "
             "removed from it. Record a host cancel / no-show instead.")
     run = DeliveryRun.objects.filter(shift=primary).first()
     if run is not None and run.status in (
             DeliveryRun.Status.DELIVERED, DeliveryRun.Status.CONFIRMED):
         raise ValueError(
-            "Delivery is already recorded for this grouped Sunday, "
+            "Delivery is already recorded for this grouped Signup, "
             "so a shelter can no longer be removed from it.")
     grouped_before = grouped_shifts(primary)
     previous_total = sum(g.meals_needed for g in grouped_before)
@@ -1495,11 +1488,11 @@ def unlink_linked_shift(shift, actor=None, note=""):
     host = slot_family(primary, "cook")
     delivery = slot_family(primary, "delivery")
     party = _primary_party(primary)
-    # Removing the primary promotes the first linked Sunday (the
+    # Removing the primary promotes the first linked Signup (the
     # same one detach_shift promotes: shelter-name order).
     promoted = linked_shifts(primary)[0] if was_primary else None
 
-    # Cancel the unlinked Sunday's live offers: the host offer (and a
+    # Cancel the unlinked Signup's live offers: the host offer (and a
     # separate delivery family's, so it truly needs a family again).
     # A distinct delivery family is told; the host is told below only
     # when someone else unlinked.
@@ -1513,7 +1506,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
             "updated_at"])
         # Host/delivery keep serving the remaining group when the
         # primary goes (their offers live on the promoted/linked
-        # Sundays too), so only other families are told here; the
+        # Signups too), so only other families are told here; the
         # host is told below when someone else removed.
         stays = {f.id for f in (host, delivery) if f is not None}
         if offer.family_id not in stays or (
@@ -1522,7 +1515,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
             _notify_family(
                 offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
                 f"Update: {shift.shelter.name} on {shift.date:%b %d} "
-                f"was unlinked from the grouped Sunday and now needs "
+                f"was unlinked from the grouped Signup and now needs "
                 f"a family, so your family is no longer assigned to "
                 f"it. Thank you for being willing to serve.",
                 reference_id=shift.id, program=primary.shelter.program,
@@ -1532,7 +1525,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
         ReplacementRequest.Status.OPEN,
         ReplacementRequest.Status.CLAIMED]).update(
         status=ReplacementRequest.Status.CANCELLED)
-    # Delivery records: no run belongs on the unlinked Sunday; the
+    # Delivery records: no run belongs on the unlinked Signup; the
     # primary run carries on for the remaining shelters.
     if was_primary:
         if run is not None and promoted is not None:
@@ -1559,7 +1552,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
                 0, record.meals_served - meals_removed)
             record.save(update_fields=["meals_served", "updated_at"])
 
-    # detach_shift promotes the first linked Sunday (party, run,
+    # detach_shift promotes the first linked Signup (party, run,
     # menu, pics, host details move with it) when the primary goes,
     # and refreshes the party total/title either way.
     new_primary = detach_shift(shift) or primary
@@ -1568,13 +1561,13 @@ def unlink_linked_shift(shift, actor=None, note=""):
     shift.status = Shift.Status.OPEN
     if was_primary:
         default_note = (
-            f"Removed as the main shelter from the grouped Sunday "
+            f"Removed as the main shelter from the grouped Signup "
             f"({meals_removed} meals removed; "
             f"{new_primary.shelter.name} is now the main shelter, "
             f"new total {new_total}).")
     else:
         default_note = (
-            f"Unlinked from the grouped Sunday at "
+            f"Unlinked from the grouped Signup at "
             f"{primary.shelter.name} ({meals_removed} meals "
             f"removed; new total {new_total}).")
     _append_note(shift, "unlinked", note or default_note, actor)
@@ -1599,7 +1592,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
             host_body = (
                 f"Update: {shift.shelter.name} ({meals_removed} "
                 f"meals), the main shelter, was removed from your "
-                f"grouped Sunday on {primary.date:%b %d}, so you now "
+                f"grouped Signup on {primary.date:%b %d}, so you now "
                 f"cook {new_total} meals in total and "
                 f"{new_primary.shelter.name} is now the main shelter. "
                 f"{shift.shelter.name} will be offered to another "
@@ -1607,7 +1600,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
         else:
             host_body = (
                 f"Update: {shift.shelter.name} ({meals_removed} "
-                f"meals) was unlinked from your grouped Sunday on "
+                f"meals) was unlinked from your grouped Signup on "
                 f"{primary.date:%b %d}, so you now cook {new_total} "
                 f"meals in total. {shift.shelter.name} will be "
                 f"offered to another family. Thank you for serving.")
@@ -1652,7 +1645,7 @@ def group_summary_text(shift):
     if len(grouped) < 2:
         return ""
     names = ", ".join(g.shelter.name for g in grouped)
-    return (f" Nearby shelters are grouped with this Sunday ({names}): "
+    return (f" Nearby shelters are grouped with this Signup ({names}): "
             f"cook {sum(g.meals_needed for g in grouped)} meals in one "
             f"go, one cooking party, delivery pickup from your place.")
 
@@ -1669,7 +1662,7 @@ def parse_group_nearby(data, default=True):
 
 def _nearby_group_candidates(primary, family=None, for_update=False):
     """[(shift, basis, distance_miles)] that grouping would link to
-    this primary Sunday, shelter-name order: same date/program,
+    this primary Signup, shelter-name order: same date/program,
     active shelter, still unassigned (open/offered, no accepted or
     completed offer), not already grouped (neither linked nor a
     primary with linked shifts), and nearby by distance or the
@@ -1715,7 +1708,7 @@ def _nearby_group_candidates(primary, family=None, for_update=False):
 
 
 def nearby_group_preview(shift):
-    """What assigning a cook + delivery host to this Sunday would
+    """What assigning a cook + delivery host to this Signup would
     group together, for the coordinator shift detail: the current
     primary, shelters already linked to it, and the unassigned
     nearby candidates grouping would add (same candidate logic as
@@ -1766,7 +1759,7 @@ def nearby_group_preview(shift):
 @transaction.atomic
 def group_nearby_shifts(primary, family, actor=None, notify=True):
     """Link same-date, same-program, unassigned nearby shifts to the
-    host's primary Sunday. Returns the newly linked shifts."""
+    host's primary Signup. Returns the newly linked shifts."""
     primary = primary_of(Shift.objects.select_related(
         "shelter", "shelter__program").get(pk=primary.pk))
     nearby = _nearby_group_candidates(
@@ -1795,7 +1788,7 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
             party.save(update_fields=["status", "updated_at"])
         DeliveryRun.objects.filter(
             shift=candidate, status=DeliveryRun.Status.PLANNED).delete()
-        # Pending offers to other families close out: the Sunday is
+        # Pending offers to other families close out: the Signup is
         # now confirmed with the group host, never stolen later by a
         # stale accept.
         for offer in candidate.offers.filter(
@@ -1825,7 +1818,7 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
     if notify:
         _notify_family(
             family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
-            "Nearby shelters grouped with your Sunday:"
+            "Nearby shelters grouped with your Signup:"
             + group_summary_text(primary),
             reference_id=primary.id, program=primary.shelter.program,
             template_kind="confirmed", shift=primary)
@@ -1841,7 +1834,7 @@ def ensure_default_menu(primary):
     shelter's own selection first, else Rajma + Jeera Rice + Mixed
     Vegetable Sabzi from the shared library. Never overwrites a
     menu the host/organizer already chose; host can change it any
-    time before the Sunday."""
+    time before the Signup."""
     if primary.menu_items.exists():
         return list(primary.menu_items.all())
     from .models import MenuItem, ShelterMenuSelection
@@ -1922,7 +1915,7 @@ def supplies_checklist(primary):
 
 
 def _sync_party(shift):
-    """Ensure ONE cooking party, on the primary Sunday, hosted by the
+    """Ensure ONE cooking party, on the primary Signup, hosted by the
     cook family. Its address is the single delivery pickup (host
     family's place) and total_meals is primary + linked meals.
     Guests joining cook for every shelter in the group."""
@@ -1965,7 +1958,7 @@ def _sync_party(shift):
         if items:
             party.menu_items.set(items)
     if list(primary.menu_items.all()):
-        # Primary Sunday menu is source of truth; invite card follows.
+        # Primary Signup menu is source of truth; invite card follows.
         party.menu_items.set(primary.menu_items.all())
     if party.host_family_id != cook.id:
         # New host: never carry the old host's private address over.
@@ -2008,7 +2001,7 @@ def _assign_family(shift, family, role, actor=None, notify=True):
     if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED,
                         Shift.Status.WAITING_FOR_PICS,
                         Shift.Status.READY_FOR_POST):
-        raise ValueError("This Sunday is already past the confirmed stage.")
+        raise ValueError("This Signup is already past the confirmed stage.")
     displaced = []
     for offer in accepted_offers(shift):
         if offer.status == ShiftOffer.Status.COMPLETED:
@@ -2079,17 +2072,21 @@ def _assign_family(shift, family, role, actor=None, notify=True):
 def assign_family(shift, family, role, actor=None, notify=True,
                   group_nearby=True):
     """Assign a slot, then (host = cook+delivery, by default) link
-    nearby unassigned shelters to this primary Sunday. One funnel
+    nearby unassigned shelters to this primary Signup. One funnel
     for organizer assign, application approval, offer accept and
     replacement confirmation; group_nearby=False opts out.
 
     Grouped rules: reassigning the cook of one shelter to a new
     family detaches that shelter (a detached primary promotes its
     first linked shift, which keeps host/party/delivery). Assigning
-    delivery alone on a grouped Sunday applies to the whole group
+    delivery alone on a grouped Signup applies to the whole group
     (one delivery run on the primary). Assigning the same host via
     a linked shift acts on the primary."""
-    current = Shift.objects.select_related("shelter").get(pk=shift.pk)
+    current = Shift.objects.select_related(
+        "shelter", "shelter__program").get(pk=shift.pk)
+    from apps.programs.access import ensure_family_not_blocked
+
+    ensure_family_not_blocked(current.shelter.program, family)
     if role == ShiftOffer.Role.DELIVERY and is_grouped(current):
         primary = primary_of(current)
         offer = None
@@ -2120,7 +2117,7 @@ def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
     Cook (or cook+delivery) unassign detaches that one shelter from
     its group first: the rest keep their host, party and delivery
     (detaching the primary promotes a linked shift). Delivery-only
-    unassign on a grouped Sunday removes the delivery family from
+    unassign on a grouped Signup removes the delivery family from
     the whole group and clears the primary delivery run. The
     combined cook_delivery role clears BOTH slots on the detached
     shelter even when two different families split them (each is
@@ -2213,6 +2210,12 @@ def respond_to_join_request(join, accept):
         raise ValueError("This request was already answered.")
     if accept:
         party = join.party
+        program = party.program or (
+            party.shift.shelter.program if party.shift_id else None)
+        if program is not None:
+            from apps.programs.access import ensure_family_not_blocked
+
+            ensure_family_not_blocked(program, join.family)
         if party.date < timezone.localdate():
             raise ValueError(
                 "That cooking party has already happened.")
@@ -2240,7 +2243,7 @@ def respond_to_join_request(join, accept):
         _notify_family(
             join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
             f"Update: your request to join the cooking group on "
-            f"Sunday {join.party.date:%b %d} was "
+            f"Signup {join.party.date:%b %d} was "
             f"{'accepted' if accept else 'not accepted'}.",
             reference_id=join.id, program=join.party.program,
             template_kind="party_join", party=join.party,
@@ -2250,7 +2253,7 @@ def respond_to_join_request(join, accept):
     return join
 
 
-# --- Sunday lifecycle: Waiting for pics -> Ready for post -> Completed ---
+# --- Signup lifecycle: Waiting for pics -> Ready for post -> Completed ---
 
 def sunday_post_caption(shift, family_name=""):
     """Copy-paste FB/IG caption from host-submitted details.
@@ -2316,9 +2319,9 @@ def host_submit_prefill(shift):
       families (family names only — this text lands in the public
       thank-you caption, so no member/minor names are prefilled);
       without a party, just the host family.
-    - meal: the Sunday menu, else the party menu.
+    - meal: the Signup menu, else the party menu.
     - meals_count: delivery run's meals_delivered when recorded,
-      else the Sunday's meals_needed target.
+      else the Signup's meals_needed target.
     `sources` says where each value came from so the client can
     label prefilled fields ("from your menu") and never present a
     guess as confirmed fact. Nothing here is saved.
@@ -2419,7 +2422,7 @@ def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=
             "Add your real family name first (family_name), so "
             "the thank-you post does not say 'My family'.")
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
-        raise ValueError("This Sunday is not waiting for pics.")
+        raise ValueError("This Signup is not waiting for pics.")
     if not str(attendees or "").strip():
         raise ValueError("Confirm who attended.")
     if not str(meal or "").strip():
@@ -2457,7 +2460,7 @@ def confirm_sunday_posted(shift, actor, family_name=""):
             "(family_name), so the thank-you post does not say "
             "'My family'.")
     if shift.lifecycle_stage != Shift.Stage.READY_FOR_POST:
-        raise ValueError("This Sunday is not ready for post.")
+        raise ValueError("This Signup is not ready for post.")
     shift.posted_at = timezone.now()
     shift.posted_by = actor
     shift.status = Shift.Status.COMPLETED
@@ -2532,7 +2535,7 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
     """
     shift = primary_of(shift)
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
-        raise ValueError("This Sunday is not waiting for pics.")
+        raise ValueError("This Signup is not waiting for pics.")
     cook = slot_family(shift, "cook")
     if cook is None:
         raise ValueError(
@@ -2555,7 +2558,7 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
     places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
     body = (
         f"Namaste! Thank you for cooking for {places} on "
-        f"Sunday {shift.date:%b %d}. To share the thank-you post we "
+        f"Signup {shift.date:%b %d}. To share the thank-you post we "
         f"still need: {missing_text}. Please open Annalakshmi (or "
         f"your secure link) and add them when you can. Thank you!")
     from apps.communications.providers import force_console_whatsapp
@@ -2580,7 +2583,7 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
     return log, checklist
 
 
-# --- Sunday exceptions (O11b): host cancel / no-show / closure -----
+# --- Signup exceptions (O11b): host cancel / no-show / closure -----
 
 EXCEPTION_KINDS = ("host_cancel", "no_show", "shelter_closure")
 
@@ -2630,19 +2633,19 @@ def _cancel_offers(shift, notify_body=None):
 
 @transaction.atomic
 def apply_shift_exception(shift, kind, actor=None, note=""):
-    """Record one Sunday exception. Returns a summary dict.
+    """Record one Signup exception. Returns a summary dict.
 
     - host_cancel (future): the host cancels the whole grouped
-      Sunday: group dissolves, every shelter returns to Needs a
+      Signup: group dissolves, every shelter returns to Needs a
       family, party/delivery cancelled, host notified once. A
       separate delivery family keeps its job on each shelter.
-    - no_show (today/past, not yet served): whole grouped Sunday
+    - no_show (today/past, not yet served): whole grouped Signup
       cancelled, offers cancelled (never completed), no service
       credit. Refused once delivery/service is recorded.
-    - shelter_closure: only THIS shelter's Sunday is cancelled; it
+    - shelter_closure: only THIS shelter's Signup is cancelled; it
       detaches from the group (detaching the primary promotes a
       linked shift, host/party/delivery carry on for the rest).
-    Completed/ready Sundays refuse all three: history is not rewritten.
+    Completed/ready Signups refuse all three: history is not rewritten.
     """
     if kind not in EXCEPTION_KINDS:
         raise ValueError(
@@ -2653,10 +2656,10 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
     if primary.status in (Shift.Status.COMPLETED,
                           Shift.Status.READY_FOR_POST):
         raise ValueError(
-            "This Sunday is already ready/completed; its history "
+            "This Signup is already ready/completed; its history "
             "cannot be changed by an exception.")
     if shift.status == Shift.Status.CANCELLED:
-        raise ValueError("This Sunday is already cancelled.")
+        raise ValueError("This Signup is already cancelled.")
     today = timezone.localdate()
     cook = slot_family(primary, "cook")
     summary = {"kind": kind, "shift_id": str(shift.id),
@@ -2666,7 +2669,7 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
     if kind == "host_cancel":
         if primary.date < today:
             raise ValueError(
-                "That Sunday has passed. Record a no-show instead.")
+                "That Signup has passed. Record a no-show instead.")
         if cook is None:
             raise ValueError(
                 "No host family is assigned to cancel. Assign a "
@@ -2699,7 +2702,7 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
     if kind == "no_show":
         if primary.date > today:
             raise ValueError(
-                "That Sunday is still ahead. Record a host cancel "
+                "That Signup is still ahead. Record a host cancel "
                 "instead, so another family can take it.")
         if cook is None:
             raise ValueError(
@@ -2739,12 +2742,12 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
             f"{shift.shelter.name} is closed on Sunday "
             f"{shift.date:%b %d}, so cooking is cancelled. Thank "
             f"you for being willing to serve; we will offer another "
-            f"Sunday soon."))
+            f"Signup soon."))
     if not was_grouped:
         _cancel_party_and_run(shift)
     shift.applications.filter(status="pending").update(
         status="rejected",
-        rejection_reason="Shelter closed that Sunday.")
+        rejection_reason="Shelter closed that Signup.")
     shift.status = Shift.Status.CANCELLED
     _append_note(shift, kind,
                  note or f"{shift.shelter.name} closed.", actor)
@@ -2758,10 +2761,10 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
 @transaction.atomic
 def close_shelter(shelter, actor=None, note="", cancel_upcoming=True,
                   deactivate=True):
-    """Shelter closure/renovation: cancel upcoming unserved Sundays
+    """Shelter closure/renovation: cancel upcoming unserved Signups
     (families notified), optionally deactivate the shelter so it
     disappears from signup/scheduling until reopened in Edit shelter.
-    Past/completed Sundays and history are untouched."""
+    Past/completed Signups and history are untouched."""
     from apps.shelters.models import Shelter
 
     shelter = Shelter.objects.select_for_update().select_related(
@@ -2814,7 +2817,7 @@ def withdraw_offer(offer):
     try:
         notify_family(
             offer.family,
-            f"The Sunday offer for {shift.shelter.name} on "
+            f"The Signup offer for {shift.shelter.name} on "
             f"{shift.date:%b %d} was withdrawn by an organizer. "
             "Thank you for being willing to serve.",
             program=shift.shelter.program, reference_id=offer.id,
@@ -2835,7 +2838,7 @@ def nudge_offer(offer):
         f"Namaste {offer.family.name}! A gentle reminder: would your "
         f"family like to serve at {shift.shelter.name} on Sunday "
         f"{shift.date:%b %d}? Reply YES to accept or NO and we will "
-        "suggest other Sundays.",
+        "suggest other Signups.",
         reference_id=offer.id, program=shift.shelter.program,
         template_kind="offer", shift=shift)
 
@@ -2871,7 +2874,7 @@ def withdraw_join_request(join):
 @transaction.atomic
 def mark_ready_without_pics(shift, actor, reason, family_name=""):
     """Organizer moves Waiting -> Ready for post without pics, with
-    a required reason kept on the Sunday notes for audit."""
+    a required reason kept on the Signup notes for audit."""
     shift = primary_of(shift)
     reason = str(reason or "").strip()
     if not reason:
@@ -2881,7 +2884,7 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
         raise ValueError(
             "Add the host family's real name first (family_name).")
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
-        raise ValueError("This Sunday is not waiting for pics.")
+        raise ValueError("This Signup is not waiting for pics.")
     note = f"Ready without pics: {reason}"
     shift.notes = (f"{shift.notes}\n{note}".strip()
                    if shift.notes else note)
@@ -2908,13 +2911,13 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
 
 # --- Daily auto-scheduling cron: expire stale offers, then scan
 # enabled families whose one-week wait has passed and offer the next
-# open Sunday. Run by `python manage.py run_auto_scheduling` daily.
+# open Signup. Run by `python manage.py run_auto_scheduling` daily.
 # Sends go through the normal policy-checked notify path; in
 # console mode (local/tests) nothing real is sent. ---
 
 def expire_stale_offers(now=None, today=None):
     """Expire pending offers older than OFFER_EXPIRY_DAYS or whose
-    Sunday has passed; reopen their Sundays. Returns count."""
+    Signup has passed; reopen their Signups. Returns count."""
     now = now or timezone.now()
     today = today or timezone.localdate()
     candidates = (ShiftOffer.objects.filter(
@@ -2972,12 +2975,12 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
     phone numbers, safe to log).
 
     Order matters: expire first so a family whose offer went stale
-    can be offered a later Sunday in the same pass (the expired
-    Sunday itself is never re-offered to them). A family is scanned
+    can be offered a later Signup in the same pass (the expired
+    Signup itself is never re-offered to them). A family is scanned
     only when auto-scheduling is explicitly enabled, a main shelter
     is set, the one-week-after-last-party date has arrived, they
     hold no live offer/assignment, and they have not declined in
-    the last DECLINE_COOLDOWN_DAYS. Sundays are generated 12 weeks
+    the last DECLINE_COOLDOWN_DAYS. Signups are generated 12 weeks
     ahead at each enabled family's main shelter so a newly eligible
     family is not blocked by missing shift rows.
     """

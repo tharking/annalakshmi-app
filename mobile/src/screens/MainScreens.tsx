@@ -68,16 +68,16 @@ const stageOf = (s: Shift) => s.lifecycle_stage
     : s.status === 'completed' ? 'completed'
     : s.status === 'cancelled' ? 'cancelled' : 'unassigned');
 
-export type SundayFilter = 'needs' | 'mine' | 'open' | 'cook' | 'upcoming' | 'all';
-export type SundayRoleFilter = 'all' | 'cook' | 'delivery' | 'together';
+export type SignupFilter = 'needs' | 'mine' | 'open' | 'cook' | 'upcoming' | 'all';
+export type SignupRoleFilter = 'all' | 'cook' | 'delivery' | 'together';
 
-interface SundayExtras {
+interface SignupExtras {
   party?: Party; offer?: Offer; application?: ShiftApplication;
   replacement?: Replacement; deliveryRun?: DeliveryRun;
 }
 
 /**
- * One Sunday card in the one Sundays list. Cook-together, offers,
+ * One Signup card in the one Signups list. Cook-together, offers,
  * asks, substitutes and delivery all fold into this card's detail;
  * there is no separate Cook / Open / Asked / Substitute list.
  * Exactly one gold primary action per card; the rest are text links.
@@ -123,7 +123,7 @@ export function GuestAskForm({ party, onDone }: {
   if (!open) {
     return (<>
       {notice ? <Notice message={notice} tone="success" /> : null}
-      <Button title="Ask to join cook-together" loading={busy}
+      <Button title="Join this signup" loading={busy}
         onPress={() => setOpen(true)} />
     </>);
   }
@@ -163,9 +163,9 @@ export function GuestAskForm({ party, onDone }: {
   );
 }
 
-function SundayCard({ s, extras, canManage, canManageShelter, isHost,
+function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   isDelivery, isVolunteer, memberNames, myFamilyName, onDone }: {
-  s: Shift; extras: SundayExtras; canManage: boolean;
+  s: Shift; extras: SignupExtras; canManage: boolean;
   canManageShelter?: (id?: string | number) => boolean; isHost: boolean;
   isDelivery: boolean; isVolunteer: boolean;
   memberNames: string[]; myFamilyName?: string;
@@ -186,7 +186,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       (s.cook_family.name ?? '').trim().toLowerCase());
   // Host submit prefilled from what we already know: saved host
   // fields first, then family members, the chosen menu, and the
-  // Sunday's meals needed. The host only corrects, not retypes.
+  // Signup's meals needed. The host only corrects, not retypes.
   const [attendees, setAttendees] = useState(s.host_attendees ?? '');
   const [meal, setMeal] = useState(s.host_meal ?? '');
   const [meals, setMeals] = useState(
@@ -251,7 +251,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       const result = await fn() as { alternates?: Shift[] } | undefined;
       if (result?.alternates?.length) {
         setAlternates(result.alternates);
-        setNotice('No problem. Choose another Sunday below, or leave it with us.');
+        setNotice('No problem. Choose another Signup below, or leave it with us.');
       } else {
         if (done) setNotice(done);
         await onDone();
@@ -300,7 +300,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           + 'and delivers. You can unlink a shelter later if grouped.',
     ];
     const ok = await confirmAction(
-      action === 'accept' ? 'Confirm this Sunday?' : 'Ask to serve?',
+      action === 'accept' ? 'Confirm this Signup?' : 'Ask to serve?',
       lines.join('\n'),
       action === 'accept' ? 'Yes, we can serve' : 'Send ask');
     if (!ok) return;
@@ -357,11 +357,11 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           setError('Check who attended, the meal, and number of meals, then confirm.');
           return;
         }
-        void act(() => api.hostSubmitSunday(s.id, {
+        void act(() => api.hostSubmitSignup(s.id, {
           attendees: attendees.trim(), meal: meal.trim(),
           meals_count: Number(meals),
           ...(familyName.trim() ? { family_name: familyName.trim() } : {}),
-        }), 'Thank you. This Sunday is ready for its thank-you post.');
+        }), 'Thank you. This Signup is ready for its thank-you post.');
       }} />;
   } else if (readyManage) {
     primary = <Button title="Review in Thank-you posts" loading={busy}
@@ -370,12 +370,12 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   } else if (replacementClaimed && replacement) {
     primary = <Button title="Confirm substitute" loading={busy}
       onPress={() => void confirmThen('Confirm this substitute?',
-        'This Sunday moves to the substitute family.', 'Confirm substitute',
+        'This Signup moves to the substitute family.', 'Confirm substitute',
         () => api.confirmReplacement(replacement.id),
-        'Substitute confirmed. This Sunday has moved to the new family.')} />;
+        'Substitute confirmed. This Signup has moved to the new family.')} />;
   } else if (replacementOpen && replacement) {
-    primary = <Button title="We can take this Sunday" loading={busy}
-      onPress={() => void confirmThen('Take this Sunday?',
+    primary = <Button title="We can take this Signup" loading={busy}
+      onPress={() => void confirmThen('Take this Signup?',
         `Your family would serve on ${formatDate(s.date)}${s.shelter?.name ? ` at ${s.shelter.name}` : ''}. The other family keeps it until the swap is confirmed.`,
         'We can take it', () => api.claimReplacement(replacement.id),
         'Thank you. The other family (or the organizer) confirms the swap.')} />;
@@ -393,7 +393,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
         <View style={{ flex: 1 }}>
           <Button title="Delivered" loading={busy}
             onPress={() => void confirmThen('Mark delivered?',
-              'This records the Sunday as served.', 'Delivered',
+              'This records the Signup as served.', 'Delivered',
               () => api.updateDeliveryStatus(deliveryRun.id, 'delivered'),
               'Marked delivered. Thank you for serving.')} />
         </View>
@@ -405,12 +405,13 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       title={(s.pending_applications ?? 0) > 0
         ? `Review ${s.pending_applications} ${plural(s.pending_applications!, 'ask', 'asks')}`
         : s.cook_family && s.delivery_family
-          ? 'Manage this Sunday' : 'Assign a family'}
+          ? 'Manage this Signup' : 'Assign a family'}
       onPress={() => navigation.navigate('ShiftManage', { shiftId: s.id })} />;
   } else if (canAsk && chosenAskRole) {
     primary = <Button loading={busy}
-      title={`We can ${chosenAskRole === 'cook_delivery' ? 'cook and deliver'
-        : chosenAskRole === 'cook' ? 'cook' : 'deliver'} this Sunday`}
+      title={chosenAskRole === 'cook_delivery' ? 'Host this signup'
+        : chosenAskRole === 'cook' ? 'Sign up to cook'
+          : 'Sign up to deliver'}
       onPress={() => void confirmServe(chosenAskRole, 'ask')} />;
   } else if (canJoinParty && party) {
     primary = <GuestAskForm party={party} onDone={onDone} />;
@@ -422,7 +423,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
         {grouped
           ? [s.shelter?.name, ...linked.map((g) => g.name)]
             .filter(Boolean).join(' + ')
-          : s.shelter?.name ?? 'Sunday service'}
+          : s.shelter?.name ?? 'Signup'}
       </Text>
       <Text style={typography.body}>
         {formatDate(s.date)}
@@ -439,7 +440,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       </Text>
       {grouped ? (<>
         <Text style={typography.small}>
-          One grouped Sunday:{' '}
+          One grouped Signup:{' '}
           {[`${s.shelter?.name ?? 'Primary'} (${s.meals_needed ?? 0})`,
             ...linked.map((g) => `${g.name} (${g.meals_needed})`)].join(' + ')}
           {' '}— cook {totalMeals} meals in one go, one menu, one
@@ -465,7 +466,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
                 `Remove ${s.shelter?.name ?? 'main shelter'}?`,
                 `Remove ${s.shelter?.name ?? 'the main shelter'} `
                 + `(${s.meals_needed ?? 0} meals), the main shelter, `
-                + `from this grouped Sunday? It will need a family `
+                + `from this grouped Signup? It will need a family `
                 + `again and the organizer will be notified. `
                 + `${linked[0].name} becomes the main shelter. `
                 + `Meals removed: ${s.meals_needed ?? 0}. `
@@ -490,7 +491,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               onPress={() => void confirmThen(
                 `Unlink ${g.name}?`,
                 `Remove ${g.name} (${g.meals_needed} meals) from this `
-                + `grouped Sunday? ${g.name} will need a family again `
+                + `grouped Signup? ${g.name} will need a family again `
                 + `and the organizer will be notified. Meals removed: `
                 + `${g.meals_needed}. New total to cook: `
                 + `${totalMeals - g.meals_needed} meals.`,
@@ -571,7 +572,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           onPress={() => setHostFormOpen(!hostFormOpen)} />
         {hostFormOpen || placeholderFamily ? (<>
           <Text style={typography.small}>
-            Prefilled from your family, menu and this Sunday — correct
+            Prefilled from your family, menu and this Signup — correct
             anything, add pics, then confirm.
           </Text>
           {placeholderFamily ? (<>
@@ -591,7 +592,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {openRoles.map((role) => (
             <Chip key={role} selected={chosenAskRole === role}
-              label={role === 'cook_delivery' ? 'Cook + deliver'
+              label={role === 'cook_delivery' ? 'Host (cook + deliver)'
                 : role === 'cook' ? 'Cook' : 'Deliver'}
               onPress={() => setAskRole(role)} />
           ))}
@@ -599,21 +600,21 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       ) : null}
       {primary}
       {offer?.status === 'offered' && actions.ask ? (
-        <TextLink danger title="We can't this Sunday" disabled={busy}
-          onPress={() => void confirmThen("We can't this Sunday?",
-            'We will offer this Sunday to another family and show you other Sundays to choose from.',
+        <TextLink danger title="We can't this Signup" disabled={busy}
+          onPress={() => void confirmThen("We can't this Signup?",
+            'We will offer this Signup to another family and show you other Signups to choose from.',
             "We can't", () => api.declineOffer(offer.id),
-            'No problem. We will offer this Sunday to another family.')} />
+            'No problem. We will offer this Signup to another family.')} />
       ) : null}
       {alternates.length && offer && actions.ask ? (
         <View style={{ gap: 4 }}>
-          <Text style={typography.small}>Or choose another Sunday:</Text>
+          <Text style={typography.small}>Or choose another Signup:</Text>
           {alternates.slice(0, 3).map((alt) => (
             <TextLink key={String(alt.id)} disabled={busy}
               title={`${formatDate(alt.date)}${alt.shelter?.name ? ` · ${alt.shelter.name}` : ''}`}
               onPress={() => void act(
                 () => api.chooseAlternate(offer.id, alt.id),
-                'Sunday chosen. Thank you for serving.')} />
+                'Signup chosen. Thank you for serving.')} />
           ))}
         </View>
       ) : null}
@@ -640,7 +641,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
                 { partyId: party.id })} />
             {party && !party.my_join_status && !isHost && isPast ? (
               <Text style={typography.small}>
-                This cook-together Sunday has passed, so asking to join is closed.
+                This cook-together Signup has passed, so asking to join is closed.
               </Text>
             ) : party && !party.my_join_status && !isHost
               && spotsLeft !== undefined && spotsLeft <= 0 ? (
@@ -668,21 +669,21 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           {offer?.status === 'accepted' && !replacement && actions.substitute ? (
             <TextLink title="Can't make it? Find a substitute" disabled={busy}
               onPress={() => void confirmThen('Find a substitute?',
-                'Your family keeps this Sunday until another family confirms they can take it.',
+                'Your family keeps this Signup until another family confirms they can take it.',
                 'Find a substitute', () => api.requestReplacement(offer.id),
-                'We are looking for a substitute. You keep this Sunday until another family confirms.')} />
+                'We are looking for a substitute. You keep this Signup until another family confirms.')} />
           ) : null}
           {application?.status === 'pending' ? (
             <TextLink danger title="Withdraw my ask" disabled={busy}
               onPress={() => void confirmThen('Withdraw this ask?',
-                'Your family will no longer be asking for this Sunday. You can ask again any time.',
+                'Your family will no longer be asking for this Signup. You can ask again any time.',
                 'Withdraw', () => api.withdrawApplication(application.id),
                 'Ask withdrawn.')} />
           ) : null}
           {replacementClaimed && replacement ? (
             <TextLink danger title="Decline substitute" disabled={busy}
               onPress={() => void confirmThen('Decline this substitute?',
-                'We will keep looking for another family for this Sunday.',
+                'We will keep looking for another family for this Signup.',
                 'Decline', () => api.declineReplacementClaim(replacement.id),
                 'Declined. We are still looking for a substitute.')} />
           ) : null}
@@ -693,12 +694,12 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               : 'Cancel substitute request'} disabled={busy}
               onPress={() => void confirmThen('Cancel looking for a substitute?',
                 replacement.is_mine
-                  ? 'Your family keeps this Sunday.'
-                  : 'The family who asked keeps this Sunday.',
-                replacement.is_mine ? 'Keep our Sunday' : 'Cancel request',
+                  ? 'Your family keeps this Signup.'
+                  : 'The family who asked keeps this Signup.',
+                replacement.is_mine ? 'Keep our Signup' : 'Cancel request',
                 () => api.cancelReplacement(replacement.id),
                 replacement.is_mine
-                  ? 'Cancelled. Your family keeps this Sunday.'
+                  ? 'Cancelled. Your family keeps this Signup.'
                   : 'Substitute request cancelled.')} />
           ) : null}
           {canAsk && canManage && chosenAskRole ? (<>
@@ -707,18 +708,18 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {openRoles.map((role) => (
                   <Chip key={role} selected={chosenAskRole === role}
-                    label={role === 'cook_delivery' ? 'Cook + deliver'
+                    label={role === 'cook_delivery' ? 'Host (cook + deliver)'
                       : role === 'cook' ? 'Cook' : 'Deliver'}
                     onPress={() => setAskRole(role)} />
                 ))}
               </View>
             ) : null}
             <TextLink disabled={busy}
-              title={`We can ${chosenAskRole === 'cook_delivery' ? 'cook and deliver' : chosenAskRole === 'cook' ? 'cook' : 'deliver'} this Sunday`}
+              title={chosenAskRole === 'cook_delivery' ? 'Host this signup' : chosenAskRole === 'cook' ? 'Sign up to cook' : 'Sign up to deliver'}
               onPress={() => void confirmServe(chosenAskRole, 'ask')} />
           </>) : null}
           {canManage ? (
-            <TextLink title="Assign / manage this Sunday"
+            <TextLink title="Assign / manage this Signup"
               onPress={() => navigation.navigate('ShiftManage',
                 { shiftId: s.id })} />
           ) : null}
@@ -734,7 +735,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   );
 }
 
-/** Cook-together party with no Sunday in the list (rare): same card
+/** Cook-together party with no Signup in the list (rare): same card
  * shape, ask-to-join is its one gold action. */
 function PartyOnlyCard({ party, isVolunteer, onDone }: {
   party: Party; isVolunteer: boolean; onDone: () => Promise<void>;
@@ -768,7 +769,7 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
       {error ? <Notice message={error} tone="error" /> : null}
       {isVolunteer && !party.my_join_status && !party.invite_card?.is_host
         && String(party.date ?? '') < localTodayISO() ? (
-        <Notice message="This cook-together Sunday has passed, so asking to join is closed." />
+        <Notice message="This cook-together Signup has passed, so asking to join is closed." />
       ) : isVolunteer && !party.my_join_status && !party.invite_card?.is_host
         && spotsLeft !== undefined && spotsLeft <= 0 ? (
         <Notice message="This cook-together is full — no guest spots are open." />
@@ -785,15 +786,15 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
 }
 
 /**
- * The one Sundays list. State filter (needs / mine / open / cook
+ * The one Signups list. State filter (needs / mine / open / cook
  * together / upcoming / all) + role filter (cook / deliver / cook
  * together) + shelter filter replace the old Cook tab, Open
- * Sundays, Sundays we asked for, Substitutes, Delivery, Offer and
- * All Sundays (roster) screens. Deep links from Home / Manage /
+ * Signups, Signups we asked for, Substitutes, Delivery, Offer and
+ * All Signups (roster) screens. Deep links from Home / Manage /
  * Profile land here with a preset filter instead of a duplicate list.
  */
 export function ShiftsScreen({ route }: {
-  route?: { params?: { filter?: SundayFilter; role?: SundayRoleFilter;
+  route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
     shelterId?: string; resetAt?: number } };
 }) {
   const navigation = useNav();
@@ -817,9 +818,9 @@ export function ShiftsScreen({ route }: {
     const replacements = [
       ...pick<Replacement[]>(3, []), ...pick<Replacement[]>(4, [])];
     // A live substitute request must land in Needs action even
-    // when its Sunday is outside the list window / first page
+    // when its Signup is outside the list window / first page
     // (the shelter filter is client-side, so it cannot rescue a
-    // Sunday that was never fetched). Fetch those few Sundays
+    // Signup that was never fetched). Fetch those few Signups
     // directly — the primary card, if the request is on a linked
     // shelter — and merge them in.
     const loaded = new Set(shifts.map((s) => String(s.id)));
@@ -835,7 +836,7 @@ export function ShiftsScreen({ route }: {
     return {
       shifts: [...shifts, ...fetched],
       // Server-list count only, for the load-later offset: the
-      // directly fetched substitute Sundays are not a list page.
+      // directly fetched substitute Signups are not a list page.
       listedShiftCount: shifts.length,
       parties: pick<Party[]>(0, []),
       offers: pick<Offer[]>(1, []),
@@ -845,18 +846,18 @@ export function ShiftsScreen({ route }: {
       family: pick(6, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
     };
   }, [slug, hasFamily]);
-  const [filter, setFilter] = useState<SundayFilter>(route?.params?.filter ?? 'open');
+  const [filter, setFilter] = useState<SignupFilter>(route?.params?.filter ?? 'open');
   // Until the user picks a view themselves, Needs action only
   // leads when it is populated; otherwise Open leads (#14).
   const [filterTouched, setFilterTouched] = useState(
     Boolean(route?.params?.filter));
-  const pickFilter = (f: SundayFilter) => {
+  const pickFilter = (f: SignupFilter) => {
     setFilterTouched(true); setFilter(f);
   };
-  const [role, setRole] = useState<SundayRoleFilter>(route?.params?.role ?? 'all');
+  const [role, setRole] = useState<SignupRoleFilter>(route?.params?.role ?? 'all');
   const [shelterId, setShelterId] = useState<string>(route?.params?.shelterId ?? 'all');
   // Role + shelter filters collapse behind one toggle so the first
-  // screen is Sundays, not ~25 chips. Active choices stay visible
+  // screen is Signups, not ~25 chips. Active choices stay visible
   // in the toggle label while collapsed.
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   // Render in pages of 30; fetch the next server page (200) only
@@ -888,7 +889,7 @@ export function ShiftsScreen({ route }: {
   const organizer = isOrganizer || isSupervisor || isCoordinator;
   const today = localTodayISO();
   const data = bundle.data;
-  // One card per grouped Sunday: linked shifts never list separately
+  // One card per grouped Signup: linked shifts never list separately
   // (counts below are over primaries, so filters stay truthful).
   const fetchedCount = (data?.listedShiftCount
     ?? (data?.shifts ?? []).length) + extraShifts.length;
@@ -932,7 +933,7 @@ export function ShiftsScreen({ route }: {
   const mine = (s: Shift) => Boolean(user?.family_id && (
     String(user.family_id) === String(s.cook_family?.id ?? '')
     || String(user.family_id) === String(s.delivery_family?.id ?? '')));
-  const extrasFor = (s: Shift): SundayExtras => ({
+  const extrasFor = (s: Shift): SignupExtras => ({
     party: partyByShift.get(String(s.id))
       ?? (s.party_id ? (data?.parties ?? []).find(
         (p) => String(p.id) === String(s.party_id)) : undefined),
@@ -983,7 +984,7 @@ export function ShiftsScreen({ route }: {
     || extrasFor(s).offer?.status === 'offered'
     || Boolean(extrasFor(s).replacement?.is_mine)
     || Boolean(extrasFor(s).replacement?.is_claimed_by_me);
-  const matchesStateFor = (s: Shift, f: SundayFilter) => {
+  const matchesStateFor = (s: Shift, f: SignupFilter) => {
     const actions = sundayActions(stageOf(s), String(s.date),
     localTodayISO(), Boolean(s.cook_family));
   const stage = actions.stage;
@@ -999,7 +1000,7 @@ export function ShiftsScreen({ route }: {
       default: return true;
     }
   };
-  const matchesRoleFor = (s: Shift, f: SundayFilter) => {
+  const matchesRoleFor = (s: Shift, f: SignupFilter) => {
     if (role === 'all') return true;
     if (role === 'together') {
       return f !== 'cook' || Boolean(s.party_id || extrasFor(s).party);
@@ -1050,13 +1051,13 @@ export function ShiftsScreen({ route }: {
       return rank(a) - rank(b) || String(a.date).localeCompare(String(b.date));
     });
   // Party-only cards honour the shelter filter too (they used to
-  // ignore it and bury the selected shelter's own Sundays).
+  // ignore it and bury the selected shelter's own Signups).
   const partyMatchesShelter = (p: Party) => shelterId === 'all'
     || String(p.invite_card?.shelter?.id ?? '') === shelterId
     || p.invite_card?.shelter?.name === shelterId
     || (p.linked_shifts ?? p.group_shelters ?? []).some(
       (g) => String(g.shelter_id) === shelterId || g.name === shelterId);
-  const partyVisibleFor = (f: SundayFilter) => {
+  const partyVisibleFor = (f: SignupFilter) => {
     if (role !== 'all' && role !== 'together') return [];
     return partyOnly.filter((p) => {
       if (String(p.date ?? '') < today || !partyMatchesShelter(p)) {
@@ -1074,8 +1075,8 @@ export function ShiftsScreen({ route }: {
   };
   const visibleParties = partyVisibleFor(filter);
   // Counts are under the active role + shelter filters, so a chip
-  // never promises Sundays the filtered list will not show.
-  const countFor = (f: SundayFilter) => sorted.filter(
+  // never promises Signups the filtered list will not show.
+  const countFor = (f: SignupFilter) => sorted.filter(
     (s) => matchesStateFor(s, f) && matchesRoleFor(s, f)
       && matchesShelter(s)).length + partyVisibleFor(f).length;
   const memberNames = (data?.family?.members ?? [])
@@ -1086,16 +1087,16 @@ export function ShiftsScreen({ route }: {
     setFilter(needsCount > 0 ? 'needs' : 'open');
   }, [filterTouched, needsCount]);
   // Loading counts are unknown, not zero (#14).
-  const countLabel = (f: SundayFilter) =>
+  const countLabel = (f: SignupFilter) =>
     bundle.loading ? '…' : String(countFor(f));
 
   return (
     <Screen>
-      <Text style={typography.title}>Sundays</Text>
+      <Text style={typography.title}>Signups</Text>
       <Text style={typography.small}>
         {currentProgram?.brand_name ?? currentProgram?.name} · {organizerLabel(currentProgram)}.
         One list for serving, cooking together, substitutes and delivery.
-        Fair turns: every family is offered 2 to 3 Sundays a year.
+        Fair turns: every family is offered 2 to 3 Signups a year.
       </Text>
       <FilterRow value={filter} onChange={pickFilter} options={[
         ['needs', `Needs action (${countLabel('needs')})`],
@@ -1143,37 +1144,35 @@ export function ShiftsScreen({ route }: {
           ? (organizer && !isVolunteer ? (
             <EmptyState
               title={filter === 'needs' ? 'Nothing needs you right now'
-                : filter === 'open' ? 'No open Sundays right now'
-                : filter === 'cook' ? 'No cook-together Sundays here'
-                : 'No Sundays match these filters'}
+                : filter === 'open' ? 'No open Signups right now'
+                : filter === 'cook' ? 'No cook-together Signups here'
+                : 'No Signups match these filters'}
               message={filter === 'needs'
-                ? 'Every Sunday here has a family, or is waiting on '
+                ? 'Every Signup here has a family, or is waiting on '
                   + 'someone else. Check Manage for asks to serve, '
                   + 'thank-you posts and shelter setup.'
                 : filter === 'open'
-                  ? 'Every published Sunday has a family. Add more '
-                    + 'Sundays from Manage shelter, or clear the '
+                  ? 'Every published Signup has a family. Add more '
+                    + 'Signups from Manage shelter, or clear the '
                     + 'role/shelter filters above.'
                   : 'Try another filter above, or open Manage to add '
-                    + 'Sundays and shelters.'}
+                    + 'Signups and shelters.'}
               actionTitle={filter === 'needs' || filter === 'open'
-                ? 'Open Manage' : 'See Sundays that need action'}
+                ? 'Open Manage' : 'See Signups that need action'}
               onAction={() => (filter === 'needs' || filter === 'open'
                 ? navigation.navigate('Tabs', { screen: 'Manage' })
                 : pickFilter('needs'))} />
           ) : (
             <EmptyState
               title={filter === 'needs' ? 'Nothing needs you right now'
-                : filter === 'cook' ? 'No cook-together Sundays here'
-                : filter === 'open' ? 'No open Sundays right now'
-                : 'No Sundays match'}
+                : filter === 'cook' ? 'No cook-together Signups here'
+                : filter === 'open' ? 'No open Signups right now'
+                : 'No Signups match'}
               message={filter === 'open'
-                ? 'Join a shelter waitlist and we will message you when a Sunday opens, or cook together with another family.'
-                : 'Try another filter above, or join a shelter waitlist to stay in the rotation.'}
-              actionTitle={filter === 'open' ? 'Join a shelter waitlist' : 'See open Sundays'}
-              onAction={() => (filter === 'open'
-                ? navigation.navigate('Waitlist')
-                : pickFilter('open'))} />
+                ? 'Cook together with another family, or check back when new Signups open.'
+                : 'Try another filter above.'}
+              actionTitle="See open Signups"
+              onAction={() => pickFilter('open')} />
           ))
           : (<>
               {filter === 'needs' && !organizer ? (<>
@@ -1185,7 +1184,7 @@ export function ShiftsScreen({ route }: {
                   .filter((s) => !extrasFor(s).replacement
                     || extrasFor(s).replacement?.is_mine)
                   .map((s) => (
-                    <SundayCard key={String(s.id)} s={s}
+                    <SignupCard key={String(s.id)} s={s}
                       extras={extrasFor(s)}
                       canManage={canManage(s.shelter?.id)}
                       canManageShelter={canManage}
@@ -1205,7 +1204,7 @@ export function ShiftsScreen({ route }: {
                   .filter((s) => extrasFor(s).replacement
                     && !extrasFor(s).replacement?.is_mine)
                   .map((s) => (
-                    <SundayCard key={String(s.id)} s={s}
+                    <SignupCard key={String(s.id)} s={s}
                       extras={extrasFor(s)}
                       canManage={canManage(s.shelter?.id)}
                       canManageShelter={canManage}
@@ -1218,7 +1217,7 @@ export function ShiftsScreen({ route }: {
                       onDone={bundle.reload} />
                   ))}
               </>) : visible.slice(0, showCount).map((s) => (
-                <SundayCard key={String(s.id)} s={s} extras={extrasFor(s)}
+                <SignupCard key={String(s.id)} s={s} extras={extrasFor(s)}
                   canManage={canManage(s.shelter?.id)}
                   canManageShelter={canManage}
                   isHost={Boolean(user?.family_id && s.cook_family?.id
@@ -1238,8 +1237,8 @@ export function ShiftsScreen({ route }: {
                 || (!serverExhausted && fetchedCount >= 200) ? (
                 <Button variant="secondary" loading={loadingMore}
                   title={visible.length > showCount
-                    ? `Show more Sundays (${visible.length - showCount} more loaded)`
-                    : 'Load later Sundays'}
+                    ? `Show more Signups (${visible.length - showCount} more loaded)`
+                    : 'Load later Signups'}
                   onPress={() => void (async () => {
                     if (visible.length > showCount) {
                       setShowCount(showCount + 30);
@@ -1255,111 +1254,16 @@ export function ShiftsScreen({ route }: {
                       setShowCount(showCount + 30);
                     } catch (e) {
                       setMoreError(e instanceof Error ? e.message
-                        : 'Could not load later Sundays.');
+                        : 'Could not load later Signups.');
                     } finally { setLoadingMore(false); }
                   })()} />
               ) : null}
             </>)}
-      <TextLink title="Join a shelter waitlist"
-        onPress={() => navigation.navigate('Waitlist')} />
       <TextLink title="Refresh" onPress={bundle.reload} />
     </Screen>
   );
 }
 
-export function WaitlistScreen({ route }: {
-  route?: { params?: { organizer?: boolean; shelterId?: string } };
-} = {}) {
-  const organizerMode = Boolean(route?.params?.organizer);
-  const { shelters, offline, loading: sheltersLoading } = useShelters();
-  const { data, error, loading, reload } = useAsync(
-    () => (organizerMode ? api.organizerWaitlist() : api.waitlist()),
-    [organizerMode]);
-  const visibleEntries = (data ?? []).filter((w) =>
-    !route?.params?.shelterId
-    || String(w.shelter ?? '') === String(route.params.shelterId)
-    || !w.shelter);
-  const [shelter, setShelter] = useState<Shelter | undefined>();
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [actionError, setActionError] = useState<string | undefined>();
-  const join = async () => {
-    if (!shelter) { setActionError('Pick a shelter first.'); return; }
-    if (Number(shelter.id) < 0) { setActionError('You appear to be offline. Reconnect to join the waitlist.'); return; }
-    setBusy(true); setActionError(undefined);
-    try { await api.joinWaitlist(shelter.id); setNotice(`On the waitlist for ${shelter.name}.`); await reload(); }
-    catch (e) { setActionError(e instanceof Error ? e.message : 'Could not join the waitlist.'); }
-    finally { setBusy(false); }
-  };
-  const leave = async (id: string | number, name?: string) => {
-    const ok = await confirmAction('Leave the waitlist?',
-      `Your family will leave the waitlist${name ? ` for ${name}` : ''}. You can join again any time.`,
-      'Leave waitlist');
-    if (!ok) return;
-    setBusy(true); setActionError(undefined); setNotice(undefined);
-    try {
-      await api.leaveWaitlist(id);
-      setNotice(`Left the waitlist${name ? ` for ${name}` : ''}.`);
-      await reload();
-    } catch (e) { setActionError(e instanceof Error ? e.message : 'Could not leave the waitlist.'); }
-    finally { setBusy(false); }
-  };
-  return (
-    <Screen>
-      <Text style={typography.title}>Waitlist</Text>
-      <Text style={typography.body}>
-        {organizerMode
-          ? 'Families waiting for a Sunday. Offer the next open Sunday to the family at the top, or any family here.'
-          : 'No Sunday open in the next 3 months? Join the waitlist, or cook together with another family instead. Either way your family stays in the rotation, and we will message you when a Sunday opens.'}
-      </Text>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {actionError ? <Notice message={actionError} tone="error" /> : null}
-      {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
-        : visibleEntries.length === 0
-          ? <EmptyState title={organizerMode ? 'Nobody is waiting' : 'Not on a waitlist'}
-              message={organizerMode
-                ? 'Families who join a shelter waitlist appear here.'
-                : 'Next: pick a shelter below, then Join waitlist.'} />
-          : visibleEntries.map((w) => (
-              <Card key={String(w.id)}>
-                <Text style={typography.body}>
-                  {organizerMode && w.family?.name
-                    ? `${displayName(w.family.name, 'Family')} · `
-                    : ''}{w.shelter_name ?? 'Shelter'} waitlist
-                </Text>
-                {organizerMode && w.status === 'waiting' ? (
-                  <Button title="Offer next open Sunday" variant="secondary"
-                    loading={busy}
-                    onPress={() => void (async () => {
-                      setBusy(true); setActionError(undefined);
-                      try {
-                        const result = await api.waitlistOfferNext(w.id);
-                        setNotice(result.detail
-                          ?? 'Offered the next open Sunday.');
-                        await reload();
-                      } catch (e) {
-                        setActionError(e instanceof Error ? e.message
-                          : 'Could not offer a Sunday.');
-                      } finally { setBusy(false); }
-                    })()} />
-                ) : null}
-                {w.position ? <Text style={typography.small}>Number {w.position} in line</Text> : null}
-                {w.status ? <Chip label={statusLabel(w.status)} /> : null}
-                {w.is_mine !== false
-                  && (w.status === 'waiting' || w.status === 'offered') ? (
-                  <Button title="Leave waitlist" variant="ghost" loading={busy}
-                    onPress={() => void leave(w.id, w.shelter_name)} />
-                ) : null}
-              </Card>))}
-      {organizerMode ? null : (<>
-        {sheltersLoading ? <Loading /> : (
-          <ShelterPicker shelters={shelters} selectedId={shelter?.id} onSelect={setShelter} offlineNote={offline} />
-        )}
-        <Button title="Join waitlist" onPress={join} loading={busy} />
-      </>)}
-    </Screen>
-  );
-}
 
 export function MenuPartyCardScreen(
   { route }: { route: { params?: { shiftId?: string | number } } },
@@ -1413,7 +1317,7 @@ export function MenuPartyCardScreen(
       setNewName(''); setNewDescription(''); setNewIngredients('');
       setNewSupplies(''); setNewPrepSteps(''); setNewPrepTime('');
       setShowAdd(false);
-      setNotice(`Added “${item.name}” to the menu list and selected it for this Sunday. Tap Save to confirm.`);
+      setNotice(`Added “${item.name}” to the menu list and selected it for this Signup. Tap Save to confirm.`);
       await menus.reload();
     } catch (e) {
       const body = (e as { body?: { item?: { id: string | number; name?: string } } })?.body;
@@ -1428,7 +1332,7 @@ export function MenuPartyCardScreen(
     } finally { setAdding(false); }
   };
   const save = async () => {
-    if (!shiftId) { setError('Open this from your Sunday to choose its menu.'); return; }
+    if (!shiftId) { setError('Open this from your Signup to choose its menu.'); return; }
     if (!current.length && !custom.trim()) {
       setError('Pick at least one menu item, or write your own menu.'); return;
     }
@@ -1438,13 +1342,13 @@ export function MenuPartyCardScreen(
     }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      const saved = await api.setSundayMenu(shiftId, {
+      const saved = await api.setSignupMenu(shiftId, {
         menu_item_ids: current, custom_menu: custom.trim() || undefined,
         custom_serves: custom.trim() ? Number(customServes) : undefined,
       });
       setSelected((saved.menu_items ?? []).map(String));
       setCustom('');
-      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Sunday and invite card.`);
+      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Signup and invite card.`);
       await shift.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the menu.');
@@ -1465,10 +1369,10 @@ export function MenuPartyCardScreen(
         disabled={!selectedCount}
         onPress={() => void save()} />
     )}>
-      <Text style={typography.title}>Menu for your Sunday</Text>
+      <Text style={typography.title}>Menu for your Signup</Text>
       {shift.data ? (
         <Text style={typography.body}>
-          {formatDate(shift.data.date)} · {shift.data.shelter?.name ?? 'Sunday service'}
+          {formatDate(shift.data.date)} · {shift.data.shelter?.name ?? 'Signup'}
           {shift.data.meals_needed ? ` · ${shift.data.meals_needed} meals` : ''}
         </Text>
       ) : null}
@@ -1510,7 +1414,7 @@ export function MenuPartyCardScreen(
                 <Text style={typography.heading}>{m.name ?? 'Menu'}</Text>
                 <RecipeDetails item={m} meals={shift.data?.meals_needed} />
                 <Chip selected={current.includes(String(m.id))}
-                  label={current.includes(String(m.id)) ? 'Selected — tap to remove' : 'Select for this Sunday'}
+                  label={current.includes(String(m.id)) ? 'Selected — tap to remove' : 'Select for this Signup'}
                   onPress={() => toggle(String(m.id))} />
               </Card>))}
       {showAdd ? (
@@ -1535,7 +1439,7 @@ export function MenuPartyCardScreen(
           <TextField label="Serves about how many meals each time? (required)"
             value={newServes}
             onChangeText={setNewServes} keyboardType="numeric"
-            hint="Quantities below are for making it once; the app scales them to the Sunday's meals." />
+            hint="Quantities below are for making it once; the app scales them to the Signup's meals." />
           <TextField label="Prep time in minutes (optional)" value={newPrepTime}
             onChangeText={setNewPrepTime} keyboardType="numeric" />
           <TextField label="Ingredients (optional)" value={newIngredients}
@@ -1547,7 +1451,7 @@ export function MenuPartyCardScreen(
           <TextField label="Prep steps (optional)" value={newPrepSteps}
             onChangeText={setNewPrepSteps} multiline
             placeholder="How to cook it, step by step" />
-          <Button title="Add and select for this Sunday" variant="secondary"
+          <Button title="Add and select for this Signup" variant="secondary"
             loading={adding} onPress={() => void addItem()} />
           <Button title="Cancel" variant="ghost"
             onPress={() => setShowAdd(false)} />
@@ -1587,7 +1491,8 @@ export function ProfilePrivacyScreen() {
   const navigation = useNav();
   const {
     user, signOut, currentProgram, isSupervisor, isCoordinator,
-    isVolunteer, hasFamily, rolePrograms,
+    isVolunteer, hasFamily, rolePrograms, viewMode, setViewMode,
+    actualIsOrganizer, actualIsSupervisor,
   } = useAuth();
   const [section, setSection] = useState<'family' | 'shelters' | 'history'>('family');
   const family = useAsync(
@@ -1642,6 +1547,30 @@ export function ProfilePrivacyScreen() {
           </Text>
         ) : null}
       </Card>
+      {actualIsOrganizer ? (
+        <Card>
+          <Text style={typography.heading}>View</Text>
+          <Text style={typography.small}>
+            {viewMode === 'volunteer'
+              ? 'You are seeing the simple volunteer view. '
+                + 'Your organizer access is unchanged.'
+              : 'See exactly what volunteers see, without '
+                + 'losing organizer access.'}
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Chip label="Organizer view"
+              selected={viewMode === 'organizer'}
+              onPress={() => setViewMode('organizer')} />
+            <Chip label="Volunteer view"
+              selected={viewMode === 'volunteer'}
+              onPress={() => setViewMode('volunteer')} />
+          </View>
+          {actualIsSupervisor ? (
+            <Button title="Program settings" variant="secondary"
+              onPress={() => navigation.navigate('ProgramSettings')} />
+          ) : null}
+        </Card>
+      ) : null}
       {rolePrograms.length > 1 ? <ProgramSwitcher /> : null}
       <FilterRow value={section} onChange={setSection} options={[
         ['family', 'Family'], ['shelters', 'Shelters'], ['history', 'History'],
@@ -1698,7 +1627,7 @@ export function ProfilePrivacyScreen() {
               hasFamily || isVolunteer ? 'FamilyProfile' : 'JoinProgram')} />
           <Text style={typography.small}>
             Who sees what: your address and phone are visible only to
-            your lead and shelter organizers and that Sunday&apos;s
+            your lead and shelter organizers and that Signup&apos;s
             cooking and delivering families. Date of birth stays
             private unless you turn sharing on. Children under 18 are
             never shown publicly. A host family&apos;s address is
@@ -1721,7 +1650,7 @@ export function ProfilePrivacyScreen() {
                 : joined.length === 0
                   ? <Text style={typography.small}>
                       No shelter joined yet. Join one to serve
-                      there, or pick an open Sunday yourself. An
+                      there, or pick an open Signup yourself. An
                       organizer sets your main shelter; your
                       family turns auto-scheduling on or off.
                     </Text>
@@ -1743,8 +1672,6 @@ export function ProfilePrivacyScreen() {
                 ? 'Join or leave shelters' : 'Join a shelter'}
               onPress={() => navigation.navigate(
                 isVolunteer ? 'MyShelters' : 'JoinProgram')} />
-            <TextLink title="Shelter waitlist"
-              onPress={() => navigation.navigate('Waitlist')} />
           </Card>
           {isVolunteer ? (
             <AutoSchedulingStatusCard
@@ -1780,7 +1707,7 @@ export function ProfilePrivacyScreen() {
               : totals ? (<>
                   <Text style={typography.body}>
                     {totals.service_records}{' '}
-                    {plural(totals.service_records, 'Sunday', 'Sundays')} served ·{' '}
+                    {plural(totals.service_records, 'Signup', 'Signups')} served ·{' '}
                     {totals.meals_served} meals · {totals.services_last_12m} in
                     the last 12 months · {totals.upcoming} upcoming
                   </Text>
@@ -1799,7 +1726,7 @@ export function ProfilePrivacyScreen() {
               : <Text style={typography.small}>No history yet.</Text>}
           <Button title="See full service history"
             onPress={() => navigation.navigate('MyHistory')} />
-          <TextLink title="My upcoming Sundays"
+          <TextLink title="My upcoming Signups"
             onPress={() => navigation.navigate('Tabs',
               { screen: 'Shifts', params: { filter: 'mine' } })} />
         </Card>
@@ -1807,11 +1734,11 @@ export function ProfilePrivacyScreen() {
       <TextLink title="Change phone number (WhatsApp verified)"
         onPress={() => navigation.navigate('PhoneChange')} />
       {(isSupervisor || isCoordinator) ? (
-        <TextLink title="Manage shelters, Sundays and volunteers"
+        <TextLink title="Manage shelters, Signups and volunteers"
           onPress={() => navigation.navigate('Tabs', { screen: 'Manage' })} />
       ) : null}
       {isSupervisor ? (<>
-        <TextLink title="Annalakshmi settings"
+        <TextLink title="Program settings"
           onPress={() => navigation.navigate('ProgramSettings')} />
         <TextLink title="WhatsApp / Facebook / Instagram settings"
           onPress={() => navigation.navigate('ChannelSettings')} />

@@ -7,13 +7,13 @@ import { api, ApiError } from '../api/client';
 import type {
   HomeLifecycleItem, Id, Recognition, ShiftApplication, ShiftQueueItem,
   ShiftRole,
-  SundayExceptionKind,
+  SignupExceptionKind,
 } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, FilterRow,
   Loading, Notice, Screen, TextField, TextLink, ToggleRow,
 } from '../components/ui';
-import { GenerateSundaysButton } from '../components/GenerateSundays';
+import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -65,7 +65,7 @@ const fairnessLabelFor = (services?: number, lastServed?: string | null,
  * at assign time. Fairness fields come from the API when present
  * (member rows / application rows); otherwise they are computed
  * from what is available: awards (services in 12 mo, last served)
- * plus the Sundays list (past assignments, upcoming assignments).
+ * plus the Signups list (past assignments, upcoming assignments).
  * Within each mapping rank, families due a turn sort first:
  * fewest served in 12 mo, then longest since last served.
  */
@@ -180,15 +180,15 @@ export function useVolunteerPool(shelterId: Id) {
   }, [slug, shelterId]);
   return {
     ...result,
-    note: 'Fair turns first: within each group, families who served least in the last 12 months are listed first. Counts come from the API when sent, otherwise from awards + Sundays.',
+    note: 'Fair turns first: within each group, families who served least in the last 12 months are listed first. Counts come from the API when sent, otherwise from awards + Signups.',
   };
 }
 
-/** Delete a Sunday, honouring the confirmed-assignment guard: a 409
+/** Delete a Signup, honouring the confirmed-assignment guard: a 409
  * means confirmed families exist; force only after explicit confirm. */
 export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
-  const ok = await confirmAction('Delete this Sunday?',
-    'The Sunday, its asks to serve and Sunday invitations will be removed.', 'Delete Sunday');
+  const ok = await confirmAction('Delete this Signup?',
+    'The Signup, its asks to serve and Signup invitations will be removed.', 'Delete Signup');
   if (!ok) return false;
   try {
     await api.deleteShift(shiftId);
@@ -207,7 +207,7 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
   }
 }
 
-type Section = 'Sundays' | 'asks to serve' | 'volunteers' | 'menus' | 'closure';
+type Section = 'Signups' | 'asks to serve' | 'volunteers' | 'menus' | 'closure';
 
 /** Organizer (own shelter) / organizer shelter management. */
 export function ShelterManageScreen(
@@ -217,14 +217,14 @@ export function ShelterManageScreen(
   const navigation = useNav();
   const { shelterId, shelterName } = route.params;
   const [section, setSection] = useState<Section>(
-    route.params.section ?? 'Sundays');
+    route.params.section ?? 'Signups');
   // A deep link (e.g. Home attention) can land here while the screen
   // is already mounted: follow its exact section.
   useEffect(() => {
     if (route.params.section) setSection(route.params.section);
   }, [route.params.section]);
   const sections: [Section, string][] = [
-    ['Sundays', 'Sundays'], ['asks to serve', 'Asks to serve'],
+    ['Signups', 'Signups'], ['asks to serve', 'Asks to serve'],
     ['volunteers', 'Volunteers'], ['menus', 'Menus'],
     ['closure', 'Closure'],
   ];
@@ -238,12 +238,10 @@ export function ShelterManageScreen(
         ))}
         <Chip label="Thank-you posts" onPress={() => navigation.navigate(
           'RecognitionQueue', { shelterId, shelterName })} />
-        <Chip label="Organizers" onPress={() => navigation.navigate(
-          'Coordinators', { shelterId, shelterName })} />
         <Chip label="Edit shelter" onPress={() => navigation.navigate(
           'ShelterEdit', { shelterId })} />
       </View>
-      {section === 'Sundays' ? <ShiftsSection shelterId={shelterId} /> : null}
+      {section === 'Signups' ? <ShiftsSection shelterId={shelterId} /> : null}
       {section === 'asks to serve'
         ? <ApplicationsSection shelterId={shelterId} /> : null}
       {section === 'volunteers'
@@ -256,7 +254,7 @@ export function ShelterManageScreen(
   );
 }
 
-/** Shelter closed / renovation: cancel upcoming Sundays (families
+/** Shelter closed / renovation: cancel upcoming Signups (families
  * notified) and deactivate until reopened in Edit shelter. */
 function ShelterClosureSection({ shelterId, shelterName }: {
   shelterId: Id; shelterName?: string;
@@ -271,7 +269,7 @@ function ShelterClosureSection({ shelterId, shelterName }: {
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       await api.updateShelter(shelterId, { is_active: true });
-      setNotice(`${shelterName ?? 'Shelter'} reopened. Generate Sundays or add volunteers next.`);
+      setNotice(`${shelterName ?? 'Shelter'} reopened. Generate Signups or add volunteers next.`);
       await shelter.reload();
     } catch (e) { setError(errText(e, 'Could not reopen the shelter.')); }
     finally { setBusy(false); }
@@ -279,10 +277,10 @@ function ShelterClosureSection({ shelterId, shelterName }: {
   const close = async () => {
     const ok = await confirmAction(
       `Close ${shelterName ?? 'this shelter'}?`,
-      'Upcoming Sundays here will be cancelled and assigned families '
+      'Upcoming Signups here will be cancelled and assigned families '
       + 'notified. The shelter is closed (hidden from signup and '
       + 'scheduling) until an organizer reopens it here in Manage. '
-      + 'Past Sundays and history stay.',
+      + 'Past Signups and history stay.',
       'Close shelter');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -290,7 +288,7 @@ function ShelterClosureSection({ shelterId, shelterName }: {
       const result = await api.shelterClosure(shelterId, note);
       setNotice(
         `${result.shelter_name} closed. `
-        + `${result.cancelled_count} upcoming Sunday(s) cancelled.`);
+        + `${result.cancelled_count} upcoming Signup(s) cancelled.`);
     } catch (e) {
       setError(errText(e, 'Could not close the shelter.'));
     } finally { setBusy(false); }
@@ -299,8 +297,8 @@ function ShelterClosureSection({ shelterId, shelterName }: {
     <Card>
       <Text style={typography.heading}>Shelter closure</Text>
       <Text style={typography.body}>
-        Use this when the shelter closes or renovates. For one Sunday
-        only, open that Sunday and use Shelter closed that Sunday.
+        Use this when the shelter closes or renovates. For one Signup
+        only, open that Signup and use Shelter closed that Signup.
       </Text>
       <TextField label="Reason (optional, kept in shelter notes)"
         value={note} onChangeText={setNote}
@@ -308,15 +306,15 @@ function ShelterClosureSection({ shelterId, shelterName }: {
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {shelter.data?.is_active === false ? (<>
-        <Notice message="This shelter is closed. Reopen it to take Sundays again." />
+        <Notice message="This shelter is closed. Reopen it to take Signups again." />
         <Button title="Reopen shelter" loading={busy}
           onPress={() => void reopen()} />
-        <GenerateSundaysButton shelterId={shelterId}
+        <GenerateSignupsButton shelterId={shelterId}
           shelterName={shelterName} />
         <Button title="Add volunteers" variant="secondary"
           onPress={() => navigation.navigate('Volunteers')} />
       </>) : (
-        <Button title="Close shelter and cancel upcoming Sundays"
+        <Button title="Close shelter and cancel upcoming Signups"
           variant="danger" loading={busy} onPress={() => void close()} />
       )}
       <Button title="Edit shelter" variant="ghost"
@@ -334,7 +332,7 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
   const [error, setError] = useState<string | undefined>();
   const add = async () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
-      setError('Enter the Sunday date as YYYY-MM-DD.'); return;
+      setError('Enter the Signup date as YYYY-MM-DD.'); return;
     }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
@@ -342,34 +340,34 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
         shelter_id: shelterId, date: date.trim(),
         ...(meals.trim() ? { meals_needed: Number(meals) } : {}),
       });
-      setNotice(`Sunday added for ${formatDate(shift.date)}. It inherits the shelter menu. Find it in Sundays.`);
+      setNotice(`Signup added for ${formatDate(shift.date)}. It inherits the shelter menu. Find it in Signups.`);
       setDate(''); setMeals('');
-    } catch (e) { setError(errText(e, 'Could not add that Sunday.')); }
+    } catch (e) { setError(errText(e, 'Could not add that Signup.')); }
     finally { setBusy(false); }
   };
   return (
     <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Sundays</Text>
+      <Text style={typography.heading}>Signups</Text>
       <Text style={typography.small}>
-        This shelter&apos;s Sundays live in the one Sundays list,
-        filtered to this shelter. Tap a Sunday there to assign,
+        This shelter&apos;s Signups live in the one Signups list,
+        filtered to this shelter. Tap a Signup there to assign,
         reassign, review asks, or delete it.
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="See this shelter's Sundays"
+      <Button title="See this shelter's Signups"
         onPress={() => navigation.navigate('Tabs', {
           screen: 'Shifts',
           params: { filter: 'all', shelterId: String(shelterId) },
         })} />
-      <GenerateSundaysButton shelterId={shelterId} />
+      <GenerateSignupsButton shelterId={shelterId} />
       <Card>
-        <Text style={typography.heading}>Add a Sunday</Text>
+        <Text style={typography.heading}>Add a Signup</Text>
         <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
           autoCapitalize="none" placeholder="2026-12-27" />
         <TextField label="Meals needed (optional, defaults to shelter)" value={meals}
           onChangeText={setMeals} keyboardType="number-pad" />
-        <Button title="Add Sunday" variant="secondary" onPress={add} loading={busy} />
+        <Button title="Add Signup" variant="secondary" onPress={add} loading={busy} />
       </Card>
     </View>
   );
@@ -386,7 +384,7 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
       approve ? 'Approve and assign?' : 'Say no to this family?',
       approve
         ? `${application.family?.name ?? 'This family'} will be assigned and messaged on WhatsApp. Other waiting asks for a filled job will close.`
-        : `${application.family?.name ?? 'This family'} will not be assigned this Sunday.`,
+        : `${application.family?.name ?? 'This family'} will not be assigned this Signup.`,
       approve ? 'Approve and assign' : 'Say no');
     if (!ok) return;
     setBusy(true); setError(undefined);
@@ -463,8 +461,8 @@ function ApplicationsSection({ shelterId }: { shelterId: Id }) {
           ? <ErrorState message={applications.error} onRetry={applications.reload} />
           : (applications.data ?? []).length === 0
             ? <EmptyState title="No pending asks to serve"
-                message="Volunteer asks to serve for this shelter's open Sundays will appear here. Assign a family from Sundays instead."
-                actionTitle="See open Sundays"
+                message="Volunteer asks to serve for this shelter's open Signups will appear here. Assign a family from Signups instead."
+                actionTitle="See open Signups"
                 onAction={() => navigation.navigate('Tabs', {
                   screen: 'Shifts',
                   params: { filter: 'open', shelterId: String(shelterId) },
@@ -523,7 +521,7 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
     <View style={{ gap: 12 }}>
       <Text style={typography.heading}>Main-shelter families</Text>
       <Text style={typography.small}>
-        Read-only. A family gets automatic Sunday offers only when
+        Read-only. A family gets automatic Signup offers only when
         this is their main shelter and auto-scheduling is on. That
         is set on the family page, so there are no switches here to
         disagree with it.
@@ -573,7 +571,7 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
     <View style={{ gap: 12 }}>
       <Text style={typography.heading}>Shelter menu</Text>
       <Text style={typography.small}>
-        Selected from the shared menu list. New Sundays inherit this
+        Selected from the shared menu list. New Signups inherit this
         menu; serves can be changed for this shelter.
       </Text>
       {selections.loading ? <Loading />
@@ -581,7 +579,7 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
           ? <ErrorState message={selections.error} onRetry={selections.reload} />
           : (selections.data ?? []).length === 0
             ? <EmptyState title="No menu selected yet"
-                message="Next: add items from the menu list below — new Sundays inherit them." />
+                message="Next: add items from the menu list below — new Signups inherit them." />
             : (selections.data ?? []).map(s => (
               <Card key={String(s.id)}>
                 <Text style={typography.body}>
@@ -620,7 +618,7 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
         : library.error ? <ErrorState message={library.error} onRetry={library.reload} />
         : (library.data ?? []).length === 0
           ? <EmptyState title="Menu list is empty"
-              message="Next: open a Sunday's menu and add a menu item there; it joins this list for everyone." />
+              message="Next: open a Signup's menu and add a menu item there; it joins this list for everyone." />
           : (library.data ?? []).map((m) => (
             <Card key={String(m.id)}>
               <Text style={typography.body}>{m.name ?? 'Menu'}</Text>
@@ -671,8 +669,6 @@ export function ShiftManageScreen(
   const [familyId, setFamilyId] = useState<Id | undefined>();
   const [poolQuery, setPoolQuery] = useState('');
   const [poolShowAll, setPoolShowAll] = useState(false);
-  const waitlist = useAsync(
-    () => api.organizerWaitlist().catch(() => []), []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -693,7 +689,7 @@ export function ShiftManageScreen(
 
   if (shift.loading) return <Screen><Loading /></Screen>;
   if (shift.error || !shift.data) {
-    return <Screen><ErrorState message={shift.error ?? 'Sunday not found.'}
+    return <Screen><ErrorState message={shift.error ?? 'Signup not found.'}
       onRetry={shift.reload} /></Screen>;
   }
   const s = shift.data;
@@ -750,9 +746,9 @@ export function ShiftManageScreen(
       + ` — ${groupedMeals} meals across ${groupedCount} shelters, cooked in one go`
       + ` with one delivery pickup. Off: ${shelterName} alone, ${soloMeals} meals.`
     : preview
-      ? `No nearby unassigned shelter can join this Sunday, so this`
+      ? `No nearby unassigned shelter can join this Signup, so this`
         + ` stays ${shelterName} alone (${soloMeals} meals) either way.`
-      : `On: nearby unassigned shelters that Sunday join this family`
+      : `On: nearby unassigned shelters that Signup join this family`
         + ` — one cooking, one delivery pickup, more meals than`
         + ` ${shelterName} alone (${soloMeals} meals). The exact`
         + ` shelters and total are shown before you confirm.`;
@@ -777,9 +773,9 @@ export function ShiftManageScreen(
     const parts = jobs.map(([job, family]) => {
       const name = displayName(family?.name, 'the assigned family');
       const keepsOther = sameFamilyBothJobs && role !== 'cook_delivery';
-      // Delivery on a grouped Sunday is one run for the whole group.
+      // Delivery on a grouped Signup is one run for the whole group.
       const scope = job === 'delivery' && s.linked_shifts?.length
-        ? 'for this grouped Sunday' : `for ${shelterName}`;
+        ? 'for this grouped Signup' : `for ${shelterName}`;
       return keepsOther
         ? `${name} will no longer ${job === 'cook' ? 'cook' : 'deliver'} ${scope} `
           + `but keeps the ${job === 'cook' ? 'delivery' : 'cook'} job`
@@ -802,7 +798,7 @@ export function ShiftManageScreen(
         + `${shelterName} on ${when} (${soloMeals} meals). Nearby `
         + 'shelters are only grouped on a cook + delivery '
         + 'assignment, so no other shelter is added. They will be '
-        + 'messaged on WhatsApp about this Sunday.' + replacedLine(),
+        + 'messaged on WhatsApp about this Signup.' + replacedLine(),
         'Assign',
       ];
     }
@@ -816,9 +812,9 @@ export function ShiftManageScreen(
         + `\nTotal: ${groupedMeals} meals across ${groupedCount} `
         + `shelters, instead of ${soloMeals} meals for `
         + `${shelterName} alone (+${addedMeals} meals added). `
-        + 'One cooking, one cook-together Sunday, one delivery '
+        + 'One cooking, one cook-together Signup, one delivery '
         + 'pickup at their place. They will be messaged on '
-        + 'WhatsApp about this Sunday.' + replacedLine(),
+        + 'WhatsApp about this Signup.' + replacedLine(),
         `Assign ${groupedMeals} meals`,
       ];
     }
@@ -827,14 +823,14 @@ export function ShiftManageScreen(
       `${who} will cook and deliver on ${when} for ${shelterName} `
       + `alone: ${soloMeals} meals total. `
       + (groupNearby
-        ? 'No nearby shelter is being added to this Sunday. '
+        ? 'No nearby shelter is being added to this Signup. '
         : groupingAdds
           ? `Nearby shelters are not included: grouping would add `
             + `${addedShelters.map((g) => g.name).join(' + ')} for `
             + `${groupedMeals} meals across ${groupedCount} shelters. `
             + 'Turn the nearby-shelters switch on if you want that. '
-          : 'No nearby shelter is being added to this Sunday. ')
-      + 'They will be messaged on WhatsApp about this Sunday.'
+          : 'No nearby shelter is being added to this Signup. ')
+      + 'They will be messaged on WhatsApp about this Signup.'
       + replacedLine(),
       `Assign ${soloMeals} meals`,
     ];
@@ -855,7 +851,7 @@ export function ShiftManageScreen(
             : 'Assignment saved. The family is notified on WhatsApp.',
           assignConfirm())} />
     ) : undefined}>
-      <Text style={typography.title}>{s.shelter?.name ?? 'Sunday'}</Text>
+      <Text style={typography.title}>{s.shelter?.name ?? 'Signup'}</Text>
       <Text style={typography.body}>
         {formatDate(s.date)}
         {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
@@ -866,10 +862,10 @@ export function ShiftManageScreen(
       </Text>
       {s.linked_shifts?.length ? (
         <Text style={typography.small}>
-          One grouped Sunday: {s.shelter?.name} ({s.meals_needed})
+          One grouped Signup: {s.shelter?.name} ({s.meals_needed})
           {s.linked_shifts.map((g) => ` + ${g.name} (${g.meals_needed})`).join('')}.
           Menu, cook-together, delivery, pics and post live on this primary
-          Sunday. Unassigning the cook here detaches this shelter;
+          Signup. Unassigning the cook here detaches this shelter;
           the linked shelters keep their host.
         </Text>
       ) : null}
@@ -878,7 +874,7 @@ export function ShiftManageScreen(
         : applications.error
           ? <ErrorState message={applications.error} onRetry={applications.reload} />
           : (applications.data ?? []).length === 0
-            ? <EmptyState title="No asks to serve for this Sunday"
+            ? <EmptyState title="No asks to serve for this Signup"
                 message="Next: assign a family above — fair turns are shown next to each name." />
             : (applications.data ?? []).map((a) => (
               <ApplicationCard key={String(a.id)} application={a}
@@ -908,7 +904,7 @@ export function ShiftManageScreen(
                 <Button title="Withdraw offer" variant="ghost" disabled={busy}
                   onPress={() => void act(
                     () => api.withdrawOffer(o.id),
-                    'Offer withdrawn. This Sunday is open again.',
+                    'Offer withdrawn. This Signup is open again.',
                     ['Withdraw this offer?',
                       'The family will be told the offer is withdrawn.',
                       'Withdraw'])} />
@@ -916,33 +912,10 @@ export function ShiftManageScreen(
                   onPress={() => void act(
                     () => api.withdrawOffer(o.id),
                     'Offer withdrawn. Pick a family below to assign.',
-                    ['Reassign this Sunday?',
+                    ['Reassign this Signup?',
                       'The current offer is withdrawn first, then you pick the new family below.',
                       'Withdraw and reassign'])} />
               </View>
-            </View>
-          ))}
-        </Card>
-      ) : null}
-      {(waitlist.data ?? []).filter((w) => w.status === 'waiting'
-        && (!w.shelter || String(w.shelter) === String(shelterId))).length ? (
-        <Card>
-          <Text style={typography.heading}>Waitlist</Text>
-          {(waitlist.data ?? []).filter((w) => w.status === 'waiting'
-            && (!w.shelter || String(w.shelter) === String(shelterId)))
-            .slice(0, 10).map((w) => (
-            <View key={String(w.id)} style={{ gap: 4 }}>
-              <Text style={typography.body}>
-                {displayName(w.family?.name, 'A family')} is waiting
-                {w.shelter_name ? ` for ${w.shelter_name}` : ''}
-              </Text>
-              <Button title="Offer next open Sunday" variant="secondary"
-                disabled={busy}
-                onPress={() => void act(async () => {
-                  const r = await api.waitlistOfferNext(w.id);
-                  if (r.blocked_reason) throw new Error(r.blocked_reason);
-                  await waitlist.reload();
-                }, 'Next open Sunday offered.')} />
             </View>
           ))}
         </Card>
@@ -965,12 +938,12 @@ export function ShiftManageScreen(
         ) : (
           <Text style={typography.small}>
             {s.cook_family
-              ? 'This Sunday has passed — menu can no longer be chosen.'
+              ? 'This Signup has passed — menu can no longer be chosen.'
               : 'Assign a host family first, then choose the menu together.'}
           </Text>
         )}
         {s.party_id ? (
-          <Button title="View cook-together Sunday / invite card" variant="secondary"
+          <Button title="View cook-together Signup / invite card" variant="secondary"
             onPress={() => navigation.navigate('PartyDetail',
               { partyId: s.party_id! })} />
         ) : null}
@@ -982,37 +955,37 @@ export function ShiftManageScreen(
               'Cook and delivery jobs freed.',
               ['Unassign cook + delivery?',
                 sameFamilyBothJobs
-                  ? `${displayName(s.cook_family!.name, 'The host family')} will no longer cook or deliver this Sunday. Both jobs are freed together, and this Sunday needs a family again.`
-                  : `${displayName(s.cook_family!.name, 'The cook family')} will no longer cook and ${displayName(s.delivery_family!.name, 'the delivery family')} will no longer deliver this Sunday. Both jobs are freed together, and this Sunday needs a family again.`,
+                  ? `${displayName(s.cook_family!.name, 'The host family')} will no longer cook or deliver this Signup. Both jobs are freed together, and this Signup needs a family again.`
+                  : `${displayName(s.cook_family!.name, 'The cook family')} will no longer cook and ${displayName(s.delivery_family!.name, 'the delivery family')} will no longer deliver this Signup. Both jobs are freed together, and this Signup needs a family again.`,
                 'Unassign both'])} />
           <TextLink title="Unassign cook only" disabled={busy}
             onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
               'Cook job freed. Delivery stays assigned.',
-              ['Free the cook job only?', 'The family will no longer be assigned to cook this Sunday. Delivery stays as it is.', 'Free cook job'])} />
+              ['Free the cook job only?', 'The family will no longer be assigned to cook this Signup. Delivery stays as it is.', 'Free cook job'])} />
           <TextLink title="Unassign delivery only" disabled={busy}
             onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
               'Delivery job freed. Cook stays assigned.',
-              ['Free the delivery job only?', 'The family will no longer be assigned to deliver this Sunday. The cook stays as it is.', 'Free delivery job'])} />
+              ['Free the delivery job only?', 'The family will no longer be assigned to deliver this Signup. The cook stays as it is.', 'Free delivery job'])} />
         </>) : String(s.date) >= localTodayISO() ? (<>
           {s.cook_family ? (
             <Button title="Unassign cook" variant="ghost" disabled={busy}
               onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
                 'Cook job freed.',
-                ['Free the cook job?', 'The family will no longer be assigned to cook this Sunday.', 'Free job'])} />
+                ['Free the cook job?', 'The family will no longer be assigned to cook this Signup.', 'Free job'])} />
           ) : null}
           {s.delivery_family ? (
             <Button title="Unassign delivery" variant="ghost" disabled={busy}
               onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
                 'Delivery job freed.',
-                ['Free the delivery job?', 'The family will no longer be assigned to deliver this Sunday.', 'Free job'])} />
+                ['Free the delivery job?', 'The family will no longer be assigned to deliver this Signup.', 'Free job'])} />
           ) : null}
         </>) : null}
       </Card>
       {String(s.date) < localTodayISO() ? (
         <Card><Text style={typography.body}>
-          This Sunday has passed, so it can no longer be assigned or
+          This Signup has passed, so it can no longer be assigned or
           confirmed. Waiting-for-pics and ready-for-post steps still work
-          from Sundays / Thank-you posts.
+          from Signups / Thank-you posts.
         </Text></Card>
       ) : (
       <Card>
@@ -1026,7 +999,7 @@ export function ShiftManageScreen(
               : s.cook_family && s.delivery_family
                 ? ' Both jobs are filled; assigning replaces the family named in the confirm.'
                 : ' Both jobs are open.'}
-          {' '}Assigning syncs the Sunday invitation, delivery and cook-together Sunday.
+          {' '}Assigning syncs the Signup invitation, delivery and cook-together Signup.
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {roleOptions.map(([value, label]) => (
@@ -1118,32 +1091,32 @@ export function ShiftManageScreen(
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <SundayExceptionsCard shiftId={shiftId} date={String(s.date)}
+      <SignupExceptionsCard shiftId={shiftId} date={String(s.date)}
         stage={s.lifecycle_stage} hasCook={Boolean(s.cook_family)}
         busy={busy}
         onDone={async () => {
           await shift.reload(); await applications.reload();
           await pool.reload();
         }} />
-      <Button title="Delete Sunday" variant="danger" disabled={busy}
+      <Button title="Delete Signup" variant="danger" disabled={busy}
         onPress={() => void (async () => {
           setError(undefined);
           try {
             if (await deleteShiftWithGuard(shiftId)) navigation.goBack();
-          } catch (e) { setError(errText(e, 'Could not delete that Sunday.')); }
+          } catch (e) { setError(errText(e, 'Could not delete that Signup.')); }
         })()} />
     </Screen>
   );
 }
 
-/** Host cancel / no-show / shelter closure for one Sunday. */
-function SundayExceptionsCard({ shiftId, date, stage, hasCook, busy,
+/** Host cancel / no-show / shelter closure for one Signup. */
+function SignupExceptionsCard({ shiftId, date, stage, hasCook, busy,
   onDone }: {
   shiftId: Id; date: string; stage?: string; hasCook: boolean;
   busy: boolean; onDone: () => Promise<void>;
 }) {
   const [note, setNote] = useState('');
-  const [acting, setActing] = useState<SundayExceptionKind | undefined>();
+  const [acting, setActing] = useState<SignupExceptionKind | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const past = date < localTodayISO();
@@ -1155,14 +1128,14 @@ function SundayExceptionsCard({ shiftId, date, stage, hasCook, busy,
         <Text style={typography.heading}>Exceptions</Text>
         <Text style={typography.body}>
           {stage === 'cancelled'
-            ? 'This Sunday is cancelled.'
-            : 'This Sunday is already ready/completed, so host '
+            ? 'This Signup is cancelled.'
+            : 'This Signup is already ready/completed, so host '
               + 'cancel, no-show and closure no longer apply.'}
         </Text>
       </Card>
     );
   }
-  const run = async (kind: SundayExceptionKind, title: string,
+  const run = async (kind: SignupExceptionKind, title: string,
     message: string, confirmLabel: string, done: string) => {
     const ok = await confirmAction(title, message, confirmLabel);
     if (!ok) return;
@@ -1178,7 +1151,7 @@ function SundayExceptionsCard({ shiftId, date, stage, hasCook, busy,
   return (
     <Card>
       <Text style={typography.heading}>Exceptions</Text>
-      <TextField label="Note (optional, kept on this Sunday)"
+      <TextField label="Note (optional, kept on this Signup)"
         value={note} onChangeText={setNote}
         placeholder="e.g. Family emergency / shelter renovation" />
       {notice ? <Notice message={notice} tone="success" /> : null}
@@ -1188,31 +1161,31 @@ function SundayExceptionsCard({ shiftId, date, stage, hasCook, busy,
           loading={acting === 'host_cancel'} disabled={busy}
           onPress={() => void run('host_cancel',
             'Host family cancelled?',
-            'The cook job frees up and this Sunday goes back to '
+            'The cook job frees up and this Signup goes back to '
             + 'Needs a family, so asks and alternates can fill it. '
             + 'The family is notified.',
             'Record cancel',
-            'Recorded. This Sunday needs a family again.')} />
+            'Recorded. This Signup needs a family again.')} />
       ) : null}
       {pastOrToday && hasCook ? (
         <Button title="Host family did not show" variant="secondary"
           loading={acting === 'no_show'} disabled={busy}
           onPress={() => void run('no_show',
             'Record a no-show?',
-            'This Sunday is cancelled with no service credit. '
+            'This Signup is cancelled with no service credit. '
             + 'Follow up with the family directly.',
             'Record no-show',
             'No-show recorded. No service credit was given.')} />
       ) : null}
-      <Button title="Shelter closed that Sunday" variant="danger"
+      <Button title="Shelter closed that Signup" variant="danger"
         loading={acting === 'shelter_closure'} disabled={busy}
         onPress={() => void run('shelter_closure',
-          'Shelter closed that Sunday?',
-          'This Sunday is cancelled and assigned families are '
+          'Shelter closed that Signup?',
+          'This Signup is cancelled and assigned families are '
           + 'notified. For a longer closure, use Manage shelter '
           + 'Closure.',
-          'Cancel Sunday',
-          'Sunday cancelled and families notified.')} />
+          'Cancel Signup',
+          'Signup cancelled and families notified.')} />
     </Card>
   );
 }
@@ -1382,7 +1355,7 @@ function WaitingForPicsCard({ item, onDone }: {
         onPress={() => void (async () => {
           const ok = await confirmAction(
             'Mark ready without pics?',
-            `Reason recorded: ${reason.trim()}. This Sunday moves to Ready to post with no photos.`,
+            `Reason recorded: ${reason.trim()}. This Signup moves to Ready to post with no photos.`,
             'Mark ready');
           if (!ok) return;
           setBusy(true); setError(undefined); setNotice(undefined);
@@ -1395,7 +1368,7 @@ function WaitingForPicsCard({ item, onDone }: {
             setError(errText(e, 'Could not mark ready.'));
           } finally { setBusy(false); }
         })()} />
-      <Button title="Open Sunday" variant="ghost"
+      <Button title="Open Signup" variant="ghost"
         onPress={() => navigation.navigate('ShiftManage',
           { shiftId: item.shift_id })} />
     </Card>
@@ -1434,7 +1407,7 @@ export function RecognitionQueueScreen(
   const slug = currentProgram?.slug;
   // The queue runs on GET shifts/queue/ (counts + items, ready
   // first, no date window), not home-summary's windowed lifecycle
-  // items, so old waiting Sundays cannot fall out of view.
+  // items, so old waiting Signups cannot fall out of view.
   const home = useAsync(
     () => api.shiftQueue(slug, shelterId),
     [slug, shelterId]);
@@ -1452,7 +1425,7 @@ export function RecognitionQueueScreen(
     caption: i.caption ?? i.post_caption ?? null,
     photos: i.photos ?? [],
   });
-  // Thank-you queue is past work only: a future Sunday never
+  // Thank-you queue is past work only: a future Signup never
   // appears here, whatever stage its stored data carries.
   const queueItems = (home.data?.items ?? []).map(toItem)
     .filter((i) => i.date <= localTodayISO());
@@ -1565,14 +1538,14 @@ export function RecognitionQueueScreen(
           && !(readyNames[item.shift_id] ?? '').trim()}
         onPress={() => void (async () => {
           const ok = await confirmAction(
-            'Mark this Sunday as posted?',
+            'Mark this Signup as posted?',
             'Only do this after the thank-you post is actually posted. It moves to completed.',
             'Yes, posted');
           if (!ok) return;
           setReadyBusy(item.shift_id);
           setReadyError(undefined); setReadyNotice(undefined);
           try {
-            await api.confirmSundayPosted(item.shift_id, readyNames[item.shift_id]);
+            await api.confirmSignupPosted(item.shift_id, readyNames[item.shift_id]);
             setReadyNotice('Marked completed. Thank you!');
             await home.reload();
           } catch (e) {
@@ -1598,7 +1571,7 @@ export function RecognitionQueueScreen(
       <Text style={typography.title}>Thank-you posts</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
-        Post ready Sundays, nudge hosts waiting for pics, approve
+        Post ready Signups, nudge hosts waiting for pics, approve
         thank-you posts.
       </Text>
       <FilterRow value={tab} onChange={setChosenTab} options={[
@@ -1633,12 +1606,12 @@ export function RecognitionQueueScreen(
                 : 'No thank-you posts to approve'}
               message={elsewhere.length
                 ? `${counts.ready} ready · ${counts.waiting} waiting for pics · ${counts.approve} to approve — switch tabs above.`
-                : 'Nothing ready, waiting, or to approve here. Next: check Sundays that need a family.'}
+                : 'Nothing ready, waiting, or to approve here. Next: check Signups that need a family.'}
               actionTitle={elsewhere.length
                 ? elsewhere[0] === 'ready' ? 'See ready to post'
                   : elsewhere[0] === 'waiting' ? 'See waiting for pics'
                   : 'See posts to approve'
-                : 'See Sundays that need action'}
+                : 'See Signups that need action'}
               onAction={() => (elsewhere.length
                 ? setChosenTab(elsewhere[0])
                 : navigation.navigate('Tabs',

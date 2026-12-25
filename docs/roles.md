@@ -42,7 +42,7 @@ roles, so they are Organizers for all shelters with setup access.
   (`ProgramMembership`) of a **family** (the volunteering unit, linked
   to one or more users optionally via family members). Volunteer
   capabilities (apply for shifts, claim replacements, join shelters,
-  host/join cooking parties, waitlist) require active membership in
+  host/join cooking parties) require active membership in
   that program.
 - A **supervisor** may supervise a program while not being a volunteer
   there or anywhere; a **coordinator** likewise. They never appear in
@@ -221,7 +221,7 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   membership stays; on is its own re-opt-in and clears even a
   STOP). STOP/LEAVE protection is unchanged. Volunteer list rows
   show only family (tap name to edit profile), member names, days
-  since last Sunday, Sundays in the last 12 months, and main
+  since last Sunday, Signups in the last 12 months, and main
   shelter if any.
 - **Opt-in record per family per program** (`WhatsAppOptIn`):
   `unknown | attested | confirmed | opted_out`, with basis/source,
@@ -307,10 +307,10 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   (whatsapp-opt-in `auto` + main shelter, basis recorded) or the
   family itself (`POST programs/<slug>/me/auto-scheduling/`
   `{enabled: true}`) explicitly enables it; only then are
-  Sundays offered automatically. The family can turn it off any
+  Signups offered automatically. The family can turn it off any
   time. Turning it on requires an organizer-set main shelter:
   without one, the family's request is recorded for organizers
-  (`auto_scheduling_requested`) and it stays off. Signup, login,
+  (`auto_scheduling_requested`) and it stays off. Sunday, login,
   shelter joining, YES and START never enable it.
 - **Two-level opt-out.** (1) **Auto-scheduling opt-out**
   (MANUAL / manual-only, and the default off state): no

@@ -17,13 +17,13 @@ import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 
 const KINDS: { kind: SimulationKind; label: string; help: string }[] = [
-  { kind: 'offer', label: 'Offer', help: 'Accept / decline, then choose an alternate Sunday. Pick the Sunday and the family who was offered it (or paste an offer ID).' },
-  { kind: 'reminder', label: 'Reminder', help: 'Confirm coming, or ask for a substitute. Pick the Sunday and the confirmed family (or paste an offer ID).' },
+  { kind: 'offer', label: 'Offer', help: 'Accept / decline, then choose an alternate Signup. Pick the Signup and the family who was offered it (or paste an offer ID).' },
+  { kind: 'reminder', label: 'Reminder', help: 'Confirm coming, or ask for a substitute. Pick the Signup and the confirmed family (or paste an offer ID).' },
   { kind: 'replacement', label: 'Replacement', help: 'Cover / decline a substitute ask. Pick the open replacement and the family being asked to cover.' },
   { kind: 'welcome', label: 'Welcome', help: 'YES / MANUAL / LEAVE / STOP / START replies for a volunteer family.' },
   { kind: 'family_invite', label: 'Family invite', help: 'The invited member confirms their number. Paste the member ID (from the family record).' },
   { kind: 'party_decision', label: 'Party decision', help: 'Host accepts/declines join requests, or a guest family views its decision. Pick the party; leave family empty for the host view.' },
-  { kind: 'upload_pics', label: 'Upload pics', help: 'Upload a picture with consent. Pick the party (or a Sunday) and optionally the family.' },
+  { kind: 'upload_pics', label: 'Upload pics', help: 'Upload a picture with consent. Pick the party (or a Signup) and optionally the family.' },
   { kind: 'otp', label: 'Sign-in code', help: 'Request and verify a sign-in code. The code is shown on the preview page only.' },
 ];
 
@@ -116,12 +116,12 @@ export function SimulationLinksScreen() {
   });
   const shiftOptions = (context.data?.shifts ?? []).map((s) => ({
     id: s.id,
-    label: `${formatDate(s.date)} · ${s.shelter?.name ?? s.shelter_name ?? 'Sunday'}`
+    label: `${formatDate(s.date)} · ${s.shelter?.name ?? s.shelter_name ?? 'Signup'}`
       + (s.cook_family ? ` · ${s.cook_family.name}` : ''),
   }));
   const replacementOptions = (context.data?.replacements ?? []).map((r) => ({
     id: r.id,
-    label: `${formatDate(r.shift_date)} · ${r.shelter?.name ?? 'Sunday'}`
+    label: `${formatDate(r.shift_date)} · ${r.shelter?.name ?? 'Signup'}`
       + (r.requested_by_family ? ` · ${r.requested_by_family.name} needs cover` : ''),
   }));
   const partyOptions = (context.data?.parties ?? []).map((p) => ({
@@ -209,7 +209,7 @@ export function SimulationLinksScreen() {
         {context.loading ? <Loading /> : null}
 
         {(kind === 'offer' || kind === 'reminder' || kind === 'upload_pics') ? (
-          <Picker label="Sunday" options={shiftOptions} selected={shiftId}
+          <Picker label="Signup" options={shiftOptions} selected={shiftId}
             onSelect={setShiftId} />
         ) : null}
         {kind === 'replacement' ? (
@@ -228,7 +228,7 @@ export function SimulationLinksScreen() {
         ) : null}
 
         {(kind === 'offer' || kind === 'reminder') ? (
-          <TextField label="Offer ID (optional, instead of Sunday + family)"
+          <TextField label="Offer ID (optional, instead of Signup + family)"
             value={offerId} onChangeText={setOfferId} autoCapitalize="none" />
         ) : null}
         {(kind === 'family_invite' || kind === 'welcome' || kind === 'otp') ? (

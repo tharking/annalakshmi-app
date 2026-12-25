@@ -13,7 +13,6 @@ from .models import (
     ShiftApplication,
     ShiftOffer,
     VolunteerActionToken,
-    WaitlistEntry,
 )
 
 
@@ -30,11 +29,6 @@ class ShiftOfferAdmin(admin.ModelAdmin):
     list_display = ["family", "shift", "status", "offered_at", "responded_at"]
     list_filter = ["status"]
 
-
-@admin.register(WaitlistEntry)
-class WaitlistAdmin(admin.ModelAdmin):
-    list_display = ["family", "shelter", "status", "source", "created_at"]
-    list_filter = ["status", "source"]
 
 
 @admin.register(CookingParty)

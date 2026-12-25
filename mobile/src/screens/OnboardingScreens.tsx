@@ -169,7 +169,7 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
       <LogoHeader compact />
       <Text style={typography.title}>Register your family</Text>
       <Text style={typography.body}>
-        Your family serves together as one unit, about 2 to 3 Sundays a
+        Your family serves together as one unit, about 2 to 3 Signups a
         year. Adding family members is optional but recommended, so
         everyone can be thanked. Organizers
         never need a family profile.
@@ -199,8 +199,8 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
           description="Month and day only, never the year."
           value={consent.birthday}
           onChange={(v) => setConsent((c) => ({ ...c, birthday: v }))} />
-        <ToggleRow label="Share my phone number with my Sunday team"
-          description="Only the family cooking or delivering with you that Sunday."
+        <ToggleRow label="Share my phone number with my Signup team"
+          description="Only the family cooking or delivering with you that Signup."
           value={consent.contact_sharing}
           onChange={(v) => setConsent((c) => ({ ...c, contact_sharing: v }))} />
       </Card>
@@ -428,7 +428,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       <Button title={added.length ? 'Done' : 'Finish later'} variant="secondary" onPress={done} />
       {inOnboarding ? (
         <Text style={typography.small}>
-          Next, Home shows your upcoming Sundays.
+          Next, Home shows your upcoming Signups.
         </Text>
       ) : null}
     </Screen>

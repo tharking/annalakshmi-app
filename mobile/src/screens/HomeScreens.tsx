@@ -24,7 +24,7 @@ import { isPlaceholderFamilyName } from '../utils/displayName';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
-/** Every Sunday-shaped link lands in the one Sundays list, preset. */
+/** Every Signup-shaped link lands in the one Signups list, preset. */
 const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
   role?: 'cook' | 'delivery' | 'together', shelterId?: string) =>
   navigation.navigate('Tabs',
@@ -34,7 +34,7 @@ const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
  *
  * One scrolling home, sections ordered by what needs the person:
  * "Needs your attention" first when anything is pending, then the
- * volunteer's next service and Sundays ahead, then the unified
+ * volunteer's next service and Signups ahead, then the unified
  * Organizer section (shelter scope, then lead scope). Numbers
  * (totals, history) are one compact line each, below the work
  * they describe, and setup sits below Organizer so it never
@@ -81,7 +81,7 @@ const organizerLabel = (roles?: string[] | null, myRole?: string | null) => {
   if (all.includes('volunteer')) labels.push('Volunteer');
   return labels.join(' · ') || 'Volunteer';
 };
-/** Same rule as Open Sundays: past Sundays, and today once the
+/** Same rule as Open Signups: past Signups, and today once the
  * service start time has passed, are no longer open to ask for. */
 const stillOpenToAsk = (date: string, startTime?: string | null) => {
   const today = localTodayISO();
@@ -129,13 +129,13 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
   const requestReplacement = async () => {
     if (!next?.offer_id) return;
     const ok = await confirmAction('Find a substitute?',
-      'We will ask another family to take this Sunday. Your family keeps it until a substitute confirms, so the shelter is never left without food.',
+      'We will ask another family to take this Signup. Your family keeps it until a substitute confirms, so the shelter is never left without food.',
       'Find a substitute');
     if (!ok) return;
     setBusy(true); setError(undefined);
     try {
       await api.requestReplacement(next.offer_id);
-      setNotice('We are looking for a substitute. You keep this Sunday until another family confirms they can take it.');
+      setNotice('We are looking for a substitute. You keep this Signup until another family confirms they can take it.');
       reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not ask for a substitute.');
@@ -163,7 +163,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           <Button title="Upload pics"
             onPress={() => navigation.navigate('PhotoUpload',
               { shiftId: w.shift_id })} />
-          <TextLink title="Confirm details in Sundays"
+          <TextLink title="Confirm details in Signups"
             onPress={() => sundays(navigation, 'needs', undefined,
               w.shelter_id)} />
         </Card>
@@ -171,14 +171,14 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {vol.pending_offers_count ? (
         <Card>
           <Text style={typography.heading}>
-            {vol.pending_offers_count} {plural(vol.pending_offers_count, 'Sunday', 'Sundays')} for your family, waiting for your reply
+            {vol.pending_offers_count} {plural(vol.pending_offers_count, 'Signup', 'Signups')} for your family, waiting for your reply
           </Text>
           {vol.pending_offers.map((o) => (
             <Text key={o.shift_id} style={typography.body}>
               {formatDate(o.date)} · {o.shelter.name} · {roleLabel(o.role)}
             </Text>
           ))}
-          <Button title="Reply in Sundays"
+          <Button title="Reply in Signups"
             onPress={() => sundays(navigation, 'needs')} />
         </Card>
       ) : null}
@@ -205,11 +205,11 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {next ? (
         <>
           <HeroCard>
-            <Text style={heroText.label}>Your next Sunday</Text>
+            <Text style={heroText.label}>Your next Signup</Text>
             <ShiftLine shift={next} light />
             {next.replacement_requested
               ? <Chip label="Looking for a substitute" /> : null}
-            <Button title="Menu for your Sunday" variant="gold"
+            <Button title="Menu for your Signup" variant="gold"
               onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
           </HeroCard>
           {next.party_id || next.role?.includes('delivery')
@@ -221,7 +221,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                     { partyId: next.party_id! })} />
               ) : null}
               {next.role?.includes('delivery') ? (
-                <Button title="Delivery details in Sundays" variant="secondary"
+                <Button title="Delivery details in Signups" variant="secondary"
                   onPress={() => sundays(navigation, 'mine', 'delivery')} />
               ) : null}
               {!next.replacement_requested ? (
@@ -233,16 +233,16 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           ) : null}
         </>
       ) : (
-        <EmptyState title="No Sunday assigned yet"
-          message="When a Sunday is offered to your family it appears here and on WhatsApp. Ask for an open Sunday, or cook together with another family."
-          actionTitle="See open Sundays"
+        <EmptyState title="No Signup assigned yet"
+          message="When a Signup is offered to your family it appears here and on WhatsApp. Ask for an open Signup, or cook together with another family."
+          actionTitle="See open Signups"
           onAction={() => sundays(navigation, 'open')} />
       )}
-      <SectionTitle>Sundays ahead</SectionTitle>
+      <SectionTitle>Signups ahead</SectionTitle>
       <Card>
         {vol.future_signups.applications.length ? (
           <>
-            <Text style={styles.cardLabel}>Sundays we asked for</Text>
+            <Text style={styles.cardLabel}>Signups we asked for</Text>
             {vol.future_signups.applications.map((a) => (
               <Text key={a.application_id} style={typography.body}>
                 {formatDate(a.date)} · {a.shelter.name} · {roleLabel(a.role)}
@@ -250,15 +250,10 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             ))}
           </>
         ) : null}
-        {vol.future_signups.waitlist.map((w) => (
-          <Text key={w.shelter_name} style={typography.body}>
-            Waitlist: {w.shelter_name} · number {w.position} in line
-          </Text>
-        ))}
         {vol.future_signups.open_shifts.filter(
           (s) => stillOpenToAsk(s.date, s.start_time)).length ? (
           <>
-            <Text style={styles.cardLabel}>Open Sundays — tap to see them</Text>
+            <Text style={styles.cardLabel}>Open Signups — tap to see them</Text>
             {vol.future_signups.open_shifts
               .filter((s) => stillOpenToAsk(s.date, s.start_time))
               .map((s) => (
@@ -275,19 +270,17 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           </>
         ) : (
           <Text style={typography.small}>
-            No open Sundays in the next 8 weeks. Join a waitlist or cook
-            together with another family to stay in the rotation.
+            No open Signups in the next 8 weeks. Cook together
+            with another family, or check back when new Signups open.
           </Text>
         )}
-        <Button title="See Sundays — open, mine, cook together"
+        <Button title="See Signups — open, mine, cook together"
           variant={vol.pending_offers_count || !vol.next_shift ? 'secondary' : 'primary'}
           onPress={() => sundays(navigation, 'open')} />
-        <TextLink title="Cook together Sundays"
+        <TextLink title="Cook together Signups"
           onPress={() => sundays(navigation, 'cook', 'together')} />
-        <TextLink title="Join a shelter waitlist"
-          onPress={() => navigation.navigate('Waitlist')} />
         <Text style={typography.small}>
-          Hosting starts from a Sunday your family is cooking for:
+          Hosting starts from a Signup your family is cooking for:
           once it is yours, invite other families to cook together
           from Your next service above.
         </Text>
@@ -339,8 +332,7 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
         {row.served.families_served_last_12m} families served ·{' '}
         {row.served.meals_last_12m} meals (last 12 months) ·{' '}
         {row.queue.queued_volunteers} families in rotation
-        ({row.queue.mapped_volunteers} main-shelter families ·{' '}
-        {row.queue.waitlist_waiting} on waitlist)
+        ({row.queue.mapped_volunteers} main-shelter families)
       </Text>
       {row.next_available_slot ? (
         <Pressable accessibilityRole="button"
@@ -348,17 +340,17 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
             { shiftId: row.next_available_slot!.shift_id })}
           style={styles.rowBetween}>
           <Text style={[typography.body, styles.flex]}>
-            Next open Sunday: {formatDate(row.next_available_slot.date)}
+            Next open Signup: {formatDate(row.next_available_slot.date)}
             {row.next_available_slot.open_roles?.length
               ? ` · ${openLabel(row.next_available_slot.open_roles)}` : ''}
             {row.upcoming_unfilled_count
-              ? ` · ${row.upcoming_unfilled_count} ${plural(row.upcoming_unfilled_count, 'Sunday still needs', 'Sundays still need')} a family in the next 8 weeks` : ''}
+              ? ` · ${row.upcoming_unfilled_count} ${plural(row.upcoming_unfilled_count, 'Signup still needs', 'Signups still need')} a family in the next 8 weeks` : ''}
           </Text>
           <Text style={typography.body}>›</Text>
         </Pressable>
       ) : (
         <Text style={typography.body}>
-          All published Sundays have a family. Add more Sundays when ready.
+          All published Signups have a family. Add more Signups when ready.
         </Text>
       )}
       {row.queue.applications_pending ? (
@@ -387,7 +379,7 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
         <AttentionLine onPress={() => sundays(navigation, 'cook', 'together')}>
           {row.party_host_pending.parties_needing_menu} cook-together{' '}
           {plural(row.party_host_pending.parties_needing_menu,
-            'Sunday', 'Sundays')} at {row.shelter.name} without a menu.
+            'Signup', 'Signups')} at {row.shelter.name} without a menu.
         </AttentionLine>
       ) : null}
       {row.recognition_pending_count ? (
@@ -423,7 +415,7 @@ function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
         <Text style={typography.body}>
           Next service: {row.next_service_date
             ? formatDate(row.next_service_date) : 'none published'}
-          {' · '}{row.filled_upcoming_count} of {row.upcoming_shifts} upcoming Sundays have a family
+          {' · '}{row.filled_upcoming_count} of {row.upcoming_shifts} upcoming Signups have a family
           {row.upcoming_unfilled_count
             ? ` · ${row.upcoming_unfilled_count} unfilled` : ''}
         </Text>
@@ -456,7 +448,7 @@ function LeadOrganizerSection({ sup }: {
       <SectionTitle>Shelters</SectionTitle>
       {sup.shelters.length === 0
         ? <EmptyState title="No shelters yet"
-            message="Add your first shelter to start scheduling Sundays."
+            message="Add your first shelter to start scheduling Signups."
             actionTitle="Add a shelter"
             onAction={() => navigation.navigate('ShelterEdit', {})} />
         : sup.shelters.map((row) => (
@@ -716,7 +708,7 @@ export function HomeScreen() {
                       ?? sup?.pending.ready_for_post}{' '}
                     {plural(coord?.totals.ready_for_post
                       ?? sup?.pending.ready_for_post ?? 0,
-                    'Sunday', 'Sundays')} ready to post.
+                    'Signup', 'Signups')} ready to post.
                   </AttentionLine>
                 ) : null}
                 {(coord?.totals.waiting_for_pics
@@ -727,7 +719,7 @@ export function HomeScreen() {
                       ?? sup?.pending.waiting_for_pics}{' '}
                     {plural(coord?.totals.waiting_for_pics
                       ?? sup?.pending.waiting_for_pics ?? 0,
-                    'Sunday', 'Sundays')} waiting for pics.
+                    'Signup', 'Signups')} waiting for pics.
                   </AttentionLine>
                 ) : null}
                 {(coord?.totals.recognition_pending
@@ -814,16 +806,8 @@ export function HomeScreen() {
                   <AttentionLine onPress={() => sundays(
                     navigation, 'open')}>
                     {att!.unfilled_14d}{' '}
-                    {plural(att!.unfilled_14d, 'Sunday', 'Sundays')} in
+                    {plural(att!.unfilled_14d, 'Signup', 'Signups')} in
                     the next 14 days still need a family.
-                  </AttentionLine>
-                ) : null}
-                {(att?.waitlist_waiting ?? 0) > 0 ? (
-                  <AttentionLine onPress={() => navigation.navigate(
-                    'Waitlist', { organizer: true })}>
-                    {att!.waitlist_waiting}{' '}
-                    {plural(att!.waitlist_waiting, 'family', 'families')}{' '}
-                    on the waitlist.
                   </AttentionLine>
                 ) : null}
                 {(att?.approved_unpublished ?? 0) > 0 ? (
@@ -861,8 +845,8 @@ export function HomeScreen() {
                 {coord ? (
                   coord.shelters.length === 0
                     ? <EmptyState title="No shelter yet"
-                        message="Ask an organizer to add your shelter, then Sundays you organize appear here."
-                        actionTitle="See Sundays"
+                        message="Ask an organizer to add your shelter, then Signups you organize appear here."
+                        actionTitle="See Signups"
                         onAction={() => sundays(navigation, 'needs')} />
                     : coord.shelters.map((row) => (
                         <ShelterOrganizerCard key={row.shelter.id} row={row} />))
@@ -889,7 +873,7 @@ export function HomeScreen() {
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
                 message={hasFamily
-                  ? 'Join a shelter to serve there, or pick an open Sunday yourself. An organizer sets your main shelter for automatic Sunday offers.'
+                  ? 'Join a shelter to serve there, or pick an open Signup yourself. An organizer sets your main shelter for automatic Signup offers.'
                   : 'Add your family to volunteer.'}
                 actionTitle={hasFamily ? 'Join a shelter' : 'Add your family'}
                 onAction={() => navigation.navigate(

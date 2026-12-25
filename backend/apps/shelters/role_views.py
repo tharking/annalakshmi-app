@@ -180,6 +180,11 @@ class ShelterJoinLeaveView(APIView):
                 {"detail": "Join Annalakshmi first (signup link), then "
                            "pick shelters."}, status=403)
         if self.action == "join":
+            from apps.programs.access import BLOCKED_CODE, BLOCKED_DETAIL, user_blocked
+
+            if user_blocked(shelter.program, request.user, family):
+                return Response({"detail": BLOCKED_DETAIL,
+                                 "code": BLOCKED_CODE}, status=403)
             existing = ShelterVolunteer.objects.filter(
                 shelter=shelter, family=family).first()
             if existing is not None and existing.is_active:
@@ -220,7 +225,7 @@ class ShelterJoinLeaveView(APIView):
         family.refresh_from_db()
         main_after = main_shelter_for_family(shelter.program, family)
         detail = (
-            "Left this shelter. Automatic Sunday offers stop until an "
+            "Left this shelter. Automatic Signup offers stop until an "
             "organizer sets another main shelter. You can rejoin any time."
             if leaving_main else
             "Left this shelter. You can rejoin any time.")
@@ -342,29 +347,10 @@ class ShelterCoordinatorsView(APIView):
         return Response(CoordinatorAssignmentSerializer(qs, many=True).data)
 
     def post(self, request, shelter_id):
-        from apps.accounts.models import User
-        from apps.core.utils import normalize_phone
-
-        from .models import CoordinatorAssignment
-        from .serializers import CoordinatorAssignmentSerializer
-
-        shelter = shelter_or_404(request, shelter_id)
-        if not can_manage_program(request.user, shelter.program):
-            return Response(
-                {"detail": "Only an organizer with setup access can appoint "
-                           "organizers for a shelter."},
-                status=403)
-        phone = normalize_phone(request.data.get("phone", ""))
-        if len(phone) < 11:
-            return Response({"detail": "A valid phone is required."}, status=400)
-        user, _ = User.objects.get_or_create(
-            phone=phone, defaults={"name": request.data.get("name", "")})
-        assignment, created = CoordinatorAssignment.objects.update_or_create(
-            user=user, shelter=shelter,
-            defaults={"is_active": True,
-                      "role": CoordinatorAssignment.Role.COORDINATOR})
-        return Response(CoordinatorAssignmentSerializer(assignment).data,
-                        status=201 if created else 200)
+        return Response(
+            {"detail": "Organizer access changes only in Profile > "
+                       "Program settings.",
+             "code": "access_settings_only"}, status=410)
 
 
 class ShelterCoordinatorDetailView(APIView):
@@ -379,35 +365,10 @@ class ShelterCoordinatorDetailView(APIView):
         return CoordinatorAssignmentSerializer
 
     def delete(self, request, shelter_id, user_id):
-        from .models import CoordinatorAssignment
-
-        shelter = shelter_or_404(request, shelter_id)
-        if not can_manage_program(request.user, shelter.program):
-            return Response(
-                {"detail": "Only an organizer with setup access can remove "
-                           "organizers for a shelter."},
-                status=403)
-        get_object_or_404(
-            CoordinatorAssignment, shelter=shelter, user_id=user_id)
-        program = shelter.program
-        from apps.programs.models import ProgramSupervisor
-        # Any Remove takes away ALL organizer access in this
-        # program. Guard the last setup-access organizer.
-        supervisor = ProgramSupervisor.objects.filter(
-            program=program, user_id=user_id, is_active=True).first()
-        if supervisor is not None and program.supervisors.filter(
-                is_active=True).count() <= 1:
-            return Response(
-                {"detail": "This is the program's last organizer with "
-                           "setup access. Appoint another one first."},
-                status=409)
-        CoordinatorAssignment.objects.filter(
-            user_id=user_id, shelter__program=program,
-            is_active=True).update(is_active=False)
-        if supervisor is not None:
-            supervisor.is_active = False
-            supervisor.save(update_fields=["is_active", "updated_at"])
-        return Response(status=204)
+        return Response(
+            {"detail": "Organizer access changes only in Profile > "
+                       "Program settings.",
+             "code": "access_settings_only"}, status=410)
 
 
 class MyShelterMappingsView(APIView):

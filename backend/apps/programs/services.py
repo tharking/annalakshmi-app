@@ -350,7 +350,7 @@ def resolve_duplicate_review(review, action, actor, note=""):
 def past_cook_photos_by_family(program, family_ids, limit=8):
     """{family_id: [{url, date, caption}]} consent-confirmed past
     cooking pics, newest first, capped per family. Party-host and
-    accepted-cook Sunday photos in this program only. Families
+    accepted-cook Signup photos in this program only. Families
     with none map to [] (UI shows nothing)."""
     from django.db.models import Q
 
@@ -422,7 +422,7 @@ def supervisor_family_payload(family, program):
 
     # Distance vs the family's preferred shelter when one is set
     # (and in this program); the assign pool endpoint takes an
-    # explicit ?shelter= for the Sunday being assigned.
+    # explicit ?shelter= for the Signup being assigned.
     preferred = family.preferred_shelter
     if preferred is not None and preferred.program_id != program.id:
         preferred = None
@@ -458,7 +458,7 @@ def supervisor_family_payload(family, program):
         # WhatsApp opt-in status/basis/attester: opted-out and
         # unknown volunteers receive no shift messages (see optin.py).
         "whatsapp_opt_in": opt_in_payload(program, family),
-        # Auto-scheduling mode/main shelter/offered Sunday/one-week
+        # Auto-scheduling mode/main shelter/offered Signup/one-week
         # eligibility, flat aliases plus the nested shape.
         "auto_scheduling": auto,
         "main_shelter_id": auto["main_shelter_id"],

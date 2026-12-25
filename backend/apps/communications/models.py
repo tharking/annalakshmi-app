@@ -92,7 +92,7 @@ class WhatsAppOptIn(TimeStampedUUIDModel):
     # Auto-scheduling is OFF by default for every volunteer
     # (Kamal, Dec 22 2026). An organizer or the family explicitly
     # enables it (an organizer-set main shelter is required)
-    # before any Sunday is offered automatically.
+    # before any Signup is offered automatically.
     # Signup/login/YES never enable it.
     auto_scheduling_enabled = models.BooleanField(default=False,
                                                   db_index=True)

@@ -1,5 +1,5 @@
 """Seed Annalakshmi by Sewa Seattle: five shelters, realistic
-families, menus and Sundays for review and feedback. People use
+families, menus and Signups for review and feedback. People use
 555-01xx numbers and realistic names, no numbers in names.
 Organizer login: +1 555-010-0001. Setup access: +1 555-010-0002.
 """
@@ -49,7 +49,7 @@ MENUS = [
 
 
 class Command(BaseCommand):
-    help = "Seed Annalakshmi shelters, families, menus and Sundays."
+    help = "Seed Annalakshmi shelters, families, menus and Signups."
 
     def handle(self, *args, **options):
         program = get_default_program()
@@ -166,7 +166,7 @@ class Command(BaseCommand):
         party.menu_items.set(MenuItem.objects.all()[:4])
 
         # Correct any future shifts seeded on a wrong weekday
-        # (service day is Sunday), then top up the next 12 Sundays.
+        # (service day is Signup), then top up the next 12 Signups.
         fixed = fix_non_sunday_shifts(shelter_list, today=today)
         if fixed["moved"] or fixed["deleted"] or fixed["skipped"]:
             self.stdout.write(f"Shift dates fixed: {fixed}")
@@ -175,6 +175,6 @@ class Command(BaseCommand):
             shifts_created += len(generate_shifts(shelter, weeks=12))
         self.stdout.write(self.style.SUCCESS(
             f"Seeded {len(shelters)} shelters, {len(families)} families, "
-            f"{created} service records, {shifts_created} new Sunday shifts. "
+            f"{created} service records, {shifts_created} new signups. "
             f"Organizer +15550100001, organizer with setup "
             f"access +15550100002 (OTP; dev_code shown in DEBUG)."))

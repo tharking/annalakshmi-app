@@ -12,18 +12,18 @@ import type {
 } from '../api/types';
 import {
   autoSchedulingEligibleFrom, BatchSummary, eligibilityText,
-  lastSuccessfulCookingPartyDate, mainShelterOf, offeredSundayOf,
-  offeredSundayText, schedulingModeOf,
+  lastSuccessfulCookingPartyDate, mainShelterOf, offeredSignupOf,
+  offeredSignupText, schedulingModeOf,
 } from '../components/guardrails';
 import {
-  Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow,
+  AppIcon, Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow,
   Loading, LogoHeader, Notice, Screen, ShelterPicker, TextField, ToggleRow,
 } from '../components/ui';
-import { GenerateSundaysButton } from '../components/GenerateSundays';
+import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
-import { typography } from '../theme';
+import { colors, typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
 import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
 import { joinedViaLabel, roleLabel, statusLabel } from '../utils/labels';
@@ -209,7 +209,7 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
           ? `Signed in as •••${user.phone.slice(-4)}. ` : ''}
         Join as a volunteer family.
         If an organizer added you by phone before, signing in with
-        that number brings back your past Sundays.
+        that number brings back your past Signups.
       </Text>
       <Card>
         <Text style={typography.heading}>Join as a volunteer family</Text>
@@ -300,7 +300,7 @@ export function ManageHubScreen() {
         {currentProgram.brand_name ?? currentProgram.name} · {roleSummary(currentProgram)}
       </Text>
       {isSupervisor ? (<>
-        <ListRow icon="calendar" title="Sundays"
+        <ListRow icon="calendar" title="Signups"
           subtitle="One list: needs action, open, cook together"
           badgeCount={(att?.applications_pending ?? 0)
             + (att?.unfilled_14d ?? 0)}
@@ -317,19 +317,14 @@ export function ManageHubScreen() {
             + (att?.recognition_drafts ?? 0)
             + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
-        <ListRow icon="people-circle" title="Waitlist"
-          subtitle="Families waiting for a Sunday"
-          badgeCount={att?.waitlist_waiting ?? 0}
-          onPress={() => navigation.navigate('Waitlist',
-            { organizer: true })} />
         <ListRow icon="settings" title="Setup"
           badgeCount={(att?.duplicate_reviews_open ?? 0)
             + (att?.claim_conflicts_open ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
-        <GenerateSundaysButton onDone={() => shelters.reload()} />
+        <GenerateSignupsButton onDone={() => shelters.reload()} />
       </>) : null}
       {!isSupervisor && (isCoordinator || isOrganizer) ? (<>
-        <ListRow icon="calendar" title="Sundays"
+        <ListRow icon="calendar" title="Signups"
           subtitle="One list: needs action, open, cook together"
           badgeCount={(att?.applications_pending ?? 0)
             + (att?.unfilled_14d ?? 0)}
@@ -346,11 +341,6 @@ export function ManageHubScreen() {
             + (att?.recognition_drafts ?? 0)
             + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
-        <ListRow icon="people-circle" title="Waitlist"
-          subtitle="Families waiting for a Sunday"
-          badgeCount={att?.waitlist_waiting ?? 0}
-          onPress={() => navigation.navigate('Waitlist',
-            { organizer: true })} />
       </>) : null}
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}
@@ -358,7 +348,7 @@ export function ManageHubScreen() {
       {!isSupervisor && (isCoordinator || isOrganizer) ? (
         <Text style={typography.small}>
           You organize {myShelters.length} {myShelters.length === 1 ? 'shelter' : 'shelters'}.
-          Sunday assignments, asks to serve, main-shelter families, menus and
+          Signup assignments, asks to serve, main-shelter families, menus and
           thank-you approval for your shelter are under Manage shelter.
         </Text>
       ) : null}
@@ -367,9 +357,9 @@ export function ManageHubScreen() {
         : myShelters.length === 0
           ? <EmptyState title="No shelters to manage"
               message={isSupervisor
-                ? 'Add the first shelter to start scheduling Sundays.'
-                : 'No shelter is assigned to you yet. Ask an organizer, then check Sundays.'}
-              actionTitle={isSupervisor ? 'Add a shelter' : 'See Sundays'}
+                ? 'Add the first shelter to start scheduling Signups.'
+                : 'No shelter is assigned to you yet. Ask an organizer, then check Signups.'}
+              actionTitle={isSupervisor ? 'Add a shelter' : 'See Signups'}
               onAction={() => (isSupervisor
                 ? navigation.navigate('ShelterEdit', {})
                 : navigation.navigate('Tabs',
@@ -416,7 +406,7 @@ export function SetupHubScreen() {
         subtitle="Add many families from a list"
         onPress={() => navigation.navigate('VolunteerImport')} />
       <ListRow icon="cloud-upload" title="Import past meals"
-        subtitle="Sundays served before this app"
+        subtitle="Signups served before this app"
         onPress={() => navigation.navigate('HistoryImport')} />
       <ListRow icon="people" title="Family cleanup"
         subtitle="Merge duplicates, remove name-only records"
@@ -443,15 +433,12 @@ export function SetupHubScreen() {
           + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
         onPress={() => navigation.navigate('Volunteers',
           { filter: 'auto_requested' })} />
-      <ListRow icon="people-circle" title="Organizers"
-        subtitle="Who can organize, and for which shelters"
-        onPress={() => navigation.navigate('Supervisors')} />
+      <ListRow icon="people-circle" title="Program settings"
+        subtitle="Organizer numbers and blocked numbers"
+        onPress={() => navigation.navigate('ProgramSettings')} />
       <ListRow icon="add-circle" title="Add shelter"
         subtitle="A new place your families serve"
         onPress={() => navigation.navigate('ShelterEdit', {})} />
-      <ListRow icon="options" title="Annalakshmi settings"
-        subtitle="Name, city and the signup link families see"
-        onPress={() => navigation.navigate('ProgramSettings')} />
       <ListRow icon="share-social" title="WhatsApp / Facebook / Instagram"
         subtitle="Accounts used for messages and thank-you posts"
         onPress={() => navigation.navigate('ChannelSettings')} />
@@ -575,7 +562,7 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
       {savedShelter ? (
         <Card>
           <Text style={typography.heading}>Next steps</Text>
-          <GenerateSundaysButton shelterId={savedShelter.id}
+          <GenerateSignupsButton shelterId={savedShelter.id}
             shelterName={savedShelter.name} />
           <Button title="Add volunteers" variant="secondary"
             onPress={() => navigation.navigate('Volunteers')} />
@@ -620,23 +607,39 @@ export function VolunteersScreen({ route }: {
   const [showAll, setShowAll] = useState(false);
   // No filter tabs (Kamal, Dec 23 2026): top alerts tap into a
   // removable filter chip by the search box.
-  const [alertFilter, setAlertFilter] = useState<
-    'needs_name' | 'inactive' | 'auto_requested' | 'auto_on'
-    | 'organizers' | undefined>(route?.params?.filter);
+  type ShowFilter = 'needs_name' | 'inactive' | 'auto_requested'
+    | 'auto_on' | 'organizers';
+  const [showFilters, setShowFilters] = useState<ShowFilter[]>(
+    route?.params?.filter ? [route.params.filter] : []);
   const [sortBy, setSortBy] = useState<
     'longest' | 'name' | 'most'>('longest');
-  const [mainShelterFilter, setMainShelterFilter] =
-    useState<string>('all');
+  const [mainShelterFilters, setMainShelterFilters] =
+    useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   useEffect(() => {
-    if (route?.params?.filter) setAlertFilter(route.params.filter);
+    if (route?.params?.filter) {
+      setShowFilters((f) => f.includes(route.params!.filter!)
+        ? f : [...f, route.params!.filter!]);
+    }
   }, [route?.params?.filter]);
+  const toggleShow = (f: ShowFilter) => {
+    setShowFilters((cur) => cur.includes(f)
+      ? cur.filter((x) => x !== f) : [...cur, f]);
+    setShowAll(false);
+  };
+  const toggleShelter = (name: string) => {
+    setMainShelterFilters((cur) => cur.includes(name)
+      ? cur.filter((x) => x !== name) : [...cur, name]);
+    setShowAll(false);
+  };
   const allMembers = members.data ?? [];
   const memberName = (m: (typeof allMembers)[number]) =>
     m.family_name ?? m.family?.name;
   const needsNameCount = allMembers.filter(
     (m) => isUnnamed(memberName(m))).length;
-  // No scheduled Sunday and none in the last 3 months.
+  // No scheduled Signup and none in the last 3 months.
   const isInactive = (m: (typeof allMembers)[number]) => {
     const scheduled = m.fairness?.has_upcoming_accepted_shift
       || m.offered_sunday || m.auto_scheduling?.offered_sunday;
@@ -677,15 +680,17 @@ export function VolunteersScreen({ route }: {
   const mainShelters = [...new Set(allMembers
     .map(mainShelterName).filter(Boolean))] as string[];
   const visibleMembers = [...allMembers]
-    .filter((m) => !alertFilter
-      || (alertFilter === 'needs_name' ? isUnnamed(memberName(m))
-        : alertFilter === 'inactive' ? isInactive(m)
-        : alertFilter === 'auto_requested'
+    // Several filters at once: every Show filter must match;
+    // main shelters are any-of (a family has one main shelter).
+    .filter((m) => showFilters.every((f) => (
+      f === 'needs_name' ? isUnnamed(memberName(m))
+        : f === 'inactive' ? isInactive(m)
+        : f === 'auto_requested'
           ? Boolean(m.auto_scheduling_requested)
-          : alertFilter === 'auto_on' ? Boolean(m.auto_scheduling_on)
-          : Boolean(m.is_organizer)))
-    .filter((m) => mainShelterFilter === 'all'
-      || mainShelterName(m) === mainShelterFilter)
+          : f === 'auto_on' ? Boolean(m.auto_scheduling_on)
+          : Boolean(m.is_organizer))))
+    .filter((m) => mainShelterFilters.length === 0
+      || mainShelterFilters.includes(mainShelterName(m) ?? ''))
     .filter(matchesQuery)
     .sort((a, b) => {
       if (sortBy === 'name') {
@@ -701,6 +706,21 @@ export function VolunteersScreen({ route }: {
         - (da ?? Number.MAX_SAFE_INTEGER);
     });
 
+  const showLabels: Record<ShowFilter, string> = {
+    needs_name: `Needs name (${needsNameCount})`,
+    inactive: `No Signup in 3 months (${inactiveCount})`,
+    auto_on: 'Auto-scheduling on',
+    auto_requested: 'Asked for auto-scheduling',
+    organizers: 'Organizers',
+  };
+  const sortLabels = { longest: 'Longest since serving',
+    name: 'Name', most: 'Most in 12 months' } as const;
+  const activeCount = showFilters.length + mainShelterFilters.length
+    + (query.trim() ? 1 : 0) + (sortBy !== 'longest' ? 1 : 0);
+  const clearAllFilters = () => {
+    setShowFilters([]); setMainShelterFilters([]);
+    setQuery(''); setSortBy('longest'); setShowAll(false);
+  };
   const add = async () => {
     if (!slug) return;
     if (!looksLikePhone(phone)) { setError('Enter a valid mobile number with country code.'); return; }
@@ -713,7 +733,7 @@ export function VolunteersScreen({ route }: {
       });
       void added;
       setNotice(name.trim()
-        ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Sundays and party links reach them on WhatsApp, no app needed.`
+        ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Signups and party links reach them on WhatsApp, no app needed.`
         : 'Family added.');
       setName(''); setPhone(''); setEmail('');
       await members.reload();
@@ -723,28 +743,57 @@ export function VolunteersScreen({ route }: {
 
   return (
     <Screen>
-      <Text style={typography.title}>Volunteers</Text>
-      <Text style={typography.small}>
-        Volunteer families in {currentProgram?.brand_name ?? currentProgram?.name}.
-        Phone-only volunteers need no account; if that phone later signs
-        up, the record is claimed with history preserved.
-      </Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label="Add" selected={addOpen}
-          onPress={() => setAddOpen(!addOpen)} />
-        <Chip label="Share signup link" onPress={() => {
-          const url = absoluteSignupUrl(
-            currentProgram?.signup_url, slug);
-          void shareOrCopy(
-            `Join Annalakshmi and cook a meal for a local shelter: ${url}`)
-            .then((r) => setNotice(r === 'copied'
-              ? 'Signup link copied. Paste it anywhere to share.'
-              : r === 'shared' ? 'Signup link shared.'
-                : `Copy this signup link: ${url}`));
-        }} />
-        <Chip label="Upload"
-          onPress={() => navigation.navigate('VolunteerImport')} />
+      <View style={{ flexDirection: 'row', alignItems: 'center',
+        justifyContent: 'space-between' }}>
+        <Text style={typography.title}>Volunteers</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Chip label={activeCount
+              ? `Filter (${activeCount})` : 'Filter'}
+            selected={filterOpen || activeCount > 0}
+            onPress={() => setFilterOpen(!filterOpen)} />
+          <Pressable accessibilityRole="button"
+            accessibilityLabel="Add, upload or invite volunteers"
+            accessibilityState={{ expanded: plusOpen }}
+            onPress={() => setPlusOpen(!plusOpen)}
+            style={({ pressed }) => [{
+              width: 44, height: 44, borderRadius: 22,
+              alignItems: 'center', justifyContent: 'center',
+              backgroundColor: plusOpen ? colors.purple
+                : colors.purpleTint,
+            }, pressed && { opacity: 0.8 }]}>
+            <AppIcon name="add" size={26}
+              color={plusOpen ? '#fff' : colors.purple} />
+          </Pressable>
+        </View>
       </View>
+      {plusOpen ? (
+        <Card>
+          <ListRow icon="person-add" title="Add volunteer"
+            subtitle="Add one family by phone number"
+            onPress={() => { setPlusOpen(false); setAddOpen(true); }} />
+          <ListRow icon="cloud-upload" title="Upload volunteers"
+            subtitle="Import a list of families"
+            onPress={() => {
+              setPlusOpen(false);
+              navigation.navigate('VolunteerImport');
+            }} />
+          <ListRow icon="share-social" title="Invite volunteers"
+            subtitle="Share the signup link so families join themselves"
+            onPress={() => {
+              setPlusOpen(false);
+              const url = absoluteSignupUrl(
+                currentProgram?.signup_url, slug);
+              void shareOrCopy(
+                `Join Annalakshmi and cook a meal for a local shelter: ${url}`)
+                .then((r) => setNotice(r === 'copied'
+                  ? 'Signup link copied. Paste it anywhere to share.'
+                  : r === 'shared' ? 'Signup link shared.'
+                    : `Copy this signup link: ${url}`));
+            }} />
+        </Card>
+      ) : null}
+      {!addOpen && notice ? <Notice message={notice} tone="success" /> : null}
+      {!addOpen && error ? <Notice message={error} tone="error" /> : null}
       {addOpen ? (
         <Card>
           <Text style={typography.heading}>Add a volunteer by phone</Text>
@@ -767,70 +816,83 @@ export function VolunteersScreen({ route }: {
           <Button title="Add volunteer" onPress={add} loading={busy} />
         </Card>
       ) : null}
-      <Text style={typography.small}>Sort</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {([['longest', 'Longest since serving'], ['name', 'Name'],
-          ['most', 'Most in 12 months']] as const).map(([v, label]) => (
-          <Chip key={v} label={label} selected={sortBy === v}
-            onPress={() => setSortBy(v)} />
-        ))}
-      </View>
-      <Text style={typography.small}>Show</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label="Everyone" selected={!alertFilter}
-          onPress={() => setAlertFilter(undefined)} />
-        <Chip label="Auto-scheduling on"
-          selected={alertFilter === 'auto_on'}
-          onPress={() => setAlertFilter('auto_on')} />
-        <Chip label="Asked for auto-scheduling"
-          selected={alertFilter === 'auto_requested'}
-          onPress={() => setAlertFilter('auto_requested')} />
-        <Chip label="Organizers" selected={alertFilter === 'organizers'}
-          onPress={() => setAlertFilter('organizers')} />
-      </View>
-      {mainShelters.length ? (<>
-        <Text style={typography.small}>Main shelter</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          <Chip label="All main shelters"
-            selected={mainShelterFilter === 'all'}
-            onPress={() => setMainShelterFilter('all')} />
-          {mainShelters.map((name) => (
-            <Chip key={name} label={name}
-              selected={mainShelterFilter === name}
-              onPress={() => setMainShelterFilter(name)} />
-          ))}
-        </View>
-      </>) : null}
+      {filterOpen ? (
+        <Card>
+          <Text style={typography.heading}>Sort</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {([['longest', 'Longest since serving'], ['name', 'Name'],
+              ['most', 'Most in 12 months']] as const).map(([v, label]) => (
+              <Chip key={v} label={label} selected={sortBy === v}
+                onPress={() => setSortBy(v)} />
+            ))}
+          </View>
+          <Text style={typography.heading}>Show</Text>
+          <Text style={typography.small}>
+            Pick as many as you like. A family must match all of them.
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {(Object.keys(showLabels) as ShowFilter[]).map((f) => (
+              <Chip key={f} label={showLabels[f]}
+                selected={showFilters.includes(f)}
+                onPress={() => toggleShow(f)} />
+            ))}
+          </View>
+          {mainShelters.length ? (<>
+            <Text style={typography.heading}>Main shelter</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {mainShelters.map((name) => (
+                <Chip key={name} label={name}
+                  selected={mainShelterFilters.includes(name)}
+                  onPress={() => toggleShelter(name)} />
+              ))}
+            </View>
+          </>) : null}
+          <Button title="Done" variant="secondary"
+            onPress={() => setFilterOpen(false)} />
+        </Card>
+      ) : null}
       {needsNameCount ? (
         <Pressable accessibilityRole="button"
           accessibilityLabel={`Show ${needsNameCount} volunteers who need a name`}
-          onPress={() => { setAlertFilter('needs_name'); setShowAll(false); }}>
+          onPress={() => { if (!showFilters.includes('needs_name')) toggleShow('needs_name'); }}>
           <Notice tone="error"
             message={`⚠ ${needsNameCount} volunteer${needsNameCount === 1 ? ' needs' : 's need'} a name — tap to show`} />
         </Pressable>
       ) : null}
       {inactiveCount ? (
         <Pressable accessibilityRole="button"
-          accessibilityLabel={`Show ${inactiveCount} families with no scheduled Sunday and none in the last 3 months`}
-          onPress={() => { setAlertFilter('inactive'); setShowAll(false); }}>
+          accessibilityLabel={`Show ${inactiveCount} families with no scheduled Signup and none in the last 3 months`}
+          onPress={() => { if (!showFilters.includes('inactive')) toggleShow('inactive'); }}>
           <Notice
-            message={`⚠ ${inactiveCount} famil${inactiveCount === 1 ? 'y' : 'ies'}: no Sunday scheduled, none in 3 months — tap to show`} />
+            message={`⚠ ${inactiveCount} famil${inactiveCount === 1 ? 'y' : 'ies'}: no Signup scheduled, none in 3 months — tap to show`} />
         </Pressable>
       ) : null}
       <TextField label="Search volunteers" value={query}
         onChangeText={(value) => { setQuery(value); setShowAll(false); }}
         placeholder="Name, member, phone, main shelter, city"
         autoCapitalize="none" />
-      {alertFilter ? (
-        <View style={{ flexDirection: 'row' }}>
-          <Chip
-            label={alertFilter === 'needs_name'
-              ? `Needs name (${needsNameCount}) ✕`
-              : alertFilter === 'inactive'
-                ? `No Sunday in 3 months (${inactiveCount}) ✕`
-                : `${alertFilter.replace(/_/g, ' ')} ✕`}
-            selected
-            onPress={() => { setAlertFilter(undefined); setShowAll(false); }} />
+      {activeCount ? (
+        <View style={{ gap: 6 }}>
+          <Text style={typography.small}>Active filters</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {showFilters.map((f) => (
+              <Chip key={f} label={`${showLabels[f]} ✕`} selected
+                onPress={() => toggleShow(f)} />
+            ))}
+            {mainShelterFilters.map((name) => (
+              <Chip key={name} label={`${name} ✕`} selected
+                onPress={() => toggleShelter(name)} />
+            ))}
+            {query.trim() ? (
+              <Chip label={`Search: ${query.trim()} ✕`} selected
+                onPress={() => { setQuery(''); setShowAll(false); }} />
+            ) : null}
+            {sortBy !== 'longest' ? (
+              <Chip label={`Sort: ${sortLabels[sortBy]} ✕`} selected
+                onPress={() => setSortBy('longest')} />
+            ) : null}
+            <Chip label="Clear all" onPress={clearAllFilters} />
+          </View>
         </View>
       ) : null}
       {members.data ? <Text style={typography.small}>
@@ -859,9 +921,9 @@ export function VolunteersScreen({ route }: {
           : visibleMembers.length === 0
             ? <EmptyState
                 title="No volunteers match"
-                message="Clear the search or filter to see everyone."
-                actionTitle="Clear search and filter"
-                onAction={() => { setQuery(''); setAlertFilter(undefined); }} />
+                message="Clear a filter above, or clear all, to see everyone."
+                actionTitle="Clear all filters"
+                onAction={clearAllFilters} />
             : visibleMembers.slice(0, showAll ? undefined : 50).map((m) => (
             <Pressable key={String(m.id)}
               accessibilityRole="button"
@@ -870,7 +932,7 @@ export function VolunteersScreen({ route }: {
                 'VolunteerDetail', { familyId: (m.family_id ?? m.family!.id) })}>
               <Card>
                 {/* Row shows only: family, member names, days
-                    since last Sunday, Sundays in last 12 months,
+                    since last Signup, Signups in last 12 months,
                     main shelter if any (Kamal, Dec 23 2026). */}
                 <Text style={typography.body}>
                   {displayName(m.family_name ?? m.family?.name)} — Edit ›
@@ -997,7 +1059,7 @@ export function VolunteerDetailScreen(
     const ok = await confirmAction(
       hard ? 'Delete volunteer record?' : 'Remove this family?',
       hard
-        ? 'Hard delete removes the family record entirely. It is refused if they have service/Sunday history or other program/role ties. The login user, if any, is kept.'
+        ? 'Hard delete removes the family record entirely. It is refused if they have service/Signup history or other program/role ties. The login user, if any, is kept.'
         : 'This removes the family from Annalakshmi volunteering. History is kept and they can be re-added.',
       hard ? 'Delete' : 'Remove');
     if (!ok) return;
@@ -1070,7 +1132,7 @@ export function VolunteerDetailScreen(
     const ok = await confirmAction(
       `Remove ${m.name} from this family?`,
       'They will no longer be listed as a family member. '
-      + 'The family\'s Sunday history stays with the family.',
+      + 'The family\'s Signup history stays with the family.',
       'Remove member');
     if (!ok) return;
     setMemberBusy(true);
@@ -1087,38 +1149,6 @@ export function VolunteerDetailScreen(
         'Family member was not removed. Nothing was changed.'));
     } finally { setMemberBusy(false); }
   };
-  /** Organizer only: this whole screen is organizer-only, and the
-   * backend 404s promote/demote for everyone else. */
-  const toggleOrganizer = async (m: SupervisorFamilyMember) => {
-    if (!slug) return;
-    const promote = !m.is_organizer;
-    const ok = await confirmAction(
-      promote ? `Make ${m.name} an organizer?`
-        : `Remove organizer access for ${m.name}?`,
-      promote
-        ? 'Signing in from this number will show the organizer '
-          + 'view for all shelters. No WhatsApp message is sent.'
-        : 'This removes all organizer access for this number: '
-          + 'setup access and every shelter. The family and its '
-          + 'Sunday history stay as they are.',
-      promote ? 'Make organizer' : 'Remove access');
-    if (!ok) return;
-    setMemberBusy(true);
-    setMemberError(undefined); setMemberNotice(undefined);
-    try {
-      await api.setProgramFamilyMemberOrganizer(
-        slug, familyId, m.id, promote ? 'promote' : 'demote');
-      setMemberNotice(promote
-        ? `${m.name} is now an organizer.`
-        : `${m.name} is now volunteer only.`);
-      await detail.reload();
-    } catch (e) {
-      setMemberError(errText(e,
-        'Organizer access was not changed. Nothing was changed.'));
-    } finally { setMemberBusy(false); }
-  };
-
-
   const saveAutoConfig = async () => {
     if (!slug) return;
     const parse = (v: string) => {
@@ -1157,7 +1187,7 @@ export function VolunteerDetailScreen(
       ?? (shelters.data ?? []).find(
         (sh) => String(sh.id) === existingMain.id);
     if (turnOn && !shelter) {
-      setAutoError('Pick the main shelter first — Sundays there '
+      setAutoError('Pick the main shelter first — Signups there '
         + 'are the ones offered automatically.');
       return;
     }
@@ -1178,10 +1208,10 @@ export function VolunteerDetailScreen(
       turnOn
         ? `Family: ${familyName}\n`
           + `Main shelter: ${shelter?.name}\n\n`
-          + 'Sundays at the main shelter may be offered to this '
+          + 'Signups at the main shelter may be offered to this '
           + 'family automatically on WhatsApp, starting with the '
-          + 'next open Sunday. Nearby shelters that still need a '
-          + 'family that Sunday are grouped into the same cooking '
+          + 'next open Signup. Nearby shelters that still need a '
+          + 'family that Signup are grouped into the same cooking '
           + 'party when they accept.\n'
           + (eligibleFrom
             && eligibleFrom > new Date().toISOString().slice(0, 10)
@@ -1194,9 +1224,9 @@ export function VolunteerDetailScreen(
         : `Family: ${familyName}\n`
           + `Main shelter: ${shelter?.name ?? existingMain.name
             ?? 'not set'}\n\n`
-          + 'No Sundays will be offered automatically. They can '
-          + 'still pick Sundays themselves and will still get '
-          + 'confirmations and reminders for Sundays they chose. '
+          + 'No Signups will be offered automatically. They can '
+          + 'still pick Signups themselves and will still get '
+          + 'confirmations and reminders for Signups they chose. '
           + 'You can turn auto-scheduling back on any time.',
       turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
@@ -1209,36 +1239,36 @@ export function VolunteerDetailScreen(
             + `(main shelter: ${shelter?.name}).`
           : 'Organizer turned off auto-scheduling in the app.',
         shelter?.id ?? existingMain.id);
-      const offered = offeredSundayOf(
+      const offered = offeredSignupOf(
         result.auto_scheduling, result, result.whatsapp_opt_in);
       const reason = ({
-        already_accepted: 'They already hold an upcoming Sunday '
+        already_accepted: 'They already hold an upcoming Signup '
           + 'at the main shelter.',
-        no_open_sunday: 'There is no open Sunday at the main '
+        no_open_sunday: 'There is no open Signup at the main '
           + 'shelter to offer yet.',
         no_open_sunday_on_or_after_eligibility_date:
-          'Open Sundays fall inside the one-week wait, so none '
+          'Open Signups fall inside the one-week wait, so none '
           + 'was offered yet.',
         unknown: 'WhatsApp agreement is still unknown, so no '
-          + 'Sunday message can be sent yet.',
+          + 'Signup message can be sent yet.',
         opted_out: 'They have opted out of WhatsApp messages, so '
-          + 'no Sunday was offered.',
+          + 'no Signup was offered.',
         membership_not_active: 'Their membership is not active, '
-          + 'so no Sunday was offered.',
+          + 'so no Signup was offered.',
         no_adult_contact: 'No adult contact number is on file, '
-          + 'so no Sunday was offered.',
+          + 'so no Signup was offered.',
         minor_no_adult_contact: 'No adult contact number is on '
-          + 'file, so no Sunday was offered.',
+          + 'file, so no Signup was offered.',
       } as Record<string, string>)[result.offer_reason ?? ''];
       setAutoNotice(turnOn
         ? `Auto-scheduling is on for ${familyName} `
           + `(main shelter: ${result.main_shelter_name
             ?? shelter?.name}).`
           + (offered
-            ? ` Offered Sunday: ${offeredSundayText(offered)}.`
-            : ` No Sunday offered yet.${reason ? ` ${reason}` : ''}`)
+            ? ` Offered Signup: ${offeredSignupText(offered)}.`
+            : ` No Signup offered yet.${reason ? ` ${reason}` : ''}`)
         : `Auto-scheduling is off for ${familyName}. `
-          + 'They can still pick Sundays themselves.');
+          + 'They can still pick Signups themselves.');
       await detail.reload();
     } catch (e) {
       setAutoError(errText(e,
@@ -1260,7 +1290,7 @@ export function VolunteerDetailScreen(
       ? (shelters.data ?? []).find(
         (sh) => String(sh.id) === autoMain.id)?.name
       : undefined);
-  const autoOffered = offeredSundayOf(
+  const autoOffered = offeredSignupOf(
     detail.data?.auto_scheduling, optIn, detail.data);
   const autoLastParty = lastSuccessfulCookingPartyDate({
     serviceRecords: history.data?.service_records,
@@ -1334,15 +1364,6 @@ export function VolunteerDetailScreen(
               <Button title={`Remove ${m.name}`} variant="ghost"
                 disabled={memberBusy || m.is_primary}
                 onPress={() => void removeMember(m)} />
-              {m.phone && !m.is_minor ? (
-                <Button
-                  title={m.is_organizer
-                    ? `Demote ${m.name} to volunteer`
-                    : `Promote ${m.name} to organizer`}
-                  variant="secondary"
-                  disabled={memberBusy}
-                  onPress={() => void toggleOrganizer(m)} />
-              ) : null}
             </View>
             {m.is_primary ? (
               <Text style={typography.small}>
@@ -1429,8 +1450,8 @@ export function VolunteerDetailScreen(
           <Chip label={autoOn ? 'On' : 'Off'} selected={autoOn} />
           <Text style={typography.body}>
             {autoOn
-              ? 'Sundays may be offered automatically.'
-              : 'Off by default — no Sundays are offered '
+              ? 'Signups may be offered automatically.'
+              : 'Off by default — no Signups are offered '
                 + 'automatically.'}
           </Text>
         </View>
@@ -1445,12 +1466,12 @@ export function VolunteerDetailScreen(
           <>
             {autoOffered ? (
               <Text style={typography.body}>
-                Offered Sunday: {offeredSundayText(autoOffered)} —
+                Offered Signup: {offeredSignupText(autoOffered)} —
                 waiting for the family&apos;s reply.
               </Text>
             ) : (
               <Text style={typography.small}>
-                No Sunday offered yet.
+                No Signup offered yet.
               </Text>
             )}
             <Text style={typography.small}>
@@ -1475,10 +1496,10 @@ export function VolunteerDetailScreen(
             <Text style={typography.small}>
               The family can also turn this on or off
               themselves once a main shelter is set. Pick their
-              main shelter first — Sundays there are the ones
+              main shelter first — Signups there are the ones
               offered automatically, with nearby shelters
               grouped into the same cooking party. They can
-              still pick Sundays themselves either way.
+              still pick Signups themselves either way.
             </Text>
             <Text style={typography.body}>
               Main shelter (pick before turning on)
@@ -1534,7 +1555,7 @@ export function VolunteerDetailScreen(
         <Button title="Save" variant="secondary" loading={autoBusy}
           onPress={() => void saveAutoConfig()} />
       </Card>
-      <Text style={typography.heading}>Sunday history</Text>
+      <Text style={typography.heading}>Signup history</Text>
       {history.loading ? <Loading />
         : history.error ? <ErrorState message={history.error} onRetry={history.reload} />
         : (
@@ -1547,7 +1568,7 @@ export function VolunteerDetailScreen(
             ) : null}
             <Text style={typography.body}>Upcoming</Text>
             {(history.data?.upcoming_shifts ?? []).length === 0
-              ? <Text style={typography.small}>No upcoming Sundays.</Text>
+              ? <Text style={typography.small}>No upcoming Signups.</Text>
               : groupOffers(history.data!.upcoming_shifts).map((group) => (
                 <Card key={group.key}>
                   <Text style={typography.body}>
@@ -1564,7 +1585,7 @@ export function VolunteerDetailScreen(
                 </Card>))}
             <Text style={typography.body}>Past</Text>
             {(history.data?.past_shifts ?? []).length === 0
-              ? <Text style={typography.small}>No past Sundays yet.</Text>
+              ? <Text style={typography.small}>No past Signups yet.</Text>
               : groupOffers(history.data!.past_shifts).map((group) => (
                 <Card key={group.key}>
                   <Text style={typography.body}>
@@ -1581,7 +1602,7 @@ export function VolunteerDetailScreen(
                 </Card>))}
             {(history.data?.service_records ?? []).length ? (
               <>
-                <Text style={typography.body}>Sundays served</Text>
+                <Text style={typography.body}>Signups served</Text>
                 {groupServiceRecords(history.data!.service_records).map((group) => (
                   <Card key={group.key}>
                     <Text style={typography.body}>
@@ -1772,175 +1793,3 @@ export function VolunteerImportScreen() {
   );
 }
 
-/** Organizers list. Appoint/remove is global-admin only. */
-export function SupervisorsScreen() {
-  const navigation = useNav();
-  const { currentProgram, isAdmin } = useAuth();
-  const shelters = useAsync(
-    () => (currentProgram?.slug
-      ? api.shelters(currentProgram.slug) : Promise.resolve([])),
-    [currentProgram?.slug]);
-  const slug = currentProgram?.slug;
-  const supervisors = useAsync(
-    () => (slug ? api.programSupervisors(slug) : Promise.resolve([])), [slug]);
-  const [phone, setPhone] = useState('');
-  const [name, setName] = useState('');
-  const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-
-  const add = async () => {
-    if (!slug) return;
-    if (!looksLikePhone(phone)) { setError('Enter a valid mobile number.'); return; }
-    setBusy(true); setError(undefined); setNotice(undefined);
-    try {
-      await api.addProgramSupervisor(slug, phone.trim(), name.trim() || undefined);
-      setNotice('Organizer appointed. No volunteer profile was created for them.');
-      setPhone(''); setName('');
-      await supervisors.reload();
-    } catch (e) { setError(errText(e, 'Could not appoint that organizer.')); }
-    finally { setBusy(false); }
-  };
-  const remove = async (userId: Id, label: string) => {
-    if (!slug) return;
-    const ok = await confirmAction('Remove organizer?',
-      `${label} will lose all organizer access: setup access and every shelter. Other organizers keep working.`,
-      'Remove');
-    if (!ok) return;
-    setBusy(true); setError(undefined);
-    try { await api.removeProgramSupervisor(slug, userId); await supervisors.reload(); }
-    catch (e) { setError(errText(e, 'Could not remove that organizer.')); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <Screen>
-      <Text style={typography.title}>Organizers</Text>
-      <TextField label="Search organizers" value={query} onChangeText={setQuery}
-        placeholder="Type a name" autoCapitalize="none" />
-      {supervisors.loading ? <Loading />
-        : supervisors.error ? <ErrorState message={supervisors.error} onRetry={supervisors.reload} />
-        : (supervisors.data ?? []).length === 0
-          ? <EmptyState title="No organizers listed"
-              message="Next: appoint an organizer below by phone." />
-          : (supervisors.data ?? []).filter(s => !query.trim() || (s.user_name ?? '').toLowerCase().includes(query.trim().toLowerCase())).map(s => (
-            <Card key={String(s.id)}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <Avatar name={s.user_name || 'Organizer'} />
-                <View>
-                  <Text style={typography.body}>{s.user_name || 'Organizer'}</Text>
-                  <Text style={typography.small}>Organizer with setup access, all shelters{s.is_active === false ? ' · inactive' : ''}</Text>
-                </View>
-              </View>
-              {isAdmin && s.is_active !== false ? (
-                <Button title="Remove organizer" variant="danger" disabled={busy}
-                  onPress={() => void remove(s.user, s.user_name || s.user_phone || 'This organizer')} />
-              ) : null}
-            </Card>))}
-      {isAdmin ? (
-        <Card>
-          <Text style={typography.heading}>Appoint an organizer with setup access (admin)</Text>
-          <TextField label="Name" value={name} onChangeText={setName} />
-          <TextField label="Mobile / WhatsApp number" value={phone}
-            onChangeText={setPhone} keyboardType="phone-pad"
-            hint="Creates a login only if needed — never a family/volunteer profile." />
-          <Button title="Appoint organizer" onPress={add} loading={busy} />
-        </Card>
-      ) : (
-        <Notice message="You can view organizers here. Ask a global admin to appoint or remove one." />
-      )}
-      <Card>
-        <Text style={typography.heading}>Organizers by shelter</Text>
-        {(shelters.data ?? []).map(s => (
-          <ListRow icon="home" key={String(s.id)} title={s.name}
-            subtitle="Organizers"
-            onPress={() => navigation.navigate('Coordinators',
-              { shelterId: s.id, shelterName: s.name })} />
-        ))}
-      </Card>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-    </Screen>
-  );
-}
-
-/** Organizers of one shelter (multiple allowed). Organizer adds/removes. */
-export function CoordinatorsScreen(
-  { route }: { route: { params: { shelterId: Id; shelterName?: string } } },
-) {
-  const { isSupervisor } = useAuth();
-  const { shelterId, shelterName } = route.params;
-  const coordinators = useAsync(
-    () => api.shelterCoordinators(shelterId), [shelterId]);
-  const [phone, setPhone] = useState('');
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-
-  const add = async () => {
-    if (!looksLikePhone(phone)) { setError('Enter a valid mobile number.'); return; }
-    setBusy(true); setError(undefined); setNotice(undefined);
-    try {
-      await api.addShelterCoordinator(shelterId, phone.trim(), name.trim() || undefined);
-      setNotice('Organizer appointed for this shelter. No volunteer profile was created.');
-      setPhone(''); setName('');
-      await coordinators.reload();
-    } catch (e) { setError(errText(e, 'Could not appoint that organizer.')); }
-    finally { setBusy(false); }
-  };
-  const remove = async (userId: Id, label: string) => {
-    const ok = await confirmAction('Remove organizer?',
-      `${label} will lose all organizer access: setup access and every shelter, not just this one. Other organizers keep working.`,
-      'Remove');
-    if (!ok) return;
-    setBusy(true); setError(undefined);
-    try { await api.removeShelterCoordinator(shelterId, userId); await coordinators.reload(); }
-    catch (e) { setError(errText(e, 'Could not remove that organizer.')); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <Screen>
-      <Text style={typography.title}>Organizers</Text>
-      {shelterName ? <Text style={typography.body}>
-        Organizers for {shelterName}. Removing one here removes
-        all their organizer access, for every shelter.
-      </Text> : null}
-      {coordinators.loading ? <Loading />
-        : coordinators.error ? <ErrorState message={coordinators.error} onRetry={coordinators.reload} />
-        : (coordinators.data ?? []).length === 0
-          ? <EmptyState title="No organizers yet"
-              message={isSupervisor ? 'Appoint one below by phone.' : 'Ask an organizer with setup access to appoint one.'} />
-          : (coordinators.data ?? []).map((c) => (
-            <Card key={String(c.id)}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <Avatar name={c.user_name || 'Organizer'} />
-                <View>
-                  <Text style={typography.body}>{c.user_name || 'Organizer'}</Text>
-                  <Text style={typography.small}>
-                    Organizer for this shelter{c.is_active === false ? ' · inactive' : ''}
-                  </Text>
-                </View>
-              </View>
-              {isSupervisor && c.is_active !== false ? (
-                <Button title="Remove organizer" variant="danger" disabled={busy}
-                  onPress={() => void remove(c.user, c.user_name || c.user_phone || 'This organizer')} />
-              ) : null}
-            </Card>))}
-      {isSupervisor ? (
-        <Card>
-          <Text style={typography.heading}>Appoint an organizer</Text>
-          <TextField label="Name" value={name} onChangeText={setName} />
-          <TextField label="Mobile / WhatsApp number" value={phone}
-            onChangeText={setPhone} keyboardType="phone-pad"
-            hint="Creates a login only if needed — never a family/volunteer profile." />
-          <Button title="Appoint organizer" onPress={add} loading={busy} />
-        </Card>
-      ) : null}
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-    </Screen>
-  );
-}

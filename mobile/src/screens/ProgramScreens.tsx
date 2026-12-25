@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as WebBrowser from 'expo-web-browser';
 import { ApiError, api } from '../api/client';
 import type {
-  ChannelConfig, ChannelTestResult, MetaConnectChannel,
+  AccessSettings, ChannelConfig, ChannelTestResult, MetaConnectChannel,
   MetaConnectHealth, MetaConnectSelectPayload, MetaConnectSession,
   MetaConnectStatus, MetaPage, MetaWhatsAppAccount,
   MetaWhatsAppPhoneNumber,
@@ -68,7 +68,122 @@ export function isSupervisorOfCurrent(
     || user?.supervised_program_slugs?.includes(programSlug));
 }
 
-/** Organizer: edit program name/branding/city shown on signup links. */
+
+/** Organizer numbers + blocked numbers. This card, on the
+ * organizer's Profile > Program settings page, is the only place
+ * either list changes. */
+function AccessSettingsCard({ slug }: { slug: string }) {
+  const access = useAsync(() => api.accessSettings(slug), [slug]);
+  const [orgName, setOrgName] = useState('');
+  const [orgPhone, setOrgPhone] = useState('');
+  const [blockPhone, setBlockPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const act = async (
+    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock',
+    phone: string, done: string, name?: string) => {
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await api.updateAccessSettings(slug, { action, phone, name });
+      setNotice(done);
+      await access.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That did not go through.');
+    } finally { setBusy(false); }
+  };
+  const data: AccessSettings | undefined = access.data;
+  return (<>
+    <Card>
+      <Text style={typography.heading}>Organizer access</Text>
+      <Text style={typography.small}>
+        Only these numbers see the organizer view when they sign in.
+        This is the only place organizer access changes.
+      </Text>
+      {access.loading ? <Loading />
+        : access.error ? <ErrorState message={access.error}
+            onRetry={access.reload} />
+        : (data?.organizers ?? []).map((o) => (
+          <View key={o.phone} style={{ gap: 4 }}>
+            <Text style={typography.body}>
+              {o.name || 'Organizer'} · {o.phone}
+              {o.is_self ? ' · you' : ''}
+            </Text>
+            {!o.is_self ? (
+              <Button title={`Remove ${o.name || o.phone}`}
+                variant="ghost" disabled={busy}
+                onPress={() => void (async () => {
+                  if (await confirmAction(
+                    'Remove organizer access?',
+                    `${o.name || o.phone} will become volunteer only. `
+                      + 'Their family and history stay.',
+                    'Remove access')) {
+                    await act('remove_organizer', o.phone,
+                      'Organizer access removed.');
+                  }
+                })()} />
+            ) : null}
+          </View>
+        ))}
+      <TextField label="New organizer name" value={orgName}
+        onChangeText={setOrgName} placeholder="e.g. Priya Sharma" />
+      <TextField label="New organizer mobile number" value={orgPhone}
+        onChangeText={setOrgPhone} keyboardType="phone-pad"
+        placeholder="+1 425 555 0123" />
+      <Button title="Add organizer" loading={busy}
+        onPress={() => void act('add_organizer', orgPhone.trim(),
+          'Organizer added. They see the organizer view when '
+            + 'they sign in from that number.',
+          orgName.trim() || undefined)
+          .then(() => { setOrgName(''); setOrgPhone(''); })} />
+    </Card>
+    <Card>
+      <Text style={typography.heading}>Blocked numbers</Text>
+      <Text style={typography.small}>
+        A blocked number cannot sign up to host, join, or deliver,
+        and is never auto-scheduled. Their family cannot bypass it
+        with another number. They can still sign in and see history.
+      </Text>
+      {(data?.blocked_numbers ?? []).length === 0
+        ? <Text style={typography.small}>No numbers blocked.</Text>
+        : (data?.blocked_numbers ?? []).map((b) => (
+          <View key={b.phone} style={{ gap: 4 }}>
+            <Text style={typography.body}>{b.phone}</Text>
+            <Button title={`Unblock ${b.phone}`} variant="ghost"
+              disabled={busy}
+              onPress={() => void act('unblock', b.phone,
+                'Number unblocked.')} />
+          </View>
+        ))}
+      <TextField label="Mobile number to block" value={blockPhone}
+        onChangeText={setBlockPhone} keyboardType="phone-pad"
+        placeholder="+1 425 555 0123" />
+      <Button title="Block number" variant="danger" loading={busy}
+        onPress={() => void (async () => {
+          if (await confirmAction('Block this number?',
+            'It cannot host, join, or deliver signups, and will '
+              + 'not be auto-scheduled.',
+            'Block number')) {
+            await act('block', blockPhone.trim(), 'Number blocked.');
+            setBlockPhone('');
+          }
+        })()} />
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      {(data?.audit ?? []).length ? (<>
+        <Text style={typography.heading}>Recent changes</Text>
+        {(data?.audit ?? []).slice(0, 5).map((a, i) => (
+          <Text key={`${a.created_at}-${i}`} style={typography.small}>
+            {a.action.replaceAll('_', ' ')} · {a.phone}
+            {a.actor_name ? ` · by ${a.actor_name}` : ''}
+          </Text>
+        ))}
+      </>) : null}
+    </Card>
+  </>);
+}
+
+/** Organizer: program settings, from Profile. */
 export function ProgramSettingsScreen() {
   const navigation = useNavigation<Nav>();
   const { currentProgram, refreshPrograms } = useAuth();
@@ -138,7 +253,8 @@ export function ProgramSettingsScreen() {
   };
   return (
     <Screen>
-      <Text style={typography.title}>Annalakshmi settings</Text>
+      <Text style={typography.title}>Program settings</Text>
+      <AccessSettingsCard slug={currentProgram.slug} />
       <Card>
         <Text style={typography.heading}>Signup link for new families</Text>
         <Text style={typography.small} selectable>
@@ -177,7 +293,7 @@ export function ProgramSettingsScreen() {
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
         <ToggleRow label="Auto-scheduling on"
-          description="Off pauses all automatic Sunday offers."
+          description="Off pauses all automatic Signup offers."
           value={auto.enabled}
           onChange={(v) => setAuto((a) => ({ ...a, enabled: v }))} />
         <TextField label="Gap after a cook (days)" value={auto.gap}
@@ -871,7 +987,7 @@ export function ChannelSettingsScreen() {
         <ToggleRow label="WhatsApp enabled for this program"
           value={Boolean(form.whatsapp_enabled)}
           onChange={(v) => set('whatsapp_enabled', v)}
-          description="Sunday invitations, reminders and codes send from this number." />
+          description="Signup invitations, reminders and codes send from this number." />
         <TextField label="Display number" value={text('whatsapp_display_number')}
           onChangeText={(v) => set('whatsapp_display_number', v)}
           keyboardType="phone-pad" placeholder="+1 425 555 0100" />
@@ -884,7 +1000,7 @@ export function ChannelSettingsScreen() {
         <TextField label="OTP template name" value={text('whatsapp_otp_template')}
           onChangeText={(v) => set('whatsapp_otp_template', v)} autoCapitalize="none"
           hint="Blank uses the deployment default template." />
-        <TextField label="Sunday invitation template name" value={text('whatsapp_offer_template')}
+        <TextField label="Signup invitation template name" value={text('whatsapp_offer_template')}
           onChangeText={(v) => set('whatsapp_offer_template', v)} autoCapitalize="none" />
         <TextField label="Reminder (1 month) template"
           value={text('whatsapp_reminder_1month_template')}

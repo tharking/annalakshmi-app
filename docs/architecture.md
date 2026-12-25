@@ -23,7 +23,7 @@ flowchart TB
     subgraph backend["Backend (Django + DRF)"]
         API["REST API<br/>/api/v1/ + OpenAPI /api/schema/"]
         AUTH["OTP auth<br/>WhatsApp code, DRF token"]
-        SCHED["Scheduling service<br/>fair offers, alternates,<br/>waitlist, reminders"]
+        SCHED["Scheduling service<br/>fair offers, alternates, reminders"]
         NOTIFY["Notification service<br/>WhatsApp templates"]
         IMPORT["Past-meals import<br/>dedupe, conflicts, approval"]
     end
@@ -78,13 +78,13 @@ flowchart TB
   a one-time code via WhatsApp; `auth/otp/verify` exchanges it for a DRF
   token. No passwords, no SMS fallback. A console OTP provider prints
   codes to logs for local development only.
-- **Scheduling service:** the heart of the app. Generates Sunday shifts
+- **Scheduling service:** the heart of the app. Generates signups
   per shelter, offers them fairly to family units (target 2–3
   cook+delivery services per family per year), handles Yes/No plus up to
-  3 alternates, waitlist promotion, cooking-party joins, and the
+  3 alternates, cooking-party joins, and the
   1-month / 1-week reminder + replacement flow.
 - **Notification service:** sends WhatsApp template messages (offers,
-  reminders, waitlist/party updates, recognition) and processes inbound
+  reminders, party updates, recognition) and processes inbound
   webhook replies (Yes/No, alternate choice). All sends go through one
   module so templates, opt-outs, and rate limits are handled in one
   place. See [whatsapp-setup.md](whatsapp-setup.md).
@@ -139,7 +139,7 @@ coordinator (identity re-verification), not by a weaker login path.
 
 1. Coordinators define shelters (starting five: Porchlight, Helen's
    Place, Auburn Shelter, Friends of Youth, Sophia's Way) and generate
-   Sunday shifts for a season.
+   signups for a season.
 2. The scheduler ranks eligible family units per shelter — fewest
    services in the rolling window first, respecting the 2–3/year target,
    recent declines, and shelter preference — and creates offers.
@@ -148,12 +148,12 @@ coordinator (identity re-verification), not by a weaker login path.
    dates**. Replying on WhatsApp and tapping in the app hit the same
    offer state machine.
 4. Declines and expiries free the slot for the next family or the
-   waitlist. Acceptances create/attach a cooking party and a delivery
+   Acceptances create/attach a cooking party and a delivery
    run.
 5. Reminders at ~1 month and ~1 week; a late dropout triggers the
-   replacement flow (waitlist + nearby families first).
+   replacement flow (nearby families first).
 6. New volunteers from social links who cannot be placed within
-   3 months join the waitlist or request to join a party; the host
+   3 months request to join a party; the host
    accepts before any address is shared. Joining counts as a service.
 
 The exact fairness ranking is a product decision owned by coordinators;
@@ -202,7 +202,7 @@ Never copy production data into dev/staging. See
 
 ## Background and scheduled work
 
-Reminders (1 month / 1 week), offer expiry, waitlist promotion, and
+Reminders (1 month / 1 week), offer expiry, and
 award recomputation are time-based. The backend may run these as Django
 management commands on a scheduler (cron / host scheduler) first, and
 adopt Celery + Redis later when volume or reliability demands it.

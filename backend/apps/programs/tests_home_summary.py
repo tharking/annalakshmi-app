@@ -89,7 +89,7 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         self.assertEqual(vol["history"]["total_services"], 1)
         self.assertEqual(vol["history"]["meals_served"], 110)
         self.assertEqual(vol["history"]["award_tier"], "platinum")
-        self.assertEqual(vol["future_signups"]["waitlist"][0]["position"], 1)
+        self.assertNotIn("waitlist", vol["future_signups"])
         self.assertTrue(vol["future_signups"]["open_shifts"])
         self.assertEqual(
             vol["party_actions"]["join_requests_pending"], 1)

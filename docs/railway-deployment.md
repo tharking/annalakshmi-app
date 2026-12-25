@@ -195,13 +195,13 @@ billed only while running.
    (same variables, no public domain). Settings → **Cron Schedule:**
    `30 16 * * *` (daily 16:30 UTC, after reminders). **Start
    Command:** `python manage.py run_auto_scheduling`. This expires
-   stale offers (3 days, or Sunday passed), then scans families
+   stale offers (3 days, or Signup passed), then scans families
    with auto-scheduling explicitly enabled whose one-week-after-
-   last-party date has arrived and offers each the next open Sunday
-   at their main shelter (generating Sundays 12 weeks ahead there).
+   last-party date has arrived and offers each the next open Signup
+   at their main shelter (generating Signups 12 weeks ahead there).
    Off-by-default families are never scanned. `--dry-run` reports
    counts and sends nothing; the log line carries counts/reasons
-   only, no names or numbers. Waitlist promotion is still manual.
+   only, no names or numbers.
 
 ## Step 6 — Production environment [Kamal approves, Either executes]
 

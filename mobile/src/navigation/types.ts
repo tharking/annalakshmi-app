@@ -1,6 +1,6 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { SundayFilter, SundayRoleFilter } from '../screens/MainScreens';
+import type { SignupFilter, SignupRoleFilter } from '../screens/MainScreens';
 import type { Id } from '../api/types';
 
 export type SignupParams = {
@@ -26,7 +26,6 @@ export type OnboardingStackParamList = {
 export type MainStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   ProgramSelect: undefined;
-  Waitlist: { organizer?: boolean; shelterId?: Id } | undefined;
   PartyDetail: { partyId: Id };
   MenuPartyCard: { shiftId?: Id } | undefined;
   AddMembers: undefined;
@@ -49,11 +48,9 @@ export type MainStackParamList = {
   WhatsAppTrialBatches: undefined;
   DuplicateReviews: undefined;
   ClaimEvents: undefined;
-  Supervisors: undefined;
-  Coordinators: { shelterId: Id; shelterName?: string };
   ShelterManage: { shelterId: Id; shelterName?: string;
     /** Deep link to the exact section the work lives in. */
-    section?: 'Sundays' | 'asks to serve' | 'volunteers' | 'menus'
+    section?: 'Signups' | 'asks to serve' | 'volunteers' | 'menus'
       | 'closure' };
   ShiftManage: { shiftId: Id };
   RecognitionQueue: { shelterId?: Id; shelterName?: string;
@@ -66,8 +63,8 @@ export type MainStackParamList = {
 };
 export type TabParamList = {
   Home: undefined;
-  /** The one Sundays list, preset by state/role/shelter filter. */
-  Shifts: { filter?: SundayFilter; role?: SundayRoleFilter;
+  /** The one Signups list, preset by state/role/shelter filter. */
+  Shifts: { filter?: SignupFilter; role?: SignupRoleFilter;
     shelterId?: string; resetAt?: number } | undefined;
   Manage: undefined; Profile: undefined;
 };

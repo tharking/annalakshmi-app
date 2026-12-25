@@ -1,5 +1,6 @@
 import { storage } from '../utils/storage';
 import type {
+  AccessSettings,
   ActionLink, Award, ChannelConfig, ChannelTestResult, ClaimEvent,
   ClaimEventAction, ConfirmDetailsResult, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
@@ -15,10 +16,10 @@ import type {
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterClosureResult,
   ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftQueue, ShiftRole,
-  AutoSchedulingInfo, OfferedSunday, SundayExceptionKind, SundayExceptionResult,
+  AutoSchedulingInfo, OfferedSignup, SignupExceptionKind, SignupExceptionResult,
   SimulationLink, SimulationLinkCreate,
   SupervisorFamily, SupervisorFamilyMember, UnlinkShiftResult, User, VolunteerHistory,
-  WaitlistEntry, WhatsAppOptIn,
+  WhatsAppOptIn,
   WhatsAppSendBatch,
 } from './types';
 
@@ -250,7 +251,7 @@ export const api = {
     request<{
       detail?: string; auto_scheduling?: AutoSchedulingInfo;
       main_shelter_id?: Id | null; main_shelter_name?: string | null;
-      offered_sunday?: OfferedSunday | null;
+      offered_sunday?: OfferedSignup | null;
       offer_created?: boolean; offer_reason?: string | null;
       request_pending?: boolean;
     }>(`programs/${enc(slug)}/me/auto-scheduling/`, {
@@ -302,14 +303,16 @@ export const api = {
     request<unknown>(
       `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/`,
       { method: 'DELETE' }),
-  /** Organizer only (404 for everyone else): promote this number
-   * to organizer, or demote it back to volunteer only. */
-  setProgramFamilyMemberOrganizer: (
-    slug: string, familyId: Id, memberId: Id,
-    action: 'promote' | 'demote') =>
-    request<SupervisorFamilyMember>(
-      `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/organizer/`,
-      { method: 'POST', body: { action } }),
+  /** Organizer access + blocked numbers. Profile > Program
+   * settings is the only place either list changes. */
+  accessSettings: (slug: string) =>
+    request<AccessSettings>(`programs/${enc(slug)}/access-settings/`),
+  updateAccessSettings: (slug: string, body: {
+    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock';
+    phone: string; name?: string;
+  }) => request<AccessSettings>(
+    `programs/${enc(slug)}/access-settings/`,
+    { method: 'POST', body }),
   /** Soft-remove by default; hard=true only with no history (else 409). */
   removeProgramMember: (slug: string, familyId: Id, hard = false) =>
     request<unknown>(
@@ -341,7 +344,7 @@ export const api = {
    * volunteer re-opts-in (START / confirm link / claim+consent). */
   /** Choosing auto-scheduling also requires the main shelter:
    * main_shelter_id is sent with status 'auto' and the response
-   * carries the Sunday offered from it, when one was offered. */
+   * carries the Signup offered from it, when one was offered. */
   recordWhatsAppOptIn: (slug: string, familyId: Id,
     status: RecordableOptInStatus, basis: string, mainShelterId?: Id) =>
     request<{
@@ -349,8 +352,8 @@ export const api = {
       auto_scheduling?: AutoSchedulingInfo;
       offer_created?: boolean; offer_reason?: string | null;
       main_shelter_id?: Id | null; main_shelter_name?: string | null;
-      offered_sunday?: OfferedSunday | null;
-      next_offered_sunday?: OfferedSunday | null;
+      offered_sunday?: OfferedSignup | null;
+      next_offered_sunday?: OfferedSignup | null;
       last_successful_cooking_party_date?: string | null;
       auto_scheduling_eligible_from?: string | null;
       eligible_from?: string | null;
@@ -426,16 +429,6 @@ export const api = {
     from?: string; to?: string; shelter?: Id; status?: string;
   }) => list<RosterRow>(`programs/${enc(slug)}/roster/${qs(query)}`),
 
-  // --- Supervisors (appoint/remove is global-admin only)
-  programSupervisors: (slug: string) =>
-    list<ProgramSupervisor>(`programs/${enc(slug)}/supervisors/`),
-  addProgramSupervisor: (slug: string, phone: string, name?: string) =>
-    request<ProgramSupervisor>(`programs/${enc(slug)}/supervisors/`,
-      { method: 'POST', body: { phone, ...(name ? { name } : {}) } }),
-  removeProgramSupervisor: (slug: string, userId: Id) =>
-    request<unknown>(`programs/${enc(slug)}/supervisors/${userId}/`,
-      { method: 'DELETE' }),
-
   // --- Channel config + tests (supervisor)
   channelConfig: (slug: string) =>
     request<ChannelConfig>(`programs/${enc(slug)}/channel-config/`),
@@ -483,14 +476,6 @@ export const api = {
     request<Shelter>('shelters/', { method: 'POST', body }),
   updateShelter: (id: Id, body: Partial<Shelter>) =>
     request<Shelter>(`shelters/${id}/`, { method: 'PATCH', body }),
-  shelterCoordinators: (shelterId: Id) =>
-    list<CoordinatorAssignment>(`shelters/${shelterId}/coordinators/`),
-  addShelterCoordinator: (shelterId: Id, phone: string, name?: string) =>
-    request<CoordinatorAssignment>(`shelters/${shelterId}/coordinators/`,
-      { method: 'POST', body: { phone, ...(name ? { name } : {}) } }),
-  removeShelterCoordinator: (shelterId: Id, userId: Id) =>
-    request<unknown>(`shelters/${shelterId}/coordinators/${userId}/`,
-      { method: 'DELETE' }),
   shelterVolunteers: (shelterId: Id) =>
     list<ShelterVolunteer>(`shelters/${shelterId}/volunteers/`),
   addShelterVolunteer: (shelterId: Id, body: {
@@ -533,15 +518,15 @@ export const api = {
     limit?: number; offset?: number;
   }) => list<Shift>(`shifts/${qs({ program: programSlug, ...query })}`),
   shift: (id: Id) => request<Shift>(`shifts/${id}/`),
-  /** Generate upcoming Sundays (all my shelters, or one shelter).
-   * Also offers the soonest open Sunday per shelter to the next
+  /** Generate upcoming Signups (all my shelters, or one shelter).
+   * Also offers the soonest open Signup per shelter to the next
    * family, so callers confirm first. */
-  generateSundays: (shelterId?: Id, weeks = 12, offerNext = false) =>
+  generateSignups: (shelterId?: Id, weeks = 12, offerNext = false) =>
     request<{ created_count: number; offers?: unknown[];
       offer_reports?: {
         shelter_name: string; date: string;
         offered: { family_name: string; mapped_here: boolean;
-          waitlisted: boolean } | null;
+          } | null;
         skipped: { family_name: string; reason_label: string;
           mapped_here: boolean }[];
         skipped_counts: Record<string, number>;
@@ -560,7 +545,7 @@ export const api = {
     request<unknown>(`shifts/${id}/${force ? '?force=true' : ''}`,
       { method: 'DELETE' }),
   /** groupNearby (default): a cook+delivery host also takes
-   * unassigned shelters within 10 miles that Sunday. */
+   * unassigned shelters within 10 miles that Signup. */
   assignShift: (id: Id, familyId: Id, role: ShiftRole,
     groupNearby = true) =>
     request<Shift>(`shifts/${id}/assign/`,
@@ -570,11 +555,11 @@ export const api = {
   hostSubmitPrefill: (id: Id) =>
     request<HostSubmitPrefill>(`shifts/${id}/host-submit/`),
   /** The one Ready/Waiting queue: counts + items, ready first.
-   * No date window, so old waiting Sundays never fall out. */
+   * No date window, so old waiting Signups never fall out. */
   shiftQueue: (programSlug?: string, shelterId?: Id) =>
     request<ShiftQueue>(`shifts/queue/${qs({
       program: programSlug, shelter: shelterId })}`),
-  hostSubmitSunday: (id: Id, body: {
+  hostSubmitSignup: (id: Id, body: {
     attendees: string; meal: string; meals_count: number;
     family_name?: string;
   }) => request<Shift>(`shifts/${id}/host-submit/`,
@@ -591,7 +576,7 @@ export const api = {
         ...(familyName?.trim()
           ? { family_name: familyName.trim() } : {}) },
     }),
-  confirmSundayPosted: (id: Id, familyName?: string) =>
+  confirmSignupPosted: (id: Id, familyName?: string) =>
     request<Shift>(`shifts/${id}/post/`, {
       method: 'POST',
       body: familyName?.trim() ? { family_name: familyName.trim() } : {},
@@ -599,7 +584,7 @@ export const api = {
   unassignShift: (id: Id, role: ShiftRole) =>
     request<Shift>(`shifts/${id}/unassign/`, { method: 'POST', body: { role } }),
   /** Host/organizer: remove one shelter (linked, or the primary)
-   * from a grouped Sunday. It needs a family again; organizers are
+   * from a grouped Signup. It needs a family again; organizers are
    * notified. Removing the primary promotes the first linked one. */
   unlinkLinkedShift: (linkedShiftId: Id) =>
     request<UnlinkShiftResult>(`shifts/${linkedShiftId}/unlink/`,
@@ -639,15 +624,7 @@ export const api = {
   cancelReplacement: (id: Id) =>
     request<Replacement>(`replacements/${id}/cancel/`, { method: 'POST', body: {} }),
 
-  // --- Waitlist, parties, menus, delivery, photos
-  waitlist: () => list<WaitlistEntry>('waitlist/mine/'),
-  leaveWaitlist: (id: Id) =>
-    request<WaitlistEntry>(`waitlist/${id}/`, { method: 'DELETE' }),
-  joinWaitlist: (shelter: Id, programSlug?: string) =>
-    request<WaitlistEntry>('waitlist/', {
-      method: 'POST',
-      body: { shelter, ...(programSlug ? { program_slug: programSlug } : {}) },
-    }),
+  // --- Parties, menus, delivery, photos
   parties: (programSlug?: string) => list<Party>(
     `parties/${qs({ program: programSlug })}`),
   party: (id: Id) => request<Party>(`parties/${id}/`),
@@ -687,7 +664,7 @@ export const api = {
     serves?: number; ingredients?: string; supplies?: string;
     prep_steps?: string; prep_time_minutes?: number;
   }) => request<Menu>('menus/', { method: 'POST', body }),
-  setSundayMenu: (id: Id, body: {
+  setSignupMenu: (id: Id, body: {
     menu_item_ids: Id[]; custom_menu?: string; custom_serves?: number;
   }) =>
     request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body }),
@@ -706,10 +683,6 @@ export const api = {
   withdrawJoinRequest: (id: Id) =>
     request<JoinRequest & { detail?: string }>(
       `join-requests/${id}/withdraw/`, { method: 'POST', body: {} }),
-  organizerWaitlist: () => list<WaitlistEntry>('waitlist/'),
-  waitlistOfferNext: (id: Id) =>
-    request<{ detail?: string; blocked_reason?: string | null }>(
-      `waitlist/${id}/offer-next/`, { method: 'POST', body: {} }),
   nudgeOffer: (id: Id) =>
     request<Offer & { detail?: string; blocked_reason?: string | null }>(
       `offers/${id}/nudge/`, { method: 'POST', body: {} }),
@@ -743,13 +716,13 @@ export const api = {
       body: programSlug ? { program_slug: programSlug } : {},
     }),
 
-  // --- Waiting-for-pics chase + Sunday exceptions (organizer)
+  // --- Waiting-for-pics chase + Signup exceptions (organizer)
   nudgeWaitingForPics: (shiftId: Id, force = false) =>
     request<NudgeResult>(`shifts/${shiftId}/nudge/`, {
       method: 'POST', body: force ? { force: true } : {},
     }),
-  shiftException: (shiftId: Id, kind: SundayExceptionKind, note?: string) =>
-    request<SundayExceptionResult>(`shifts/${shiftId}/exception/`, {
+  shiftException: (shiftId: Id, kind: SignupExceptionKind, note?: string) =>
+    request<SignupExceptionResult>(`shifts/${shiftId}/exception/`, {
       method: 'POST', body: { kind, ...(note?.trim() ? { note: note.trim() } : {}) },
     }),
   shelterClosure: (shelterId: Id, note?: string) =>

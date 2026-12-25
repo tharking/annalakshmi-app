@@ -80,6 +80,11 @@ class Program(TimeStampedUUIDModel):
     test_phone_numbers = models.JSONField(
         default=default_test_phone_numbers, blank=True,
         help_text="Explicit test numbers, e.g. [+15555555555].")
+    # Organizer-managed block list (E.164 numbers). A blocked number
+    # (and its family, so another family number cannot bypass it)
+    # cannot sign up to host, join, or deliver, and is never
+    # auto-scheduled. Sign-in, history, and profile stay available.
+    blocked_phone_numbers = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -134,7 +139,7 @@ def get_default_program():
                 program = Program.objects.create(
                 name=DEFAULT_PROGRAM_NAME, slug=slug,
                 brand_name="Annalakshmi", tagline="Together We Serve Better",
-                description="Sewa Seattle's Sunday food cooking, pickup and "
+                description="Sewa Seattle's Signup food cooking, pickup and "
                             "delivery program for homeless shelters.",
                     city="Seattle", region="Puget Sound", is_default=True)
         except Exception:
@@ -507,3 +512,32 @@ class MetaConnectSession(TimeStampedUUIDModel):
     def __str__(self):
         return (f"Meta connect ({self.channel}, {self.status}) "
                 f"for {self.program.name}")
+
+
+class ProgramAccessAuditLog(TimeStampedUUIDModel):
+    """Append-only audit for organizer-access and blocked-number
+    changes made from Organizer profile > Program settings, the
+    only in-app place either list can change."""
+
+    class Action(models.TextChoices):
+        ORGANIZER_ADDED = "organizer_added", "Organizer added"
+        ORGANIZER_REMOVED = "organizer_removed", "Organizer removed"
+        NUMBER_BLOCKED = "number_blocked", "Number blocked"
+        NUMBER_UNBLOCKED = "number_unblocked", "Number unblocked"
+
+    program = models.ForeignKey(
+        Program, on_delete=models.CASCADE, related_name="access_audit")
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="program_access_changes")
+    action = models.CharField(max_length=30, choices=Action.choices)
+    phone = models.CharField(max_length=20)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(
+            fields=["program", "-created_at"],
+            name="prog_access_audit_idx")]
+
+    def __str__(self):
+        return f"{self.program.name}: {self.action} {self.phone}"
