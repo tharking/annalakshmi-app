@@ -8,9 +8,9 @@ import type {
   ShiftApplication, ShiftRole,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, FilterRow,
-  ListRow, Loading, Notice, RecipeDetails, Screen, ShelterPicker, SuppliesChecklist,
-  TextField, TextLink,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
+  FilterRow, ListRow, Loading, Notice, RecipeDetails, RoleTiles, Screen,
+  ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
 } from '../components/ui';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
@@ -422,37 +422,73 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     primary = <GuestAskForm party={party} onDone={onDone} />;
   }
 
+  // Designer-mock ranking: status pill and accent bar lead the card,
+  // date is the eyebrow, cooking/delivering are tinted role tiles.
+  const statusText = !isPast
+    && ['open', 'unassigned', 'assigned', 'confirmed'].includes(stage)
+    ? s.cook_family && !s.delivery_family
+      ? 'Cook confirmed · Driver needed'
+      : s.delivery_family && !s.cook_family
+        ? 'Driver confirmed · Cook needed'
+        : s.cook_family && s.delivery_family
+          ? 'Confirmed' : 'Needs a family'
+    : s.lifecycle_label ?? statusLabel(stage);
+  const accent = statusText === 'Needs a family' ? 'maroon' as const
+    : statusText === 'Confirmed' || statusText === 'Completed'
+      ? 'green' as const
+      : statusText.includes('needed') ? 'purple' as const
+        : 'gold' as const;
+  const mealsText = grouped && totalMeals
+    ? `${totalMeals} meals total`
+    : s.meals_needed ? `${s.meals_needed} meals` : '';
   return (
-    <Card>
-      <Text style={typography.heading}>
-        {grouped
-          ? [s.shelter?.name, ...linked.map((g) => g.name)]
-            .filter(Boolean).join(' + ')
-          : s.shelter?.name ?? 'Signup'}
-      </Text>
-      <Text style={typography.body}>
-        {formatDate(s.date)}
-        {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-        {grouped && totalMeals
-          ? ` · ${totalMeals} meals total`
-          : s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-        {isHost ? ' · your family cooks' : isDelivery ? ' · your family delivers' : ''}
-      </Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        {s.cook_family ? (
-          <FamilyAvatar name={displayName(s.cook_family.name, 'host family')}
-            avatarUrl={s.cook_family.avatar_url} size={36} />) : null}
-        <Text style={[typography.small, { flex: 1 }]}>
-          Cooking: {s.cook_family ? displayName(s.cook_family.name, 'host family') : 'needs a family'}
-        </Text>
-        {s.delivery_family ? (
-          <FamilyAvatar name={displayName(s.delivery_family.name, 'delivery family')}
-            avatarUrl={s.delivery_family.avatar_url} size={36} />) : null}
-        <Text style={[typography.small, { flex: 1 }]}>
-          Delivering: {s.delivery_family ? displayName(s.delivery_family.name, 'delivery family') : 'needs a family'}
-          {party ? ` · cook-together${spotsLeft !== undefined ? `, ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}` : ''}
-        </Text>
+    <Card accent={accent}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start',
+        gap: 8 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Eyebrow>
+            {formatDate(s.date)}
+            {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
+            {mealsText ? ` · ${mealsText}` : ''}
+          </Eyebrow>
+          <Text style={typography.heading}>
+            {grouped
+              ? [s.shelter?.name, ...linked.map((g) => g.name)]
+                .filter(Boolean).join(' + ')
+              : s.shelter?.name ?? 'Signup'}
+          </Text>
+          {isHost || isDelivery ? (
+            <Text style={typography.small}>
+              {isHost ? 'Your family cooks' : 'Your family delivers'}
+              {party ? ` · cook-together${spotsLeft !== undefined ? `, ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}` : ''}
+            </Text>
+          ) : party ? (
+            <Text style={typography.small}>
+              Cook-together{spotsLeft !== undefined
+                ? ` · ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}
+            </Text>
+          ) : null}
+        </View>
+        <Chip label={statusText} />
       </View>
+      <RoleTiles
+        cook={{
+          label: 'Cooking',
+          name: s.cook_family
+            ? displayName(s.cook_family.name, 'host family') : undefined,
+          avatar: s.cook_family ? (
+            <FamilyAvatar name={displayName(s.cook_family.name, 'host family')}
+              avatarUrl={s.cook_family.avatar_url} size={32} />) : undefined,
+        }}
+        delivery={{
+          label: 'Delivering',
+          name: s.delivery_family
+            ? displayName(s.delivery_family.name, 'delivery family')
+            : undefined,
+          avatar: s.delivery_family ? (
+            <FamilyAvatar name={displayName(s.delivery_family.name, 'delivery family')}
+              avatarUrl={s.delivery_family.avatar_url} size={32} />) : undefined,
+        }} />
       {grouped ? (<>
         <Text style={typography.small}>
           One grouped Signup:{' '}
@@ -518,15 +554,6 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           )) : null}
       </>) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip selected label={!isPast
-          && ['open', 'unassigned', 'assigned', 'confirmed'].includes(stage)
-          ? s.cook_family && !s.delivery_family
-            ? 'Cook confirmed · Driver needed'
-            : s.delivery_family && !s.cook_family
-              ? 'Driver confirmed · Cook needed'
-              : s.cook_family && s.delivery_family
-                ? 'Confirmed' : 'Needs a family'
-          : s.lifecycle_label ?? statusLabel(stage)} />
         {offer?.status === 'offered' ? <Chip label="Waiting for your reply" /> : null}
         {application?.status === 'pending'
           ? <Chip label="You asked — waiting for organizer" /> : null}
@@ -763,15 +790,16 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
     ? Math.max(0, party.capacity_guests - (party.accepted_guest_count ?? 0))
     : party.invite_card?.spots_left;
   return (
-    <Card>
+    <Card accent="purple">
+      <Eyebrow>
+        Cook together · {formatDate(party.date)}
+        {party.start_time ? ` · ${formatTime(party.start_time)}` : ''}
+      </Eyebrow>
       <Text style={typography.heading}>
         {party.title ?? displayName(party.host_family?.name, 'Cook together')}
       </Text>
-      <Text style={typography.body}>
-        {formatDate(party.date)}
-        {party.start_time ? ` · ${formatTime(party.start_time)}` : ''}
-        {party.area ? ` · ${party.area}` : ''}
-      </Text>
+      {party.area ? (
+        <Text style={typography.body}>{party.area}</Text>) : null}
       <Text style={typography.small}>
         Cook together
         {party.invite_card?.shelter ? ` · serving ${party.invite_card.shelter.name}` : ''}
@@ -1107,12 +1135,8 @@ export function ShiftsScreen({ route }: {
 
   return (
     <Screen>
-      <Text style={typography.title}>Signups</Text>
-      <Text style={typography.small}>
-        {currentProgram?.brand_name ?? currentProgram?.name} · {organizerLabel(currentProgram)}.
-        One list for serving, cooking together, substitutes and delivery.
-        Fair turns: every family is offered 2 to 3 Signups a year.
-      </Text>
+      <ScreenHeader eyebrow="Host · Join · Deliver" title="Signups"
+        subtitle={`${currentProgram?.brand_name ?? currentProgram?.name ?? ''} · ${organizerLabel(currentProgram)}. One list for serving, cooking together, substitutes and delivery. Fair turns: every family is offered 2 to 3 Signups a year.`} />
       <FilterRow value={filter} onChange={pickFilter} options={[
         ['needs', `Needs action (${countLabel('needs')})`],
         ['mine', `Mine (${countLabel('mine')})`],
