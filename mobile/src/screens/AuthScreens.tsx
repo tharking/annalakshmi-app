@@ -8,7 +8,7 @@ import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen } from '../componen
 import { useAuth } from '../context/AuthContext';
 import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
-import { colors, fonts, radius, spacing, typography } from '../theme';
+import { colors, fonts, radius, shadow, spacing, typography } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 
 /**
@@ -28,12 +28,19 @@ export function formatUsPhone(value: string): string {
 }
 
 /**
- * The one entry screen for everyone (Kamal, Dec 22 + Dec 25): full
- * transparent Annalakshmi logo with tagline and the by Sewa Seattle
- * lockup, one brief line on what the app does (from the designer
- * mock Kamal liked), then the phone widget. No shelter names, no
- * sign-in/sign-up choice.
+ * The one entry screen for everyone (Kamal, Dec 22 + Dec 25):
+ * branding is the highlight on top (full transparent Annalakshmi
+ * logo with tagline and the by Sewa Seattle lockup), then the
+ * phone widget, then what the app does as a contrasting widget
+ * card below the number (designer-mock treatment: deep purple
+ * surface, gold eyebrow, Host / Join / Deliver tiles). No shelter
+ * names, no sign-in/sign-up choice.
  */
+const INTRO_TILES = [
+  { icon: 'home-outline', label: 'Host', body: 'a cooking party' },
+  { icon: 'people-outline', label: 'Join', body: 'cook together' },
+  { icon: 'car-outline', label: 'Deliver', body: 'warm meals' },
+] as const;
 function PhoneEntry({ busy, error, onSubmit }: {
   busy: boolean; error?: string;
   onSubmit: (phoneE164: string) => Promise<void>;
@@ -56,13 +63,6 @@ function PhoneEntry({ busy, error, onSubmit }: {
   return (
     <Screen>
       <LogoHeader compact={false} />
-      <View style={styles.intro}>
-        <Text style={styles.introTitle}>Cook together. Serve with love.</Text>
-        <Text style={styles.introBody}>
-          Families host or join Sunday cooking parties and deliver
-          warm meals to neighbors in need.
-        </Text>
-      </View>
       <View style={styles.field}>
         <Text style={styles.label}>Mobile number</Text>
         <View style={[styles.phoneRow, focused && styles.phoneRowFocused]}>
@@ -102,24 +102,65 @@ function PhoneEntry({ busy, error, onSubmit }: {
         </View>
       </View>
       {shownError ? <Notice message={shownError} tone="error" /> : null}
+      <View style={styles.introCard}>
+        <Text style={styles.introEyebrow}>COOK TOGETHER. SERVE WITH LOVE.</Text>
+        <Text style={styles.introBody}>
+          Families host or join Sunday cooking parties and deliver
+          warm meals to neighbors in need.
+        </Text>
+        <View style={styles.introTiles}>
+          {INTRO_TILES.map((tile) => (
+            <View key={tile.label} style={styles.introTile}>
+              <View style={styles.introTileIcon}>
+                <Ionicons name={tile.icon} size={20} color={colors.purpleDeep}
+                  accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+              </View>
+              <Text style={styles.introTileLabel}>{tile.label}</Text>
+              <Text style={styles.introTileBody}>{tile.body}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  intro: {
-    alignItems: 'center', gap: spacing.sm,
-    paddingHorizontal: spacing.md, marginTop: -spacing.sm,
+  // Description widget below the number: deep purple surface so it
+  // reads as a designed card against the cream page, gold eyebrow
+  // like the Home widgets, three tinted action tiles.
+  introCard: {
+    backgroundColor: colors.purpleDeep, borderRadius: radius.lg,
+    padding: spacing.md, gap: spacing.sm, marginTop: spacing.sm,
+    ...shadow,
   },
-  introTitle: {
-    fontFamily: fonts.bold, fontSize: 22, lineHeight: 28,
-    letterSpacing: -0.3, color: colors.purpleDeep, textAlign: 'center',
+  introEyebrow: {
+    fontFamily: fonts.bold, fontSize: 12, lineHeight: 16,
+    letterSpacing: 1.1, color: colors.goldLight,
   },
   introBody: {
-    ...typography.body, color: colors.muted, textAlign: 'center',
-    maxWidth: 340,
+    fontFamily: fonts.regular, fontSize: 16, lineHeight: 23,
+    color: colors.surface,
   },
-  field: { gap: spacing.sm, marginTop: spacing.sm },
+  introTiles: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+  introTile: {
+    flex: 1, backgroundColor: colors.purple, borderRadius: radius.md,
+    padding: spacing.sm, gap: 2,
+  },
+  introTileIcon: {
+    width: 36, height: 36, borderRadius: 18,
+    backgroundColor: colors.goldLight,
+    alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs,
+  },
+  introTileLabel: {
+    fontFamily: fonts.bold, fontSize: 15, lineHeight: 20,
+    color: colors.surface,
+  },
+  introTileBody: {
+    fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 17,
+    color: colors.purpleTint,
+  },
+  field: { gap: spacing.sm, marginTop: -spacing.sm },
   label: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text },
   phoneRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
