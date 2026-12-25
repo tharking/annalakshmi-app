@@ -11,7 +11,8 @@
                 "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
                 "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
                 "EXPO_OWNER": "tharkings-team",
-                "EXPO_SLUG": "annalakshmi-alpha"
+                "EXPO_SLUG": "annalakshmi-alpha",
+                "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
             }
         },
         "alpha-simulator": {
@@ -22,7 +23,8 @@
                 "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
                 "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
                 "EXPO_OWNER": "tharkings-team",
-                "EXPO_SLUG": "annalakshmi-alpha"
+                "EXPO_SLUG": "annalakshmi-alpha",
+                "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
             },
             "ios": {
                 "simulator": true
@@ -49,7 +51,8 @@
                 "EXPO_PUBLIC_APP_ENVIRONMENT": "local",
                 "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
                 "EXPO_OWNER": "tharkings-team",
-                "EXPO_SLUG": "annalakshmi-alpha"
+                "EXPO_SLUG": "annalakshmi-alpha",
+                "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
             }
         },
         "production": {

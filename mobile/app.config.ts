@@ -8,6 +8,11 @@ import type { ExpoConfig } from 'expo/config';
 const env = (name: string, fallback: string): string =>
   process.env[name]?.trim() || fallback;
 
+// Alpha EAS project @tharkings-team/annalakshmi-alpha. The project ID
+// is not a secret; Expo tokens are. EAS_PROJECT_ID can override it
+// for beta/production projects later.
+const easProjectId = env('EAS_PROJECT_ID', 'a5030040-f319-4d56-b329-8910eeaabe84');
+
 const config: ExpoConfig = {
   name: env('EXPO_PUBLIC_APP_NAME', 'Annalakshmi'),
   slug: env('EXPO_SLUG', 'annalakshmi-alpha'),
@@ -55,10 +60,8 @@ const config: ExpoConfig = {
   // See docs/release-tracks.md.
   runtimeVersion: { policy: 'appVersion' },
   updates: {
-    enabled: Boolean(process.env.EAS_PROJECT_ID?.trim()),
-    url: process.env.EAS_PROJECT_ID?.trim()
-      ? `https://u.expo.dev/${process.env.EAS_PROJECT_ID.trim()}`
-      : undefined,
+    enabled: true,
+    url: `https://u.expo.dev/${easProjectId}`,
     checkAutomatically: 'ON_LOAD',
     fallbackToCacheTimeout: 0,
   },
@@ -87,10 +90,7 @@ const config: ExpoConfig = {
     appVersion: env('EXPO_PUBLIC_APP_VERSION', '0.1.0'),
     apiBaseUrl: env('EXPO_PUBLIC_API_BASE_URL', 'http://localhost:8000/api/v1'),
     eas: {
-      // Alpha EAS project: @tharkings-team/annalakshmi-alpha.
-      // Set EAS_PROJECT_ID from `eas init`/`eas project:info`
-      // after Expo auth; the ID is not a secret, tokens are.
-      projectId: process.env.EAS_PROJECT_ID?.trim() || undefined,
+      projectId: easProjectId,
     },
   },
 };
