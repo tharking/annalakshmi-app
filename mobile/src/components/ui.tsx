@@ -38,11 +38,15 @@ export function LogoHeader({ compact = true }: { compact?: boolean }) {
       <Image source={require('../../assets/annalakshmi-logo.png')}
         style={compact ? styles.logoSmall : styles.logo} resizeMode="contain"
         accessibilityLabel="Annalakshmi logo" />
-      <View style={styles.sewaRow} accessibilityLabel="Annalakshmi by Sewa Seattle">
-        <Text style={styles.byline}>by</Text>
-        <Image source={require('../../assets/sewa-seattle-logo.jpg')} style={styles.sewaLogo}
+      <View style={[styles.sewaRow, !compact && styles.sewaRowLarge]}
+        accessibilityLabel="Annalakshmi by Sewa Seattle">
+        <Text style={[styles.byline, !compact && styles.bylineLarge]}>by</Text>
+        <Image source={require('../../assets/sewa-seattle-logo.jpg')}
+          style={[styles.sewaLogo, !compact && styles.sewaLogoLarge]}
           resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
-        <Text style={styles.bylineStrong}>Sewa Seattle</Text>
+        <Text style={[styles.bylineStrong, !compact && styles.bylineStrongLarge]}>
+          Sewa Seattle
+        </Text>
       </View>
     </View>
   );
@@ -539,9 +543,20 @@ const styles = StyleSheet.create({
   logoWrapCompact: { paddingVertical: spacing.sm },
   logo: { width: 220, height: 220 }, logoSmall: { width: 88, height: 88 },
   sewaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  // Landing lockup matches the WhatsApp profile composition:
+  // by + official square Sewa Seattle logo (whole, uncropped) + name.
+  sewaRowLarge: { gap: 10, marginTop: spacing.xs },
   sewaLogo: { width: 28, height: 28, borderRadius: 6 },
+  sewaLogoLarge: { width: 44, height: 44, borderRadius: 8 },
   byline: { ...typography.small, color: colors.muted },
+  bylineLarge: {
+    fontFamily: fonts.regular, fontSize: 18, lineHeight: 24,
+    fontStyle: 'italic', color: colors.purpleDeep,
+  },
   bylineStrong: { ...typography.small, fontFamily: fonts.bold, color: colors.text },
+  bylineStrongLarge: {
+    fontFamily: fonts.bold, fontSize: 19, lineHeight: 24, color: colors.purpleDeep,
+  },
   sewaText: { fontSize: 13, color: colors.muted },
   // Primary leads: solid deep purple. Secondary tinted, danger
   // tinted, ghost a quiet chevron-style link (no underline).
