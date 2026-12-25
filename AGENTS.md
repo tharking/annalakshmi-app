@@ -19,7 +19,7 @@ Monorepo:
   token auth, OpenAPI at `/api/schema/`. Apps: accounts, families,
   shelters, shifts, communications, recognition, imports, programs,
   core.
-- `mobile/` — Expo SDK 52 / React Native 0.76 / TypeScript. One
+- `mobile/` — Expo SDK 54 / React Native 0.81 (Android targetSdk 36) / TypeScript. One
   codebase: web now, iOS/Android later. Same REST API.
 - `docs/` — architecture, data model, API, configuration, deployment,
   WhatsApp setup/templates, privacy, roles, import.

@@ -454,7 +454,7 @@ function settleConfirm(request: ConfirmRequest, ok: boolean) {
 
 function ConfirmHost() {
   const [, setTick] = React.useState(0);
-  const hostId = React.useRef<symbol>();
+  const hostId = React.useRef<symbol | undefined>(undefined);
   if (!hostId.current) hostId.current = Symbol('confirm-host');
   const navigation = React.useContext(NavigationContext);
 
