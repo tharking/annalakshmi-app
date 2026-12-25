@@ -5,6 +5,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from apps.core.models import TimeStampedUUIDModel
+
 
 def photo_upload_to(instance, filename):
     """Unguessable media name: /media/ is served by URL, so the
@@ -12,7 +14,6 @@ def photo_upload_to(instance, filename):
     ext = Path(filename or "").suffix.lower()[:10]
     return f"photos/{timezone.now():%Y/%m}/{uuid.uuid4().hex}{ext}"
 
-from apps.core.models import TimeStampedUUIDModel
 
 
 class MenuItem(TimeStampedUUIDModel):

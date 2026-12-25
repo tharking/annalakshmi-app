@@ -543,5 +543,5 @@ urlpatterns = [
 if getattr(settings, "MEDIA_STORAGE_BACKEND", "local") == "local" \
         and settings.MEDIA_URL.startswith("/"):
     urlpatterns += [re_path(
-        r"^%s(?P<path>.*)$" % settings.MEDIA_URL.lstrip("/"),
+        rf"^{settings.MEDIA_URL.lstrip('/')}(?P<path>.*)$",
         media_serve, {"document_root": settings.MEDIA_ROOT})]
