@@ -173,6 +173,10 @@ export const api = {
     }),
   updateMe: (body: { name: string }) =>
     request<User>('auth/me/', { method: 'PATCH', body }),
+  uploadProfilePicture: (formData: FormData) =>
+    request<User>('me/profile-picture/', { method: 'POST', formData }),
+  removeProfilePicture: () =>
+    request<User>('me/profile-picture/', { method: 'DELETE' }),
 
   // --- Claimed-volunteer self-service
   myHistory: (programSlug?: string) =>
@@ -334,7 +338,8 @@ export const api = {
   accessSettings: (slug: string) =>
     request<AccessSettings>(`programs/${enc(slug)}/access-settings/`),
   updateAccessSettings: (slug: string, body: {
-    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock';
+    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock'
+      | 'beta_add' | 'beta_remove';
     phone: string; name?: string;
   }) => request<AccessSettings>(
     `programs/${enc(slug)}/access-settings/`,

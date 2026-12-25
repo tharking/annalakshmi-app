@@ -25,6 +25,11 @@ import { displayName } from '../utils/displayName';
 import { groupOffers } from '../utils/historyGroups';
 import { useShelters } from './OnboardingScreens';
 import { ProgramSwitcher } from './ProgramScreens';
+import { ProfilePictureCard } from '../components/ProfilePicture';
+import {
+  APP_VERSION, RELEASE_TRACK, checkForOtaUpdate, restartForUpdate,
+} from '../utils/release';
+import { TRACK_LABEL } from '../utils/releaseLogic';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -1487,12 +1492,48 @@ export function MenuPartyCardScreen(
  * to three more lists. Each section shows its summary inline and
  * has one gold primary action; account/organizer links are text.
  */
+
+/** Version + over-the-air update check. Most fixes arrive OTA
+ * on this build's channel; no store update needed. */
+function ReleaseCard() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | undefined>();
+  const [downloaded, setDownloaded] = useState(false);
+  return (
+    <Card>
+      <Text style={typography.heading}>App version</Text>
+      <Text style={typography.small}>
+        {`Version ${APP_VERSION} · `
+          + (TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK)}
+      </Text>
+      <Text style={typography.small}>
+        Most updates arrive automatically in the background, with
+        no app-store update. You can also check now.
+      </Text>
+      <Button title="Check for updates" variant="secondary"
+        loading={busy}
+        onPress={() => void (async () => {
+          setBusy(true); setMessage(undefined);
+          const result = await checkForOtaUpdate();
+          setMessage(result.message);
+          setDownloaded(result.kind === 'downloaded');
+          setBusy(false);
+        })()} />
+      {downloaded ? (
+        <Button title="Restart now to apply update"
+          onPress={() => void restartForUpdate()} />
+      ) : null}
+      {message ? <Notice message={message} /> : null}
+    </Card>
+  );
+}
+
 export function ProfilePrivacyScreen() {
   const navigation = useNav();
   const {
     user, signOut, currentProgram, isSupervisor, isCoordinator,
     isVolunteer, hasFamily, rolePrograms, viewMode, setViewMode,
-    actualIsOrganizer, actualIsSupervisor,
+    actualIsOrganizer, actualIsSupervisor, refreshSession,
   } = useAuth();
   const [section, setSection] = useState<'family' | 'shelters' | 'history'>('family');
   const family = useAsync(
@@ -1529,6 +1570,10 @@ export function ProfilePrivacyScreen() {
   return (
     <Screen>
       <Text style={typography.title}>Profile</Text>
+      <ProfilePictureCard
+        name={user?.name ?? 'Annalakshmi volunteer'}
+        pictureUrl={user?.profile_picture_url}
+        onChanged={refreshSession} />
       <Card>
         <Text style={typography.body}>
           {user?.name ?? 'Signed in'}{user?.phone ? ` · ${user.phone}` : ''}
@@ -1745,6 +1790,7 @@ export function ProfilePrivacyScreen() {
         <TextLink title="Add a shelter (setup)"
           onPress={() => navigation.navigate('ShelterEdit', {})} />
       </>) : null}
+      <ReleaseCard />
       <TextLink danger title="Sign out" onPress={async () => {
         if (await confirmAction('Sign out?', 'You will need a WhatsApp code to sign in again.', 'Sign out')) {
           void signOut();

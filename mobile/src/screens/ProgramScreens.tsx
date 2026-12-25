@@ -77,11 +77,13 @@ function AccessSettingsCard({ slug }: { slug: string }) {
   const [orgName, setOrgName] = useState('');
   const [orgPhone, setOrgPhone] = useState('');
   const [blockPhone, setBlockPhone] = useState('');
+  const [betaPhone, setBetaPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const act = async (
-    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock',
+    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock'
+      | 'beta_add' | 'beta_remove',
     phone: string, done: string, name?: string) => {
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
@@ -168,6 +170,33 @@ function AccessSettingsCard({ slug }: { slug: string }) {
             setBlockPhone('');
           }
         })()} />
+    </Card>
+    <Card>
+      <Text style={typography.heading}>Beta invite list</Text>
+      <Text style={typography.small}>
+        On the beta release, only these numbers (plus organizers)
+        can sign in. Alpha is internal and production is open to
+        everyone, so this list only gates beta.
+      </Text>
+      {(data?.beta_numbers ?? []).length === 0
+        ? <Text style={typography.small}>No beta numbers yet.</Text>
+        : (data?.beta_numbers ?? []).map((b) => (
+          <View key={b.phone} style={{ gap: 4 }}>
+            <Text style={typography.body}>{b.phone}</Text>
+            <Button title={`Remove ${b.phone} from beta`} variant="ghost"
+              disabled={busy}
+              onPress={() => void act('beta_remove', b.phone,
+                'Removed from the beta list.')} />
+          </View>
+        ))}
+      <TextField label="Mobile number to invite to beta" value={betaPhone}
+        onChangeText={setBetaPhone} keyboardType="phone-pad"
+        placeholder="+1 425 555 0123" />
+      <Button title="Add to beta list" loading={busy}
+        onPress={() => void act('beta_add', betaPhone.trim(),
+          'Added to the beta list. They can sign in on the beta '
+            + 'release now.')
+          .then(() => setBetaPhone(''))} />
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {(data?.audit ?? []).length ? (<>

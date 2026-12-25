@@ -27,9 +27,28 @@ def env_list(name, default=""):
     return [v.strip() for v in os.environ.get(name, default).split(",") if v.strip()]
 
 
-# local | staging | production. Production turns on fail-loud validation
-# below; staging should mirror production values with its own accounts.
+# Release tracks (docs/release-tracks.md):
+#   local | alpha (= staging, internal) | beta (opt-in few,
+#   invite-only sign-in, separate DB) | production (everyone).
+# "alpha" normalizes to the historical "staging" value so every
+# staging guard keeps working; beta shares production's fail-loud
+# validation below.
 APP_ENVIRONMENT = os.environ.get("APP_ENVIRONMENT", "local").lower()
+if APP_ENVIRONMENT == "alpha":
+    APP_ENVIRONMENT = "staging"
+RELEASE_TRACK = {"staging": "alpha", "beta": "beta",
+                 "production": "production"}.get(APP_ENVIRONMENT, "local")
+# Beta bootstrap allowlist (first organizers); the ongoing list is
+# organizer-managed per program in Program settings.
+BETA_ALLOWLIST_PHONES = env_list("BETA_ALLOWLIST_PHONES")
+# App compatibility / feature flags, served at GET app-config/.
+MIN_SUPPORTED_APP_VERSION = os.environ.get(
+    "MIN_SUPPORTED_APP_VERSION", "0.1.0")
+LATEST_APP_VERSION = os.environ.get("LATEST_APP_VERSION", "0.1.0")
+MAINTENANCE_MESSAGE = os.environ.get("MAINTENANCE_MESSAGE", "")
+FEATURE_PROFILE_PICTURE = env_bool("FEATURE_PROFILE_PICTURE", True)
+FEATURE_PUSH_NOTIFICATIONS = env_bool("FEATURE_PUSH_NOTIFICATIONS", True)
+FEATURE_AUTO_SCHEDULING = env_bool("FEATURE_AUTO_SCHEDULING", True)
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-insecure-key-change-me")
@@ -349,7 +368,8 @@ def production_config_errors(cfg=None):
     """Return config problems that must block a production boot.
 
     `cfg` defaults to this module's settings; tests pass explicit dicts.
-    Only enforced when APP_ENVIRONMENT=production, so local dev and CI
+    Only enforced when APP_ENVIRONMENT is beta or production, so
+    local dev and CI
     (console WhatsApp, localhost) keep working with safe defaults.
     """
     if cfg is None:
@@ -445,8 +465,9 @@ def production_config_errors(cfg=None):
     return errors
 
 
-if APP_ENVIRONMENT == "production":
+if APP_ENVIRONMENT in ("beta", "production"):
     _errors = production_config_errors()
     if _errors:
         raise ImproperlyConfigured(
-            "Production configuration incomplete:\n- " + "\n- ".join(_errors))
+            f"{APP_ENVIRONMENT.capitalize()} configuration incomplete:\n- "
+            + "\n- ".join(_errors))

@@ -23,7 +23,7 @@ def is_test_phone(phone):
 def test_numbers_enabled():
     """Fictional-pattern test numbers: staging/local only."""
     from django.conf import settings
-    if getattr(settings, "APP_ENVIRONMENT", "") == "production":
+    if getattr(settings, "APP_ENVIRONMENT", "") in ("beta", "production"):
         return False
     return bool(settings.DEBUG
                 or getattr(settings, "APP_ENVIRONMENT", "")

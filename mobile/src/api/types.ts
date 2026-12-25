@@ -64,6 +64,8 @@ export interface User {
   programs?: Program[]; supervised_program_slugs?: string[];
   program_roles?: ProgramRoleEntry[];
   volunteer_program_slugs?: string[];
+  /** Optional, Profile page only; null = character default. */
+  profile_picture_url?: string | null;
 }
 
 export interface Shelter {
@@ -1118,6 +1120,7 @@ export interface AccessSettings {
   organizers: { phone: string; name: string; user_id: string;
     is_self: boolean }[];
   blocked_numbers: { phone: string }[];
+  beta_numbers: { phone: string }[];
   audit: { action: string; phone: string; actor_name: string;
     created_at: string }[];
 }

@@ -85,6 +85,11 @@ class Program(TimeStampedUUIDModel):
     # cannot sign up to host, join, or deliver, and is never
     # auto-scheduled. Sign-in, history, and profile stay available.
     blocked_phone_numbers = models.JSONField(default=list, blank=True)
+    # Beta track invite list (E.164 numbers), organizer-managed in
+    # Program settings. Only consulted when APP_ENVIRONMENT=beta;
+    # alpha is internal and production is open to everyone.
+    beta_allowlist_phone_numbers = models.JSONField(
+        default=list, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -524,6 +529,8 @@ class ProgramAccessAuditLog(TimeStampedUUIDModel):
         ORGANIZER_REMOVED = "organizer_removed", "Organizer removed"
         NUMBER_BLOCKED = "number_blocked", "Number blocked"
         NUMBER_UNBLOCKED = "number_unblocked", "Number unblocked"
+        BETA_ADDED = "beta_added", "Beta invite added"
+        BETA_REMOVED = "beta_removed", "Beta invite removed"
 
     program = models.ForeignKey(
         Program, on_delete=models.CASCADE, related_name="access_audit")

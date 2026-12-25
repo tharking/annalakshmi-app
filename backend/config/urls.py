@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.accounts.views import (
     MeView,
+    MyProfilePictureView,
     MyHistoryView,
     OTPRequestView,
     OTPVerifyView,
@@ -304,6 +305,8 @@ api = [
     path("auth/otp/request/", OTPRequestView.as_view(), name="otp-request"),
     path("auth/otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
+    path("me/profile-picture/", MyProfilePictureView.as_view(),
+         name="me-profile-picture"),
     path("me/history/", MyHistoryView.as_view(), name="me-history"),
     path("me/notifications/", MyNotificationsView.as_view(),
          name="me-notifications"),
@@ -506,6 +509,7 @@ api = [
 
 urlpatterns = [
     path("healthz/", web.healthz, name="healthz"),
+    path("api/v1/app-config/", web.app_config, name="app-config"),
     path("privacy/", web.privacy_policy, name="privacy-policy"),
     path("privacy-policy/", web.privacy_policy),
     path("terms/", web.terms_of_use, name="terms-of-use"),

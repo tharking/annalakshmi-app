@@ -3,6 +3,9 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { api } from '../api/client';
+import {
+  nextPermissionStep, type PermissionStep,
+} from './permissionLogic';
 
 /** Push registration, ready for the native builds.
  *
@@ -11,8 +14,29 @@ import { api } from '../api/client';
  * user's permission. Web never registers. Push is separate from
  * WhatsApp opt-in; the in-app inbox works regardless.
  */
-export async function registerForPushNotifications(): Promise<
-  'registered' | 'unsupported' | 'no_project' | 'denied' | 'error'
+/** Current device permission step, without prompting. The
+ * Notifications screen uses this to show rationale / Open settings
+ * instead of surprising the person with a system prompt. */
+export async function pushPermissionStep(): Promise<PermissionStep> {
+  if (Platform.OS === 'web' || !Device.isDevice) return 'unsupported';
+  try {
+    const existing = await Notifications.getPermissionsAsync();
+    return nextPermissionStep(existing, Platform.OS, 'notifications');
+  } catch {
+    return 'unsupported';
+  }
+}
+
+/** Register this device for push. `prompt` is true only from the
+ * explicit Push toggle tap (just-in-time, rationale on screen).
+ * The sign-in path passes prompt:false so signing in never shows
+ * a system permission prompt; it only re-registers a device that
+ * already granted permission. */
+export async function registerForPushNotifications(
+  options?: { prompt?: boolean },
+): Promise<
+  'registered' | 'unsupported' | 'no_project' | 'denied'
+  | 'settings' | 'error'
 > {
   try {
     if (Platform.OS === 'web' || !Device.isDevice) return 'unsupported';
@@ -26,11 +50,15 @@ export async function registerForPushNotifications(): Promise<
       });
     }
     const existing = await Notifications.getPermissionsAsync();
-    let status = existing.status;
-    if (status !== 'granted') {
-      status = (await Notifications.requestPermissionsAsync()).status;
+    const step = nextPermissionStep(existing, Platform.OS, 'notifications');
+    if (step === 'settings') return 'settings';
+    if (step !== 'granted') {
+      if (!options?.prompt) return 'denied';
+      const asked = await Notifications.requestPermissionsAsync();
+      if (asked.status !== 'granted') {
+        return asked.canAskAgain ? 'denied' : 'settings';
+      }
     }
-    if (status !== 'granted') return 'denied';
     const token = await Notifications.getExpoPushTokenAsync(
       { projectId });
     await api.registerPushDevice(token.data, Platform.OS);

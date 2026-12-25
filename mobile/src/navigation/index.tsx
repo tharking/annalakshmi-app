@@ -188,7 +188,9 @@ export function RootNavigator() {
     if (Platform.OS === 'web' && !user) stripSensitiveWebUrl();
   });
   React.useEffect(() => {
-    if (user) void registerForPushNotifications();
+    // Never prompt on sign-in: only re-register an already-granted
+    // device. The prompt lives behind the Push toggle.
+    if (user) void registerForPushNotifications({ prompt: false });
   }, [user]);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>

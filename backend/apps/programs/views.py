@@ -168,7 +168,8 @@ class ProgramAccessSettingsView(APIView):
 
     The ONLY in-app place organizer access or blocked numbers
     change. POST {action, phone, name?} with action in
-    add_organizer | remove_organizer | block | unblock.
+    add_organizer | remove_organizer | block | unblock |
+    beta_add | beta_remove.
     """
 
     serializer_class = ProgramSerializer
@@ -184,6 +185,8 @@ class ProgramAccessSettingsView(APIView):
         from .access import (
             access_settings_payload,
             add_organizer,
+            beta_add,
+            beta_remove,
             block_number,
             remove_organizer,
             unblock_number,
@@ -202,10 +205,14 @@ class ProgramAccessSettingsView(APIView):
                 block_number(program, request.user, phone)
             elif action == "unblock":
                 unblock_number(program, request.user, phone)
+            elif action == "beta_add":
+                beta_add(program, request.user, phone)
+            elif action == "beta_remove":
+                beta_remove(program, request.user, phone)
             else:
                 return Response(
                     {"detail": "Choose add_organizer, remove_organizer, "
-                               "block, or unblock.",
+                               "block, unblock, beta_add, or beta_remove.",
                      "code": "action_required"}, status=400)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)

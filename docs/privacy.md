@@ -117,6 +117,26 @@ asking. Decline/withdraw change nothing.
   of volunteers and food, at the cooking location or shelter exterior
   only with shelter permission.
 
+## Profile picture
+
+- Optional, Profile page only, never asked at signup. Without an
+  upload, an animated Annalakshmi character is assigned from the
+  person's name (deterministic, generated on device, no data
+  leaves the phone).
+- An uploaded picture belongs to the signed-in adult, is shown
+  only on their own Profile, and is not shown in volunteer lists,
+  party cards, or thank-you posts. Change/remove deletes the old
+  file. Minors have no login and cannot have a profile picture.
+
+## Device permissions
+
+- Just-in-time only: notifications, camera and photos are asked
+  at the tap that needs them, never at sign-in or signup. Denying
+  any of them leaves WhatsApp, the in-app inbox, and picking
+  existing pictures working. Location, contacts and microphone
+  are never requested and are blocked in the build. Detail:
+  [permissions.md](permissions.md).
+
 ## Retention and deletion
 
 - Keep service history while the family is active (fairness + awards

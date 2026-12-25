@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, Text, View } from 'react-native';
+import { Image, Platform, Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
@@ -31,6 +31,11 @@ import {
 } from '../utils/displayName';
 import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
 import { absoluteSignupUrl } from '../utils/signupLink';
+import {
+  ensureCameraPermission, ensurePhotoPermission, isPermissionError,
+  openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
+  type PermissionKind,
+} from '../utils/permissions';
 import { GuestAskForm } from './MainScreens';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -474,6 +479,7 @@ export function PhotoUploadScreen(
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [justUploaded, setJustUploaded] = useState(false);
+  const [deniedKind, setDeniedKind] = useState<PermissionKind | undefined>();
   const photos = useAsync(async () => {
     const [partyPhotos, shiftPhotos] = await Promise.all([
       partyId ? api.photos({ party: partyId }) : Promise.resolve([]),
@@ -557,19 +563,59 @@ export function PhotoUploadScreen(
   const goToMine = () => navigation.navigate('Tabs',
     { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
 
+  const addAssets = (picked: ImagePicker.ImagePickerAsset[]) => {
+    setAssets((current) => [...current, ...picked].slice(0, 8));
+  };
+  // Just-in-time: nothing is asked until a tap below. The system
+  // photo picker on current iOS/Android needs no broad library
+  // permission, so pick first; only an older OS that refuses gets
+  // the permission request, then Settings recovery if final.
   const pick = async () => {
-    setError(undefined);
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      setError('Photo library permission is needed to pick a picture.');
+    setError(undefined); setDeniedKind(undefined);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], quality: 0.85,
+        allowsMultipleSelection: true, selectionLimit: 8,
+      });
+      if (!result.canceled && result.assets?.length) {
+        addAssets(result.assets);
+      }
+    } catch (e) {
+      if (!isPermissionError(e)) {
+        setError(errText(e, 'Could not open your pictures.'));
+        return;
+      }
+      const step = await ensurePhotoPermission();
+      if (step === 'granted') {
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'], quality: 0.85,
+          allowsMultipleSelection: true, selectionLimit: 8,
+        });
+        if (!result.canceled && result.assets?.length) {
+          addAssets(result.assets);
+        }
+      } else {
+        setDeniedKind('photos');
+      }
+    }
+  };
+  const takePhoto = async () => {
+    setError(undefined); setDeniedKind(undefined);
+    const step = await ensureCameraPermission();
+    if (step !== 'granted') {
+      setDeniedKind('camera');
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'], quality: 0.85,
-      allowsMultipleSelection: true, selectionLimit: 8,
-    });
-    if (!result.canceled && result.assets?.length) {
-      setAssets(result.assets);
+    try {
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'], quality: 0.85,
+      });
+      if (!result.canceled && result.assets?.length) {
+        addAssets(result.assets);
+      }
+    } catch (e) {
+      if (isPermissionError(e)) setDeniedKind('camera');
+      else setError(errText(e, 'Could not open the camera.'));
     }
   };
   const upload = async () => {
@@ -662,10 +708,35 @@ export function PhotoUploadScreen(
             onPress={() => setJustUploaded(false)} />
         </Card>
       ) : null}
+      <Text style={typography.small}>
+        {PERMISSION_RATIONALE.photos}
+        {Platform.OS !== 'web' ? ` ${PERMISSION_RATIONALE.camera}` : ''}
+      </Text>
+      {deniedKind ? (
+        <Card>
+          <Text style={typography.body}>
+            {PERMISSION_DENIED[deniedKind]}
+          </Text>
+          <Button title="Open phone settings" variant="secondary"
+            onPress={() => void openAppSettings()} />
+          <TextLink title="I allowed it — try again"
+            onPress={() => void (deniedKind === 'camera'
+              ? takePhoto() : pick())} />
+        </Card>
+      ) : null}
+      {Platform.OS !== 'web' ? (
+        <Button title="Take photo" variant="secondary"
+          icon="camera-outline" onPress={() => void takePhoto()} />
+      ) : null}
       <Button title={assets.length
-          ? `Pick different pictures (${assets.length} picked)`
+          ? `Pick more pictures (${assets.length} picked)`
           : 'Pick pictures (2 to 4 is plenty)'}
-        variant="secondary" onPress={pick} />
+        variant="secondary" icon="images-outline"
+        onPress={() => void pick()} />
+      {assets.length ? (
+        <TextLink title="Clear picked pictures"
+          onPress={() => setAssets([])} />
+      ) : null}
       {assets.length ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {assets.map((a) => (

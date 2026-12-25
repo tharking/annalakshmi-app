@@ -10,7 +10,10 @@
     "start": "expo start",
     "typecheck": "tsc --noEmit",
     "web": "expo start --web",
-    "export:web": "expo export --platform web"
+    "export:web": "expo export --platform web",
+    "test:permissions": "node scripts/test-permissions.mjs",
+    "test:profile-character": "node scripts/test-profile-character.mjs",
+    "test:release": "node scripts/test-release.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~4.0.1",
@@ -29,6 +32,7 @@
     "expo-notifications": "~0.29.14",
     "expo-secure-store": "~14.0.1",
     "expo-status-bar": "~2.0.0",
+    "expo-updates": "~0.27.5",
     "expo-web-browser": "~14.0.2",
     "react": "18.3.1",
     "react-dom": "18.3.1",

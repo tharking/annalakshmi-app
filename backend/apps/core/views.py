@@ -83,6 +83,15 @@ def terms_of_use(request):
     return render(request, "core/terms.html")
 
 
+def app_config(request):
+    """Public release/compatibility config (no user data): track,
+    beta invite-only, min/latest app version, feature flags.
+    The app checks this on launch; see docs/release-tracks.md."""
+    from .release import app_config_payload
+
+    return JsonResponse(app_config_payload())
+
+
 def healthz(request):
     """Unauthenticated liveness/readiness probe for Railway healthchecks.
 
