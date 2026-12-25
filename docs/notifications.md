@@ -53,7 +53,7 @@ rule, enforced by `AppNotification.actioned_at` under a row lock.
 ## Push
 
 `expo-notifications` + `expo-device` + `expo-constants`
-(SDK 52). Registration (`mobile/src/utils/push.ts`) no-ops until
+(SDK 54). Registration (`mobile/src/utils/push.ts`) no-ops until
 a physical device, an EAS project id in the build, and user
 permission all exist. The backend sends via the Expo push API
 and disables tokens Expo reports as `DeviceNotRegistered`.
