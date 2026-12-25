@@ -8,8 +8,9 @@ import type {
   HomeSupervisorShelter, HomeVolunteer,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, HeroCard, heroText,
-  IconLabel, Loading, Notice, Screen, TextLink,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
+  HeroCard, heroText, IconLabel, Loading, Notice, Screen, StatTiles,
+  TextLink, WidgetCard,
 } from '../components/ui';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
@@ -45,7 +46,12 @@ const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
  * pending-first order already puts the urgent role on top. */
 
 function SectionTitle({ children }: { children: string }) {
-  return <Text style={[typography.heading, styles.sectionTitle]}>{children}</Text>;
+  return (
+    <View style={styles.sectionTitleWrap}>
+      <Text style={typography.heading}>{children}</Text>
+      <View style={styles.goldRule} />
+    </View>
+  );
 }
 
 /** One tappable attention line: text + chevron, goes where the
@@ -206,31 +212,53 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {next ? (
         <>
           <HeroCard>
-            <Text style={heroText.label}>Your next Signup</Text>
+            <Text style={heroText.label}>Next Signup · {formatDate(next.date)}</Text>
             <ShiftLine shift={next} light />
             {next.replacement_requested
               ? <Chip label="Looking for a substitute" /> : null}
-            <Button title="Menu for your Signup" variant="gold"
-              onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
-          </HeroCard>
-          {next.party_id || next.role?.includes('delivery')
-            || !next.replacement_requested ? (
-            <Card>
+            <View style={styles.heroActions}>
+              <View style={styles.heroAction}>
+                <Button title="Menu" variant="gold" icon="restaurant"
+                  onPress={() => navigation.navigate('MenuPartyCard', { shiftId: next.shift_id })} />
+              </View>
               {next.party_id ? (
-                <Button title="Cook together: invite card" variant="secondary"
-                  onPress={() => navigation.navigate('PartyDetail',
-                    { partyId: next.party_id! })} />
-              ) : null}
-              {next.role?.includes('delivery') ? (
-                <Button title="Delivery details in Signups" variant="secondary"
-                  onPress={() => sundays(navigation, 'mine', 'delivery')} />
-              ) : null}
-              {!next.replacement_requested ? (
-                <Button title="Can't make it? Find a substitute"
-                  variant="ghost" loading={busy}
-                  onPress={() => void requestReplacement()} />
-              ) : null}
-            </Card>
+                <View style={styles.heroAction}>
+                  <Button title="Invite card" variant="light" icon="people"
+                    onPress={() => navigation.navigate('PartyDetail',
+                      { partyId: next.party_id! })} />
+                </View>
+              ) : next.role?.includes('delivery') ? (
+                <View style={styles.heroAction}>
+                  <Button title="Delivery" variant="light" icon="car"
+                    onPress={() => sundays(navigation, 'mine', 'delivery')} />
+                </View>
+              ) : (
+                <View style={styles.heroAction}>
+                  <Button title="View Signup" variant="light" icon="calendar"
+                    onPress={() => sundays(navigation, 'mine')} />
+                </View>
+              )}
+            </View>
+          </HeroCard>
+          <SectionTitle>Coming up</SectionTitle>
+          <WidgetCard icon="restaurant" title="Menu planning"
+            body={next.menu?.length ? next.menu.join(', ')
+              : 'No menu chosen yet. Pick one so supplies scale to your meals.'}
+            pill={next.menu?.length ? 'Confirmed' : 'Needs attention'}
+            onPress={() => navigation.navigate('MenuPartyCard',
+              { shiftId: next.shift_id })} />
+          <WidgetCard icon={next.role?.includes('delivery') ? 'car' : 'home'}
+            title={next.role?.includes('delivery')
+              ? 'Your delivery' : 'Hosting at home'}
+            body={next.open_roles?.length
+              ? `${openLabel(next.open_roles)} for ${next.shelter.name}.`
+              : `${roleLabel(next.role) || 'Serving'} for ${next.shelter.name} on ${formatDate(next.date)}.`}
+            pill={next.open_roles?.length ? 'Needs a family' : 'Confirmed'}
+            onPress={() => sundays(navigation, 'mine')} />
+          {!next.replacement_requested ? (
+            <Button title="Can't make it? Find a substitute"
+              variant="ghost" loading={busy}
+              onPress={() => void requestReplacement()} />
           ) : null}
         </>
       ) : (
@@ -259,12 +287,15 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               .filter((s) => stillOpenToAsk(s.date, s.start_time))
               .map((s) => (
                 <Pressable key={s.shift_id} accessibilityRole="button"
+                  accessibilityLabel={`${formatDate(s.date)}, ${s.shelter.name}${s.open_roles?.length ? `, ${openLabel(s.open_roles)}` : ''}`}
                   onPress={() => sundays(navigation, 'open', undefined, s.shelter.id)}
-                  style={styles.rowBetween}>
-                  <Text style={[typography.body, styles.flex]}>
-                    {formatDate(s.date)} · {s.shelter.name}
-                    {s.open_roles?.length ? ` · ${openLabel(s.open_roles)}` : ''}
-                  </Text>
+                  style={styles.accentRow}>
+                  <View style={styles.flex}>
+                    <Text style={typography.small}>{formatDate(s.date)}</Text>
+                    <Text style={typography.bodyStrong}>{s.shelter.name}</Text>
+                  </View>
+                  {s.open_roles?.length
+                    ? <Chip label={openLabel(s.open_roles)} /> : null}
                   <Text style={typography.body}>›</Text>
                 </Pressable>
               ))}
@@ -299,26 +330,26 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         programSlug={programSlug} onChanged={reload}
         onJoinShelter={() => navigation.navigate('MyShelters')} collapsed />
       <SectionTitle>Your history</SectionTitle>
-      <Card>
-        <Text style={typography.body}>
-          {vol.history.total_services}{' '}
-          {plural(vol.history.total_services, 'service', 'services')} ·{' '}
-          {vol.history.meals_served} meals served
-          {vol.history.award_tier && vol.history.award_tier !== 'none'
-            ? ` · ${tierLabel(vol.history.award_tier)} thank-you level`
-            : ' · no thank-you level yet'}
-        </Text>
-        <Text style={typography.small}>
-          {vol.history.pending_post_services
-            ? `Includes ${vol.history.pending_post_services} waiting for thank-you posts · `
-            : `${vol.history.services_last_12m} in the last 12 months · `}
-          {vol.history.last_served
-            ? `last served ${formatDate(vol.history.last_served)}`
-            : 'first service ahead'}
-        </Text>
-        <Button title="My service history" variant="secondary"
-          onPress={() => navigation.navigate('MyHistory')} />
-      </Card>
+      <WidgetCard icon="heart" tone="maroon" title="Your family's seva"
+        body={`${vol.history.total_services} ${plural(vol.history.total_services, 'service', 'services')} · ${vol.history.meals_served} meals served${vol.history.last_served ? ` · last served ${formatDate(vol.history.last_served)}` : ''}`}
+        pill={vol.history.award_tier && vol.history.award_tier !== 'none'
+          ? `${tierLabel(vol.history.award_tier)} level` : undefined}
+        onPress={() => navigation.navigate('MyHistory')} />
+      <StatTiles tiles={[
+        { value: vol.history.services_last_12m, label: 'Services (12 mo)',
+          onPress: () => navigation.navigate('MyHistory') },
+        { value: vol.history.meals_served, label: 'Meals served',
+          onPress: () => navigation.navigate('MyHistory') },
+        { value: vol.history.pending_post_services ?? 0,
+          label: 'Thank-you posts waiting' },
+      ]} />
+      <WidgetCard icon="notifications" tone="purple" title="A gentle reminder"
+        body={(vol.waiting_for_pics_items ?? []).length
+          ? 'Share party photos after cooking so we can thank your family.'
+          : vol.pending_offers_count
+            ? 'A Signup offer is waiting for your reply in Signups.'
+            : 'WhatsApp reminders only when they matter. Turn them on or off in Profile.'}
+        onPress={() => navigation.navigate('Tabs', { screen: 'Profile' })} />
     </>
   );
 }
@@ -601,18 +632,23 @@ export function HomeScreen() {
     (coord?.totals.party_join_pending ?? 0) - partyJoinShown);
   return (
     <Screen>
+      <Eyebrow>{organizerLabel(currentProgram?.roles,
+        currentProgram?.my_role).includes('Organizer')
+        ? 'Organizer home' : 'Volunteer home'}</Eyebrow>
       <View style={styles.homeHeader}>
-        <Text style={[typography.title, styles.flex]}>
+        <Text style={[typography.largeTitle, styles.flex]}>
           Namaste{user?.name ? `, ${user.name}` : ''}
         </Text>
         <NotificationBell />
       </View>
-      {currentProgram ? (
-        <Text style={typography.small}>
-          {currentProgram.brand_name ?? currentProgram.name} ·{' '}
-          {organizerLabel(currentProgram.roles, currentProgram.my_role)}
-        </Text>
-      ) : null}
+      <Text style={typography.small}>
+        {vol?.next_shift
+          ? `Your family is ${roleLabel(vol.next_shift.role).toLowerCase() || 'serving'} on ${formatDate(vol.next_shift.date)} for ${vol.next_shift.shelter.name}.`
+          : currentProgram
+            ? `${currentProgram.brand_name ?? currentProgram.name} · keeping every Signup covered.`
+            : 'Keeping every Signup covered.'}
+      </Text>
+      <View style={styles.goldRule} />
       {rolePrograms.length > 1 ? (
         <Button title="Switch group" variant="ghost"
           onPress={() => navigation.navigate('ProgramSelect')} />
@@ -851,20 +887,39 @@ export function HomeScreen() {
               </>
             ) : null}
             {sup ? (
-              <Card>
-                <Text style={typography.heading}>Annalakshmi at a glance</Text>
-                <Text style={typography.body}>
+              <>
+                <SectionTitle>Annalakshmi at a glance</SectionTitle>
+                <StatTiles tiles={[
+                  { value: sup.totals.shelters, label: 'Shelters',
+                    onPress: () => navigation.navigate('Tabs',
+                      { screen: 'Manage' }) },
+                  { value: sup.totals.engaged_volunteers,
+                    label: 'Families serving',
+                    onPress: () => navigation.navigate('Volunteers') },
+                  { value: sup.totals.meals_served_last_12m,
+                    label: 'Meals (12 mo)',
+                    onPress: () => sundays(navigation, 'open') },
+                ]} />
+                <Text style={typography.small}>
                   {sup.totals.engaged_volunteers} of{' '}
                   {sup.totals.active_volunteers} families serving ·{' '}
-                  {sup.totals.meals_served_last_12m} meals ·{' '}
-                  {sup.totals.services_last_12m} services (last 12 months)
-                </Text>
-                <Text style={typography.small}>
+                  {sup.totals.services_last_12m} services (last 12 months) ·{' '}
                   {sup.totals.meals_served_all_time} meals ·{' '}
-                  {sup.totals.services_all_time} services all time ·{' '}
-                  {sup.totals.shelters} shelters.
+                  {sup.totals.services_all_time} services all time.
                 </Text>
-              </Card>
+              </>
+            ) : coord ? (
+              <StatTiles tiles={[
+                { value: coord.shelters.length, label: 'Your shelters',
+                  onPress: () => navigation.navigate('Tabs',
+                    { screen: 'Manage' }) },
+                { value: attentionCount, label: 'Needs attention',
+                  onPress: () => sundays(navigation, 'needs') },
+                { value: coord.shelters.reduce(
+                    (n, r) => n + r.upcoming_unfilled_count, 0),
+                  label: 'Signups need a family',
+                  onPress: () => sundays(navigation, 'open') },
+              ]} />
             ) : null}
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
@@ -883,7 +938,14 @@ export function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  sectionTitle: { marginTop: spacing.sm },
+  sectionTitleWrap: { marginTop: spacing.sm, gap: 4 },
+  goldRule: { width: 36, height: 3, borderRadius: 2,
+    backgroundColor: colors.goldBright },
+  heroActions: { flexDirection: 'row', gap: spacing.sm },
+  heroAction: { flex: 1 },
+  accentRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    borderLeftWidth: 4, borderLeftColor: colors.maroon,
+    paddingLeft: spacing.sm, paddingVertical: 6, minHeight: 52 },
   homeHeader: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },

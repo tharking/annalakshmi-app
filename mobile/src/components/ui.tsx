@@ -60,7 +60,7 @@ export function AppIcon({ name, size = 24, color }: {
 }
 
 export function Button({ title, onPress, variant = 'primary', disabled, loading, icon }: {
-  title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'gold';
+  title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'gold' | 'light';
   disabled?: boolean; loading?: boolean; icon?: keyof typeof Ionicons.glyphMap;
 }) {
   const busy = disabled || loading;
@@ -80,7 +80,8 @@ export function Button({ title, onPress, variant = 'primary', disabled, loading,
               variant === 'secondary' && styles.buttonTextSecondary,
               variant === 'gold' && styles.buttonTextGold,
               variant === 'ghost' && styles.buttonTextGhost,
-              variant === 'danger' && { color: colors.danger }]}>{title}</Text>
+              variant === 'danger' && { color: colors.danger },
+              variant === 'light' && styles.buttonTextLight]}>{title}</Text>
           </View>}
     </Pressable>
   );
@@ -565,6 +566,7 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: colors.purple, ...shadow },
   secondary: { backgroundColor: colors.purpleTint },
   gold: { backgroundColor: colors.goldBright },
+  light: { backgroundColor: '#FFFFFF' },
   danger: { backgroundColor: colors.dangerTint },
   ghost: { backgroundColor: 'transparent', minHeight: 44, paddingVertical: 10,
     paddingHorizontal: 4, alignItems: 'flex-start' },
@@ -573,6 +575,7 @@ const styles = StyleSheet.create({
   buttonText: { color: '#fff', fontFamily: fonts.bold, fontSize: 16 },
   buttonTextSecondary: { color: colors.purple },
   buttonTextGold: { color: colors.purpleDeep },
+  buttonTextLight: { color: colors.purpleDeep },
   buttonTextGhost: { color: colors.purple, fontFamily: fonts.semibold },
   filterRow: { flexDirection: 'row', gap: 8, paddingVertical: 2, paddingRight: spacing.md },
   field: { gap: spacing.sm },
@@ -666,6 +669,101 @@ const styles = StyleSheet.create({
   confirmPrimary: { backgroundColor: colors.purple },
   confirmDanger: { backgroundColor: colors.danger },
   confirmPrimaryText: { fontFamily: fonts.semibold, fontSize: 16, color: '#fff', textAlign: 'center' },
+});
+
+/** Eyebrow label above a title (designer-mock hierarchy, Dec 25):
+ * small maroon caps naming the surface, so the title can be short. */
+export function Eyebrow({ children }: { children: React.ReactNode }) {
+  return <Text style={widgetStyles.eyebrow}>{children}</Text>;
+}
+
+export type WidgetTone = 'plain' | 'purple' | 'maroon' | 'gold' | 'green';
+/** One-job widget card: title + one informative line + status pill,
+ * whole card tappable. Tinted surfaces rank cards (mock audit):
+ * plain = work, purple/maroon/gold tints = status/reminder/seva. */
+export function WidgetCard({ title, body, pill, tone = 'plain', icon, onPress }: {
+  title: string; body?: string; pill?: string; tone?: WidgetTone;
+  icon?: keyof typeof Ionicons.glyphMap; onPress?: () => void;
+}) {
+  const inner = (
+    <>
+      {icon ? (
+        <View style={widgetStyles.widgetIcon}>
+          <AppIcon name={icon} size={22} color={colors.purple} />
+        </View>) : null}
+      <View style={widgetStyles.widgetText}>
+        <Text style={typography.bodyStrong}>{title}</Text>
+        {body ? <Text style={typography.small}>{body}</Text> : null}
+      </View>
+      {pill ? <Chip label={pill} /> : null}
+      {onPress ? <Text style={styles.chevron}
+        accessibilityElementsHidden importantForAccessibility="no">›</Text> : null}
+    </>
+  );
+  const style = [widgetStyles.widget, widgetStyles[`widget_${tone}`]];
+  if (!onPress) return <View style={style}>{inner}</View>;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button"
+      accessibilityLabel={[title, body, pill].filter(Boolean).join('. ')}
+      style={({ pressed }) => [...style, pressed && styles.pressed]}>
+      {inner}
+    </Pressable>
+  );
+}
+
+/** Stat tiles: big number + label, each optionally tappable.
+ * Replaces totals sentences (organizer/history) with scannable,
+ * actionable numbers. Values must come from real summary data. */
+export function StatTiles({ tiles }: {
+  tiles: { value: string | number; label: string; onPress?: () => void }[];
+}) {
+  return (
+    <View style={widgetStyles.tiles}>
+      {tiles.map((t) => {
+        const inner = (
+          <>
+            <Text style={widgetStyles.tileValue}>{t.value}</Text>
+            <Text style={widgetStyles.tileLabel}>{t.label}</Text>
+          </>
+        );
+        return t.onPress ? (
+          <Pressable key={t.label} onPress={t.onPress}
+            accessibilityRole="button"
+            accessibilityLabel={`${t.value} ${t.label}`}
+            style={({ pressed }) => [widgetStyles.tile, pressed && styles.pressed]}>
+            {inner}
+          </Pressable>
+        ) : (
+          <View key={t.label} style={widgetStyles.tile}
+            accessibilityRole="text"
+            accessibilityLabel={`${t.value} ${t.label}`}>{inner}</View>
+        );
+      })}
+    </View>
+  );
+}
+
+const widgetStyles = StyleSheet.create({
+  eyebrow: { ...typography.sectionLabel, color: colors.maroon },
+  widget: { flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    borderRadius: radius.lg, padding: spacing.md, minHeight: 64,
+    borderWidth: 1, borderColor: colors.hairline, ...shadow },
+  widget_plain: { backgroundColor: colors.surface },
+  widget_purple: { backgroundColor: colors.purpleTint, borderColor: 'transparent' },
+  widget_maroon: { backgroundColor: colors.maroonTint, borderColor: 'transparent' },
+  widget_gold: { backgroundColor: colors.goldTint, borderColor: 'transparent' },
+  widget_green: { backgroundColor: colors.successTint, borderColor: 'transparent' },
+  widgetIcon: { width: 44, height: 44, borderRadius: 14,
+    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  widgetText: { flex: 1, gap: 2 },
+  tiles: { flexDirection: 'row', gap: spacing.sm },
+  tile: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.lg,
+    borderWidth: 1, borderColor: colors.hairline, paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm, alignItems: 'center', gap: 2, ...shadow },
+  tileValue: { fontFamily: fonts.bold, fontSize: 24, lineHeight: 29,
+    color: colors.purpleDeep },
+  tileLabel: { fontFamily: fonts.semibold, fontSize: 12.5, lineHeight: 16,
+    color: colors.muted, textAlign: 'center' },
 });
 
 /** Family-home hero: next Signup on a purple-to-maroon gradient
