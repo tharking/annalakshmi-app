@@ -478,3 +478,19 @@ response, no other family's details exposed), and a
 involved families' programs (and global admin) via the
 claim-conflicts endpoints above. Repeat sign-ins refresh the one
 open conflict instead of spamming new ones.
+
+
+## Release tracks and profile picture
+
+- `GET /api/v1/app-config/` — public; release track
+  (alpha/beta/production), beta invite-only flag,
+  min/latest app version, maintenance message, feature flags.
+  See [release-tracks.md](release-tracks.md).
+- Beta sign-in: on `APP_ENVIRONMENT=beta`, OTP request/verify
+  for a number not on the beta allowlist returns
+  `403 {code: "beta_not_invited"}` before any code is sent.
+  Organizers manage the list via access-settings actions
+  `beta_add` / `beta_remove`.
+- `POST /api/v1/me/profile-picture/` (multipart `picture`,
+  JPEG/PNG/WebP, max 5 MB) and `DELETE` same path: own optional
+  profile picture, Profile page only. Minors: `403`.

@@ -22,7 +22,9 @@ rule, enforced by `AppNotification.actioned_at` under a row lock.
   body. The inbox deep-links inside the signed-in app instead
   (`deep_link.route`: signups / family_profile / manage /
   profile).
-- **Push is a separate opt-in from WhatsApp.** The inbox always
+- **Push is a separate opt-in from WhatsApp, asked just-in-time
+  from the Push toggle only — never on sign-in (see
+  [permissions.md](permissions.md)).** The inbox always
   exists; `AppNotificationPreference.push_enabled` gates push
   only. Turning WhatsApp off never turns push on, or vice versa.
 - **Test (555) numbers** get the inbox, never an external push,

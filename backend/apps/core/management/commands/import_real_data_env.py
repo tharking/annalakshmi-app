@@ -37,7 +37,7 @@ class Command(BaseCommand):
     help = "Import real data from IMPORT_REAL_DATA_B64 zip (staging only)."
 
     def handle(self, *args, **options):
-        if getattr(settings, "APP_ENVIRONMENT", "") == "production":
+        if getattr(settings, "APP_ENVIRONMENT", "") in ("beta", "production"):
             raise CommandError(
                 "import_real_data_env refuses to run in production; "
                 "run import_real_data with --confirm-production.")

@@ -1,45 +1,72 @@
 {
-  "cli": {
-    "version": ">= 12.0.0",
-    "appVersionSource": "remote"
-  },
-  "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "http://localhost:8000/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "local"
-      }
+    "build": {
+        "alpha": {
+            "android": {
+                "buildType": "apk"
+            },
+            "channel": "alpha",
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha"
+            }
+        },
+        "alpha-simulator": {
+            "channel": "alpha",
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha"
+            },
+            "ios": {
+                "simulator": true
+            }
+        },
+        "beta": {
+            "android": {
+                "buildType": "apk"
+            },
+            "channel": "beta",
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://beta-api.invalid/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "beta",
+                "EXPO_PUBLIC_RELEASE_TRACK": "beta"
+            }
+        },
+        "development": {
+            "channel": "alpha",
+            "developmentClient": true,
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "http://localhost:8000/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "local",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha"
+            }
+        },
+        "production": {
+            "autoIncrement": true,
+            "channel": "production",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://api.invalid/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "production",
+                "EXPO_PUBLIC_RELEASE_TRACK": "production"
+            }
+        }
     },
-    "preview": {
-      "distribution": "internal",
-      "android": {
-        "buildType": "apk"
-      },
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "staging"
-      }
+    "cli": {
+        "appVersionSource": "remote",
+        "version": ">= 12.0.0"
     },
-    "preview-simulator": {
-      "distribution": "internal",
-      "ios": {
-        "simulator": true
-      },
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "staging"
-      }
-    },
-    "production": {
-      "autoIncrement": true,
-      "env": {
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "production"
-      }
+    "submit": {
+        "beta": {
+            "android": {
+                "track": "internal"
+            },
+            "ios": {}
+        },
+        "production": {}
     }
-  },
-  "submit": {
-    "production": {}
-  }
 }

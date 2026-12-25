@@ -32,6 +32,11 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedUUIDModel):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     phone_verified_at = models.DateTimeField(null=True, blank=True)
+    # Optional, Profile-page only (Dec 24, 2026): never asked at
+    # signup, never shown in volunteer lists or thank-you posts.
+    # Adults only; minors have no login and no profile picture.
+    profile_picture = models.ImageField(
+        upload_to="profile-pictures/%Y/%m/", null=True, blank=True)
     last_login = models.DateTimeField(null=True, blank=True)
 
     objects = UserManager()

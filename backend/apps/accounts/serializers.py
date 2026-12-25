@@ -16,6 +16,7 @@ class UserSerializer(serializers.ModelSerializer):
     supervised_program_slugs = serializers.SerializerMethodField()
     program_roles = serializers.SerializerMethodField()
     volunteer_program_slugs = serializers.SerializerMethodField()
+    profile_picture_url = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -24,9 +25,20 @@ class UserSerializer(serializers.ModelSerializer):
                   "family_id", "has_family", "profile_setup_needed",
                   "profile_setup_reasons", "programs",
                   "supervised_program_slugs", "program_roles",
-                  "volunteer_program_slugs",
+                  "volunteer_program_slugs", "profile_picture_url",
                   "phone_verified_at", "created_at"]
         read_only_fields = fields
+
+    def get_profile_picture_url(self, obj) -> str | None:
+        # Only ever serialized for the signed-in user themself
+        # (auth/me + OTP verify), never in volunteer lists.
+        if not obj.profile_picture:
+            return None
+        request = self.context.get("request")
+        url = obj.profile_picture.url
+        if request is not None and hasattr(request, "build_absolute_uri"):
+            return request.build_absolute_uri(url)
+        return url
 
     def get_is_coordinator(self, obj) -> bool:
         return is_coordinator(obj)

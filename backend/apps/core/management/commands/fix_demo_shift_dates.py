@@ -19,7 +19,7 @@ class Command(BaseCommand):
     help = "Fix future non-Sunday shift dates to Sundays (staging only)."
 
     def handle(self, *args, **options):
-        if getattr(settings, "APP_ENVIRONMENT", "") == "production":
+        if getattr(settings, "APP_ENVIRONMENT", "") in ("beta", "production"):
             raise CommandError(
                 "fix_demo_shift_dates refuses to run in production.")
         shelters = list(Shelter.objects.filter(is_active=True))

@@ -177,6 +177,47 @@ def unblock_number(program, actor, phone):
     return True
 
 
+def beta_numbers(program):
+    return [normalize_phone(n) for n in
+            (program.beta_allowlist_phone_numbers or [])
+            if normalize_phone(n)]
+
+
+def beta_add(program, actor, phone):
+    phone = normalize_phone(phone)
+    if not phone or len(phone) < 8:
+        raise ValueError("Enter a valid mobile number.")
+    if is_phone_blocked(program, phone):
+        raise ValueError(
+            "That number is on the blocked list. Unblock it first, "
+            "then add it to the beta list.")
+    current = beta_numbers(program)
+    if phone in current:
+        return False
+    with transaction.atomic():
+        program.beta_allowlist_phone_numbers = sorted([*current, phone])
+        program.save(update_fields=[
+            "beta_allowlist_phone_numbers", "updated_at"])
+        _audit(program, actor,
+               ProgramAccessAuditLog.Action.BETA_ADDED, phone)
+    return True
+
+
+def beta_remove(program, actor, phone):
+    phone = normalize_phone(phone)
+    current = beta_numbers(program)
+    if phone not in current:
+        return False
+    with transaction.atomic():
+        program.beta_allowlist_phone_numbers = [
+            n for n in current if n != phone]
+        program.save(update_fields=[
+            "beta_allowlist_phone_numbers", "updated_at"])
+        _audit(program, actor,
+               ProgramAccessAuditLog.Action.BETA_REMOVED, phone)
+    return True
+
+
 def access_settings_payload(program, actor=None):
     organizers = organizer_rows(program)
     for row in organizers:
@@ -186,6 +227,7 @@ def access_settings_payload(program, actor=None):
     return {
         "organizers": organizers,
         "blocked_numbers": [{"phone": n} for n in blocked_numbers(program)],
+        "beta_numbers": [{"phone": n} for n in beta_numbers(program)],
         "audit": [{
             "action": log.action, "phone": log.phone,
             "actor_name": log.actor.name if log.actor else "",

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
@@ -11,7 +11,13 @@ import {
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, spacing, typography } from '../theme';
-import { registerForPushNotifications } from '../utils/push';
+import {
+  pushPermissionStep, registerForPushNotifications,
+} from '../utils/push';
+import {
+  openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
+  type PermissionStep,
+} from '../utils/permissions';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -56,6 +62,11 @@ export function NotificationsScreen() {
   const inbox = useAsync(() => api.myNotifications(), []);
   const prefs = useAsync(() => api.notificationPreferences(), []);
   const [busyId, setBusyId] = useState<string | undefined>();
+  const [pushStep, setPushStep] = useState<PermissionStep | undefined>();
+  const refreshPushStep = useCallback(async () => {
+    setPushStep(await pushPermissionStep());
+  }, []);
+  useEffect(() => { void refreshPushStep(); }, [refreshPushStep]);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
@@ -145,22 +156,63 @@ export function NotificationsScreen() {
       <Card>
         <Text style={typography.heading}>Push notifications</Text>
         <Text style={typography.small}>
-          Push is separate from WhatsApp messages. The inbox above
-          always stays. On the web, push starts with the iPhone and
-          Android apps.
+          {Platform.OS === 'web'
+            ? 'Push starts with the iPhone and Android apps. '
+              + 'On the web, this inbox and WhatsApp messages '
+              + 'carry the same buttons.'
+            : PERMISSION_RATIONALE.notifications}
         </Text>
-        <ToggleRow label="Push notifications"
-          value={prefs.data?.push_enabled ?? true}
-          onChange={(value) => void (async () => {
-            try {
-              await api.setNotificationPreferences(value);
-              if (value) await registerForPushNotifications();
-              await prefs.reload();
-            } catch (e) {
-              setError(e instanceof Error ? e.message
-                : 'Could not save that. Please try again.');
-            }
-          })()} />
+        {Platform.OS === 'web' ? null : pushStep === 'settings' ? (
+          <>
+            <Text style={typography.body}>
+              {PERMISSION_DENIED.notifications}
+            </Text>
+            <Button title="Open phone settings" variant="secondary"
+              onPress={() => void openAppSettings()} />
+            <TextLink title="I allowed it — check again"
+              onPress={() => void refreshPushStep()} />
+          </>
+        ) : (
+          <ToggleRow label="Push notifications"
+            description={pushStep === 'granted'
+              ? 'On for this phone.'
+              : 'We ask your phone only when you turn this on.'}
+            value={Boolean(prefs.data?.push_enabled)
+              && pushStep === 'granted'}
+            onChange={(value) => void (async () => {
+              setError(undefined);
+              try {
+                if (!value) {
+                  await api.setNotificationPreferences(false);
+                  await prefs.reload();
+                  return;
+                }
+                // Just-in-time: this tap is the permission moment.
+                const result = await registerForPushNotifications(
+                  { prompt: true });
+                await refreshPushStep();
+                if (result === 'registered'
+                  || result === 'no_project') {
+                  await api.setNotificationPreferences(true);
+                  setNotice(result === 'registered'
+                    ? 'Push is on for this phone.'
+                    : 'Push is on. It starts working with the '
+                      + 'installed app.');
+                } else if (result === 'unsupported') {
+                  setNotice('Push starts with the iPhone and '
+                    + 'Android apps. This inbox still works.');
+                } else {
+                  // Denied: do not claim push is on anywhere.
+                  await api.setNotificationPreferences(false);
+                  setError(PERMISSION_DENIED.notifications);
+                }
+                await prefs.reload();
+              } catch (e) {
+                setError(e instanceof Error ? e.message
+                  : 'Could not save that. Please try again.');
+              }
+            })()} />
+        )}
       </Card>
     </Screen>
   );
