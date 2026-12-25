@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Image, Keyboard, PixelRatio, Platform, Pressable,
+  StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, IS_STAGING } from '../api/client';
-import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen, SewaByline } from '../components/ui';
+import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
-import { colors, fonts, radius, spacing, typography } from '../theme';
+import { colors, fonts, radius, typography } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 
 /**
@@ -28,12 +30,63 @@ export function formatUsPhone(value: string): string {
 }
 
 /**
- * The one entry screen for everyone (Kamal, Dec 22 + Dec 25,
- * approved mock Dec 25): extra space above a bigger Annalakshmi
- * logo, centred phone widget, then the simple concept line below
- * the number, and by Sewa Seattle at the end of the page. All
- * centred, balanced vertical spacing. No shelter names, no
- * sign-in/sign-up choice.
+ * Approved modest-headline relative layout (Kamal, Dec 25).
+ * Every size derives from the available height/width; the only
+ * fixed numbers are clamp guardrails and flex ratios. Five flex
+ * spacers absorb leftover height, so logo, phone, description,
+ * and footer always fit, including above the keyboard.
+ */
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, v));
+
+function useSigninLayout() {
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [keyboardH, setKeyboardH] = useState(0);
+  const [containerH, setContainerH] = useState(0);
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvent, (e) =>
+      setKeyboardH(e.endCoordinates.height));
+    const hide = Keyboard.addListener(hideEvent, () => setKeyboardH(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  // Android resizes the window for the keyboard, so the measured
+  // container already excludes it; iOS overlays it, so subtract.
+  const fallback = height - insets.top - insets.bottom
+    - (Platform.OS === 'ios' ? keyboardH : 0);
+  const availH = Math.max(0, (containerH || fallback)
+    - (Platform.OS === 'ios' && containerH ? keyboardH : 0));
+  const fontScale = Math.min(PixelRatio.getFontScale(), 1.3);
+  const font = (v: number, lo: number, hi: number) =>
+    clamp(v, lo, hi) * fontScale;
+  const inputH = clamp(0.078 * availH, 50, 64);
+  return {
+    availH,
+    keyboardPad: Platform.OS === 'ios' ? keyboardH : 0,
+    onLayout: (h: number) => setContainerH(h),
+    sidePadding: clamp(0.06 * width, 16, 28),
+    logo: Math.min(clamp(0.32 * availH, 118, 292), 0.88 * width),
+    headline: font(0.0235 * availH, 16, 20),
+    body: font(0.0195 * availH, 13, 16.5),
+    label: font(0.02 * availH, 13, 17),
+    inputH,
+    inputFont: font(0.025 * availH, 17, 21),
+    arrow: 0.82 * inputH,
+    whatsapp: font(0.017 * availH, 11.5, 15),
+    footerLogo: clamp(0.045 * availH, 26, 40),
+    footerText: font(0.5 * clamp(0.045 * availH, 26, 40), 13, 19),
+    innerGap: clamp(0.12 * inputH, 6, 10),
+    maxTextWidth: Math.min(0.84 * width, 560),
+  };
+}
+
+/**
+ * The one entry screen for everyone: bigger Annalakshmi logo,
+ * centred phone widget, simple concept line below the number,
+ * by Sewa Seattle at the end. All centred. No shelter names,
+ * no sign-in/sign-up choice.
  */
 function PhoneEntry({ busy, error, onSubmit }: {
   busy: boolean; error?: string;
@@ -42,6 +95,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
   const [phone, setPhone] = useState('');
   const [focused, setFocused] = useState(false);
   const [localError, setLocalError] = useState<string | undefined>();
+  const L = useSigninLayout();
   const digits = phone.replace(/\D/g, '');
   const complete = digits.length === 10;
   const submit = () => {
@@ -55,113 +109,136 @@ function PhoneEntry({ busy, error, onSubmit }: {
   };
   const shownError = localError ?? error;
   return (
-    <Screen>
-      <View style={styles.entryTop}>
-        <LogoHeader compact={false} large showSewa={false} />
-      </View>
-      <View style={styles.field}>
-        <Text style={styles.label}>Mobile number</Text>
-        <View style={[styles.phoneRow, focused && styles.phoneRowFocused]}>
-          <Text style={styles.prefix} accessibilityElementsHidden>+1</Text>
-          <TextInput
-            value={phone}
-            onChangeText={(value) => { setPhone(formatUsPhone(value)); setLocalError(undefined); }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber"
-            placeholder="425-555-0123" placeholderTextColor={colors.muted}
-            accessibilityLabel="Mobile number"
-            accessibilityHint="Enter your 10-digit US mobile number"
-            returnKeyType="go" onSubmitEditing={submit}
-            maxLength={12} style={styles.phoneInput} />
-          <Pressable onPress={submit} disabled={busy}
-            accessibilityRole="button" accessibilityLabel="Send WhatsApp code"
-            accessibilityState={{ disabled: busy, busy }}
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.arrow,
-              complete ? styles.arrowReady : styles.arrowIdle,
-              pressed && styles.arrowPressed,
-            ]}>
-            {busy
-              ? <ActivityIndicator color="#fff" />
-              : <Ionicons name="arrow-forward" size={24} color="#fff"
-                  accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />}
-          </Pressable>
+    <SafeAreaView style={styles.entryScreen} edges={['top', 'bottom', 'left', 'right']}>
+      <View
+        style={[styles.entry, { paddingHorizontal: L.sidePadding,
+          paddingBottom: L.keyboardPad }]}
+        onLayout={(e) => L.onLayout(e.nativeEvent.layout.height)}>
+        <View style={{ flex: 1.15 }} />
+        <Image source={require('../../assets/annalakshmi-logo.png')}
+          style={{ width: L.logo, height: L.logo, alignSelf: 'center',
+            // Asset has more transparent padding below than above;
+            // shift down so the visual gap equals the flex gap.
+            transform: [{ translateY: 0.066 * L.logo }] }}
+          resizeMode="contain" accessibilityLabel="Annalakshmi logo" />
+        <View style={{ flex: 1 }} />
+        <View style={{ gap: L.innerGap }}>
+          <Text allowFontScaling={false}
+            style={[styles.label, { fontSize: L.label }]}>Mobile number</Text>
+          <View style={[styles.phoneRow, focused && styles.phoneRowFocused,
+            { height: L.inputH, paddingRight: L.innerGap,
+              paddingLeft: L.sidePadding * 0.75, gap: L.innerGap }]}>
+            <Text allowFontScaling={false} accessibilityElementsHidden
+              style={[styles.prefix, { fontSize: L.inputFont * 0.9 }]}>+1</Text>
+            <TextInput
+              value={phone}
+              onChangeText={(value) => { setPhone(formatUsPhone(value)); setLocalError(undefined); }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber"
+              placeholder="425-555-0123" placeholderTextColor={colors.muted}
+              accessibilityLabel="Mobile number"
+              accessibilityHint="Enter your 10-digit US mobile number"
+              returnKeyType="go" onSubmitEditing={submit}
+              maxLength={12} allowFontScaling={false}
+              style={[styles.phoneInput, { fontSize: L.inputFont }]} />
+            <Pressable onPress={submit} disabled={busy}
+              accessibilityRole="button" accessibilityLabel="Send WhatsApp code"
+              accessibilityState={{ disabled: busy, busy }}
+              hitSlop={6}
+              style={({ pressed }) => [
+                styles.arrow,
+                { width: L.arrow, height: L.arrow, borderRadius: L.arrow / 2 },
+                complete ? styles.arrowReady : styles.arrowIdle,
+                pressed && styles.arrowPressed,
+              ]}>
+              {busy
+                ? <ActivityIndicator color="#fff" />
+                : <Ionicons name="arrow-forward" size={L.arrow * 0.46} color="#fff"
+                    accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />}
+            </Pressable>
+          </View>
+          <View style={[styles.whatsappRow, { gap: L.innerGap * 0.75 }]}>
+            <Ionicons name="logo-whatsapp" size={L.whatsapp * 1.15} color="#1E7B34"
+              accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+            <Text allowFontScaling={false}
+              style={[styles.whatsappText, { fontSize: L.whatsapp }]}>
+              We will send a WhatsApp code to this number.
+            </Text>
+          </View>
         </View>
-        <View style={styles.whatsappRow}>
-          <Ionicons name="logo-whatsapp" size={16} color="#1E7B34"
-            accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-          <Text style={styles.whatsappText}>
-            We will send a WhatsApp code to this number.
+        {shownError ? <Notice message={shownError} tone="error" /> : null}
+        <View style={{ flex: 0.9 }} />
+        <View style={[styles.intro, { gap: L.innerGap, maxWidth: L.maxTextWidth }]}>
+          <Text allowFontScaling={false}
+            style={[styles.introTitle, { fontSize: L.headline,
+              lineHeight: L.headline * 1.25 }]}>
+            Cook together. Serve with love.
+          </Text>
+          <Text allowFontScaling={false}
+            style={[styles.introBody, { fontSize: L.body,
+              lineHeight: L.body * 1.3 }]}>
+            Families host cooking parties and deliver warm meals to
+            neighbors in need.
           </Text>
         </View>
+        <View style={{ flex: 1 }} />
+        <View style={[styles.sewaRow, { gap: L.innerGap }]}
+          accessibilityLabel="Annalakshmi by Sewa Seattle">
+          <Text allowFontScaling={false}
+            style={[styles.byline, { fontSize: L.footerText }]}>by</Text>
+          <Image source={require('../../assets/sewa-seattle-logo.jpg')}
+            style={{ width: L.footerLogo, height: L.footerLogo,
+              borderRadius: L.footerLogo * 0.18 }}
+            resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
+          <Text allowFontScaling={false}
+            style={[styles.bylineStrong, { fontSize: L.footerText }]}>
+            Sewa Seattle
+          </Text>
+        </View>
+        <View style={{ flex: 0.65 }} />
       </View>
-      {shownError ? <Notice message={shownError} tone="error" /> : null}
-      <View style={styles.intro}>
-        <Text style={styles.introTitle}>Cook together. Serve with love.</Text>
-        <Text style={styles.introBody}>
-          Families host cooking parties and deliver warm meals to
-          neighbors in need.
-        </Text>
-      </View>
-      <View style={styles.entryFooter}>
-        <SewaByline large />
-      </View>
-    </Screen>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  // Approved mock spacing: extra space above the logo, then equal
-  // breathing room between logo, phone, concept text, and footer.
-  entryTop: { paddingTop: spacing.xl },
-  entryFooter: { alignItems: 'center', marginTop: spacing.xl, paddingBottom: spacing.md },
-  // Simple concept text below the number, exact designer wording
-  // and typography: larger purple semibold headline, larger grey
-  // description, narrow centred block. No card or tiles.
-  intro: {
-    alignItems: 'center', gap: spacing.sm, marginTop: spacing.lg,
-    paddingHorizontal: spacing.sm,
-  },
+  entryScreen: { flex: 1, backgroundColor: colors.paper },
+  entry: { flex: 1, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  intro: { alignItems: 'center', alignSelf: 'center' },
   introTitle: {
-    fontFamily: fonts.semibold, fontSize: 25, lineHeight: 32,
-    color: colors.purpleDeep, textAlign: 'center',
+    fontFamily: fonts.semibold, color: colors.purpleDeep, textAlign: 'center',
   },
   introBody: {
-    fontFamily: fonts.regular, fontSize: 17, lineHeight: 25,
-    color: colors.muted, textAlign: 'center', maxWidth: 330,
+    fontFamily: fonts.regular, color: colors.muted, textAlign: 'center',
   },
-  field: { gap: spacing.sm, marginTop: spacing.lg },
-  label: { fontFamily: fonts.semibold, fontSize: 16, color: colors.text, textAlign: 'center' },
+  label: { fontFamily: fonts.semibold, color: colors.text, textAlign: 'center' },
   phoneRow: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    flexDirection: 'row', alignItems: 'center',
     backgroundColor: colors.inputFill, borderWidth: 1.5,
     borderColor: 'transparent', borderRadius: radius.lg,
-    paddingLeft: spacing.md, paddingRight: 6, paddingVertical: 6,
-    minHeight: 64,
   },
   phoneRowFocused: { borderColor: colors.purple, backgroundColor: colors.surface },
-  prefix: {
-    fontFamily: fonts.semibold, fontSize: 18, color: colors.muted,
-  },
+  prefix: { fontFamily: fonts.semibold, color: colors.muted },
   phoneInput: {
-    flex: 1, fontFamily: fonts.semibold, fontSize: 20,
-    letterSpacing: 0.5, color: colors.text, minHeight: 52,
-    paddingVertical: 0, textAlign: 'center',
+    flex: 1, fontFamily: fonts.semibold, letterSpacing: 0.5,
+    color: colors.text, paddingVertical: 0, textAlign: 'center',
   },
-  arrow: {
-    width: 52, height: 52, borderRadius: 26,
-    alignItems: 'center', justifyContent: 'center',
-  },
+  arrow: { alignItems: 'center', justifyContent: 'center' },
   arrowReady: { backgroundColor: colors.purple },
   arrowIdle: { backgroundColor: colors.purpleLight, opacity: 0.55 },
   arrowPressed: { opacity: 0.8 },
   whatsappRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    paddingHorizontal: 2,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
   },
-  whatsappText: { ...typography.small, color: '#1E7B34', textAlign: 'center' },
+  whatsappText: { color: '#1E7B34', textAlign: 'center' },
+  sewaRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+  },
+  byline: {
+    fontFamily: fonts.regular, fontStyle: 'italic', color: colors.purpleDeep,
+  },
+  bylineStrong: { fontFamily: fonts.bold, color: colors.purpleDeep },
 });
 
 /**
