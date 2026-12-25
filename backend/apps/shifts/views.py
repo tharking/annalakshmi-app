@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.utils import photo_public_url
 from apps.core.permissions import get_user_family, is_coordinator
 from apps.programs.models import Program, ProgramMembership, get_default_program
 from apps.programs.permissions import (
@@ -319,7 +320,7 @@ class ShiftQueueView(APIView):
                 nudged.isoformat() if nudged else None)
             data["caption"] = data.get("post_caption")
             data["photos"] = [
-                ph.image.url if ph.image else ph.image_url
+                photo_public_url(ph)
                 for ph in shift.photos.all()
                 if ph.image or ph.image_url]
             items.append(data)

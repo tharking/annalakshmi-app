@@ -78,7 +78,7 @@ function serveFile(req, res, filePath) {
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
   if (urlPath.startsWith('/api/') || urlPath.startsWith('/healthz')
-      || urlPath.startsWith('/party/')) {
+      || urlPath.startsWith('/party/') || urlPath.startsWith('/media/')) {
     proxy(req, res);
     return;
   }

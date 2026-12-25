@@ -28,6 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.communications.models import WhatsAppOptIn
+from apps.core.utils import photo_public_url
 from apps.core.permissions import get_user_family
 from apps.recognition.models import RecognitionPost
 from apps.recognition.services import award_rankings
@@ -220,7 +221,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "caption": (sunday_post_caption(shift)
                         if shift.lifecycle_stage == "ready_for_post"
                         else None),
-            "photos": [ph.image.url if ph.image else ph.image_url
+            "photos": [photo_public_url(ph)
                        for ph in shift.photos.all()
                        if ph.image or ph.image_url],
         }
@@ -256,7 +257,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "host_meals_count": shift.host_meals_count,
             "photo_count": shift.photos.count(),
             "caption": None,
-            "photos": [ph.image.url if ph.image else ph.image_url
+            "photos": [photo_public_url(ph)
                        for ph in shift.photos.all()
                        if ph.image or ph.image_url]})
     waiting.sort(key=lambda i: i["date"])

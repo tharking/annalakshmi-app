@@ -372,7 +372,8 @@ def past_cook_photos_by_family(program, family_ids, limit=8):
               .order_by("-created_at").distinct())
     seen = set()
     for photo in photos:
-        url = photo.image.url if photo.image else photo.image_url
+        from apps.core.utils import photo_public_url
+        url = photo_public_url(photo)
         if not url or photo.id in seen:
             continue
         seen.add(photo.id)
