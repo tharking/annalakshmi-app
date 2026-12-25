@@ -4,11 +4,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, IS_STAGING } from '../api/client';
-import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen } from '../components/ui';
+import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen, SewaByline } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
-import { colors, fonts, radius, shadow, spacing, typography } from '../theme';
+import { colors, fonts, radius, spacing, typography } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 
 /**
@@ -28,19 +28,13 @@ export function formatUsPhone(value: string): string {
 }
 
 /**
- * The one entry screen for everyone (Kamal, Dec 22 + Dec 25):
- * branding is the highlight on top (full transparent Annalakshmi
- * logo with tagline and the by Sewa Seattle lockup), then the
- * phone widget, then what the app does as a contrasting widget
- * card below the number (designer-mock treatment: deep purple
- * surface, gold eyebrow, Host / Join / Deliver tiles). No shelter
- * names, no sign-in/sign-up choice.
+ * The one entry screen for everyone (Kamal, Dec 22 + Dec 25,
+ * approved mock Dec 25): extra space above a bigger Annalakshmi
+ * logo, centred phone widget, then the simple concept line below
+ * the number, and by Sewa Seattle at the end of the page. All
+ * centred, balanced vertical spacing. No shelter names, no
+ * sign-in/sign-up choice.
  */
-const INTRO_TILES = [
-  { icon: 'home-outline', label: 'Host', body: 'a cooking party' },
-  { icon: 'people-outline', label: 'Join', body: 'cook together' },
-  { icon: 'car-outline', label: 'Deliver', body: 'warm meals' },
-] as const;
 function PhoneEntry({ busy, error, onSubmit }: {
   busy: boolean; error?: string;
   onSubmit: (phoneE164: string) => Promise<void>;
@@ -62,7 +56,9 @@ function PhoneEntry({ busy, error, onSubmit }: {
   const shownError = localError ?? error;
   return (
     <Screen>
-      <LogoHeader compact={false} />
+      <View style={styles.entryTop}>
+        <LogoHeader compact={false} large showSewa={false} />
+      </View>
       <View style={styles.field}>
         <Text style={styles.label}>Mobile number</Text>
         <View style={[styles.phoneRow, focused && styles.phoneRowFocused]}>
@@ -102,66 +98,42 @@ function PhoneEntry({ busy, error, onSubmit }: {
         </View>
       </View>
       {shownError ? <Notice message={shownError} tone="error" /> : null}
-      <View style={styles.introCard}>
-        <Text style={styles.introEyebrow}>COOK TOGETHER. SERVE WITH LOVE.</Text>
+      <View style={styles.intro}>
+        <Text style={styles.introTitle}>Cook together. Serve with love.</Text>
         <Text style={styles.introBody}>
-          Families host or join Sunday cooking parties and deliver
-          warm meals to neighbors in need.
+          Families host cooking parties and deliver warm meals to
+          neighbors in need.
         </Text>
-        <View style={styles.introTiles}>
-          {INTRO_TILES.map((tile) => (
-            <View key={tile.label} style={styles.introTile}>
-              <View style={styles.introTileIcon}>
-                <Ionicons name={tile.icon} size={20} color={colors.purpleDeep}
-                  accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-              </View>
-              <Text style={styles.introTileLabel}>{tile.label}</Text>
-              <Text style={styles.introTileBody}>{tile.body}</Text>
-            </View>
-          ))}
-        </View>
+      </View>
+      <View style={styles.entryFooter}>
+        <SewaByline large />
       </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  // Description widget below the number: deep purple surface so it
-  // reads as a designed card against the cream page, gold eyebrow
-  // like the Home widgets, three tinted action tiles.
-  introCard: {
-    backgroundColor: colors.purpleDeep, borderRadius: radius.lg,
-    padding: spacing.md, gap: spacing.sm, marginTop: spacing.sm,
-    ...shadow,
+  // Approved mock spacing: extra space above the logo, then equal
+  // breathing room between logo, phone, concept text, and footer.
+  entryTop: { paddingTop: spacing.xl },
+  entryFooter: { alignItems: 'center', marginTop: spacing.xl, paddingBottom: spacing.md },
+  // Simple concept text below the number, exact designer wording
+  // and typography: larger purple semibold headline, larger grey
+  // description, narrow centred block. No card or tiles.
+  intro: {
+    alignItems: 'center', gap: spacing.sm, marginTop: spacing.lg,
+    paddingHorizontal: spacing.sm,
   },
-  introEyebrow: {
-    fontFamily: fonts.bold, fontSize: 12, lineHeight: 16,
-    letterSpacing: 1.1, color: colors.goldLight,
+  introTitle: {
+    fontFamily: fonts.semibold, fontSize: 25, lineHeight: 32,
+    color: colors.purpleDeep, textAlign: 'center',
   },
   introBody: {
-    fontFamily: fonts.regular, fontSize: 16, lineHeight: 23,
-    color: colors.surface,
+    fontFamily: fonts.regular, fontSize: 17, lineHeight: 25,
+    color: colors.muted, textAlign: 'center', maxWidth: 330,
   },
-  introTiles: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  introTile: {
-    flex: 1, backgroundColor: colors.purple, borderRadius: radius.md,
-    padding: spacing.sm, gap: 2,
-  },
-  introTileIcon: {
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: colors.goldLight,
-    alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs,
-  },
-  introTileLabel: {
-    fontFamily: fonts.bold, fontSize: 15, lineHeight: 20,
-    color: colors.surface,
-  },
-  introTileBody: {
-    fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 17,
-    color: colors.purpleTint,
-  },
-  field: { gap: spacing.sm, marginTop: -spacing.sm },
-  label: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text },
+  field: { gap: spacing.sm, marginTop: spacing.lg },
+  label: { fontFamily: fonts.semibold, fontSize: 16, color: colors.text, textAlign: 'center' },
   phoneRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
     backgroundColor: colors.inputFill, borderWidth: 1.5,
@@ -176,7 +148,7 @@ const styles = StyleSheet.create({
   phoneInput: {
     flex: 1, fontFamily: fonts.semibold, fontSize: 20,
     letterSpacing: 0.5, color: colors.text, minHeight: 52,
-    paddingVertical: 0,
+    paddingVertical: 0, textAlign: 'center',
   },
   arrow: {
     width: 52, height: 52, borderRadius: 26,
@@ -186,10 +158,10 @@ const styles = StyleSheet.create({
   arrowIdle: { backgroundColor: colors.purpleLight, opacity: 0.55 },
   arrowPressed: { opacity: 0.8 },
   whatsappRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
     paddingHorizontal: 2,
   },
-  whatsappText: { ...typography.small, flex: 1 },
+  whatsappText: { ...typography.small, color: '#1E7B34', textAlign: 'center' },
 });
 
 /**
