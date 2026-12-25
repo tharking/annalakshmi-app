@@ -1,8 +1,8 @@
 """Daily auto-scheduling cron.
 
-Expires stale offers (3 days, or Sunday passed), then scans families
+Expires stale offers (3 days, or Signup passed), then scans families
 with auto-scheduling explicitly enabled whose one-week-after-last-
-party date has arrived and offers each the next open Sunday at their
+party date has arrived and offers each the next open Signup at their
 main shelter. Off-by-default families are never scanned. Sends use
 the normal policy-checked WhatsApp path; console mode sends nothing
 real. Run daily from Railway cron (see docs/railway-deployment.md).
@@ -13,8 +13,8 @@ from apps.shifts.services import run_daily_auto_scheduling
 
 
 class Command(BaseCommand):
-    help = ("Expire stale Sunday offers and offer the next open "
-            "Sunday to eligible auto-scheduling families.")
+    help = ("Expire stale Signup offers and offer the next open "
+            "Signup to eligible auto-scheduling families.")
 
     def add_arguments(self, parser):
         parser.add_argument(

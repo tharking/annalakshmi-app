@@ -171,24 +171,19 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
         self.assertTrue(VolunteerClaimConflict.objects.filter(
             phone="+14255550609", kind="minor_record").exists())
 
-    def test_waitlist_shelter_name_and_leave(self):
-        resp = self.client.post("/api/v1/waitlist/", {
-            "shelter": str(self.shelter.id)}, format="json")
-        self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(resp.data["shelter_name"], "Journey Shelter")
-        self.assertTrue(resp.data["is_mine"])
-        entry_id = resp.data["id"]
-        resp = self.client.get("/api/v1/waitlist/mine/")
-        self.assertEqual(resp.data[0]["shelter_name"], "Journey Shelter")
-        resp = self.client.delete(f"/api/v1/waitlist/{entry_id}/")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["status"], "withdrawn")
-        # Gone from my live list; leaving again is idempotent.
-        self.assertEqual(self.client.get("/api/v1/waitlist/mine/").data, [])
-        resp = self.client.delete(f"/api/v1/waitlist/{entry_id}/")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(WaitlistEntry.objects.get(pk=entry_id).status,
-                         "withdrawn")
+    def test_waitlist_removed_returns_410_and_keeps_history(self):
+        entry = WaitlistEntry.objects.create(
+            family=self.my_family, shelter=self.shelter,
+            program=self.program, status=WaitlistEntry.Status.WAITING)
+        for resp in (
+                self.client.post("/api/v1/waitlist/", {
+                    "shelter": str(self.shelter.id)}, format="json"),
+                self.client.get("/api/v1/waitlist/mine/"),
+                self.client.delete(f"/api/v1/waitlist/{entry.id}/")):
+            self.assertEqual(resp.status_code, 410, resp.data)
+            self.assertEqual(resp.data["code"], "waitlist_removed")
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, WaitlistEntry.Status.WAITING)
 
     def test_application_withdraw_own_pending_only(self):
         shift = Shift.objects.create(

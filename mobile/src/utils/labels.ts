@@ -1,7 +1,7 @@
 /**
  * Plain-language glossary for Annalakshmi (UX audit §5).
  *
- * One term per concept, in the words volunteers use: Sunday, serving,
+ * One term per concept, in the words volunteers use: Signup, serving,
  * cook together, ask, swap. Internal scheduling words (shift, slot,
  * offer, application, claim, replacement, queue, roster, channel,
  * opt-in, attestation, trial batch, program) must not reach the UI.
@@ -15,19 +15,19 @@ export const terms = {
   orgName: 'Sewa Seattle',
   tagline: 'Together We Serve Better',
   headline: 'Cook a meal. Serve with love.',
-  // The unit of service is a Sunday, never a shift/slot/run.
-  sunday: 'Sunday',
-  sundays: 'Sundays',
-  sundayService: 'Sunday service',
+  // The unit of service is a Signup, never a shift/slot/run.
+  sunday: 'Signup',
+  sundays: 'Signups',
+  sundayService: 'Signup',
   yourNextService: 'Your next service',
-  openSundays: 'Open Sundays',
-  sundaysWeAskedFor: 'Sundays we asked for',
-  aSundayForYourFamily: 'A Sunday for your family',
-  allSundays: 'All Sundays',
-  manageSunday: 'Manage Sunday',
+  openSignups: 'Open Signups',
+  sundaysWeAskedFor: 'Signups we asked for',
+  aSignupForYourFamily: 'A Signup for your family',
+  allSignups: 'All Signups',
+  manageSignup: 'Manage Signup',
   findSubstitute: 'Find a substitute',
-  swapSunday: 'Swap a Sunday',
-  weCanServe: 'We can serve this Sunday',
+  swapSignup: 'Swap a Signup',
+  weCanServe: 'We can serve this Signup',
   weCanCook: 'We can cook',
   weCanDeliver: 'We can deliver',
   weCanCookAndDeliver: 'We can cook and deliver',
@@ -58,7 +58,7 @@ export const terms = {
   thankYouLevel: 'Thank-you level',
   // Joining and settings: name Annalakshmi, never "the program".
   joinAnnalakshmi: 'Join Annalakshmi',
-  annalakshmiSettings: 'Annalakshmi settings',
+  annalakshmiSettings: 'Program settings',
   chooseWhereYouServe: 'Choose where you serve',
   switchWhereYouServe: 'Switch where you serve',
   // WhatsApp consent in plain words, never opt-in/attestation.
@@ -74,7 +74,6 @@ export const terms = {
   deleteCompletely: 'Delete completely',
   removeFromAnnalakshmi: 'Remove from Annalakshmi (history kept)',
   testMode: 'Test mode',
-  waitlist: 'Waitlist',
   nothingWaiting: 'Nothing waiting',
 } as const;
 
@@ -89,7 +88,7 @@ export function humanLabel(value?: string | null): string {
 }
 
 const STATUS_LABELS: Record<string, string> = {
-  // Sundays / service
+  // Signups / service
   open: 'Needs a family',
   unassigned: 'Needs a family',
   waiting_for_pics: 'Waiting for pics',
@@ -110,7 +109,6 @@ const STATUS_LABELS: Record<string, string> = {
   declined: 'Declined',
   approved: 'Approved',
   rejected: 'Not approved',
-  waitlisted: 'On the waitlist',
   // Thank-you posts
   draft: 'Draft',
   published: 'Published',
@@ -137,15 +135,15 @@ const STATUS_LABELS: Record<string, string> = {
   attested: 'Confirmed they agreed',
   opted_out: 'Asked not to get WhatsApp messages',
   unknown: 'Not known yet',
-  manual_only: 'Only Sundays they pick',
-  auto: 'Automatic Sunday offers',
+  manual_only: 'Only Signups they pick',
+  auto: 'Automatic Signup offers',
   dry_run: terms.testMode,
   live: 'Live',
   paused: 'Paused',
   disabled: 'Turned off',
   enabled: 'Turned on',
   link_revoked: 'Link turned off',
-  // Jobs on a Sunday
+  // Jobs on a Signup
   cook: 'Cooking',
   delivery: 'Delivering',
   cook_delivery: 'Cooking and delivering',
@@ -258,14 +256,14 @@ export function relationshipLabel(value?: string | null): string {
 /**
  * Real plurals, never "(s)". Returns the word only, for use after a
  * count the caller already prints:
- *   `${n} ${plural(n, 'Sunday', 'Sundays')}` -> "3 Sundays"
+ *   `${n} ${plural(n, 'Signup', 'Signups')}` -> "3 Signups"
  * The plural form defaults to singular + "s".
  */
 export function plural(count: number, singular: string, pluralForm?: string): string {
   return count === 1 ? singular : (pluralForm ?? `${singular}s`);
 }
 
-/** Count plus word: countLabel(1, 'Sunday') -> "1 Sunday",
+/** Count plus word: countLabel(1, 'Signup') -> "1 Signup",
  * countLabel(2, 'family', 'families') -> "2 families". */
 export function countLabel(count: number, singular: string, pluralForm?: string): string {
   return `${count} ${plural(count, singular, pluralForm)}`;

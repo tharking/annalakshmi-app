@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type {
-  AutoSchedulingInfo, Offer, OfferedSunday, SchedulingMode, ServiceRecord,
+  AutoSchedulingInfo, Offer, OfferedSignup, SchedulingMode, ServiceRecord,
   WhatsAppBatchStatus, WhatsAppOptIn,
   WhatsAppSendBatch,
 } from '../api/types';
@@ -89,12 +89,12 @@ export function mainShelterOf(
   return {};
 }
 
-export function offeredSundayOf(
+export function offeredSignupOf(
   ...sources: (AutoSchedulingInfo | WhatsAppOptIn | {
-    offered_sunday?: OfferedSunday | null;
-    next_offered_sunday?: OfferedSunday | null;
+    offered_sunday?: OfferedSignup | null;
+    next_offered_sunday?: OfferedSignup | null;
   } | null | undefined)[]
-): OfferedSunday | undefined {
+): OfferedSignup | undefined {
   for (const src of sources) {
     const offered = src?.offered_sunday ?? src?.next_offered_sunday;
     if (offered?.date || offered?.shelter_name) return offered;
@@ -102,7 +102,7 @@ export function offeredSundayOf(
   return undefined;
 }
 
-export function offeredSundayText(offered?: OfferedSunday | null): string {
+export function offeredSignupText(offered?: OfferedSignup | null): string {
   if (!offered) return '';
   return [offered.date ? formatDate(offered.date) : '',
     offered.shelter_name ?? ''].filter(Boolean).join(' at ');
@@ -117,7 +117,7 @@ export function addDaysISO(dateISO: string, days: number): string {
 
 /** Latest successful cooking party on or before today: a served
  * record that involved cooking (delivery-only does not count), or
- * a past accepted/completed Sunday the family cooked for. */
+ * a past accepted/completed Signup the family cooked for. */
 export function lastSuccessfulCookingPartyDate(input: {
   serviceRecords?: ServiceRecord[];
   pastOffers?: Offer[];
@@ -197,12 +197,12 @@ export function eligibilityText(input: {
  * off). Joining/leaving shelters stays the family's own choice
  * (My shelters) and never sets the main shelter. */
 export function AutoSchedulingStatusCard({ info, mainShelterName,
-  joinedShelterNames, offeredSunday, lastCookingPartyDate,
+  joinedShelterNames, offeredSignup, lastCookingPartyDate,
   onJoinShelter, programSlug, onChanged, collapsed }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   mainShelterName?: string;
   joinedShelterNames: string[];
-  offeredSunday?: OfferedSunday;
+  offeredSignup?: OfferedSignup;
   lastCookingPartyDate?: string | null;
   onJoinShelter?: () => void;
   programSlug?: string;
@@ -222,7 +222,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
   const mode = explicitSchedulingMode(shown) ?? 'manual_only';
   const on = mode === 'auto';
   const requested = Boolean(shown?.auto_scheduling_requested) && !on;
-  const offered = offeredSunday ?? offeredSundayOf(shown);
+  const offered = offeredSignup ?? offeredSignupOf(shown);
   const eligibleFrom = autoSchedulingEligibleFrom(
     { info: shown, lastCookingPartyDate });
 
@@ -238,25 +238,25 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       turnOn
         ? (mainShelterName
           ? `Main shelter: ${mainShelterName}\n\n`
-            + 'Sundays at your main shelter may be offered to '
+            + 'Signups at your main shelter may be offered to '
             + 'your family automatically on WhatsApp, starting '
-            + 'with the next open Sunday. Nearby shelters that '
-            + 'still need a family that Sunday are grouped into '
+            + 'with the next open Signup. Nearby shelters that '
+            + 'still need a family that Signup are grouped into '
             + 'the same cooking party when you accept. No offer '
             + 'before one week after your last successful '
             + 'cooking party. Nothing is booked without your '
             + 'reply, and you can turn this off any time.'
           : 'An organizer sets your main shelter for automatic '
-            + 'Sunday offers. We will record your request for '
+            + 'Signup offers. We will record your request for '
             + 'an organizer. Auto-scheduling stays off until '
-            + 'they set it. You can still pick Sundays '
+            + 'they set it. You can still pick Signups '
             + 'yourselves any time.')
         : (requested
           ? 'Your request to an organizer will be cancelled. '
             + 'Auto-scheduling stays off.'
-          : 'No Sundays will be offered automatically. Your '
-            + 'family can still pick Sundays itself and will '
-            + 'still get confirmations and reminders for Sundays '
+          : 'No Signups will be offered automatically. Your '
+            + 'family can still pick Signups itself and will '
+            + 'still get confirmations and reminders for Signups '
             + 'you chose. You can turn auto-scheduling back on '
             + 'any time.'),
       turnOn
@@ -269,7 +269,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         programSlug, turnOn);
       if (result.auto_scheduling) setLocalInfo(result.auto_scheduling);
       const resultOffered = result.offered_sunday
-        ?? offeredSundayOf(result.auto_scheduling);
+        ?? offeredSignupOf(result.auto_scheduling);
       setNotice(result.request_pending
         ? 'Request sent to an organizer to set your main '
           + 'shelter. Auto-scheduling stays off until then.'
@@ -279,12 +279,12 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
               ? ` for ${result.main_shelter_name
                 ?? mainShelterName}` : ''}.`
             + (resultOffered
-              ? ` Offered Sunday: ${offeredSundayText(resultOffered)}.`
-              : ' No Sunday offered yet.')
+              ? ` Offered Signup: ${offeredSignupText(resultOffered)}.`
+              : ' No Signup offered yet.')
           : requested
             ? 'Request cancelled. Auto-scheduling is off.'
             : 'Auto-scheduling is off. Your family can still '
-              + 'pick Sundays itself.');
+              + 'pick Signups itself.');
       await onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message
@@ -323,25 +323,25 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       <Text style={typography.body}>
         {on
           ? (mainShelterName
-            ? 'Sundays at your main shelter may be offered to '
+            ? 'Signups at your main shelter may be offered to '
               + 'your family automatically on WhatsApp. Reply to '
               + 'accept or pass — nothing is booked without '
               + 'your reply.'
             : 'On, but no main shelter is set yet, so no '
-              + 'Sundays can be offered automatically. An '
+              + 'Signups can be offered automatically. An '
               + 'organizer sets the main shelter.')
           : requested
             ? 'Off for now. An organizer has your request to '
               + 'set a main shelter. Once they set it, you can '
               + 'turn auto-scheduling on here. You can still '
-              + 'pick Sundays yourselves any time.'
+              + 'pick Signups yourselves any time.'
             : mainShelterName
-              ? 'Off: no Sundays are offered automatically. '
-                + 'Your family picks Sundays itself, and still '
-                + 'gets confirmations and reminders for Sundays '
+              ? 'Off: no Signups are offered automatically. '
+                + 'Your family picks Signups itself, and still '
+                + 'gets confirmations and reminders for Signups '
                 + 'you chose. Turn it on any time.'
-              : 'Off: no Sundays are offered automatically. '
-                + 'Your family picks Sundays itself. To turn '
+              : 'Off: no Signups are offered automatically. '
+                + 'Your family picks Signups itself. To turn '
                 + 'auto-scheduling on, an organizer first sets '
                 + 'your main shelter — ask them below.'}
       </Text>
@@ -357,7 +357,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       )}
       {offered && on ? (
         <Text style={typography.body}>
-          Offered Sunday: {offeredSundayText(offered)} — waiting
+          Offered Signup: {offeredSignupText(offered)} — waiting
           for your family&apos;s reply.
         </Text>
       ) : null}

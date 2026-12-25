@@ -12,12 +12,11 @@ import { OtpVerifyScreen, PublicSignupScreen, SignInScreen } from '../screens/Au
 import { AddMembersScreen, FamilyRegistrationScreen } from '../screens/OnboardingScreens';
 import {
   HomeScreen, MenuPartyCardScreen, ProfilePrivacyScreen, ShiftsScreen,
-  WaitlistScreen,
 } from '../screens/MainScreens';
 import { ChannelSettingsScreen, ProgramSettingsScreen } from '../screens/ProgramScreens';
 import {
-  CoordinatorsScreen, JoinProgramScreen, ManageHubScreen, SetupHubScreen, ProgramSelectScreen,
-  ShelterEditScreen, SupervisorsScreen, VolunteerDetailScreen,
+  JoinProgramScreen, ManageHubScreen, ProgramSelectScreen,
+  SetupHubScreen, ShelterEditScreen, VolunteerDetailScreen,
   VolunteerImportScreen, VolunteersScreen,
 } from '../screens/RoleScreens';
 import {
@@ -89,9 +88,9 @@ const linking: LinkingOptions<AuthStackParamList> = {
 
 /**
  * Tabs follow the role(s) where the user serves: Manage is for
- * organizers. There is ONE Sundays list — cook-together, open,
+ * organizers. There is ONE Signups list — cook-together, open,
  * mine, substitutes and delivery are filters/detail inside it,
- * not separate tabs or lists. Tab labels: Home / Sundays /
+ * not separate tabs or lists. Tab labels: Home / Signups /
  * Manage / Profile.
  */
 function MainTabs() {
@@ -137,7 +136,7 @@ function MainTabs() {
           : 'Annalakshmi',
       }} />
       <Tabs.Screen name="Shifts" component={ShiftsScreen} options={{
-        tabBarLabel: 'Sundays', tabBarAccessibilityLabel: 'Sundays', title: 'Sundays',
+        tabBarLabel: 'Signups', tabBarAccessibilityLabel: 'Signups', title: 'Signups',
       }} />
       {showManage ? (
         <Tabs.Screen name="Manage" component={ManageHubScreen} options={{
@@ -232,7 +231,6 @@ export function RootNavigator() {
         <MainStack.Navigator screenOptions={headerOptions}>
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
-          <MainStack.Screen name="Waitlist" component={WaitlistScreen} options={{ title: 'Waitlist' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu and invite card' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
@@ -253,12 +251,10 @@ export function RootNavigator() {
           <MainStack.Screen name="WhatsAppTrialBatches" component={WhatsAppTrialBatchesScreen} options={{ title: 'Welcome messages' }} />
           <MainStack.Screen name="DuplicateReviews" component={DuplicateReviewsScreen} options={{ title: 'Same phone number twice' }} />
           <MainStack.Screen name="ClaimEvents" component={ClaimEventsScreen} options={{ title: 'Matched records' }} />
-          <MainStack.Screen name="Supervisors" component={SupervisorsScreen} options={{ title: 'Organizers' }} />
-          <MainStack.Screen name="Coordinators" component={CoordinatorsScreen} options={{ title: 'Organizers' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
-          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Sunday' }} />
+          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Signup' }} />
           <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts' }} />
-          <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Annalakshmi settings' }} />
+          <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Program settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
           <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp preview' }} />

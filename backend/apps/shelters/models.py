@@ -15,7 +15,7 @@ STARTING_SHELTERS = ["Porchlight", "Helen's Place", "Auburn Shelter",
 # Sophia's Way, Bellevue; Helen's Place, Kirkland; Friends of Youth
 # 13116 NE 132nd St, Kirkland; Auburn overnight shelter 2806 Auburn
 # Way N, Auburn). These are editable starting points for the
-# 10-mile Sunday grouping, not surveyed locations: an organizer can
+# 10-mile Signup grouping, not surveyed locations: an organizer can
 # correct latitude/longitude on the shelter edit screen / admin,
 # and backfill/seed never overwrite a value already set.
 KNOWN_SHELTER_COORDS = {
@@ -43,7 +43,7 @@ class Shelter(TimeStampedUUIDModel):
     area = models.CharField(max_length=80, blank=True, db_index=True,
                             help_text="Neighbourhood/area, used as a distance proxy "
                                       "in fair scheduling (e.g. Bellevue, Auburn).")
-    # For 10-mile Sunday grouping. Blank = grouping falls back to
+    # For 10-mile Signup grouping. Blank = grouping falls back to
     # same city/area (flagged as such). Editable; approximate is fine.
     latitude = models.FloatField(
         null=True, blank=True,

@@ -108,6 +108,13 @@ interface AuthState {
   /** Two-level presentation for the current program. */
   isOrganizer: boolean;    // supervisor/coordinator/admin
   canManageSetup: boolean; // setup access (not a different title)
+  /** Organizers can experience the simple volunteer view. Persisted
+   * per number; switch back any time in Profile. View only: it
+   * never changes actual access. */
+  viewMode: 'organizer' | 'volunteer';
+  setViewMode: (mode: 'organizer' | 'volunteer') => void;
+  actualIsOrganizer: boolean;
+  actualIsSupervisor: boolean;
   organizerShelterIds: string[]; // all shelters, or own shelters
   coordinatorShelterIds: string[];
   hasAnyRole: boolean;     // any role in any program
@@ -115,6 +122,8 @@ interface AuthState {
 }
 const AuthContext = createContext<AuthState | undefined>(undefined);
 const PROGRAM_KEY = 'annalakshmi.currentProgramSlug';
+const viewModeKey = (phone?: string) =>
+  `annalakshmi.viewMode.${phone ?? 'unknown'}`;
 
 /** auth/me programs carry roles/my_role/coordinator_shelter_ids.
  * program_roles only fills gaps (and covers programs/mine being
@@ -151,6 +160,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     useState<OnboardingResume | null>(null);
   const [onboardingResumeRequested, setOnboardingResumeRequested] =
     useState(false);
+  const [viewMode, setViewModeState] =
+    useState<'organizer' | 'volunteer'>('organizer');
 
   // Signup-link target (which shelter they came for) survives the
   // app being closed before sign-in, so the shelter is asked once.
@@ -253,6 +264,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Set user LAST: setting it earlier mounts the onboarding
     // ("Join a program") stack before programs/roles load, and the
     // root navigator then sticks on that stack.
+    try {
+      const savedMode = await storage.getItemAsync(viewModeKey(me.phone));
+      setViewModeState(savedMode === 'volunteer' ? 'volunteer' : 'organizer');
+    } catch { setViewModeState('organizer'); }
     setUser(me);
     return me;
   }, [applyPrograms]);
@@ -359,6 +374,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void storage.setItemAsync(PROGRAM_KEY, programSlug);
   }, [programs]);
 
+  const setViewMode = useCallback(
+    (mode: 'organizer' | 'volunteer') => {
+      setViewModeState(mode);
+      void storage.setItemAsync(viewModeKey(user?.phone), mode);
+    }, [user?.phone]);
+
   const signOut = useCallback(async () => {
     await tokenStore.clear();
     setUser(null); setPrograms([]); setCurrentProgramState(null);
@@ -370,6 +391,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<AuthState>(() => {
     const currentRoles = rolesOf(currentProgram);
+    const actualIsSupervisor = currentRoles.includes('supervisor')
+      || currentRoles.includes('admin');
+    const actualIsOrganizer = currentProgram?.is_organizer
+      ?? currentRoles.some((r) => r !== 'volunteer');
+    const volunteerView = actualIsOrganizer && viewMode === 'volunteer';
     return {
       user, restoring, programs, rolePrograms, currentProgram, programChosen,
       setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
@@ -379,15 +405,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       recordOnboardingProgress, resumeOnboarding,
       onboardingResumeRequested, dismissOnboardingResume,
       currentRoles,
-      isAdmin: currentRoles.includes('admin'),
-      isSupervisor: currentRoles.includes('supervisor') || currentRoles.includes('admin'),
-      isCoordinator: currentRoles.includes('coordinator'),
-      isVolunteer: currentRoles.includes('volunteer'),
-      isOrganizer: currentProgram?.is_organizer
-        ?? currentRoles.some((r) => r !== 'volunteer'),
-      canManageSetup: currentProgram?.can_manage_setup
-        ?? (currentRoles.includes('supervisor')
-          || currentRoles.includes('admin')),
+      viewMode: actualIsOrganizer ? viewMode : 'volunteer',
+      setViewMode, actualIsOrganizer, actualIsSupervisor,
+      isAdmin: !volunteerView && currentRoles.includes('admin'),
+      isSupervisor: !volunteerView && actualIsSupervisor,
+      isCoordinator: !volunteerView && currentRoles.includes('coordinator'),
+      isVolunteer: currentRoles.includes('volunteer') || volunteerView,
+      isOrganizer: !volunteerView && actualIsOrganizer,
+      canManageSetup: !volunteerView && (currentProgram?.can_manage_setup
+        ?? actualIsSupervisor),
       organizerShelterIds: currentProgram?.organizer_shelter_ids
         ?? currentProgram?.coordinator_shelter_ids ?? [],
       coordinatorShelterIds: currentProgram?.coordinator_shelter_ids ?? [],
@@ -398,7 +424,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
     refreshSession, signInWithOtp, finishOnboarding, markJoinedOptimistic,
     signOut, onboardingResume, recordOnboardingProgress, resumeOnboarding,
-    onboardingResumeRequested, dismissOnboardingResume]);
+    onboardingResumeRequested, dismissOnboardingResume,
+    viewMode, setViewMode]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 export function useAuth(): AuthState {

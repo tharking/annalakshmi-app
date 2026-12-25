@@ -1,30 +1,30 @@
 /**
- * Sunday actions are a strict function of lifecycle stage + date.
- * A future Sunday can only offer future actions (ask, assign, menu,
+ * Signup actions are a strict function of lifecycle stage + date.
+ * A future Signup can only offer future actions (ask, assign, menu,
  * invite, join, substitute, unlink). Past actions (upload pics,
  * host confirm / ready for post, thank-you post, delivered) exist
- * only once the Sunday date has arrived and the stage matches —
+ * only once the Signup date has arrived and the stage matches —
  * even if stored data carries a past stage on a future date.
  */
-export type SundayStage =
+export type SignupStage =
   | 'unassigned' | 'confirmed' | 'waiting_for_pics'
   | 'ready_for_post' | 'completed' | 'cancelled';
 
-const PAST_STAGES: SundayStage[] = ['waiting_for_pics', 'ready_for_post', 'completed'];
+const PAST_STAGES: SignupStage[] = ['waiting_for_pics', 'ready_for_post', 'completed'];
 
 /** Stage as the user should see it for this date. */
 export function effectiveStage(
   stage: string, date: string, today: string, hasHost: boolean,
-): SundayStage {
-  const s = stage as SundayStage;
+): SignupStage {
+  const s = stage as SignupStage;
   if (date > today && PAST_STAGES.includes(s)) {
     return hasHost ? 'confirmed' : 'unassigned';
   }
   return s;
 }
 
-export interface SundayActions {
-  isFuture: boolean; isPast: boolean; stage: SundayStage;
+export interface SignupActions {
+  isFuture: boolean; isPast: boolean; stage: SignupStage;
   /** Future-only */
   ask: boolean; assign: boolean; menu: boolean; invite: boolean;
   joinParty: boolean; substitute: boolean; unlink: boolean;
@@ -35,7 +35,7 @@ export interface SundayActions {
 
 export function sundayActions(
   rawStage: string, date: string, today: string, hasHost: boolean,
-): SundayActions {
+): SignupActions {
   const stage = effectiveStage(rawStage, date, today, hasHost);
   const isFuture = date > today;
   const isPast = date < today;

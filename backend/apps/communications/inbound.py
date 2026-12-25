@@ -92,7 +92,10 @@ def handle_button_payload(phone, payload, program=None):
         slug = offer.shift.shelter.program.slug
         if kind == "offer" and action == "accept" and \
                 offer.status == ShiftOffer.Status.OFFERED:
-            services.accept_offer(offer)
+            try:
+                services.accept_offer(offer)
+            except ValueError:
+                return {"action": "number_blocked", "programs": [slug]}
             return {"action": "offer_accepted", "programs": [slug]}
         if kind == "offer" and action == "decline" and \
                 offer.status == ShiftOffer.Status.OFFERED:
@@ -119,6 +122,10 @@ def handle_button_payload(phone, payload, program=None):
         slug = req.shift.shelter.program.slug
         if action == "cover" and \
                 req.status == ReplacementRequest.Status.OPEN:
+            from apps.programs.access import family_blocked
+
+            if family_blocked(req.shift.shelter.program, family):
+                return {"action": "number_blocked", "programs": [slug]}
             req.claimed_by_family = family
             from django.utils import timezone
 

@@ -170,7 +170,7 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     past_cook_photos = serializers.SerializerMethodField()
     whatsapp_opt_in_status = serializers.SerializerMethodField()
     whatsapp_scheduling_mode = serializers.SerializerMethodField()
-    # Auto-scheduling: organizer-set mode + main shelter, the Sunday
+    # Auto-scheduling: organizer-set mode + main shelter, the Signup
     # currently offered, and the one-week eligibility date. Visible
     # to organizers on the members list and to the volunteer on
     # their own join response.

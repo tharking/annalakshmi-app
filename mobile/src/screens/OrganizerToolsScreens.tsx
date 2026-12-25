@@ -167,7 +167,7 @@ export function HistoryImportScreen() {
     <Screen>
       <Text style={typography.title}>Import past meals</Text>
       <Text style={typography.body}>
-        Add Sundays served before Annalakshmi, so family history and
+        Add Signups served before Annalakshmi, so family history and
         thank-you levels are right. CSV columns: date, shelter,
         family, phone (optional), meals (optional). Family and
         shelter names must match this program exactly; rows that do
@@ -302,7 +302,7 @@ export function FamilyCleanupScreen() {
         (f) => String(f.id) === String(absorbedId));
       const ok = await confirmAction(
         `Merge ${displayName(gone?.name)} into ${displayName(keep?.name)}?`,
-        `Members, history, Sundays and memberships of `
+        `Members, history, Signups and memberships of `
         + `${displayName(gone?.name)} (${gone?.detail ?? ''}) move into `
         + `${displayName(keep?.name)} (${keep?.detail ?? ''}). `
         + 'The duplicate record is deleted. This cannot be undone '

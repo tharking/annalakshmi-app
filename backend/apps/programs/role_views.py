@@ -174,7 +174,7 @@ class ProgramMemberDetailView(APIView):
                            + "; ".join(blockers)
                            + ". Soft-remove the membership instead.",
                  "blockers": blockers}, status=409)
-        # No history: pending offers/waitlist/mappings cascade with the
+        # No history: pending offers/mappings cascade with the
         # family. The login user is kept (identity), just unlinked.
         family.delete()
         return Response(status=204)
@@ -460,69 +460,12 @@ class ProgramFamilyMemberOrganizerView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, slug, family_id, member_id):
-        from django.contrib.auth import get_user_model
-        from django.db import transaction
-
-        from apps.shelters.models import CoordinatorAssignment
-
-        from .models import ProgramSupervisor
-
-        program = _program_or_404(request, slug, manage=True)
-        membership = get_object_or_404(
-            ProgramMembership.objects.select_related("family"),
-            program=program, family_id=family_id)
-        member = get_object_or_404(
-            FamilyMember, pk=member_id, family=membership.family)
-        action = str(request.data.get("action") or "").strip().lower()
-        if action not in ("promote", "demote"):
-            return Response(
-                {"detail": "Send action promote or demote.",
-                 "code": "action_required"}, status=400)
-        phone = normalize_phone(member.phone)
-        if member.is_minor or not phone:
-            return Response(
-                {"detail": "Only an adult family member with a "
-                           "mobile number can be an organizer.",
-                 "code": "number_required"}, status=400)
-        User = get_user_model()
-        user = member.user or User.objects.filter(phone=phone).first()
-        if action == "demote":
-            if user is None:
-                return Response(_organizer_member_payload(member, program))
-            if user.id == request.user.id:
-                return Response(
-                    {"detail": "You cannot demote yourself. Ask "
-                               "another organizer.",
-                     "code": "self_demote"}, status=400)
-            active = ProgramSupervisor.objects.filter(
-                program=program, is_active=True)
-            if (active.filter(user=user).exists()
-                    and active.values("user").distinct().count() <= 1):
-                return Response(
-                    {"detail": "This is the last organizer, so they "
-                               "cannot be demoted.",
-                     "code": "last_organizer"}, status=400)
-            with transaction.atomic():
-                active.filter(user=user).update(is_active=False)
-                CoordinatorAssignment.objects.filter(
-                    user=user, is_active=True,
-                    shelter__program=program).update(is_active=False)
-            return Response(_organizer_member_payload(member, program))
-        with transaction.atomic():
-            if user is None:
-                user = User.objects.create(phone=phone, name=member.name)
-            if member.user_id is None:
-                member.user = user
-                member.save(update_fields=["user", "updated_at"])
-            ProgramSupervisor.objects.update_or_create(
-                program=program, user=user,
-                defaults={"is_active": True, "added_by": request.user})
-            for shelter in Shelter.objects.filter(
-                    program=program, is_active=True):
-                CoordinatorAssignment.objects.update_or_create(
-                    user=user, shelter=shelter,
-                    defaults={"is_active": True})
-        return Response(_organizer_member_payload(member, program))
+        # Organizer access changes only in Profile > Program
+        # settings (programs/{slug}/access-settings/).
+        return Response(
+            {"detail": "Organizer access changes only in Profile > "
+                       "Program settings.",
+             "code": "access_settings_only"}, status=410)
 
 
 class ProgramRosterView(APIView):
@@ -738,10 +681,10 @@ class MemberWhatsAppOptInView(APIView):
     mandatory basis and audit event. manual_only/auto record the
     auto-scheduling level. Choosing auto requires main_shelter_id:
     it becomes the family's preferred/main shelter mapping, and the
-    next open Sunday at that shelter (never before one week after
+    next open Signup at that shelter (never before one week after
     the last successful cooking party, WhatsApp opt-in checked) is
     offered to the family; accepting it groups nearby unassigned
-    shelters that Sunday through the existing accept path.
+    shelters that Signup through the existing accept path.
     main_shelter_id may also be sent with manual_only to update the
     main shelter without offering. A STOP opt-out can never be
     overridden here (409): only the volunteer re-opts-in (START
@@ -821,6 +764,12 @@ class MemberWhatsAppOptInView(APIView):
                     request.data.get("main_shelter_id")
                     or request.data.get("preferred_shelter_id")
                     or request.data.get("shelter_id"))
+                if status_value == "auto":
+                    from .access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
+
+                    if family_blocked(program, family):
+                        raise OptInError(BLOCKED_DETAIL, code=BLOCKED_CODE,
+                                         status=403)
                 if status_value == "auto" and not main_shelter_id:
                     raise OptInError(
                         "Choose the main shelter for auto-scheduling.",
@@ -871,7 +820,7 @@ class MemberWhatsAppOptInView(APIView):
         auto = auto_scheduling_payload(program, family)
         offer = offer_result["offer"] if offer_result else None
         if status_value == "auto":
-            # The Sunday this action offered (or already had live at
+            # The Signup this action offered (or already had live at
             # the main shelter); null when none could be offered.
             offered = offered_sunday_payload(offer)
             auto["offered_sunday"] = offered
@@ -922,7 +871,7 @@ class MyAutoSchedulingView(APIView):
     shelter (preferred, eligible, active mapping the family did
     not create by self-joining); without one, the request is
     recorded for organizers and auto-scheduling stays off.
-    Turning on offers the next open Sunday at the main shelter,
+    Turning on offers the next open Signup at the main shelter,
     subject to the one-week eligibility and WhatsApp opt-in
     rules. A WhatsApp program opt-out cannot be overridden here.
     """
@@ -961,6 +910,12 @@ class MyAutoSchedulingView(APIView):
                 {"detail": "Send enabled as true or false.",
                  "code": "enabled_required"}, status=400)
 
+        if enabled:
+            from .access import BLOCKED_CODE, BLOCKED_DETAIL, user_blocked
+
+            if user_blocked(program, request.user, family):
+                return Response({"detail": BLOCKED_DETAIL,
+                                 "code": BLOCKED_CODE}, status=403)
         record = get_opt_in(program, family)
         if enabled and record is not None and (
                 record.status == WhatsAppOptIn.Status.OPTED_OUT):
@@ -1016,7 +971,7 @@ class MyAutoSchedulingView(APIView):
             auto["next_offered_sunday"] = offered
         detail = (
             "Auto-scheduling is off. Your family can still pick "
-            "Sundays itself." if not enabled else
+            "Signups itself." if not enabled else
             "Request sent to an organizer to set your main "
             "shelter. Auto-scheduling stays off until then."
             if request_pending else
@@ -1049,7 +1004,7 @@ class MyWhatsAppMessagesView(APIView):
 
     The family profile toggle. On by default (sign-in and
     welcome-no-opt-out both mean opted in). Turning off stops all
-    program WhatsApp messages (membership and manual Sunday
+    program WhatsApp messages (membership and manual Signup
     picking stay; auto-scheduling turns off). Turning on is the
     family's own re-opt-in and clears even a STOP suppression.
     Organizers have no consent controls.
@@ -1092,7 +1047,7 @@ class MyWhatsAppMessagesView(APIView):
             "enabled": whatsapp_messages_enabled(program, family),
             "detail": ("WhatsApp messages are on." if enabled else
                        "WhatsApp messages are off. You can still "
-                       "pick Sundays in the app and turn messages "
+                       "pick Signups in the app and turn messages "
                        "back on any time.")})
 
 

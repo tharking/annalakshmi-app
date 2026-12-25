@@ -305,7 +305,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
                 value={overrideAck} onChange={setOverrideAck} />
               <TextField label="Reason for sending early (required, recorded)"
                 value={overrideReason} onChangeText={setOverrideReason}
-                multiline placeholder="e.g. Shelter Sunday this weekend needs these volunteers now" />
+                multiline placeholder="e.g. Shelter Signup this weekend needs these volunteers now" />
               <Button title="Override and send next group" variant="danger"
                 loading={busy}
                 disabled={!overrideAck || !overrideReason.trim()}

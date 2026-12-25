@@ -287,7 +287,7 @@ def resolve_scope(data, user):
                 shift=shift, family=family, status=wanted).first()
             if offer is None:
                 raise SimulationError(
-                    f"No {wanted} offer for that family on that Sunday.",
+                    f"No {wanted} offer for that family on that Signup.",
                     status=404)
     elif kind == Kind.REPLACEMENT:
         if replacement is None:
@@ -468,7 +468,7 @@ def simulation_context(token):
     if family:
         ctx["details"].append(("Family", family.name))
     if shift:
-        ctx["details"].append(("Sunday", _shift_line(shift)))
+        ctx["details"].append(("Signup", _shift_line(shift)))
         ctx["details"].append(("Meals needed", str(shift.meals_needed)))
 
     if kind == Kind.OFFER and offer:
@@ -476,7 +476,7 @@ def simulation_context(token):
         ctx["message"] = (
             f"Namaste {family.name}! Would your family like to cook + "
             f"deliver for {_shift_line(shift)}? Reply YES to accept "
-            f"or NO and we will suggest 3 other Sundays.")
+            f"or NO and we will suggest 3 other Signups.")
         ctx["details"].append(("Offer status", offer.get_status_display()))
         if offer.status == ShiftOffer.Status.OFFERED:
             ctx["actions"] = [
@@ -485,15 +485,15 @@ def simulation_context(token):
                  "secondary": True},
             ]
         elif offer.status == ShiftOffer.Status.DECLINED:
-            ctx["state"] = ("You declined that Sunday. Pick another "
-                            "Sunday below, or close this page.")
+            ctx["state"] = ("You declined that Signup. Pick another "
+                            "Signup below, or close this page.")
             ctx["alternates"] = _alternates(token)
         elif offer.status == ShiftOffer.Status.ACCEPTED:
-            ctx["state"] = "Your family is confirmed for this Sunday."
+            ctx["state"] = "Your family is confirmed for this Signup."
         else:
             ctx["state"] = f"This offer is {offer.get_status_display().lower()}."
     elif kind == Kind.REMINDER and offer:
-        ctx["title"] = "Reminder: your Sunday is coming up"
+        ctx["title"] = "Reminder: your Signup is coming up"
         ctx["message"] = (
             f"Reminder: your family cooks for {_shift_line(shift)}. "
             f"Please confirm you are still coming, or ask for a "
@@ -518,7 +518,7 @@ def simulation_context(token):
             ctx["state"] = (
                 f"This assignment is {offer.get_status_display().lower()}.")
     elif kind == Kind.REPLACEMENT and replacement:
-        ctx["title"] = "Can your family cover a Sunday?"
+        ctx["title"] = "Can your family cover a Signup?"
         ctx["message"] = (
             f"Namaste {family.name}! {replacement.requested_by_family.name} "
             f"needs a substitute for {_shift_line(shift)}. Can your "
@@ -667,11 +667,14 @@ def _perform_action(token, action, data, files=None):
         if action == "accept":
             if offer.shift.date < timezone.localdate():
                 raise SimulationActionError(
-                    "That Sunday has passed, so it can no longer be "
+                    "That Signup has passed, so it can no longer be "
                     "confirmed.")
             if offer.status != ShiftOffer.Status.OFFERED:
                 raise SimulationActionError("This offer is no longer open.")
-            services.accept_offer(offer)
+            try:
+                services.accept_offer(offer)
+            except ValueError as exc:
+                raise SimulationActionError(str(exc), status=403) from None
             return {"result": f"Accepted. {family.name} is confirmed "
                               f"for {_shift_line(offer.shift)}."}
         if action == "decline":
@@ -680,18 +683,18 @@ def _perform_action(token, action, data, files=None):
             alternates = services.decline_offer(
                 offer, str(data.get("reason") or "")[:255])
             return {"result": "Declined. "
-                              + ("Here are other Sundays to pick from."
+                              + ("Here are other Signups to pick from."
                                  if alternates else
-                                 "No other open Sundays right now.")}
+                                 "No other open Signups right now.")}
         # choose_alternate
         if offer.status != ShiftOffer.Status.DECLINED:
             raise SimulationActionError(
-                "Decline the offered Sunday first, then pick an alternate.")
+                "Decline the offered Signup first, then pick an alternate.")
         alternate_ids = {str(s.pk) for s in services.alternate_shifts(offer)}
         shift_id = str(data.get("shift_id") or "")
         if shift_id not in alternate_ids:
             raise SimulationActionError(
-                "That Sunday is not one of the alternates offered.",
+                "That Signup is not one of the alternates offered.",
                 status=400)
         shift = Shift.objects.get(pk=shift_id)
         new_offer = ShiftOffer.objects.filter(
@@ -700,7 +703,10 @@ def _perform_action(token, action, data, files=None):
             shift=shift, family=family, role=offer.role)
         new_offer.status = ShiftOffer.Status.OFFERED
         new_offer.save()
-        services.accept_offer(new_offer)
+        try:
+            services.accept_offer(new_offer)
+        except ValueError as exc:
+            raise SimulationActionError(str(exc), status=403) from None
         return {"result": f"Alternate chosen. {family.name} is "
                           f"confirmed for {_shift_line(shift)}."}
 

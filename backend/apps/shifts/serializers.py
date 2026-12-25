@@ -17,7 +17,6 @@ from .models import (
     Shift,
     ShiftApplication,
     ShiftOffer,
-    WaitlistEntry,
 )
 
 
@@ -66,7 +65,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
 
 
 class ShiftSerializer(serializers.ModelSerializer):
-    """One Sunday entity. Grouped Sundays serialize from the primary:
+    """One Signup entity. Grouped Signups serialize from the primary:
     linked_shifts lists each linked shelter with its own meals,
     total_meals is the combined cook, and menu/pics/host/post fields
     come from the primary even when a linked shift is fetched."""
@@ -322,7 +321,7 @@ class ShiftSerializer(serializers.ModelSerializer):
         return cache[primary.pk]
 
     def get_group(self, obj) -> dict | None:
-        """Grouped Sunday summary (null when solo): primary, linked
+        """Grouped Signup summary (null when solo): primary, linked
         shelters with per-shelter meals, combined total, the one
         party and the one delivery pickup (host family's place;
         street address only for host / accepted guests / coordinator,
@@ -386,47 +385,6 @@ class ShiftOfferSerializer(serializers.ModelSerializer):
         from .services import offer_expires_at
         return offer_expires_at(obj).isoformat()
 
-
-class WaitlistEntrySerializer(serializers.ModelSerializer):
-    family = PublicFamilySerializer(read_only=True)
-    position = serializers.SerializerMethodField()
-    shelter_name = serializers.SerializerMethodField()
-    is_mine = serializers.SerializerMethodField()
-    # Assign-time fairness (last served / 12m / distance to the
-    # shelter waited for; distance null for "any shelter").
-    fairness = serializers.SerializerMethodField()
-
-    class Meta:
-        model = WaitlistEntry
-        fields = ["id", "family", "program", "shelter", "shelter_name",
-                  "status", "preferred_from", "source", "notes",
-                  "position", "is_mine", "fairness",
-                  "created_at", "updated_at"]
-        read_only_fields = ["id", "family", "program", "status", "position",
-                            "shelter_name", "is_mine", "fairness",
-                            "created_at", "updated_at"]
-        extra_kwargs = {"shelter": {"required": False, "allow_null": True}}
-
-    def get_fairness(self, obj) -> dict:
-        return fairness_from_context(
-            self, obj.family, obj.shelter if obj.shelter_id else None)
-
-    def get_shelter_name(self, obj) -> str:
-        return obj.shelter.name if obj.shelter_id else "Any shelter"
-
-    def get_is_mine(self, obj) -> bool:
-        request = self.context.get("request")
-        fam = get_user_family(getattr(request, "user", None))
-        return bool(fam and fam.id == obj.family_id)
-
-    def get_position(self, obj) -> int | None:
-        if obj.status != WaitlistEntry.Status.WAITING:
-            return None
-        ahead = WaitlistEntry.objects.filter(
-            status=WaitlistEntry.Status.WAITING, created_at__lt=obj.created_at)
-        if obj.shelter_id:
-            ahead = ahead.filter(shelter=obj.shelter)
-        return ahead.count() + 1
 
 
 class CookingPartySerializer(serializers.ModelSerializer):
@@ -614,7 +572,7 @@ class ShiftApplicationSerializer(serializers.ModelSerializer):
     shift_date = serializers.DateField(source="shift.date", read_only=True)
     shelter_name = serializers.CharField(
         source="shift.shelter.name", read_only=True)
-    # Fairness vs this Sunday's shelter, for the approve decision.
+    # Fairness vs this Signup's shelter, for the approve decision.
     fairness = serializers.SerializerMethodField()
 
     class Meta:
@@ -638,7 +596,7 @@ class ReplacementRequestSerializer(serializers.ModelSerializer):
     meals_needed = serializers.IntegerField(
         source="shift.meals_needed", read_only=True)
     is_mine = serializers.SerializerMethodField()
-    # The Sundays list shows one card per grouped Sunday (the
+    # The Signups list shows one card per grouped Signup (the
     # primary); a request opened on a linked shelter must fold
     # onto that card, not vanish with the hidden linked shift.
     primary_shift_id = serializers.SerializerMethodField()

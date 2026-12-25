@@ -56,8 +56,8 @@ Fernet-encrypted (`*_enc` columns), write-only via API, plus
 **ChannelConfigAuditLog** (who changed which fields, when — never
 values). A shelter belongs to exactly one program
 (`Shelter.program`, name/slug unique per program); shifts, offers,
-parties, waitlist, recognition, imports, notification logs, awards,
-and service records inherit program via shelter (parties/waitlist/
+parties, recognition, imports, notification logs, awards,
+and service records inherit program via shelter (parties/
 recognition/imports also store it directly for shelter-less rows).
 The menu library stays global/shared.
 
@@ -144,7 +144,7 @@ flow), never as code.
 
 ### Shift
 
-One Sunday cook-and-delivery slot at one shelter.
+One Signup cook-and-delivery slot at one shelter.
 
 | Field | Notes |
 | --- | --- |
@@ -175,8 +175,9 @@ An offer of a shift (plus alternates) to a family. The fairness record.
 | `joined_at`, `status` | `waiting`, `offered`, `placed`, `withdrawn`, `expired` |
 | `earliest_date`, `notes` | Availability constraints |
 
-Created when a new volunteer cannot be placed within 3 months, or on
-request. Promotion creates a ShiftOffer; it does not silently assign.
+Historical only: the waitlist was removed Dec 24, 2026. Rows are
+kept for history; no new entries are created and old endpoints
+return 410.
 
 ### CookingParty
 
@@ -380,6 +381,5 @@ stateDiagram-v2
 - Award tiers: top 5 Platinum, next 10 Gold, rest Silver, per shelter,
   rolling 12 months, deterministic tie handling.
 - Fairness target: offers trend each family toward 2–3 services/year;
-  no family is offered again while waitlisted families for that shelter
-  have never served, unless coordinators override with a recorded
+    have never served, unless coordinators override with a recorded
   reason.

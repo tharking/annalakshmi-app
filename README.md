@@ -2,9 +2,9 @@
 
 **Together We Serve Better**
 
-Annalakshmi is a volunteer coordination app for Sewa Seattle's Sunday
+Annalakshmi is a volunteer coordination app for Sewa Seattle's Signup
 cooking, pickup, and delivery service to homeless shelters. Families sign
-up once, get offered a fair share of Sunday shifts over WhatsApp and the
+up once, get offered a fair share of signups over WhatsApp and the
 mobile app, cook together (sometimes as a cooking party), and deliver a
 meal to a shelter. The app handles the scheduling, reminders, menus,
 delivery status, photos, recognition posts, and service awards so
@@ -42,7 +42,7 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   default: an organizer (or the family, once an organizer has set
   their main shelter) turns it on, eligibility starts one week after
   the last successful cooking party, and a daily cron offers the
-  next open Sunday. Confirming a host bundles nearby shelters into
+  next open Signup. Confirming a host bundles nearby shelters into
   one cooking party. Offers arrive on WhatsApp with Yes / No and up
   to 3 alternate dates, and expire after 3 days. Reminders go out
   about 1 month and 1 week ahead, with a replacement flow if a
@@ -53,9 +53,10 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
 - **Public signup from social links.** Recognition posts carry signup
   links. Signup is minimal: branding, phone number, Go, then the
   WhatsApp code. No shelter pick and no organizer-access flow for
-  volunteers; organizers promote a volunteer number in-app when
-  needed. Volunteers can pick an open Sunday, join a waitlist, or
-  request to join an existing cooking party. A host must accept a
+  volunteers. Organizer access changes only in organizer
+  Profile > Program settings, which also holds blocked numbers.
+  Volunteers can host an open signup, sign up to deliver, or
+  request to join an existing signup's cooking party. A host must accept a
   join request before their address is shared, and joining a party
   counts as a service.
 - **Recognition and awards.** Recognition posts name the volunteers who
@@ -199,7 +200,7 @@ clear the list before public/production use unless intended.
 ## Seed / demo data
 
 `make seed` (or `python manage.py seed_demo`) loads fictional demo data:
-the five starting shelters, a few invented families, upcoming Sunday
+the five starting shelters, a few invented families, upcoming Signup
 shifts, and sample menus — enough to click through every screen and to
 exercise offers, parties, and awards.
 

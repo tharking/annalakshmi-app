@@ -475,7 +475,7 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
         self.assertTrue(all(date.fromisoformat(s["date"]).weekday() == 6
                             for s in resp.data))
 
-    def test_waitlist_and_menus_and_recognition(self):
+    def test_waitlist_removed_menus_and_recognition(self):
         user = make_user("+14255550520")
         wait_family, _ = make_family("Wait Family", phone="+14255550520", user=user)
         join_program(wait_family)
@@ -483,10 +483,8 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
         resp = self.client.post("/api/v1/waitlist/", {"source": "social_link"},
                                 format="json")
-        self.assertEqual(resp.status_code, 201)
-        self.assertEqual(resp.data["position"], 1)
-        mine = self.client.get("/api/v1/waitlist/mine/")
-        self.assertEqual(len(mine.data), 1)
+        self.assertEqual(resp.status_code, 410)
+        self.assertEqual(resp.data["code"], "waitlist_removed")
         self.assertEqual(self.client.get("/api/v1/menus/").status_code, 200)
         self.assertEqual(self.client.get("/api/v1/recognition/").status_code, 200)
         self.assertEqual(self.client.get("/api/v1/offers/mine/").status_code, 200)

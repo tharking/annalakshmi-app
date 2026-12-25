@@ -130,9 +130,9 @@ class ShiftDetailView(APIView):
     def get(self, request, shift_id):
         shift = shift_or_404(request, shift_id)
         data = ShiftSerializer(shift, context={"request": request}).data
-        # Bundle preview for anyone deciding on this Sunday:
+        # Bundle preview for anyone deciding on this Signup:
         # organizer assigning, or a family accepting an offer /
-        # asking for an open Sunday. An already-assigned host does
+        # asking for an open Signup. An already-assigned host does
         # not get the coordinator preview. Names + meals only.
         from apps.core.permissions import get_user_family
         fam = get_user_family(request.user)
@@ -219,7 +219,7 @@ class ShiftAssignView(APIView):
                 status=400)
         if self.action == "assign" and shift.date < timezone.localdate():
             return Response(
-                {"detail": "That Sunday has passed, so it can no "
+                {"detail": "That Signup has passed, so it can no "
                            "longer be assigned."}, status=409)
         try:
             if self.action == "assign":
@@ -274,6 +274,11 @@ class ShiftApplyView(APIView):
         family, err = _member_family(request, shift.shelter.program)
         if err:
             return err
+        from apps.programs.access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
+
+        if family_blocked(shift.shelter.program, family):
+            return Response({"detail": BLOCKED_DETAIL,
+                             "code": BLOCKED_CODE}, status=403)
         role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
         if role not in ShiftOffer.Role.values:
             return Response(
@@ -281,7 +286,7 @@ class ShiftApplyView(APIView):
                 status=400)
         if shift.date < timezone.localdate():
             return Response(
-                {"detail": "That Sunday has passed, so you can no "
+                {"detail": "That signup has passed, so you can no "
                            "longer ask for it."}, status=409)
         if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
             return Response({"detail": "This shift is no longer open."},
@@ -314,7 +319,7 @@ class MyApplicationsView(APIView):
         rows = list(qs)
         from .fairness import fairness_for_families
 
-        # Own fairness; distance is per-Sunday shelter, so the bulk
+        # Own fairness; distance is per-Signup shelter, so the bulk
         # map (one shelter) is not reused across shelters — the
         # serializer recomputes when the shelter differs.
         context = {"request": request, "fairness_by_family":
@@ -348,7 +353,7 @@ class ApplicationActionView(APIView):
         if self.action == "approve":
             if shift.date < timezone.localdate():
                 return Response(
-                    {"detail": "That Sunday has passed, so this ask "
+                    {"detail": "That Signup has passed, so this ask "
                                "can no longer be confirmed."},
                     status=409)
             if not services.slot_open(shift, application.role):
@@ -394,7 +399,7 @@ class ApplicationActionView(APIView):
 
 class ApplicationWithdrawView(APIView):
     """POST applications/{id}/withdraw/ — own family withdraws a
-    pending ask to serve. Approved Sundays are not withdrawn here
+    pending ask to serve. Approved Signups are not withdrawn here
     (find a substitute instead); withdrawing twice is idempotent."""
 
     serializer_class = ShiftApplicationSerializer
@@ -411,7 +416,7 @@ class ApplicationWithdrawView(APIView):
             return Response(ShiftApplicationSerializer(application).data)
         if application.status == ShiftApplication.Status.APPROVED:
             return Response(
-                {"detail": "This Sunday is already confirmed for "
+                {"detail": "This Signup is already confirmed for "
                            "your family. Use Find a substitute "
                            "instead of withdrawing.",
                  "code": "already_approved"}, status=409)
@@ -484,6 +489,11 @@ class ReplacementActionView(APIView):
             family, err = _member_family(request, program)
             if err:
                 return err
+            from apps.programs.access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
+
+            if family_blocked(program, family):
+                return Response({"detail": BLOCKED_DETAIL,
+                                 "code": BLOCKED_CODE}, status=403)
             if family.id == req.requested_by_family_id:
                 return Response(
                     {"detail": "Your family is the one asking for a "

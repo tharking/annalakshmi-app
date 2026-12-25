@@ -1,8 +1,8 @@
 """Fairness data shown at assign time (organizer decision surfaces).
 
 One shape everywhere a coordinator picks/approves a family — the
-program volunteer pool (assign), a Sunday's asks to serve, a
-shelter's mapped volunteers, the waitlist, and a claimed
+program volunteer pool (assign), a Signup's asks to serve, a
+shelter's mapped volunteers and a claimed
 replacement:
 
     {
@@ -82,7 +82,7 @@ def fairness_for_families(families, shelter=None, today=None):
 
     Bulk: two queries total regardless of pool size (service stats
     + upcoming accepted shifts). `shelter` may be one shelter for
-    every family, or a {family_id: shelter} mapping (waitlist rows
+    every family, or a {family_id: shelter} mapping (rows
     each wait for a different shelter); missing/None shelter means
     distance is null for that family."""
     families = list(families)

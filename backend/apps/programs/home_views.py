@@ -6,8 +6,8 @@ program (global admin gets supervisor + coordinator over all shelters):
 
 - volunteer: next/current assigned shift, pending offers, history
   (services, last served, award tier), future signups (applications,
-  waitlist, open shifts), party-host actions.
-- coordinator: per coordinated shelter — queue status (waitlist,
+  open signups), party-host actions.
+- coordinator: per coordinated shelter — queue status (asks,
   pending applications, mapped volunteers), served/queued counts,
   next available slot, party-host pending actions, recognition posts
   pending approval.
@@ -40,14 +40,13 @@ from apps.shifts.models import (
     Shift,
     ShiftApplication,
     ShiftOffer,
-    WaitlistEntry,
 )
 
 from .models import DuplicatePhoneReview, ProgramMembership
 from .permissions import coordinator_shelter_ids, roles_for_program
 from .views import _program_or_404
 
-HORIZON_DAYS = 56  # upcoming-fill window: next 8 Sundays
+HORIZON_DAYS = 56  # upcoming-fill window: next 8 Signups
 
 
 def _shelter_ref(shelter):
@@ -98,7 +97,7 @@ def _shift_ref(shift, role=None, offer_id=None):
 
 def _upcoming_shifts(program, shelter_ids=None, today=None):
     today = today or timezone.localdate()
-    # Primary Sundays only; linked shelters ride on the primary.
+    # Primary Signups only; linked shelters ride on the primary.
     qs = (Shift.objects.filter(shelter__program=program, date__gte=today,
                                date__lte=today + timedelta(days=HORIZON_DAYS),
                                primary_shift__isnull=True)
@@ -115,7 +114,7 @@ def _upcoming_shifts(program, shelter_ids=None, today=None):
 
 
 def _for_shelter(shifts, shelter):
-    """Primary Sundays serving this shelter (as primary or linked)."""
+    """Primary Signups serving this shelter (as primary or linked)."""
     return [s for s in shifts if s.shelter_id == shelter.id or any(
         g.shelter_id == shelter.id for g in s.linked_shifts.all())]
 
@@ -172,7 +171,7 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
 
 
 def _lifecycle_items(program, shelter_ids=None):
-    """Ready-for-post + waiting-for-pics Sundays (organizer queue)."""
+    """Ready-for-post + waiting-for-pics Signups (organizer queue)."""
     from apps.shifts.services import (
         _placeholder_family,
         last_nudge_at,
@@ -291,7 +290,7 @@ def _volunteer_section(program, family, today):
         total=Count("id"), meals=Sum("meals_served"),
         last=Max("service_date"))
     last12 = records.filter(service_date__gte=since).count()
-    # Host Sundays waiting for pics / ready for post are real service
+    # Host Signups waiting for pics / ready for post are real service
     # even before a ServiceRecord exists (record lands at delivery/
     # completion). Count them so history never reads 0 after serving.
     from apps.shifts.services import slot_family
@@ -330,19 +329,6 @@ def _volunteer_section(program, family, today):
         .select_related("shift__shelter")
         .prefetch_related("shift__offers", "shift__menu_items", "shift__parties")
         .order_by("shift__date"))
-    waitlist = (WaitlistEntry.objects.filter(
-        family=family, program=program,
-        status=WaitlistEntry.Status.WAITING)
-        .select_related("shelter").order_by("created_at"))
-    waitlist_rows = []
-    for entry in waitlist:
-        ahead = WaitlistEntry.objects.filter(
-            program=program, shelter=entry.shelter,
-            status=WaitlistEntry.Status.WAITING,
-            created_at__lt=entry.created_at).count()
-        waitlist_rows.append({
-            "shelter_name": entry.shelter.name if entry.shelter else "Any shelter",
-            "position": ahead + 1, "status": entry.status})
     open_shifts = [s for s in _upcoming_shifts(program, today=today)
                    if _open_roles(s)][:5]
 
@@ -394,7 +380,6 @@ def _volunteer_section(program, family, today):
                 {**_shift_ref(a.shift, role=a.role),
                  "application_id": str(a.id), "status": a.status}
                 for a in applications[:5]],
-            "waitlist": waitlist_rows,
             "open_shifts": [_shift_ref(s) for s in open_shifts],
         },
         "party_actions": _party_pending(program, host_family=family,
@@ -403,9 +388,6 @@ def _volunteer_section(program, family, today):
 
 
 def _shelter_queue(shelter, today, since):
-    waitlist = WaitlistEntry.objects.filter(
-        Q(shelter=shelter) | Q(shelter__isnull=True, program=shelter.program),
-        status=WaitlistEntry.Status.WAITING).count()
     applications = ShiftApplication.objects.filter(
         shift__shelter=shelter, shift__date__gte=today,
         status=ShiftApplication.Status.PENDING).count()
@@ -416,10 +398,9 @@ def _shelter_queue(shelter, today, since):
         families=Count("family", distinct=True), services=Count("id"),
         meals=Sum("meals_served"))
     return {
-        "queue": {"waitlist_waiting": waitlist,
-                  "applications_pending": applications,
+        "queue": {"applications_pending": applications,
                   "mapped_volunteers": mapped,
-                  "queued_volunteers": mapped + waitlist},
+                  "queued_volunteers": mapped},
         "served": {"families_served_last_12m": served["families"] or 0,
                    "services_last_12m": served["services"] or 0,
                    "meals_last_12m": served["meals"] or 0},
@@ -431,7 +412,7 @@ def _coordinator_section(program, shelter_ids, today):
     shelters = Shelter.objects.filter(
         id__in=shelter_ids, program=program, is_active=True).order_by("name")
     upcoming = _upcoming_shifts(program, shelter_ids=shelter_ids, today=today)
-    rows, totals = [], {"applications_pending": 0, "waitlist_waiting": 0,
+    rows, totals = [], {"applications_pending": 0,
                         "recognition_pending": 0, "party_join_pending": 0,
                         "unfilled_slots": 0, "ready_for_post": 0,
                         "waiting_for_pics": 0}
@@ -459,7 +440,6 @@ def _coordinator_section(program, shelter_ids, today):
                 for p in recognition.order_by("-created_at")[:5]],
         })
         totals["applications_pending"] += queue["queue"]["applications_pending"]
-        totals["waitlist_waiting"] += queue["queue"]["waitlist_waiting"]
         totals["recognition_pending"] += recognition.count()
         totals["party_join_pending"] += party["join_requests_pending"]
         totals["unfilled_slots"] += len(unfilled)
@@ -486,8 +466,7 @@ def _supervisor_section(program, today):
         services=Count("id"), meals=Sum("meals_served"),
         families=Count("family", distinct=True))
     # Engaged = active member families who served in the last 12
-    # months OR hold a future accepted shift / pending application /
-    # waitlist place. Defined in the payload so the UI can explain it.
+    # months OR hold a future accepted signup / pending ask.
     active_family_ids = set(ProgramMembership.objects.filter(
         program=program, status=ProgramMembership.Status.ACTIVE)
         .values_list("family_id", flat=True))
@@ -499,9 +478,6 @@ def _supervisor_section(program, today):
     engaged_ids |= set(ShiftApplication.objects.filter(
         shift__shelter__program=program, shift__date__gte=today,
         status=ShiftApplication.Status.PENDING)
-        .values_list("family_id", flat=True))
-    engaged_ids |= set(WaitlistEntry.objects.filter(
-        program=program, status=WaitlistEntry.Status.WAITING)
         .values_list("family_id", flat=True))
     engaged = len(active_family_ids & engaged_ids)
 
@@ -593,8 +569,7 @@ def _supervisor_section(program, today):
             "engaged_volunteers": engaged,
             "engaged_definition": (
                 "Active volunteer families who served in the last "
-                "12 months or hold a future shift, application or "
-                "waitlist place."),
+                "12 months or hold a future signup or pending ask."),
             "active_volunteers": len(active_family_ids),
             "meals_served_last_12m": last12["meals"] or 0,
             "meals_served_all_time": totals_agg["meals"] or 0,
@@ -680,16 +655,12 @@ def _attention_counts(program, shelter_ids, today):
     apps_qs = ShiftApplication.objects.filter(
         shift__shelter__program=program, shift__date__gte=today,
         status=ShiftApplication.Status.PENDING)
-    wait_qs = WaitlistEntry.objects.filter(
-        program=program, status=WaitlistEntry.Status.WAITING)
     party_qs = JoinRequest.objects.filter(
         party__program=program, party__date__gte=today,
         status=JoinRequest.Status.PENDING)
     recog_qs = RecognitionPost.objects.filter(program=program)
     if shelter_ids is not None:
         apps_qs = apps_qs.filter(shift__shelter_id__in=shelter_ids)
-        wait_qs = wait_qs.filter(
-            Q(shelter_id__in=shelter_ids) | Q(shelter__isnull=True))
         party_qs = party_qs.filter(
             Q(party__shift__shelter_id__in=shelter_ids)
             | Q(party__shift__linked_shifts__shelter_id__in=shelter_ids)
@@ -705,7 +676,6 @@ def _attention_counts(program, shelter_ids, today):
             status=RecognitionPost.Status.APPROVED).count(),
         "party_join_pending": party_qs.count(),
         "unfilled_14d": unfilled_14d,
-        "waitlist_waiting": wait_qs.count(),
         "duplicate_reviews_open": DuplicatePhoneReview.objects.filter(
             program=program,
             status=DuplicatePhoneReview.Status.OPEN).count()
@@ -726,7 +696,7 @@ def _attention_counts(program, shelter_ids, today):
         counts["needs_name"] = sum(
             1 for m in memberships
             if is_placeholder_family_name(m.family.name))
-        # Inactive matches the Volunteers screen: no Sunday held
+        # Inactive matches the Volunteers screen: no Signup held
         # ahead and none served in the last 3 months.
         since = today - timedelta(days=90)
         active_ids = set(ServiceRecord.objects.filter(

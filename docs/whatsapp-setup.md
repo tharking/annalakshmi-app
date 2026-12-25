@@ -1,7 +1,7 @@
 # WhatsApp setup
 
 WhatsApp is Annalakshmi's primary channel: sign-in codes (OTP), shift
-offers with Yes/No + alternates, reminders, waitlist/party updates, and
+offers with Yes/No + alternates, reminders, party updates, and
 recognition. There is **no SMS fallback and no password login** — if
 WhatsApp is down or misconfigured, volunteers cannot sign in, so treat
 this setup as production-critical.
@@ -111,11 +111,10 @@ matter for pricing and approval: **authentication** (OTP), **utility**
 | Template | Category | Purpose | Key variables |
 | --- | --- | --- | --- |
 | `otp_login` | Authentication | Sign-in code | Code, expiry minutes |
-| `shift_offer` | Utility | Offer a Sunday shift with Yes/No + alternates | First name, shelter, date, alternate dates |
+| `shift_offer` | Utility | Offer a signup with Yes/No + alternates | First name, shelter, date, alternate dates |
 | `shift_reminder_1mo` | Utility | ~1 month reminder | Shelter, date, menu/party details |
 | `shift_reminder_1wk` | Utility | ~1 week reminder + confirm | Shelter, date, delivery notes |
-| `replacement_needed` | Utility | Ask waitlist/nearby family to cover a dropout | Shelter, date |
-| `waitlist_update` | Utility | Placed / still waiting / party-join option | Shelter, next step |
+| `replacement_needed` | Utility | Ask a nearby family to cover a dropout | Shelter, date |
 | `party_join_decision` | Utility | Host accepted/declined a join request | Party date, host first name (address only after acceptance, in-app or 1:1 message) |
 | `delivery_thank_you` | Utility | Thanks + recognition link after delivery | Shelter, recognition link |
 | `recognition_post` | Marketing (if promotional) | Share recognition + signup link | Shelter, signup link |
@@ -165,7 +164,7 @@ Template rules of thumb:
   still expected.) See [roles.md](roles.md) for the full model.
 - **Messaging tiers/limits:** new numbers start with limited daily
   unique recipients; limits rise with quality rating and verification.
-  Sunday-offer bursts should be staggered, not blasted, to protect the
+  Signup-offer bursts should be staggered, not blasted, to protect the
   quality rating.
 - **Quality rating:** blocks/reports hurt the number. Only message
   opted-in volunteers, keep frequency sane (offers + 2 reminders +
@@ -197,7 +196,7 @@ Template rules of thumb:
   identity re-verification and number change. No SMS/password backdoor.
 - **Meta outage or template rejection:** offers/reminders pause; the
   app still shows offer state, and coordinators can phone families for
-  imminent Sundays. Monitor Meta status + webhook failures (see
+  imminent Signups. Monitor Meta status + webhook failures (see
   [deployment.md](deployment.md#backups-monitoring-and-incident-basics)).
 - **Number banned/quality collapse:** prevention is opt-in discipline
   above; recovery is via Meta Business support with the organisation

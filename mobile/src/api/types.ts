@@ -90,7 +90,7 @@ export interface ProgramMemberShelterMapping {
 }
 
 /** Assign-time fairness, one shape on pool / asks / shelter
- * volunteers / waitlist / claimed replacements. Distance is an
+ * volunteers / claimed replacements. Distance is an
  * area/city proxy (no coordinates exist; distance_km is null). */
 export interface Fairness {
   last_served?: string | null;
@@ -123,11 +123,11 @@ export interface ProgramMembership {
   whatsapp_opt_in?: WhatsAppOptIn;
   auto_scheduling?: AutoSchedulingInfo | null;
   main_shelter_id?: Id | null; main_shelter_name?: string | null;
-  offered_sunday?: OfferedSunday | null;
+  offered_sunday?: OfferedSignup | null;
   joined_via?: string; created_at?: string; updated_at?: string;
   /** Assign-time fairness (nested object from the API); flat
    * fields kept defensive. Absent both: computed from awards +
-   * Sundays in useVolunteerPool. */
+   * Signups in useVolunteerPool. */
   fairness?: Fairness;
   member_names?: string[];
   member_phones?: string[];
@@ -167,8 +167,8 @@ export interface SupervisorFamily {
   auto_scheduling?: AutoSchedulingInfo | null;
   main_shelter_id?: Id | null; main_shelter_name?: string | null;
   main_shelter?: { id: Id; name: string } | null;
-  offered_sunday?: OfferedSunday | null;
-  next_offered_sunday?: OfferedSunday | null;
+  offered_sunday?: OfferedSignup | null;
+  next_offered_sunday?: OfferedSignup | null;
   last_successful_cooking_party_date?: string | null;
   auto_scheduling_eligible_from?: string | null;
   eligible_from?: string | null;
@@ -190,8 +190,8 @@ export type SchedulingMode = 'auto' | 'manual_only';
 /** Auto-scheduling is off by default for every volunteer. An
  * organizer or the family explicitly enables it; turning it on
  * requires an organizer-set main shelter. */
-/** The Sunday currently offered to a family by auto-scheduling. */
-export interface OfferedSunday {
+/** The Signup currently offered to a family by auto-scheduling. */
+export interface OfferedSignup {
   shift_id?: Id; date?: string; start_time?: string | null;
   shelter_id?: Id; shelter_name?: string; status?: string;
 }
@@ -209,8 +209,8 @@ export interface AutoSchedulingInfo {
   main_shelter_id?: Id | null;
   main_shelter_name?: string | null;
   main_shelter?: { id: Id; name: string } | null;
-  offered_sunday?: OfferedSunday | null;
-  next_offered_sunday?: OfferedSunday | null;
+  offered_sunday?: OfferedSignup | null;
+  next_offered_sunday?: OfferedSignup | null;
   last_successful_cooking_party_date?: string | null;
   last_cooking_party_date?: string | null;
   auto_scheduling_eligible_from?: string | null;
@@ -255,8 +255,8 @@ export interface WhatsAppOptIn {
   main_shelter_id?: Id | null;
   main_shelter_name?: string | null;
   main_shelter?: { id: Id; name: string } | null;
-  offered_sunday?: OfferedSunday | null;
-  next_offered_sunday?: OfferedSunday | null;
+  offered_sunday?: OfferedSignup | null;
+  next_offered_sunday?: OfferedSignup | null;
   last_successful_cooking_party_date?: string | null;
   auto_scheduling_eligible_from?: string | null;
   eligible_from?: string | null;
@@ -690,10 +690,10 @@ export interface Family {
   primary_name?: string;
   members?: FamilyMember[];
 }
-export type SundayStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
+export type SignupStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
   | 'ready_for_post' | 'completed' | 'cancelled';
 /** Nearby shelters (within 10 miles) grouped onto ONE primary
- * Sunday: lifecycle/menu/party/delivery/pics/post live on the
+ * Signup: lifecycle/menu/party/delivery/pics/post live on the
  * primary, linked shelters keep their own meals. Cook total_meals
  * in one go, one cooking party, one delivery pickup at the host
  * family's place (address gated by the API). Lists show the
@@ -706,7 +706,7 @@ export interface LinkedShift {
 }
 /** Assign-time preview on shift detail: the nearby unassigned
  * shelters a cook+delivery assignment would group onto this
- * Sunday when "also assign nearby shelters" is on. `shelters`
+ * Signup when "also assign nearby shelters" is on. `shelters`
  * lists the grouped shelters (the primary may or may not be one
  * of them); `total_meals` is the grouped total and
  * `added_meals` what grouping adds over this shelter alone. */
@@ -744,7 +744,7 @@ export interface SupplyLine {
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
-  lifecycle_stage?: SundayStage; lifecycle_label?: string;
+  lifecycle_stage?: SignupStage; lifecycle_label?: string;
   host_attendees?: string; host_meal?: string;
   host_meals_count?: number | null; host_submitted_at?: string | null;
   posted_at?: string | null; photo_count?: number;
@@ -755,7 +755,7 @@ export interface Shift {
   cook_family?: PublicFamily | null;
   delivery_family?: PublicFamily | null;
   party_id?: string | null;
-  /** Null on the primary (and solo Sundays); linked shifts point
+  /** Null on the primary (and solo Signups); linked shifts point
    * at their primary and never appear as separate list cards. */
   primary_shift_id?: string | null;
   is_primary?: boolean; is_linked?: boolean;
@@ -763,7 +763,7 @@ export interface Shift {
   total_meals?: number;
   group_basis?: string;
   group?: ShiftGroup | null;
-  /** What grouping nearby shelters would add if this Sunday is
+  /** What grouping nearby shelters would add if this Signup is
    * assigned cook+delivery with grouping on (shift detail). */
   nearby_group_preview?: NearbyGroupPreview | null;
   pending_applications?: number; open_replacements?: number;
@@ -794,8 +794,8 @@ export interface HostSubmitPrefill {
   sources?: { attendees?: string; meal?: string; meals_count?: string };
 }
 /** POST shifts/<id>/unlink/ — host/organizer removes one shelter
- * (linked, or the primary) from a grouped Sunday; it needs a family
- * again. Removing the primary promotes the first linked Sunday. */
+ * (linked, or the primary) from a grouped Signup; it needs a family
+ * again. Removing the primary promotes the first linked Signup. */
 export interface UnlinkShiftResult {
   unlinked_shift_id: string; unlinked_shelter_id: string;
   unlinked_shelter_name: string; primary_shift_id: string;
@@ -821,7 +821,7 @@ export interface ShiftQueue {
 export interface Offer {
   id: Id; shift?: Shift; family?: PublicFamily; status?: string; role?: string;
   offered_at?: string; expires_at?: string | null;
-  /** Grouped Sunday this offer folds onto, when the API sends it
+  /** Grouped Signup this offer folds onto, when the API sends it
    * on the offer as well as on the shift. */
   primary_shift_id?: Id | null;
   alternates?: Shift[]; alternate_shifts?: Shift[];
@@ -837,7 +837,7 @@ export interface ShiftApplication {
 }
 export interface Replacement {
   id: Id; shift: Id; shift_date?: string; shelter?: Shelter;
-  /** Grouped Sunday card this folds onto (shift itself may be a
+  /** Grouped Signup card this folds onto (shift itself may be a
    * linked shelter, which never lists on its own). */
   primary_shift_id?: Id;
   meals_needed?: number; offer?: Id;
@@ -851,12 +851,6 @@ export interface Replacement {
   can_confirm?: boolean;
   claimed_at?: string | null; confirmed_at?: string | null;
   fairness?: Fairness; claimed_by_fairness?: Fairness | null;
-}
-export interface WaitlistEntry {
-  id: Id; shelter?: Id; shelter_name?: string; is_mine?: boolean;
-  family?: PublicFamily;
-  status?: string; position?: number | null; created_at?: string;
-  fairness?: Fairness;
 }
 
 export interface InviteMenuItem extends Menu {
@@ -987,7 +981,6 @@ export interface HomeVolunteer {
     award_tier?: string | null; pending_post_services?: number };
   future_signups: { applications_pending: number;
     applications: (HomeShiftRef & { application_id: string; status: string })[];
-    waitlist: { shelter_name: string; position: number; status: string }[];
     open_shifts: HomeShiftRef[] };
   party_actions: HomePartyPending;
   waiting_for_pics_items?: { shift_id: string; date: string;
@@ -998,13 +991,13 @@ export interface AttentionCounts {
   applications_pending: number; ready_for_post: number;
   waiting_for_pics: number; recognition_drafts: number;
   approved_unpublished: number; party_join_pending: number;
-  unfilled_14d: number; waitlist_waiting: number;
+  unfilled_14d: number;
   duplicate_reviews_open: number; auto_scheduling_requests: number;
   needs_name: number; inactive: number; claim_conflicts_open: number;
   total: number;
 }
 export interface HomeShelterQueue {
-  queue: { waitlist_waiting: number; applications_pending: number;
+  queue: { applications_pending: number;
     mapped_volunteers: number; queued_volunteers: number };
   served: { families_served_last_12m: number; services_last_12m: number;
     meals_last_12m: number };
@@ -1049,10 +1042,10 @@ export interface NudgeResult {
     blocked_reason?: string | null; created_at: string };
   detail: string;
 }
-export type SundayExceptionKind =
+export type SignupExceptionKind =
   | 'host_cancel' | 'no_show' | 'shelter_closure';
-export interface SundayExceptionResult {
-  kind: SundayExceptionKind; shift_id: string;
+export interface SignupExceptionResult {
+  kind: SignupExceptionKind; shift_id: string;
   family_name?: string | null; status?: string;
   lifecycle_stage?: string; families_notified?: number;
   shift?: Shift;
@@ -1119,4 +1112,12 @@ export interface HomeSummary {
     recent_service: { date: string; shelter_name?: string | null;
       family_name: string; kind: string; meals_served: number }[];
   } | null;
+}
+
+export interface AccessSettings {
+  organizers: { phone: string; name: string; user_id: string;
+    is_self: boolean }[];
+  blocked_numbers: { phone: string }[];
+  audit: { action: string; phone: string; actor_name: string;
+    created_at: string }[];
 }

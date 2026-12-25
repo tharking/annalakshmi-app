@@ -25,7 +25,7 @@ class MenuItem(TimeStampedUUIDModel):
     allergens = models.CharField(max_length=255, blank=True)
     is_vegetarian = models.BooleanField(default=True)
     # Recipe quantities are per batch; serves = meals per batch, so
-    # batches for a Sunday = ceil(meals_needed / serves).
+    # batches for a Signup = ceil(meals_needed / serves).
     serves = models.PositiveIntegerField(default=50)
     ingredients = models.TextField(
         blank=True, help_text="One ingredient + quantity per line, per batch.")
@@ -54,7 +54,7 @@ class MenuItem(TimeStampedUUIDModel):
 
 
 class Shift(TimeStampedUUIDModel):
-    """One Sunday cook + delivery service for one shelter."""
+    """One Signup cook + delivery service for one shelter."""
 
     class Status(models.TextChoices):
         # Stored values keep open/offered/assigned for compatibility;
@@ -82,7 +82,7 @@ class Shift(TimeStampedUUIDModel):
     meals_needed = models.PositiveIntegerField(default=50)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
-    # Host confirmation after the Sunday (Waiting for pics -> Ready).
+    # Host confirmation after the Signup (Waiting for pics -> Ready).
     host_attendees = models.TextField(blank=True)
     host_meal = models.CharField(max_length=255, blank=True)
     host_meals_count = models.PositiveIntegerField(null=True, blank=True)
@@ -101,12 +101,12 @@ class Shift(TimeStampedUUIDModel):
     supply_checks = models.JSONField(default=dict, blank=True)
     notes = models.TextField(blank=True)
     # Nearby-shelter grouping: same-date shelters within 10 miles
-    # share ONE primary Sunday (the host-assigned shift). The primary
+    # share ONE primary Signup (the host-assigned shift). The primary
     # carries the lifecycle, menu, cooking party, delivery run, pics
     # and thank-you post; linked shifts point at it via primary_shift
     # and keep only their own shelter + meals_needed (per-shelter
     # meals/service records are preserved). primary_shift is null on
-    # the primary itself (and on solo Sundays). group_basis records
+    # the primary itself (and on solo Signups). group_basis records
     # how a linked shift joined ("distance" = haversine on shelter
     # coordinates, "city_area" = coordinates missing so same
     # city/area was used, flagged so an organizer adds coordinates).
@@ -137,12 +137,12 @@ class Shift(TimeStampedUUIDModel):
 
     @property
     def is_primary(self):
-        """Primary (or solo) Sunday: the entity lists/actions use."""
+        """Primary (or solo) Signup: the entity lists/actions use."""
         return not self.is_linked
 
     @property
     def primary_sunday(self):
-        """The primary shift this Sunday belongs to (itself if primary)."""
+        """The primary shift this Signup belongs to (itself if primary)."""
         if not self.is_linked:
             return self
         cached = self._state.fields_cache.get("primary_shift")
@@ -154,17 +154,17 @@ class Shift(TimeStampedUUIDModel):
     @property
     def lifecycle_stage(self):
         """Unassigned -> Confirmed -> Waiting for pics -> Ready for
-        post -> Completed. Past Confirmed Sundays derive Waiting for
-        pics on read; imported past Sundays are stored Completed."""
+        post -> Completed. Past Confirmed Signups derive Waiting for
+        pics on read; imported past Signups are stored Completed."""
         from django.utils import timezone
         if self.is_linked:
-            # Linked Sundays derive their stage from the primary
+            # Linked Signups derive their stage from the primary
             # (status is also propagated on every transition, so
             # DB filters agree; this guards direct primary edits).
             return self.primary_sunday.lifecycle_stage
         if self.status == self.Status.CANCELLED:
             return self.Stage.CANCELLED
-        # Past stages cannot exist before the Sunday arrives: a
+        # Past stages cannot exist before the Signup arrives: a
         # future date stored as waiting/ready/completed still reads
         # as Confirmed (or Unassigned), so no upload-pics / ready /
         # post action can surface early.
@@ -297,7 +297,7 @@ class CookingParty(TimeStampedUUIDModel):
                                 related_name="cooking_parties")
     shift = models.ForeignKey(Shift, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name="parties")
-    # Grouped Sundays: the one party hangs off the primary shift;
+    # Grouped Signups: the one party hangs off the primary shift;
     # its address is the single delivery pickup (host family's
     # place) and total_meals is primary + linked meals combined.
     total_meals = models.PositiveIntegerField(null=True, blank=True)

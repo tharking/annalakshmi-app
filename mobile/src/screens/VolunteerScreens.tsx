@@ -54,10 +54,10 @@ const statusLabel = (status?: string | null) => (
   status ? (STATUS_LABELS[status]
     ?? status.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())) : '');
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-/** Same rule as Home: past Sundays, and today once the service start
+/** Same rule as Home: past Signups, and today once the service start
  * time has passed, are no longer open to ask for. */
-/** Volunteer: open Sundays in the selected group, grouped by Sunday
- * with shelter + month filters and one action per Sunday. Asking
+/** Volunteer: open Signups in the selected group, grouped by Signup
+ * with shelter + month filters and one action per Signup. Asking
  * creates a waiting ask; the organizer confirms. */
 export function MySheltersScreen() {
   const navigation = useNav();
@@ -93,12 +93,12 @@ export function MySheltersScreen() {
       await mappings.reload();
       await family.reload();
       setNotice(join
-        ? `Joined ${name}. You can see and ask for open Sundays `
+        ? `Joined ${name}. You can see and ask for open Signups `
           + 'there. Joining does not change your main shelter: an '
           + 'organizer sets that, and your family turns '
           + 'auto-scheduling on or off.'
         : wasMain
-          ? `Left ${name}, your main shelter. Automatic Sunday `
+          ? `Left ${name}, your main shelter. Automatic Signup `
             + 'offers stop until an organizer sets another main '
             + 'shelter. You can rejoin any time.'
           : `Left ${name}. Your main shelter is unchanged. `
@@ -145,7 +145,7 @@ export function MySheltersScreen() {
             onPress={() => navigation.navigate('JoinProgram')} />
         </Card>
       ) : joinedCount > 0 ? (
-        <Button title={`See Sundays at my ${joinedCount === 1 ? 'shelter' : `${joinedCount} shelters`}`}
+        <Button title={`See Signups at my ${joinedCount === 1 ? 'shelter' : `${joinedCount} shelters`}`}
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'open',
               shelterId: mainMapping
@@ -154,7 +154,7 @@ export function MySheltersScreen() {
                   ? String(joinedMappings[0].shelter_id) : undefined,
               resetAt: Date.now() } })} />
       ) : (
-        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Sunday yourself. An organizer sets your main shelter; your family turns auto-scheduling on or off above." />
+        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Signup yourself. An organizer sets your main shelter; your family turns auto-scheduling on or off above." />
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -163,8 +163,8 @@ export function MySheltersScreen() {
         : mappings.error ? <ErrorState message={mappings.error} onRetry={mappings.reload} />
         : (shelters.data ?? []).length === 0
           ? <EmptyState title="No shelters yet"
-              message="Shelters appear here once an organizer adds them. Meanwhile, see Sundays or join a waitlist."
-              actionTitle="See Sundays"
+              message="Shelters appear here once an organizer adds them. Meanwhile, see open Signups."
+              actionTitle="See Signups"
               onAction={() => navigation.navigate('Tabs',
                 { screen: 'Shifts', params: { filter: 'open', resetAt: Date.now() } })} />
           : (shelters.data ?? []).map((s) => {
@@ -185,7 +185,7 @@ export function MySheltersScreen() {
                   <Chip label="Main shelter (set by an organizer)" selected />
                 ) : null}
                 {isJoined ? (
-                  <Button title={`See Sundays at ${s.name}`} variant="ghost"
+                  <Button title={`See Signups at ${s.name}`} variant="ghost"
                     onPress={() => navigation.navigate('Tabs',
                       { screen: 'Shifts', params: { filter: 'open',
                         shelterId: String(s.id), resetAt: Date.now() } })} />
@@ -202,7 +202,7 @@ export function MySheltersScreen() {
                       const ok = await confirmAction(`Leave ${s.name}?`,
                         isMain
                           ? 'This is your main shelter. Leaving stops '
-                            + 'automatic Sunday offers until an '
+                            + 'automatic Signup offers until an '
                             + 'organizer sets another main shelter. '
                             + 'You can rejoin any time.'
                           : 'Your family will no longer be joined to this shelter. Your main shelter is unchanged. You can rejoin any time.',
@@ -358,7 +358,7 @@ export function PartyDetailScreen(
   const partyDate = String(card?.date ?? p.date ?? '');
   const isPastParty = Boolean(partyDate) && partyDate < localTodayISO();
   const isFullParty = spotsLeft !== undefined && spotsLeft <= 0;
-  // Pics only once the Sunday has arrived, never before it.
+  // Pics only once the Signup has arrived, never before it.
   const canUpload = Boolean(partyDate) && partyDate <= localTodayISO()
     && (isHost || isSupervisor || isCoordinator
       || p.my_join_status === 'accepted');
@@ -406,9 +406,9 @@ export function PartyDetailScreen(
         p.my_join_status
           ? <GuestAskForm party={p} onDone={party.reload} />
           : isPastParty
-            ? <Notice message="This cook-together Sunday has passed, so asking to join is closed. See Sundays for the next one." />
+            ? <Notice message="This cook-together Signup has passed, so asking to join is closed. See Signups for the next one." />
             : isFullParty
-              ? <Notice message="This cook-together is full — no guest spots are open. See Sundays for another family to cook with." />
+              ? <Notice message="This cook-together is full — no guest spots are open. See Signups for another family to cook with." />
               : <GuestAskForm party={p} onDone={party.reload} />
       ) : null}
       {p.supplies_checklist?.length ? (
@@ -426,8 +426,8 @@ export function PartyDetailScreen(
       {menu.length === 0
         ? <EmptyState title="Menu not chosen yet"
             message={isHost
-              ? 'Choose the menu for this Sunday; it will appear here and on the invite.'
-              : 'The host family will choose the menu before the Sunday. Check back, or ask to join above.'}
+              ? 'Choose the menu for this Signup; it will appear here and on the invite.'
+              : 'The host family will choose the menu before the Signup. Check back, or ask to join above.'}
             actionTitle={isHost && p.shift ? 'Choose menu' : undefined}
             onAction={isHost && p.shift ? () => navigation.navigate(
               'MenuPartyCard', { shiftId: p.shift! }) : undefined} />
@@ -458,10 +458,10 @@ export function PartyDetailScreen(
 }
 
 /** Photo upload from device (consent required, server-enforced).
- * For one Sunday it also shows that Sunday's thank-you checklist
- * (pics, who attended, meal, meals, family name) from the Sunday
+ * For one Signup it also shows that Signup's thank-you checklist
+ * (pics, who attended, meal, meals, family name) from the Signup
  * and its host-submit prefill, so the host can see what is still
- * missing before heading back to Sundays to confirm. */
+ * missing before heading back to Signups to confirm. */
 export function PhotoUploadScreen(
   { route }: { route: { params?: { partyId?: Id; shiftId?: Id } } },
 ) {
@@ -487,7 +487,7 @@ export function PhotoUploadScreen(
       return true;
     });
   }, [partyId, shiftId]);
-  // Checklist sources: the Sunday itself plus the host-submit
+  // Checklist sources: the Signup itself plus the host-submit
   // prefill (who attended incl. cook-together guests, meal, meals,
   // family name). Either may fail on its own; the other still
   // fills what it can, and uploading never waits on them.
@@ -630,7 +630,7 @@ export function PhotoUploadScreen(
       </Text>
       {shiftId ? (
         <Card>
-          <Text style={typography.heading}>This Sunday&apos;s checklist</Text>
+          <Text style={typography.heading}>This Signup&apos;s checklist</Text>
           {sunday.loading && !sunday.data ? <Loading /> : (<>
             {checklist.map((item) => (
               <Text key={item.key} style={typography.body}>
@@ -639,8 +639,8 @@ export function PhotoUploadScreen(
             ))}
             <Text style={typography.small}>
               {missing.length === 0
-                ? 'Everything is here. Confirm in Sundays (Mine) and this Sunday is ready for its thank-you post.'
-                : 'Who attended, the meal, meals and family name are checked and confirmed in Sundays (Mine).'}
+                ? 'Everything is here. Confirm in Signups (Mine) and this Signup is ready for its thank-you post.'
+                : 'Who attended, the meal, meals and family name are checked and confirmed in Signups (Mine).'}
             </Text>
           </>)}
         </Card>
@@ -653,11 +653,11 @@ export function PhotoUploadScreen(
           <Text style={typography.body}>
             {shiftId
               ? missing.length === 0
-                ? 'Pics and details are complete. Go to Sundays (Mine) and confirm this Sunday is ready for its thank-you post.'
-                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} in Sundays (Mine), then confirm ready for post.`
-              : 'Your photo is saved. See your Sundays in Sundays (Mine).'}
+                ? 'Pics and details are complete. Go to Signups (Mine) and confirm this Signup is ready for its thank-you post.'
+                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} in Signups (Mine), then confirm ready for post.`
+              : 'Your photo is saved. See your Signups in Signups (Mine).'}
           </Text>
-          <Button title="Go to Sundays — Mine" onPress={goToMine} />
+          <Button title="Go to Signups — Mine" onPress={goToMine} />
           <TextLink title="Upload another photo"
             onPress={() => setJustUploaded(false)} />
         </Card>
@@ -688,7 +688,7 @@ export function PhotoUploadScreen(
       {partyId || shiftId ? (
         <>
           <Text style={typography.heading}>
-            {shiftId ? 'Photos for this Sunday' : 'Cook-together photos'}
+            {shiftId ? 'Photos for this Signup' : 'Cook-together photos'}
           </Text>
           {photos.loading ? <Loading />
             : photos.error ? <ErrorState message={photos.error} onRetry={photos.reload} />
@@ -710,7 +710,7 @@ export function PhotoUploadScreen(
                       onPress={async () => {
                         const ok = await confirmAction(
                           'Delete this photo?',
-                          'It will be removed from this Sunday and its thank-you post. This cannot be undone.',
+                          'It will be removed from this Signup and its thank-you post. This cannot be undone.',
                           'Delete photo');
                         if (!ok) return;
                         setBusy(true); setError(undefined);
@@ -739,11 +739,11 @@ export function MyHistoryScreen() {
   const history = useAsync(() => api.myHistory());
   const data = history.data;
   const totals = data?.totals;
-  // Grouped Sundays fold into one row: shelter names joined,
+  // Grouped Signups fold into one row: shelter names joined,
   // meals totalled once, linked shelters never listed twice.
   const offerCards = (offers: Offer[]) => groupOffers(offers).map((group) => (
     <Pressable key={group.key} accessibilityRole="button"
-      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. See this Sunday in Sundays, Mine.`}
+      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. See this Signup in Signups, Mine.`}
       onPress={() => navigation.navigate('Tabs',
         { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } })}>
       <Card>
@@ -770,15 +770,15 @@ export function MyHistoryScreen() {
     <Screen>
       <Text style={typography.title}>My service history</Text>
       <Text style={typography.body}>
-        Your family&apos;s Sundays and thank-you level, including service
+        Your family&apos;s Signups and thank-you level, including service
         from before you signed in with your phone number.
       </Text>
       {history.loading ? <Loading />
         : history.error ? <ErrorState message={history.error} onRetry={history.reload} />
         : !data || data.programs.length === 0
           ? <EmptyState title="No history yet"
-              message="Serve a Sunday and it will appear here with your thank-you level."
-              actionTitle="See open Sundays"
+              message="Serve a Signup and it will appear here with your thank-you level."
+              actionTitle="See open Signups"
               onAction={() => navigation.navigate('Tabs',
                 { screen: 'Shifts', params: { filter: 'open', resetAt: Date.now() } })} />
           : (
@@ -789,10 +789,10 @@ export function MyHistoryScreen() {
                   <Text style={typography.body}>
                     {totals.upcoming} upcoming · {totals.past} past ·{' '}
                     {totals.service_records}{' '}
-                    {plural(totals.service_records, 'Sunday', 'Sundays')} served ·{' '}
+                    {plural(totals.service_records, 'Signup', 'Signups')} served ·{' '}
                     {totals.meals_served} meals served ·{' '}
                     {totals.services_last_12m}{' '}
-                    {plural(totals.services_last_12m, 'Sunday', 'Sundays')} in the last 12 months
+                    {plural(totals.services_last_12m, 'Signup', 'Signups')} in the last 12 months
                   </Text>
                 </Card>
               ) : null}
@@ -809,22 +809,22 @@ export function MyHistoryScreen() {
                         'joined yourselves', 'matched when you signed in')}`
                       : ''}
                     {entry.award?.tier && entry.award.tier !== 'none'
-                      ? ` · ${tierLabel(entry.award.tier)} thank-you level (${entry.award.services_last_12m ?? 0} ${plural(entry.award.services_last_12m ?? 0, 'Sunday', 'Sundays')} in 12 months)`
+                      ? ` · ${tierLabel(entry.award.tier)} thank-you level (${entry.award.services_last_12m ?? 0} ${plural(entry.award.services_last_12m ?? 0, 'Signup', 'Signups')} in 12 months)`
                       : ''}
                   </Text>
                   <Text style={typography.body}>
-                    Upcoming — tap a Sunday to open it
+                    Upcoming — tap a Signup to open it
                   </Text>
                   {entry.upcoming_shifts.length === 0
-                    ? <Text style={typography.small}>No upcoming Sundays.</Text>
+                    ? <Text style={typography.small}>No upcoming Signups.</Text>
                     : offerCards(entry.upcoming_shifts)}
                   <Text style={typography.body}>Past</Text>
                   {entry.past_shifts.length === 0
-                    ? <Text style={typography.small}>No past Sundays.</Text>
+                    ? <Text style={typography.small}>No past Signups.</Text>
                     : offerCards(entry.past_shifts)}
                   {entry.service_records.length ? (
                     <>
-                      <Text style={typography.body}>Sundays served</Text>
+                      <Text style={typography.body}>Signups served</Text>
                       {groupServiceRecords(entry.service_records).map((group) => (
                         <Card key={group.key}>
                           <Text style={typography.body}>
@@ -1108,7 +1108,7 @@ export function FamilyProfileScreen() {
             ? 'Loading your WhatsApp setting...'
             : whatsapp.error
               ? 'Could not load your WhatsApp setting. Tap Try again below.'
-              : 'Sunday offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Sundays in the app.'}
+              : 'Signup offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Signups in the app.'}
           value={whatsappEnabled ?? whatsapp.data?.enabled ?? false}
           disabled={whatsapp.loading || Boolean(whatsapp.error)}
           onChange={(v) => {
@@ -1252,7 +1252,7 @@ export function FamilyProfileScreen() {
                       value={edit.phone}
                       onChangeText={(v) => setEdit({ phone: v })}
                       keyboardType="phone-pad" placeholder="+1 425 555 0123"
-                      hint="One number only. With it, they can sign in and Sundays can reach them on WhatsApp." />
+                      hint="One number only. With it, they can sign in and Signups can reach them on WhatsApp." />
                   ) : null}
                   <Button title="Save" variant="secondary"
                     loading={busy}
@@ -1280,7 +1280,7 @@ export function FamilyProfileScreen() {
                   onPress={async () => {
                     const ok = await confirmAction(
                       `Remove ${m.name}?`,
-                      'They will be removed from your family. Past Sundays stay in your history, and you can add them again later.',
+                      'They will be removed from your family. Past Signups stay in your history, and you can add them again later.',
                       'Remove');
                     if (!ok) return;
                     void act(async () => {
@@ -1395,7 +1395,7 @@ export function FamilyProfileScreen() {
             under 18 are kept private and have no sharing choices here.
           </Text>
           {([
-            ['contact_sharing', 'Share phone with the Sunday team', undefined],
+            ['contact_sharing', 'Share phone with the Signup team', undefined],
             ['social_tagging', 'Tag in thank-you posts',
               'Facebook / Instagram usernames are never collected; this only allows tagging if already connected there.'],
             ['photo', 'Use photo in thank-you posts', undefined],

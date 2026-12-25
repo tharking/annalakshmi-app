@@ -29,7 +29,6 @@ from .models import (
     ReplacementRequest,
     Shift,
     ShiftOffer,
-    WaitlistEntry,
 )
 from .serializers import (
     CookingPartySerializer,
@@ -39,7 +38,6 @@ from .serializers import (
     PhotoSerializer,
     ShiftOfferSerializer,
     ShiftSerializer,
-    WaitlistEntrySerializer,
 )
 
 
@@ -82,7 +80,7 @@ def parse_stage_filter(request, queue_only=False):
         if queue_only and any(v not in QUEUE_STAGES for v in parsed):
             return None, Response(
                 {"detail": "This queue only holds ready_for_post and "
-                           "waiting_for_pics Sundays."}, status=400)
+                           "waiting_for_pics Signups."}, status=400)
         stages = parsed
     raw_queue = request.query_params.get("queue")
     if raw_queue:
@@ -109,7 +107,7 @@ class ShiftListView(APIView):
     Unified lifecycle filter: ?stage=ready_for_post,waiting_for_pics
     or ?queue=ready_waiting (ready first, then waiting, oldest
     first). An explicit stage/queue filter lifts the default
-    date window, so old waiting Sundays never fall out of view."""
+    date window, so old waiting Signups never fall out of view."""
 
     permission_classes = [IsAuthenticated]
 
@@ -123,7 +121,7 @@ class ShiftListView(APIView):
         except ValueError:
             return Response(
                 {"detail": "limit/offset must be whole numbers."}, status=400)
-        # Sundays list shows the primary only; linked shelters ride
+        # Signups list shows the primary only; linked shelters ride
         # on its card (linked_shifts/total_meals), never as duplicates.
         qs = Shift.objects.filter(primary_shift__isnull=True) \
             .select_related("shelter", "shelter__program") \
@@ -156,11 +154,11 @@ class ShiftListView(APIView):
             from datetime import timedelta
 
             today = timezone.localdate()
-            # 14 weeks: Generate Sundays creates 12, so weeks 9-12
-            # must be reachable from the one Sundays list. Needs
+            # 14 weeks: Generate Signups creates 12, so weeks 9-12
+            # must be reachable from the one Signups list. Needs
             # action lifts the window (like the stage filter): an
             # open substitute request must not fall out of view
-            # just because its Sunday is further out.
+            # just because its Signup is further out.
             qs = qs.filter(date__gte=today - timedelta(days=7),
                            date__lte=today + timedelta(days=98))
         if request.query_params.get("status"):
@@ -168,7 +166,7 @@ class ShiftListView(APIView):
         today = timezone.localdate()
         if view == "needs_action":
             # Live substitute requests (open, or claimed awaiting
-            # confirmation) on upcoming Sundays, folded onto the
+            # confirmation) on upcoming Signups, folded onto the
             # primary card when opened on a linked shelter. The
             # shelter filter above already matches linked shelters,
             # so filtering to that shelter keeps the card.
@@ -205,7 +203,7 @@ class ShiftListView(APIView):
             return Response(ShiftSerializer(
                 rows[offset:offset + limit], many=True, context={"request": request}).data)
         if view != "all":
-            # Default: past unassigned/cancelled Sundays are noise,
+            # Default: past unassigned/cancelled Signups are noise,
             # not action items; waiting/ready/completed past stays.
             qs = qs.exclude(date__lt=today, status__in=[
                 Shift.Status.OPEN, Shift.Status.OFFERED,
@@ -222,7 +220,7 @@ class ShiftQueueView(APIView):
     waiting, oldest first, with counts for both stages (counts
     ignore the stage filter so tabs/badges stay truthful).
     Organizers see their scope (coordinator: own shelters;
-    supervisor/admin: program/all); a volunteer sees only Sundays
+    supervisor/admin: program/all); a volunteer sees only Signups
     their own family hosts. Derived waiting (past Confirmed) is
     included; no date window hides old items."""
     serializer_class = ShiftSerializer
@@ -333,7 +331,7 @@ class ShiftGenerateView(APIView):
     serializer_class = ShiftSerializer  # for OpenAPI schema
     """POST shifts/generate/ {shelter_id?, weeks?} — coordinator/admin.
 
-    No shelter_id = generate Sunday shifts for every active shelter, then
+    No shelter_id = generate signups for every active shelter, then
     offer the soonest open shift per shelter to the fairest-ranked family.
     """
 
@@ -413,12 +411,18 @@ class OfferActionView(APIView):
         if self.action == "accept":
             if offer.shift.date < timezone.localdate():
                 return Response(
-                    {"detail": "That Sunday has passed, so it can no "
+                    {"detail": "That Signup has passed, so it can no "
                                "longer be confirmed."}, status=409)
             if offer.status != ShiftOffer.Status.OFFERED:
                 return Response({"detail": "This offer is no longer open."}, status=400)
-            services.accept_offer(
-                offer, group_nearby=services.parse_group_nearby(request.data))
+            try:
+                services.accept_offer(
+                    offer,
+                    group_nearby=services.parse_group_nearby(request.data))
+            except ValueError as exc:
+                return Response({"detail": str(exc),
+                                 "code": getattr(exc, "code", "cannot_accept")},
+                                status=403)
             return Response(ShiftOfferSerializer(offer, context={"request": request}).data)
         if self.action == "decline":
             if offer.status != ShiftOffer.Status.OFFERED:
@@ -428,8 +432,8 @@ class OfferActionView(APIView):
                 "offer": ShiftOfferSerializer(offer, context={"request": request}).data,
                 "alternates": ShiftSerializer(alternates, many=True,
                                               context={"request": request}).data,
-                "detail": "No problem. Here are 3 other Sundays — pick one with "
-                          "choose-alternate, or join the waitlist / a cooking party.",
+                "detail": "No problem. Here are 3 other Signups — pick one with "
+                          "choose another signup, or join a cooking party.",
             })
         if self.action == "choose-alternate":
             shift_id = request.data.get("shift_id")
@@ -440,18 +444,23 @@ class OfferActionView(APIView):
                 shelter__program=offer.shift.shelter.program)
             if shift.date < timezone.localdate():
                 return Response(
-                    {"detail": "That Sunday has passed."}, status=409)
+                    {"detail": "That Signup has passed."}, status=409)
             if shift.status != Shift.Status.OPEN:
-                return Response({"detail": "That Sunday is no longer open."}, status=400)
+                return Response({"detail": "That Signup is no longer open."}, status=400)
             new_offer, _ = ShiftOffer.objects.get_or_create(
                 shift=shift, family=fam,
                 defaults={"status": ShiftOffer.Status.OFFERED})
             if new_offer.status != ShiftOffer.Status.OFFERED:
                 new_offer.status = ShiftOffer.Status.OFFERED
                 new_offer.save(update_fields=["status", "updated_at"])
-            services.accept_offer(
-                new_offer,
-                group_nearby=services.parse_group_nearby(request.data))
+            try:
+                services.accept_offer(
+                    new_offer,
+                    group_nearby=services.parse_group_nearby(request.data))
+            except ValueError as exc:
+                return Response({"detail": str(exc),
+                                 "code": getattr(exc, "code", "cannot_accept")},
+                                status=403)
             return Response(ShiftOfferSerializer(new_offer,
                                                  context={"request": request}).data)
         if self.action == "replacement":
@@ -471,108 +480,20 @@ class OfferActionView(APIView):
         return Response(status=405)
 
 
-class WaitlistView(APIView):
-    serializer_class = WaitlistEntrySerializer  # for OpenAPI schema
-    """GET/POST waitlist/ ; GET waitlist/mine/ (same view, mine flag)."""
+class WaitlistGoneView(APIView):
+    """Waitlist was removed (Kamal, Dec 24 2026). Old clients get a
+    clear 410; historical rows are kept, never deleted."""
 
     permission_classes = [IsAuthenticated]
-    mine_only = False
 
-    def get(self, request):
-        fam = get_user_family(request.user)
-        if self.mine_only:
-            if fam is None:
-                return Response([])
-            qs = WaitlistEntry.objects.filter(family=fam)
-            if not request.query_params.get("status"):
-                # Own list shows live entries; left/placed history is
-                # available with ?status=withdrawn etc.
-                qs = qs.filter(status__in=[
-                    WaitlistEntry.Status.WAITING,
-                    WaitlistEntry.Status.OFFERED])
-        elif is_coordinator(request.user):
-            qs = WaitlistEntry.objects.all()
-            ids = user_program_ids(request.user)
-            if ids is not None:
-                qs = qs.filter(program_id__in=ids)
-        elif fam is not None:
-            qs = WaitlistEntry.objects.filter(family=fam)
-        else:
-            qs = WaitlistEntry.objects.none()
-        rows = list(qs.select_related("family", "shelter", "program"))
-        from .fairness import fairness_for_families
+    def _gone(self):
+        return Response(
+            {"detail": "The waitlist is no longer available. "
+                       "Pick an open signup or join a cooking party.",
+             "code": "waitlist_removed"}, status=410)
 
-        context = {"request": request, "fairness_by_family":
-                   fairness_for_families(
-                       [r.family for r in rows],
-                       shelter={r.family_id: r.shelter for r in rows
-                                if r.shelter_id})}
-        return Response(WaitlistEntrySerializer(
-            rows, many=True, context=context).data)
+    get = post = delete = lambda self, request, *a, **k: self._gone()
 
-    def post(self, request):
-        fam, err = _require_family(request)
-        if err:
-            return err
-        serializer = WaitlistEntrySerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        shelter = serializer.validated_data.get("shelter")
-        program = shelter.program if shelter else None
-        if program is None and request.data.get("program_slug"):
-            program = get_object_or_404(Program, slug=request.data["program_slug"],
-                                        is_active=True)
-        if program is None:
-            membership = fam.program_memberships.filter(
-                status=ProgramMembership.Status.ACTIVE).first()
-            program = membership.program if membership else get_default_program()
-        # Volunteer capabilities require explicit program membership;
-        # joining a waitlist does not silently create it.
-        if not ProgramMembership.objects.filter(
-                program=program, family=fam,
-                status=ProgramMembership.Status.ACTIVE).exists():
-            return Response(
-                {"detail": "Join Annalakshmi as a volunteer first "
-                           "(signup link), then join the waitlist."},
-                status=403)
-        entry, created = WaitlistEntry.objects.get_or_create(
-            family=fam, shelter=shelter, program=program,
-            status=WaitlistEntry.Status.WAITING,
-            defaults={"preferred_from": serializer.validated_data.get("preferred_from"),
-                      "source": request.data.get("source", "app"),
-                      "notes": serializer.validated_data.get("notes", "")})
-        return Response(WaitlistEntrySerializer(
-            entry, context={"request": request}).data,
-            status=201 if created else 200)
-
-
-class WaitlistLeaveView(APIView):
-    """DELETE waitlist/{id}/ — leave your own waitlist entry.
-
-    Soft-withdraws (history kept); leaving twice is idempotent.
-    Another family's entry is invisible (404)."""
-
-    serializer_class = WaitlistEntrySerializer
-    permission_classes = [IsAuthenticated]
-
-    def delete(self, request, entry_id):
-        fam, err = _require_family(request)
-        if err:
-            return err
-        entry = get_object_or_404(
-            WaitlistEntry.objects.select_related("shelter", "program"),
-            pk=entry_id, family=fam)
-        if entry.status == WaitlistEntry.Status.WITHDRAWN:
-            return Response(WaitlistEntrySerializer(
-                entry, context={"request": request}).data)
-        if entry.status not in (WaitlistEntry.Status.WAITING,
-                                WaitlistEntry.Status.OFFERED):
-            return Response(
-                {"detail": "This waitlist entry is already closed.",
-                 "code": "waitlist_closed"}, status=409)
-        entry.status = WaitlistEntry.Status.WITHDRAWN
-        entry.save(update_fields=["status", "updated_at"])
-        return Response(WaitlistEntrySerializer(
-            entry, context={"request": request}).data)
 
 
 class PartyListCreateView(APIView):
@@ -642,7 +563,7 @@ class PartyListCreateView(APIView):
                            "host a cooking party."}, status=403)
         party = serializer.save(host_family=fam, program=program)
         if party.shift_id and party.shift.is_linked:
-            # Parties live on the primary Sunday.
+            # Parties live on the primary Signup.
             party.shift = services.primary_of(party.shift)
             party.total_meals = services.group_total_meals(party.shift)
             party.save(update_fields=["shift", "total_meals",
@@ -676,6 +597,11 @@ class PartyJoinRequestView(APIView):
             return Response(
                 {"detail": "Join Annalakshmi as a volunteer first."},
                 status=403)
+        from apps.programs.access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
+
+        if party_program is not None and family_blocked(party_program, fam):
+            return Response({"detail": BLOCKED_DETAIL,
+                             "code": BLOCKED_CODE}, status=403)
         if party.host_family_id == fam.id:
             return Response({"detail": "You are the host of this party."}, status=400)
         # Idempotent re-ask: an existing pending request stands even
@@ -707,7 +633,7 @@ class PartyJoinRequestView(APIView):
                 > party.capacity_guests):
             return Response(
                 {"detail": "This cooking party is full. Try another "
-                           "host family, or join the waitlist.",
+                           "host family, or pick an open signup.",
                  "code": "party_full"}, status=409)
         if party.status not in [CookingParty.Status.OPEN]:
             return Response({"detail": "This party is not open for join requests."},
@@ -751,7 +677,7 @@ class MenuListView(APIView):
     GET ?shift=<id> or ?program=<id|slug> scopes to that program
     (plus shared items). POST: any authenticated program member
     (organizer or volunteer/host) may add an item to their program
-    library; it is immediately selectable for a Sunday.
+    library; it is immediately selectable for a Signup.
     """
     serializer_class = MenuItemSerializer  # for OpenAPI schema
     permission_classes = [IsAuthenticated]
@@ -763,7 +689,7 @@ class MenuListView(APIView):
             shift = Shift.objects.select_related("shelter__program").filter(
                 pk=shift_id).first()
             if shift is None:
-                return None, Response({"detail": "Sunday not found."}, status=404)
+                return None, Response({"detail": "Signup not found."}, status=404)
             return shift.shelter.program, None
         program_ref = data.get("program_id") or data.get("program")
         if program_ref:
@@ -941,7 +867,7 @@ class PhotoCreateView(APIView):
         if run is not None and shift is None:
             shift = run.shift
         if shift is not None:
-            # Pics live on the primary Sunday.
+            # Pics live on the primary Signup.
             shift = services.primary_of(shift)
             serializer.validated_data["shift"] = shift
         if party is not None and party.shift_id:
@@ -990,7 +916,7 @@ class PhotoCreateView(APIView):
             qs[:200], many=True, context={"request": request}).data)
 
 
-class SundayHostSubmitView(APIView):
+class SignupHostSubmitView(APIView):
     """GET shifts/<id>/host-submit/ — prefill for the form
     (attendees from the cook-together party, meal from the menu,
     meals from delivery/target; see services.host_submit_prefill).
@@ -1053,7 +979,7 @@ class SundayHostSubmitView(APIView):
             shift, context={"request": request}).data)
 
 
-class SundayPostView(APIView):
+class SignupPostView(APIView):
     """GET shifts/<id>/post/ caption+pics; POST confirms posted.
     Ready for post -> Completed. Organizer only."""
     serializer_class = ShiftSerializer
@@ -1106,9 +1032,9 @@ class SundayPostView(APIView):
             shift, context={"request": request}).data)
 
 
-class SundayMenuView(APIView):
+class SignupMenuView(APIView):
     """POST shifts/<id>/menu/ {menu_item_ids:[], custom_menu?:str}
-    Host family or organizer selects Sunday menu; invite card syncs.
+    Host family or organizer selects Signup menu; invite card syncs.
     Custom/restaurant text creates/reuses a library item."""
     serializer_class = ShiftSerializer
     permission_classes = [IsAuthenticated]
@@ -1118,7 +1044,7 @@ class SundayMenuView(APIView):
             Shift.objects.select_related("shelter__program")
             .prefetch_related("offers__family", "menu_items", "parties"),
             pk=shift_id)
-        # Menu lives on the primary Sunday.
+        # Menu lives on the primary Signup.
         shift = services.primary_of(shift)
         fam = get_user_family(request.user)
         cook = services.slot_family(shift, "cook")
@@ -1127,9 +1053,9 @@ class SundayMenuView(APIView):
                 request.user, shift.shelter.program):
             return Response(
                 {"detail": "Only the host family or an organizer can "
-                           "choose the menu for this Sunday."}, status=403)
+                           "choose the menu for this Signup."}, status=403)
         if shift.lifecycle_stage in ("completed", "cancelled"):
-            return Response({"detail": "This Sunday is already completed."},
+            return Response({"detail": "This Signup is already completed."},
                             status=400)
         if cook is None:
             return Response(
@@ -1137,7 +1063,7 @@ class SundayMenuView(APIView):
                            "the menu together."}, status=409)
         if shift.date < timezone.localdate():
             return Response(
-                {"detail": "That Sunday has passed; confirm the meal "
+                {"detail": "That Signup has passed; confirm the meal "
                            "prepared instead of choosing a menu."},
                 status=409)
         ids = request.data.get("menu_item_ids") or []
@@ -1186,10 +1112,10 @@ class SundayMenuView(APIView):
 
 
 
-class SundaySuppliesView(APIView):
+class SignupSuppliesView(APIView):
     """POST shifts/<id>/supplies/ {key, checked}
     Host family or organizer ticks a supplies-checklist line; the
-    checkoff persists on the primary Sunday."""
+    checkoff persists on the primary Signup."""
     serializer_class = ShiftSerializer
     permission_classes = [IsAuthenticated]
 
@@ -1209,12 +1135,12 @@ class SundaySuppliesView(APIView):
                            "tick the supplies list."}, status=403)
         if shift.date < timezone.localdate():
             return Response(
-                {"detail": "That Sunday has passed."}, status=409)
+                {"detail": "That Signup has passed."}, status=409)
         key = str(request.data.get("key") or "")
         valid = {line["key"] for line in services.supplies_checklist(shift)}
         if key not in valid:
             return Response({"detail": "That supplies line is not on "
-                                       "this Sunday's list."}, status=400)
+                                       "this Signup's list."}, status=400)
         checks = dict(shift.supply_checks or {})
         if request.data.get("checked"):
             checks[key] = True
@@ -1228,14 +1154,14 @@ class SundaySuppliesView(APIView):
 
 class ShiftUnlinkView(APIView):
     """POST shifts/<id>/unlink/ {note?} — host family or organizer
-    removes one shelter from a grouped Sunday (the host cannot cook
+    removes one shelter from a grouped Signup (the host cannot cook
     that much): a linked shelter, or the primary itself. The removed
-    Sunday returns to Needs a family and organizers are notified
+    Signup returns to Needs a family and organizers are notified
     (the host too, when an organizer removed). Removing the primary
-    promotes the first linked Sunday to primary — it inherits the
+    promotes the first linked Signup to primary — it inherits the
     party, delivery run, menu, pics and host details — and the
     remaining linked shelters carry on with the smaller total.
-    Solo or already-delivered Sundays: 409. Another program: 404."""
+    Solo or already-delivered Signups: 409. Another program: 404."""
 
     serializer_class = ShiftSerializer
     permission_classes = [IsAuthenticated]
@@ -1264,7 +1190,7 @@ class ShiftUnlinkView(APIView):
         if not is_host and not is_organizer:
             return Response(
                 {"detail": "Only the host family or an organizer can "
-                           "remove a shelter from this grouped Sunday."},
+                           "remove a shelter from this grouped Signup."},
                 status=403)
         try:
             summary = services.unlink_linked_shift(
@@ -1273,7 +1199,7 @@ class ShiftUnlinkView(APIView):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=409)
         # After a primary removal the group's primary is the
-        # promoted Sunday, not the removed one.
+        # promoted Signup, not the removed one.
         new_primary = Shift.objects.select_related(
             "shelter__program").get(pk=summary["primary_shift_id"])
         shift.refresh_from_db()
@@ -1381,64 +1307,3 @@ class OrganizerOfferActionView(APIView):
             "detail": detail})
 
 
-class WaitlistOfferNextView(APIView):
-    """POST waitlist/{id}/offer-next/ — organizer offers the soonest
-    open Sunday (entry's shelter, else any in the program) to this
-    waiting family. Policy-checked message like every offer."""
-    serializer_class = WaitlistEntrySerializer
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, entry_id):
-        entry = get_object_or_404(
-            WaitlistEntry.objects.select_related(
-                "family", "shelter", "program"), pk=entry_id)
-        program = entry.program or (
-            entry.shelter.program if entry.shelter_id else None)
-        if program is None or not can_coordinate_program(
-                request.user, program):
-            return Response({"detail": "Organizer access required."},
-                            status=403)
-        if entry.status != WaitlistEntry.Status.WAITING:
-            return Response(
-                {"detail": "This waitlist entry is no longer waiting."},
-                status=400)
-        qs = Shift.objects.filter(
-            shelter__program=program, status=Shift.Status.OPEN,
-            primary_shift__isnull=True, date__gte=timezone.localdate())
-        if entry.shelter_id:
-            qs = qs.filter(shelter=entry.shelter)
-        shift = qs.order_by("date").first()
-        if shift is None:
-            return Response(
-                {"detail": "No open Sunday to offer right now."},
-                status=409)
-        offer, created = ShiftOffer.objects.get_or_create(
-            shift=shift, family=entry.family,
-            role=ShiftOffer.Role.COOK_DELIVERY,
-            defaults={"status": ShiftOffer.Status.OFFERED})
-        if offer.status != ShiftOffer.Status.OFFERED:
-            offer.status = ShiftOffer.Status.OFFERED
-            offer.save(update_fields=["status", "updated_at"])
-        shift.status = Shift.Status.OFFERED
-        shift.save(update_fields=["status", "updated_at"])
-        entry.status = WaitlistEntry.Status.OFFERED
-        entry.save(update_fields=["status", "updated_at"])
-        from django.conf import settings as dj_settings
-        log = services._notify_family(
-            entry.family, dj_settings.WHATSAPP_OFFER_TEMPLATE,
-            f"Namaste {entry.family.name}! A Sunday opened up at "
-            f"{shift.shelter.name} on {shift.date:%b %d}. Reply YES "
-            "to accept or NO and we will suggest other Sundays.",
-            reference_id=offer.id, program=program,
-            template_kind="offer", shift=shift)
-        blocked = log is not None and log.status == "blocked"
-        return Response({
-            "entry": WaitlistEntrySerializer(
-                entry, context={"request": request}).data,
-            "offer": ShiftOfferSerializer(
-                offer, context={"request": request}).data,
-            "detail": (f"Offered {shift.shelter.name} on "
-                       f"{shift.date:%b %d} to {entry.family.name}."
-                       + (" Message blocked: " + log.error + "."
-                          if blocked else "")),
-            "blocked_reason": log.error if blocked else None})

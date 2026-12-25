@@ -336,7 +336,7 @@ def opt_in_payload(program, family):
     """Supervisor-visible opt-in fields for volunteer lists.
 
     Also carries the auto-scheduling state (mode, organizer-set main
-    shelter, currently offered Sunday, one-week eligibility date)
+    shelter, currently offered Signup, one-week eligibility date)
     so organizer detail and the auto/manual endpoint read one shape.
     """
     from apps.shifts.services import auto_scheduling_payload

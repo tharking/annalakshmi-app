@@ -154,30 +154,33 @@ class MultipleSupervisorsCoordinatorsTests(RoleFixture):
             self.as_user(sup)
             self.assertEqual(self.client.get(
                 f"/api/v1/programs/{self.prog_a.slug}/members/").status_code, 200)
-        # Supervisor cannot appoint/remove peers (admin-only, flagged).
+        # Old appoint/remove paths are gone: Program settings only.
         self.as_user(self.sup_a)
         self.assertEqual(self.client.post(
             f"/api/v1/programs/{self.prog_a.slug}/supervisors/",
-            {"phone": "+14255551999"}, format="json").status_code, 403)
+            {"phone": "+14255551999"}, format="json").status_code, 410)
         self.assertEqual(self.client.delete(
             f"/api/v1/programs/{self.prog_a.slug}/supervisors/{self.sup_a2.id}/"
-        ).status_code, 403)
-        # Admin removes one; the other keeps working, removed loses access.
-        self.as_user(self.admin)
-        self.assertEqual(self.client.delete(
-            f"/api/v1/programs/{self.prog_a.slug}/supervisors/{self.sup_a2.id}/"
-        ).status_code, 204)
+        ).status_code, 410)
+        # Remove one in Program settings; removed loses access.
+        resp = self.client.post(
+            f"/api/v1/programs/{self.prog_a.slug}/access-settings/",
+            {"action": "remove_organizer", "phone": self.sup_a2.phone},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
         self.as_user(self.sup_a)
         self.assertEqual(self.client.get(
             f"/api/v1/programs/{self.prog_a.slug}/members/").status_code, 200)
         self.as_user(self.sup_a2)
         self.assertEqual(self.client.get(
             f"/api/v1/programs/{self.prog_a.slug}/members/").status_code, 404)
-        # Last active supervisor cannot be removed.
-        self.as_user(self.admin)
-        self.assertEqual(self.client.delete(
-            f"/api/v1/programs/{self.prog_a.slug}/supervisors/{self.sup_a.id}/"
-        ).status_code, 409)
+        # Self-removal refused in Program settings.
+        self.as_user(self.sup_a)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.prog_a.slug}/access-settings/",
+            {"action": "remove_organizer", "phone": self.sup_a.phone},
+            format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
 
     def test_two_coordinators_both_manage_supervisor_appoints_removes(self):
         for coord, fam in ((self.coord_a1, self.fam1), (self.coord_a1b, self.fam2)):
@@ -186,24 +189,17 @@ class MultipleSupervisorsCoordinatorsTests(RoleFixture):
                 f"/api/v1/shifts/{self.shift_a1.id}/assign/",
                 {"family_id": str(fam.id), "role": "cook_delivery"}, format="json")
             self.assertEqual(resp.status_code, 200)
-        # Coordinator cannot appoint coordinators; supervisor can (by
-        # phone, creating a login with no volunteer profile).
+        # Coordinator appoint/remove paths are gone for everyone:
+        # organizer access changes only in Program settings.
         self.as_user(self.coord_a1)
         self.assertEqual(self.client.post(
             f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/",
-            {"phone": "+14255551998"}, format="json").status_code, 403)
+            {"phone": "+14255551998"}, format="json").status_code, 410)
         self.as_user(self.sup_a)
-        resp = self.client.post(
+        self.assertEqual(self.client.post(
             f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/",
-            {"phone": "+14255551998", "name": "New Coord"}, format="json")
-        self.assertEqual(resp.status_code, 201)
-        new_user_id = resp.data["user"]
-        listing = self.client.get(
-            f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/").data
-        self.assertEqual(len(listing), 3)
-        self.assertEqual(self.client.delete(
-            f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/{new_user_id}/"
-        ).status_code, 204)
+            {"phone": "+14255551998", "name": "New Coord"},
+            format="json").status_code, 410)
         listing = self.client.get(
             f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/").data
         self.assertEqual(len(listing), 2)

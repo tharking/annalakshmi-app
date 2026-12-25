@@ -26,9 +26,9 @@ strict about shelters:
   numbers, claim/duplicate queues for fictional numbers, import
   records for dummy shelters) is removed; real history for real
   families at real shelters is kept.
-* Real Sundays left assigned to a removed dummy family are
+* Real Signups left assigned to a removed dummy family are
   reopened (Needs a family) rather than deleted when they are in
-  the future; past fixture Sundays with no real service record
+  the future; past fixture Signups with no real service record
   are removed.
 
 A run first writes a full gzipped JSON export (backup) to the
@@ -534,8 +534,8 @@ def cleanup_real_only(dry_run=True):
                 shelter.latitude, shelter.longitude = coords
             shelter.save()
 
-        # Reopen future real Sundays whose host was a dummy;
-        # remove past fixture Sundays with no real service record.
+        # Reopen future real Signups whose host was a dummy;
+        # remove past fixture Signups with no real service record.
         reopened = 0
         past_removed = 0
         for shift in Shift.objects.filter(shelter__program=program):

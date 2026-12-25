@@ -179,7 +179,7 @@ class AttentionTests(Dec23Base):
         self.assertEqual(resp.status_code, 200, resp.data)
         att = resp.data["attention"]
         self.assertEqual(att["applications_pending"], 1)
-        self.assertEqual(att["waitlist_waiting"], 1)
+        self.assertNotIn("waitlist_waiting", att)
         self.assertEqual(att["approved_unpublished"], 1)
         self.assertEqual(att["auto_scheduling_requests"], 1)
         self.assertGreaterEqual(att["needs_name"], 1)
@@ -200,7 +200,7 @@ class AttentionTests(Dec23Base):
 
 
 class GrantsShelterTests(Dec23Base):
-    def test_coordinator_remove_takes_both_grants(self):
+    def test_old_grant_endpoints_point_to_program_settings(self):
         second = User.objects.create_user(
             phone="+14255550410", name="Second Organizer")
         ProgramSupervisor.objects.create(
@@ -208,36 +208,24 @@ class GrantsShelterTests(Dec23Base):
         CoordinatorAssignment.objects.create(
             user=second, shelter=self.shelter)
         auth(self.client, self.organizer)
-        resp = self.client.delete(
-            f"/api/v1/shelters/{self.shelter.id}/coordinators/{second.id}/")
-        self.assertEqual(resp.status_code, 204, resp.data)
-        self.assertFalse(ProgramSupervisor.objects.get(
+        for resp in (
+                self.client.delete(
+                    f"/api/v1/shelters/{self.shelter.id}/coordinators/"
+                    f"{second.id}/"),
+                self.client.post(
+                    f"/api/v1/shelters/{self.shelter.id}/coordinators/",
+                    {"phone": "+14255550414"}, format="json"),
+                self.client.delete(
+                    f"/api/v1/programs/{self.program.slug}/supervisors/"
+                    f"{second.id}/"),
+                self.client.post(
+                    f"/api/v1/programs/{self.program.slug}/supervisors/",
+                    {"phone": "+14255550414"}, format="json")):
+            self.assertEqual(resp.status_code, 410, resp.data)
+            self.assertEqual(resp.data["code"], "access_settings_only")
+        # Nothing changed through the old paths.
+        self.assertTrue(ProgramSupervisor.objects.get(
             program=self.program, user=second).is_active)
-        self.assertFalse(CoordinatorAssignment.objects.get(
-            shelter=self.shelter, user=second).is_active)
-
-    def test_supervisor_remove_takes_both_and_last_guard(self):
-        admin = User.objects.create_user(
-            phone="+14255550411", name="Admin", is_staff=True,
-            is_superuser=True)
-        auth(self.client, admin)
-        # Last setup organizer cannot be removed.
-        resp = self.client.delete(
-            f"/api/v1/programs/{self.program.slug}/supervisors/"
-            f"{self.organizer.id}/")
-        self.assertEqual(resp.status_code, 409)
-        second = User.objects.create_user(
-            phone="+14255550412", name="Second")
-        ProgramSupervisor.objects.create(
-            program=self.program, user=second)
-        CoordinatorAssignment.objects.create(
-            user=second, shelter=self.shelter)
-        resp = self.client.delete(
-            f"/api/v1/programs/{self.program.slug}/supervisors/"
-            f"{second.id}/")
-        self.assertEqual(resp.status_code, 204, resp.data)
-        self.assertFalse(CoordinatorAssignment.objects.get(
-            shelter=self.shelter, user=second).is_active)
 
     def test_new_shelter_auto_grants_current_organizers(self):
         coord_only = User.objects.create_user(
@@ -321,20 +309,16 @@ class QueueOfferWaitlistTests(Dec23Base):
         offer.refresh_from_db()
         self.assertEqual(offer.status, ShiftOffer.Status.CANCELLED)
 
-    def test_waitlist_offer_next(self):
-        shift = self.sunday()
+    def test_waitlist_offer_next_removed(self):
         entry = WaitlistEntry.objects.create(
             family=self.guest, shelter=self.shelter,
             program=self.program, status=WaitlistEntry.Status.WAITING)
         auth(self.client, self.organizer)
         resp = self.client.post(
             f"/api/v1/waitlist/{entry.id}/offer-next/", {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.status_code, 410, resp.data)
         entry.refresh_from_db()
-        self.assertEqual(entry.status, WaitlistEntry.Status.OFFERED)
-        self.assertTrue(ShiftOffer.objects.filter(
-            shift=shift, family=self.guest,
-            status=ShiftOffer.Status.OFFERED).exists())
+        self.assertEqual(entry.status, WaitlistEntry.Status.WAITING)
 
 
 class PhotoJoinMenuTests(Dec23Base):

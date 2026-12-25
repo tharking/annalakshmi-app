@@ -72,7 +72,7 @@ Rules:
 > family create (`POST /families/`) + `families/me` + members + invite +
 > member consents, shelters list/detail/create, shifts list/generate,
 > offers/mine + accept/decline/choose-alternate/request-replacement,
-> waitlist + waitlist/mine, parties list/create + join-requests +
+> parties list/create + join-requests +
 > `join-requests/{id}/accept|decline`, menus list/create, delivery-runs/mine +
 > `PATCH delivery-runs/{id}/status`, photos create, recognition list/generate,
 > awards, imports create/preview/approve. The live OpenAPI schema at
@@ -133,7 +133,7 @@ number, can decide.
 | --- | --- | --- | --- |
 | GET | `/shifts` | user | Shifts (filter `shelter`, `from`, `to`, `status`) |
 | GET | `/shifts/{id}` | user | Shift detail |
-| POST | `/shifts/generate` | coordinator | Generate Sunday shifts for a shelter/date range |
+| POST | `/shifts/generate` | coordinator | Generate signups for a shelter/date range |
 | GET | `/offers/mine` | user | Offers for my family (pending first) |
 | GET | `/offers/{id}` | owner/coordinator | Offer detail incl. up to 3 alternates |
 | POST | `/offers/{id}/accept` | owner | Accept — assigns shift, creates party + delivery run |
@@ -144,14 +144,12 @@ WhatsApp Yes/No/alternate replies will drive the same transitions via a
 webhook *(planned; today WhatsApp is outbound notification and offers are
 answered in the app)*. The API and WhatsApp must never diverge in state.
 
-### Waitlist
+### Waitlist (removed)
 
-| Method | Path | Who | Purpose |
-| --- | --- | --- | --- |
-| GET | `/waitlist/mine` | user | My family's waitlist entries |
-| POST | `/waitlist` | user | Join waitlist (optional shelter preference) |
-| DELETE | `/waitlist/{id}` | owner | Leave waitlist |
-| GET | `/waitlist` | coordinator | Full waitlist for placement decisions |
+Removed Dec 24, 2026. Historical rows are kept; the old waitlist
+endpoints return `410 waitlist_removed`. Pick an open signup or
+join a cooking party instead.
+
 
 ### Cooking parties & join requests
 
@@ -381,7 +379,7 @@ volunteer, capability matrix, documented behaviors).
 | `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
 | `POST /shifts/<id>/unassign/` `{role}` | coordinator/supervisor | Frees slot(s) |
-| `POST /shifts/<id>/unlink/` `{note?}` | host family or organizer (coordinator of removed/primary/promoted shelter, supervisor, admin) | Removes one shelter from a grouped Sunday (host cannot cook that much): a linked shelter, or the primary itself — then the first linked Sunday is promoted to primary and inherits party/delivery run/menu/pics/host details, remaining linked shelters unchanged. Removed Sunday returns to Needs a family with host offer cancelled, organizers notified (host too when an organizer removed), party total + delivery/service records adjusted; returns `was_primary`, `promoted_shift_id`/`promoted_shelter_name`, `meals_removed`, `previous_total_meals`, `new_total_meals`, new primary `shift` + `unlinked_shift`. Solo or already-delivered Sundays `409`, other families `403`, other program `404` |
+| `POST /shifts/<id>/unlink/` `{note?}` | host family or organizer (coordinator of removed/primary/promoted shelter, supervisor, admin) | Removes one shelter from a grouped Signup (host cannot cook that much): a linked shelter, or the primary itself — then the first linked Signup is promoted to primary and inherits party/delivery run/menu/pics/host details, remaining linked shelters unchanged. Removed Signup returns to Needs a family with host offer cancelled, organizers notified (host too when an organizer removed), party total + delivery/service records adjusted; returns `was_primary`, `promoted_shift_id`/`promoted_shelter_name`, `meals_removed`, `previous_total_meals`, `new_total_meals`, new primary `shift` + `unlinked_shift`. Solo or already-delivered Signups `409`, other families `403`, other program `404` |
 | `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Pending application; **no auto-assign**, coordinator approves |
 | `GET /shifts/<id>/applications/` , `GET /applications/mine/` | coordinator / volunteer | Application lists |
 | `POST /applications/<id>/approve/` / `reject/` | coordinator/supervisor | Approve assigns + auto-rejects filled-slot others |

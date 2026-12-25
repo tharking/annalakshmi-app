@@ -70,7 +70,7 @@ def generate_recognition_posts(shelter=None, publish=False, program=None):
         names = " · ".join(r["family_name"] for r in group)
         body = (f"With gratitude to our {label} families at {shelter_name} over the "
                 f"last 12 months: {names}. Thank you for cooking and delivering with "
-                f"love. Want your family to serve 2-3 Sundays a year? Sign up here: "
+                f"love. Want your family to serve 2-3 Signups a year? Sign up here: "
                 f"{signup_url}")
         post = RecognitionPost.objects.create(
             title=f"{label} families — {shelter_name}", body=body, shelter=shelter,

@@ -104,7 +104,7 @@ class ProgramIsolationTests(AnnalakshmiAPITestCase):
         resp = self.client.post(
             f"/api/v1/programs/{self.other.slug}/supervisors/",
             {"phone": "+14255550609"}, format="json")
-        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.status_code, 410)
         admin = make_user("+14255550602", "Admin", staff=True)
         auth(self.client, admin)
         resp = self.client.post("/api/v1/programs/", {
@@ -112,10 +112,13 @@ class ProgramIsolationTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.data["slug"], "annalakshmi-denver")
         resp = self.client.post(
-            "/api/v1/programs/annalakshmi-denver/supervisors/",
-            {"phone": "+14255550609", "name": "Denver Supervisor"},
-            format="json")
-        self.assertEqual(resp.status_code, 201)
+            "/api/v1/programs/annalakshmi-denver/access-settings/",
+            {"action": "add_organizer", "phone": "+14255550609",
+             "name": "Denver Supervisor"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(
+            [o["phone"] for o in resp.data["organizers"]],
+            ["+14255550609"])
 
 
 class ChannelConfigTests(AnnalakshmiAPITestCase):

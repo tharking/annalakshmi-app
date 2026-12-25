@@ -161,7 +161,7 @@ export function Chip({ label, selected, onPress, tone }: {
 }
 
 /** Shared recipe detail: ingredients/supplies per batch, scaling to
- * the Sunday's meals, prep steps/time. Expandable in menu + invite. */
+ * the Signup's meals, prep steps/time. Expandable in menu + invite. */
 export function RecipeDetails({ item, meals }: { item: Menu; meals?: number | null }) {
   const [open, setOpen] = React.useState(false);
   const batches = meals && item.serves ? Math.ceil(meals / item.serves) : null;
@@ -653,7 +653,7 @@ const styles = StyleSheet.create({
   confirmPrimaryText: { fontFamily: fonts.semibold, fontSize: 16, color: '#fff', textAlign: 'center' },
 });
 
-/** Family-home hero: next Sunday on a purple-to-maroon gradient
+/** Family-home hero: next Signup on a purple-to-maroon gradient
  * (two layered panels; no gradient dependency), gold action inside.
  * Children render in light text — pass light styles. */
 export function HeroCard({ children }: { children: React.ReactNode }) {
