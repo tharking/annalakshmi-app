@@ -25,7 +25,7 @@ import { displayName } from '../utils/displayName';
 import { groupOffers } from '../utils/historyGroups';
 import { useShelters } from './OnboardingScreens';
 import { ProgramSwitcher } from './ProgramScreens';
-import { ProfilePictureCard } from '../components/ProfilePicture';
+import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
 import {
   APP_VERSION, RELEASE_TRACK, checkForOtaUpdate, restartForUpdate,
 } from '../utils/release';
@@ -438,11 +438,21 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           : s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
         {isHost ? ' · your family cooks' : isDelivery ? ' · your family delivers' : ''}
       </Text>
-      <Text style={typography.small}>
-        Cooking: {s.cook_family ? displayName(s.cook_family.name, 'host family') : 'needs a family'} · Delivering:{' '}
-        {s.delivery_family ? displayName(s.delivery_family.name, 'delivery family') : 'needs a family'}
-        {party ? ` · cook-together${spotsLeft !== undefined ? `, ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}` : ''}
-      </Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {s.cook_family ? (
+          <FamilyAvatar name={displayName(s.cook_family.name, 'host family')}
+            avatarUrl={s.cook_family.avatar_url} size={36} />) : null}
+        <Text style={[typography.small, { flex: 1 }]}>
+          Cooking: {s.cook_family ? displayName(s.cook_family.name, 'host family') : 'needs a family'}
+        </Text>
+        {s.delivery_family ? (
+          <FamilyAvatar name={displayName(s.delivery_family.name, 'delivery family')}
+            avatarUrl={s.delivery_family.avatar_url} size={36} />) : null}
+        <Text style={[typography.small, { flex: 1 }]}>
+          Delivering: {s.delivery_family ? displayName(s.delivery_family.name, 'delivery family') : 'needs a family'}
+          {party ? ` · cook-together${spotsLeft !== undefined ? `, ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}` : ''}
+        </Text>
+      </View>
       {grouped ? (<>
         <Text style={typography.small}>
           One grouped Signup:{' '}

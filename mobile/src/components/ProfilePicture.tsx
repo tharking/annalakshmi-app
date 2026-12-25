@@ -319,3 +319,20 @@ const styles = StyleSheet.create({
   flex: { flex: 1, gap: spacing.xs },
   photo: { width: 96, height: 96, borderRadius: 48 },
 });
+
+/** Family avatar for Signups: uploaded profile picture when the
+ * primary adult set one, else the animated character placeholder
+ * picked from the family name. Minors never have a picture. */
+export function FamilyAvatar({ name, avatarUrl, size = 36 }: {
+  name?: string | null; avatarUrl?: string | null; size?: number;
+}) {
+  const label = name?.trim() || 'Volunteer family';
+  if (avatarUrl) {
+    return (
+      <Image source={{ uri: avatarUrl }}
+        style={{ width: size, height: size, borderRadius: size / 2 }}
+        accessibilityLabel={`Profile picture of ${label}`} />
+    );
+  }
+  return <ProfileCharacterAvatar name={label} size={size} />;
+}
