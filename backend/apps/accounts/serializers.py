@@ -34,11 +34,8 @@ class UserSerializer(serializers.ModelSerializer):
         # (auth/me + OTP verify), never in volunteer lists.
         if not obj.profile_picture:
             return None
-        request = self.context.get("request")
-        url = obj.profile_picture.url
-        if request is not None and hasattr(request, "build_absolute_uri"):
-            return request.build_absolute_uri(url)
-        return url
+        from apps.core.utils import public_media_url
+        return public_media_url(obj.profile_picture.url)
 
     def get_is_coordinator(self, obj) -> bool:
         return is_coordinator(obj)

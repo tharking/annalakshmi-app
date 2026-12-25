@@ -1,7 +1,19 @@
+import uuid
+from pathlib import Path
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from apps.core.models import TimeStampedUUIDModel
+
+
+def photo_upload_to(instance, filename):
+    """Unguessable media name: /media/ is served by URL, so the
+    original camera filename (IMG_1234.jpg) must never be the key."""
+    ext = Path(filename or "").suffix.lower()[:10]
+    return f"photos/{timezone.now():%Y/%m}/{uuid.uuid4().hex}{ext}"
+
 
 
 class MenuItem(TimeStampedUUIDModel):
@@ -436,7 +448,7 @@ class Photo(TimeStampedUUIDModel):
     delivery_run = models.ForeignKey(DeliveryRun, null=True, blank=True,
                                      on_delete=models.SET_NULL,
                                      related_name="photos")
-    image = models.ImageField(upload_to="photos/%Y/%m/", null=True, blank=True)
+    image = models.ImageField(upload_to=photo_upload_to, null=True, blank=True)
     image_url = models.URLField(blank=True, help_text="Alternative to an uploaded file.")
     caption = models.CharField(max_length=255, blank=True)
     consent_confirmed = models.BooleanField(default=False,

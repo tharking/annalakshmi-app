@@ -1,8 +1,8 @@
 """URL routing. API contract is versioned under /api/v1/ (see README)."""
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import path
+from django.urls import path, re_path
+from django.views.static import serve as media_serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.accounts.views import (
@@ -535,5 +535,17 @@ urlpatterns = [
     *[path(f"api/v1/{p.pattern}", p.callback, name=p.name) for p in api],
 ]
 
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+# Uploaded photos/profile pictures live on the local volume in
+# staging (S3 in production). Django's static() helper is DEBUG-only,
+# which left every uploaded image 404ing on staging. Serve local
+# media whenever storage is local; filenames are UUIDs (unguessable)
+# and API listings stay consent/permission gated.
+if getattr(settings, "MEDIA_STORAGE_BACKEND", "local") == "local" \
+        and settings.MEDIA_URL.startswith("/"):
+    def _serve_media(request, path):
+        return media_serve(request, path,
+                           document_root=settings.MEDIA_ROOT)
+
+    urlpatterns += [re_path(
+        rf"^{settings.MEDIA_URL.lstrip('/')}(?P<path>.*)$",
+        _serve_media)]

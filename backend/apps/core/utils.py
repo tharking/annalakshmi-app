@@ -1,6 +1,27 @@
 import re
 
 
+def public_media_url(url):
+    """Absolute URL for an uploaded-media path.
+
+    Local storage yields relative /media/... URLs, which native
+    apps cannot load and the web SPA fallback swallows as HTML.
+    Anchor them at PUBLIC_BASE_URL (the backend origin)."""
+    url = str(url or "")
+    if not url or url.startswith(("http://", "https://")):
+        return url
+    from django.conf import settings
+    base = str(getattr(settings, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+    return f"{base}/{url.lstrip('/')}" if base else url
+
+
+def photo_public_url(photo):
+    """Display URL for a Photo: uploaded file first, else link."""
+    if getattr(photo, "image", None):
+        return public_media_url(photo.image.url)
+    return getattr(photo, "image_url", "") or ""
+
+
 def normalize_phone(raw):
     """Normalize to +<digits>. Accepts 4259796969, (425) 979-6969, +1..., 91..."""
     digits = re.sub(r"\D", "", str(raw or ""))
