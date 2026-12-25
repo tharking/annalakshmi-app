@@ -1,76 +1,78 @@
 {
-  "build": {
-    "alpha": {
-      "android": {
-        "buildType": "apk"
-      },
-      "channel": "alpha",
-      "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
-        "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
-        "EXPO_OWNER": "tharkings-team",
-        "EXPO_SLUG": "annalakshmi-alpha"
-      }
+    "build": {
+        "alpha": {
+            "android": {
+                "buildType": "apk"
+            },
+            "channel": "alpha",
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha"
+            }
+        },
+        "alpha-simulator": {
+            "channel": "alpha",
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha"
+            },
+            "ios": {
+                "simulator": true
+            }
+        },
+        "beta": {
+            "android": {
+                "buildType": "apk"
+            },
+            "channel": "beta",
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://beta-api.invalid/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "beta",
+                "EXPO_PUBLIC_RELEASE_TRACK": "beta"
+            }
+        },
+        "development": {
+            "channel": "alpha",
+            "developmentClient": true,
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "http://localhost:8000/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "local",
+                "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha"
+            }
+        },
+        "production": {
+            "autoIncrement": true,
+            "channel": "production",
+            "env": {
+                "EXPO_PUBLIC_API_BASE_URL": "https://api.invalid/api/v1",
+                "EXPO_PUBLIC_APP_ENVIRONMENT": "production",
+                "EXPO_PUBLIC_RELEASE_TRACK": "production"
+            }
+        }
     },
-    "alpha-simulator": {
-      "channel": "alpha",
-      "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "alpha",
-        "EXPO_PUBLIC_RELEASE_TRACK": "alpha",
-        "EXPO_OWNER": "tharkings-team",
-        "EXPO_SLUG": "annalakshmi-alpha"
-      },
-      "ios": {
-        "simulator": true
-      }
+    "cli": {
+        "appVersionSource": "remote",
+        "version": ">= 12.0.0"
     },
-    "beta": {
-      "android": {
-        "buildType": "apk"
-      },
-      "channel": "beta",
-      "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://beta-api.invalid/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "beta",
-        "EXPO_PUBLIC_RELEASE_TRACK": "beta"
-      }
-    },
-    "development": {
-      "channel": "alpha",
-      "developmentClient": true,
-      "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "http://localhost:8000/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "local",
-        "EXPO_PUBLIC_RELEASE_TRACK": "alpha"
-      }
-    },
-    "production": {
-      "autoIncrement": true,
-      "channel": "production",
-      "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://api.invalid/api/v1",
-        "EXPO_PUBLIC_APP_ENVIRONMENT": "production",
-        "EXPO_PUBLIC_RELEASE_TRACK": "production"
-      }
+    "submit": {
+        "beta": {
+            "android": {
+                "track": "internal"
+            },
+            "ios": {}
+        },
+        "production": {}
     }
-  },
-  "cli": {
-    "appVersionSource": "remote",
-    "version": ">= 12.0.0"
-  },
-  "submit": {
-    "beta": {
-      "android": {
-        "track": "internal"
-      },
-      "ios": {}
-    },
-    "production": {}
-  }
 }
