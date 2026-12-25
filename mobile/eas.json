@@ -112,7 +112,10 @@
         },
         "production": {},
         "alpha-testflight": {
-            "ios": {}
+            "ios": {
+                "ascAppId": "6852229426",
+                "appleTeamId": "C28PNB3KWY"
+            }
         },
         "play-internal": {
             "android": {
