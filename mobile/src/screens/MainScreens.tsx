@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { PixelRatio, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
@@ -18,7 +18,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
-import { typography } from '../theme';
+import { colors, fonts, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { sundayActions } from '../utils/sundayActions';
 import { displayName } from '../utils/displayName';
@@ -33,6 +33,24 @@ import { TRACK_LABEL } from '../utils/releaseLogic';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
+const clampN = (v: number, lo: number, hi: number) =>
+  Math.min(hi, Math.max(lo, v));
+/** Signups sizing relative to screen height (Kamal, Dec 25):
+ * percentages of available height, clamp guardrails only, system
+ * font scale capped so cards never clip on small phones. */
+function useSignupsLayout() {
+  const { width, height } = useWindowDimensions();
+  const fontScale = Math.min(PixelRatio.getFontScale(), 1.3);
+  const font = (v: number, lo: number, hi: number) =>
+    clampN(v, lo, hi) * fontScale;
+  return {
+    gap: clampN(0.01 * height, 6, 12),
+    eyebrow: font(0.015 * height, 10.5, 12.5),
+    title: font(0.026 * height, 17, 22),
+    small: font(0.017 * height, 11.5, 13.5),
+    pad: clampN(0.055 * width, 16, 28),
+  };
+}
 
 /** Plain-language labels (audit §5); raw API values never shown. */
 const STATUS_LABELS: Record<string, string> = {
@@ -177,6 +195,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   onDone: () => Promise<void>;
 }) {
   const navigation = useNav();
+  const layout = useSignupsLayout();
   const { party, offer, application, replacement, deliveryRun } = extras;
   const actions = sundayActions(stageOf(s), String(s.date),
     localTodayISO(), Boolean(s.cook_family));
@@ -416,10 +435,15 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     primary = <Button loading={busy}
       title={chosenAskRole === 'cook_delivery' ? 'Host this signup'
         : chosenAskRole === 'cook' ? 'Sign up to cook'
-          : 'Sign up to deliver'}
+          : 'Deliver meals'}
       onPress={() => void confirmServe(chosenAskRole, 'ask')} />;
   } else if (canJoinParty && party) {
     primary = <GuestAskForm party={party} onDone={onDone} />;
+  } else {
+    // Approved mock: every card carries one clear action. When no
+    // serve/manage action applies, View signup opens the details.
+    primary = <Button title={detailOpen ? 'Hide signup' : 'View signup'}
+      onPress={() => setDetailOpen(!detailOpen)} />;
   }
 
   // Designer-mock ranking: status pill and accent bar lead the card,
@@ -427,9 +451,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const statusText = !isPast
     && ['open', 'unassigned', 'assigned', 'confirmed'].includes(stage)
     ? s.cook_family && !s.delivery_family
-      ? 'Cook confirmed · Driver needed'
+      ? 'Driver needed'
       : s.delivery_family && !s.cook_family
-        ? 'Driver confirmed · Cook needed'
+        ? 'Cook needed'
         : s.cook_family && s.delivery_family
           ? 'Confirmed' : 'Needs a family'
     : s.lifecycle_label ?? statusLabel(stage);
@@ -443,20 +467,28 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     : s.meals_needed ? `${s.meals_needed} meals` : '';
   return (
     <Card accent={accent}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start',
-        gap: 8 }}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Eyebrow>
+      <View style={{ gap: layout.gap }}>
+        <View style={{ gap: 2 }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
+            fontSize: layout.eyebrow, letterSpacing: 0.8,
+            textTransform: 'uppercase' }}>
             {formatDate(s.date)}
             {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
             {mealsText ? ` · ${mealsText}` : ''}
-          </Eyebrow>
-          <Text style={typography.heading}>
+          </Text>
+          <Text style={{ fontFamily: fonts.bold, color: colors.text,
+            fontSize: layout.title,
+            lineHeight: layout.title * 1.25 }}>
             {grouped
-              ? [s.shelter?.name, ...linked.map((g) => g.name)]
-                .filter(Boolean).join(' + ')
+              ? `${s.shelter?.name ?? 'Signup'} + ${linked.length} `
+                + plural(linked.length, 'shelter', 'shelters')
               : s.shelter?.name ?? 'Signup'}
           </Text>
+          {/* Pill below the title (approved mock): never overlaps a
+              long shelter name, status stays one short phrase. */}
+          <View style={{ flexDirection: 'row' }}>
+            <Chip label={statusText} />
+          </View>
           {isHost || isDelivery ? (
             <Text style={typography.small}>
               {isHost ? 'Your family cooks' : 'Your family delivers'}
@@ -469,7 +501,6 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             </Text>
           ) : null}
         </View>
-        <Chip label={statusText} />
       </View>
       <RoleTiles
         cook={{
@@ -1138,12 +1169,12 @@ export function ShiftsScreen({ route }: {
       <ScreenHeader eyebrow="Host · Join · Deliver" title="Signups"
         subtitle={`${currentProgram?.brand_name ?? currentProgram?.name ?? ''} · ${organizerLabel(currentProgram)}. One list for serving, cooking together, substitutes and delivery. Fair turns: every family is offered 2 to 3 Signups a year.`} />
       <FilterRow value={filter} onChange={pickFilter} options={[
-        ['needs', `Needs action (${countLabel('needs')})`],
-        ['mine', `Mine (${countLabel('mine')})`],
-        ['open', `Open (${countLabel('open')})`],
-        ['cook', `Cook together (${countLabel('cook')})`],
-        ['upcoming', `Upcoming (${countLabel('upcoming')})`],
-        ['all', `All (${countLabel('all')})`],
+        ['needs', `Needs action ${countLabel('needs')}`],
+        ['mine', `Mine ${countLabel('mine')}`],
+        ['open', `Open ${countLabel('open')}`],
+        ['cook', `Cook together ${countLabel('cook')}`],
+        ['upcoming', `Upcoming ${countLabel('upcoming')}`],
+        ['all', `All ${countLabel('all')}`],
       ]} />
       <TextLink
         title={`${moreFiltersOpen ? 'Hide' : 'More'} filters`
