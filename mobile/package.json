@@ -13,7 +13,9 @@
     "export:web": "expo export --platform web",
     "test:permissions": "node scripts/test-permissions.mjs",
     "test:profile-character": "node scripts/test-profile-character.mjs",
-    "test:release": "node scripts/test-release.mjs"
+    "test:release": "node scripts/test-release.mjs",
+    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
@@ -43,6 +45,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
+    "@playwright/test": "^1.66.1",
     "@types/react": "~19.1.0",
     "typescript": "~5.9.2"
   }
