@@ -93,6 +93,10 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         self.assertTrue(vol["future_signups"]["open_shifts"])
         self.assertEqual(
             vol["party_actions"]["join_requests_pending"], 1)
+        # Home cleanup: WhatsApp state + next-3 help list present.
+        self.assertIn("whatsapp_messages_enabled", vol)
+        self.assertLessEqual(len(vol["help_signups"]), 3)
+        self.assertLessEqual(len(vol["joinable_signups"]), 3)
 
     def test_coordinator_section_queue_and_pending(self):
         auth(self.client, self.coord_user)

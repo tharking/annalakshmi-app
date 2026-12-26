@@ -972,6 +972,7 @@ export interface HomeShiftRef {
   status?: string;
   menu?: string[]; party_id?: string | null; party_title?: string | null;
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
+  needs_menu?: boolean; host_family_name?: string | null;
 }
 export interface HomePartyPending {
   join_requests_pending: number; parties_needing_menu: number;
@@ -994,6 +995,8 @@ export interface HomeVolunteer {
     applications: (HomeShiftRef & { application_id: string; status: string })[];
     open_shifts: HomeShiftRef[] };
   party_actions: HomePartyPending;
+  whatsapp_messages_enabled?: boolean;
+  help_signups?: HomeShiftRef[]; joinable_signups?: HomeShiftRef[];
   waiting_for_pics_items?: { shift_id: string; date: string;
     shelter_name: string; shelter_id: string; photo_count: number;
     total_meals?: number }[];

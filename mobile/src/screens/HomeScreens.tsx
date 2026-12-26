@@ -18,6 +18,7 @@ import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
 } from '../components/guardrails';
 import { NotificationBell } from '../components/NotificationBell';
+import { FamilyAvatar } from '../components/ProfilePicture';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -371,28 +372,23 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               )}
             </View>
           </HeroCard>
-          <SectionTitle>Coming up</SectionTitle>
-          <RelativeWidget layout={layout} title="Menu planning"
-            body={next.menu?.length ? next.menu.join(', ')
-              : 'No menu chosen yet. Pick one so supplies scale to your meals.'}
-            pill={next.menu?.length ? 'Ready' : 'Needs attention'}
-            onPress={() => navigation.navigate('MenuPartyCard',
-              { shiftId: next.shift_id })} />
-          <RelativeWidget layout={layout} tone="maroon"
-            title="Your family's seva"
-            body={`${vol.history.total_services} ${plural(vol.history.total_services, 'service', 'services')} · ${vol.history.meals_served} meals served${vol.history.last_served ? ` · last served ${formatDate(vol.history.last_served)}` : ''}`}
-            pill={vol.history.award_tier && vol.history.award_tier !== 'none'
-              ? `${tierLabel(vol.history.award_tier)} level` : undefined}
-            onPress={() => navigation.navigate('MyHistory')} />
-          <RelativeWidget layout={layout} tone="purple"
-            title="A gentle reminder"
-            body={(vol.waiting_for_pics_items ?? []).length
-              ? 'Share party photos after cooking so we can thank your family.'
-              : vol.pending_offers_count
-                ? 'A Signup offer is waiting for your reply in Signups.'
-                : 'WhatsApp reminders only when they matter. Turn them on or off in Profile.'}
-            onPress={() => navigation.navigate('Tabs',
-              { screen: 'Profile' })} />
+          {/* Home cleanup (Kamal, Dec 25): no Coming up section.
+              Menu only when not ready, WhatsApp only when off,
+              history once at the bottom. Toggles live on Profile. */}
+          {!next.menu?.length ? (
+            <RelativeWidget layout={layout} title="Menu planning"
+              body="No menu chosen yet. Pick one so supplies scale to your meals."
+              pill="Needs attention"
+              onPress={() => navigation.navigate('MenuPartyCard',
+                { shiftId: next.shift_id })} />
+          ) : null}
+          {vol.whatsapp_messages_enabled === false ? (
+            <RelativeWidget layout={layout} tone="purple"
+              title="WhatsApp reminders are off"
+              body="Turn them on in Profile so Signup offers and reminders reach you."
+              onPress={() => navigation.navigate('Tabs',
+                { screen: 'Profile' })} />
+          ) : null}
           {!next.replacement_requested ? (
             <Pressable accessibilityRole="button" disabled={busy}
               accessibilityLabel="Can't make it? Find a substitute"
@@ -413,58 +409,65 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           actionTitle="See open Signups"
           onAction={() => sundays(navigation, 'open')} />
       )}
-      <SectionTitle>Signups ahead</SectionTitle>
-      <Card>
-        {vol.future_signups.applications.length ? (
-          <>
-            <Text style={styles.cardLabel}>Signups we asked for</Text>
+      {!next && vol.whatsapp_messages_enabled === false ? (
+        <RelativeWidget layout={layout} tone="purple"
+          title="WhatsApp reminders are off"
+          body="Turn them on in Profile so Signup offers and reminders reach you."
+          onPress={() => navigation.navigate('Tabs',
+            { screen: 'Profile' })} />
+      ) : null}
+      {(() => {
+        const help = (vol.help_signups ?? []).filter(
+          (x) => stillOpenToAsk(x.date, x.start_time)).slice(0, 3);
+        const joinable = help.length ? [] : (vol.joinable_signups ?? [])
+          .filter((x) => stillOpenToAsk(x.date, x.start_time)).slice(0, 3);
+        const rows = help.length ? help : joinable;
+        if (!rows.length && !vol.future_signups.applications.length) return null;
+        return (<>
+          <SectionTitle>{help.length
+            ? 'Signups needing help' : 'Cook with other hosts'}</SectionTitle>
+          <Card>
             {vol.future_signups.applications.map((a) => (
               <Text key={a.application_id} style={typography.body}>
-                {formatDate(a.date)} · {a.shelter.name} · {roleLabel(a.role)}
+                Asked for: {formatDate(a.date)} · {a.shelter.name} · {roleLabel(a.role)}
               </Text>
             ))}
-          </>
-        ) : null}
-        {vol.future_signups.open_shifts.filter(
-          (s) => stillOpenToAsk(s.date, s.start_time)).length ? (
-          <>
-            <Text style={styles.cardLabel}>Open Signups — tap to see them</Text>
-            {vol.future_signups.open_shifts
-              .filter((s) => stillOpenToAsk(s.date, s.start_time))
-              .map((s) => (
-                <Pressable key={s.shift_id} accessibilityRole="button"
-                  accessibilityLabel={`${formatDate(s.date)}, ${s.shelter.name}${s.open_roles?.length ? `, ${openLabel(s.open_roles)}` : ''}`}
-                  onPress={() => sundays(navigation, 'open', undefined, s.shelter.id)}
+            {rows.map((x) => {
+              const need = x.open_roles?.length
+                ? openLabel(x.open_roles).replace('Cook needed', 'Needs host')
+                    .replace('Delivery needed', 'Needs delivery')
+                : x.needs_menu ? 'Needs menu'
+                : x.host_family_name ? `Hosted by ${x.host_family_name}` : '';
+              return (
+                <Pressable key={x.shift_id} accessibilityRole="button"
+                  accessibilityLabel={`${formatDate(x.date)}, ${x.shelter.name}. ${need}. ${help.length ? 'Sign up' : 'Join'}`}
+                  onPress={() => sundays(navigation,
+                    help.length ? 'open' : 'cook',
+                    help.length ? undefined : 'together', x.shelter.id)}
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
+                    <FamilyAvatar name={x.host_family_name ?? x.shelter.name}
+                      size={Math.round(layout.buttonH * 0.72)} />
                     <View style={styles.flex}>
-                      <Text style={typography.small}>{formatDate(s.date)}</Text>
-                      <Text style={typography.bodyStrong}>{s.shelter.name}</Text>
+                      <Text style={typography.small}>{formatDate(x.date)}
+                        {x.total_meals ? ` · ${x.total_meals} meals` : ''}</Text>
+                      <Text style={typography.bodyStrong}>
+                        {[x.shelter.name,
+                          ...(x.linked_shifts ?? []).map((g) => g.name)].join(' + ')}
+                      </Text>
+                      {need ? <Text style={typography.small}>{need}</Text> : null}
                     </View>
-                    <Text style={typography.body}>›</Text>
+                    <Chip label={help.length ? 'Sign up' : 'Join'} />
                   </View>
-                  {s.open_roles?.length
-                    ? <Chip label={openLabel(s.open_roles)} /> : null}
                 </Pressable>
-              ))}
-          </>
-        ) : (
-          <Text style={typography.small}>
-            No open Signups in the next 8 weeks. Cook together
-            with another family, or check back when new Signups open.
-          </Text>
-        )}
-        <Button title="See Signups — open, mine, cook together"
-          variant={vol.pending_offers_count || !vol.next_shift ? 'secondary' : 'primary'}
-          onPress={() => sundays(navigation, 'open')} />
-        <TextLink title="Cook together Signups"
-          onPress={() => sundays(navigation, 'cook', 'together')} />
-        <Text style={typography.small}>
-          Hosting starts from a Signup your family is cooking for:
-          once it is yours, invite other families to cook together
-          from Your next service above.
-        </Text>
-      </Card>
+              );
+            })}
+            <TextLink title="See all Signups"
+              onPress={() => sundays(navigation, 'open')} />
+          </Card>
+        </>);
+      })()}
+      {!vol.auto_scheduling?.auto_scheduling_enabled ? (
       <AutoSchedulingStatusCard
         info={vol.auto_scheduling}
         mainShelterName={mainShelterName
@@ -477,6 +480,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         })}
         programSlug={programSlug} onChanged={reload}
         onJoinShelter={() => navigation.navigate('MyShelters')} collapsed />
+      ) : null}
       <SectionTitle>Your history</SectionTitle>
       <RelativeTiles layout={layout} tiles={[
         { value: vol.history.services_last_12m, label: 'Services (12 mo)',
