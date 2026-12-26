@@ -1,5 +1,16 @@
 # Release tracks: alpha, beta, production
 
+> **Beta feedback phase (Dec 25, 2026, Kamal):** beta store
+> tracks (Play closed testing, iOS external TestFlight) run on
+> the **staging backend** so invited families can give feedback
+> on real data. The EAS `beta` profile therefore points at the
+> staging API with channel `beta`; switching beta/production to
+> a production backend later is an EAS env/config change plus
+> OTA, not a redesign. The separate beta environment described
+> below remains the later production-grade step. Keep beta
+> invite-only, keep the 555 test organizer private, and clear
+> it before any public production release.
+
 Three tracks, one codebase. **Most releases are over the air
 (OTA)**; a store build is only for native changes.
 
