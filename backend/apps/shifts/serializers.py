@@ -334,6 +334,7 @@ class ShiftSerializer(serializers.ModelSerializer):
         if primary.pk in cache:
             return cache[primary.pk]
         from apps.core.utils import display_name, public_media_url
+
         from .services import slot_family
 
         families = []
