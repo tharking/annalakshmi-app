@@ -93,8 +93,10 @@ gates address sharing.
   wait. If your change is growing, split it and say so in the PR.
 - Fill in the PR template: what changed, why, how you tested it, and
   screenshots for mobile UI changes (fake data only).
-- CI must be green: backend checks run when `backend/` changes, mobile
-  typecheck when `mobile/` changes, so docs-only PRs stay fast.
+- CI must be green. Backend, mobile, and Expo-web smoke checks run on
+  every PR (issue #2 Phase 1) so they can be required status checks:
+  "Django checks, lint, and tests", "TypeScript typecheck", and
+  "Expo-web Playwright smoke".
 - A maintainer (or the area owner in CODEOWNERS) reviews. Expect
   comments — they are about the code, not about you. Push fixes as new
   commits; don't force-push over a review in progress unless asked.
@@ -170,6 +172,13 @@ make check            # backend tests + mobile typecheck + compose sanity
 - Tests use fake data only, and must not call the real WhatsApp API —
   use the console/fake OTP and notification providers.
 - If a test is flaky, say so in the PR instead of re-running until green.
+- Core journey coverage (issue #2 Phase 1): the chained API journey in
+  `backend/apps/core/tests_e2e_journey.py` (seed -> OTP -> instant
+  confirmation -> menu -> delivery -> pics -> completed + credit,
+  fictional seed, console WhatsApp), the mobile logic scripts
+  (`cd mobile && npm run test:scripts`, Node 22+), and the Expo-web
+  Playwright smoke (`mobile/e2e/smoke.spec.ts`) against a local seeded
+  backend. Native Maestro smoke is Phase 2, before production.
 
 ## Local tooling
 
