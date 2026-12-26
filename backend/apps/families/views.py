@@ -51,49 +51,13 @@ def _phone_clash_response(phone, family, exclude_member=None):
     return None
 
 
-_DETAIL_FIELDS = {"date_of_birth": "date_of_birth_verified"}
-
-
 def _payload_is_minor(data, instance=None):
     """True when the payload (or existing member) marks a child
-    under 18: explicit flag, or a date of birth under 18."""
+    under 18 via the explicit minor flag."""
     flag = data.get("is_minor_override",
                     getattr(instance, "is_minor_override", None))
-    if flag:
-        return True
-    dob = data.get("date_of_birth",
-                   getattr(instance, "date_of_birth", None))
-    if dob:
-        from datetime import date as _date
+    return bool(flag) or bool(getattr(instance, "is_minor", False))
 
-        from django.utils import timezone as _tz
-
-        if isinstance(dob, str):
-            try:
-                dob = _date.fromisoformat(dob.strip())
-            except ValueError:
-                return False
-        today = _tz.localdate()
-        age = today.year - dob.year - (
-            (today.month, today.day) < (dob.month, dob.day))
-        return age < 18
-    return bool(getattr(instance, "is_minor", False))
-
-
-def _mark_detail_verification(member, request_user, changed_fields):
-    """DOB is verified only when the person themselves
-    supplies/confirms them. A family member editing someone else
-    (spouse/child) leaves the values unverified, as does any
-    supervisor-supplied value; claiming via OTP verifies phone only.
-    """
-    if not changed_fields:
-        return
-    is_self = member.user_id is not None and member.user_id == request_user.id
-    for field in changed_fields:
-        setattr(member, _DETAIL_FIELDS[field], bool(is_self))
-    member.profile_details_source = "self" if is_self else "family"
-    member.save(update_fields=[*_DETAIL_FIELDS.values(),
-                               "profile_details_source", "updated_at"])
 
 
 def _own_family_or_404(request):
@@ -276,6 +240,7 @@ class FamilyMemberListCreateView(APIView):
             return Response({"detail": "Register your family first."}, status=404)
         data = dict(request.data)
         data.pop("confirm_merge", None)
+        data.pop("date_of_birth", None)
         if isinstance(data.get("phone"), str):
             data["phone"] = data["phone"].strip()
         phone_stripped_for_minor = False
@@ -298,9 +263,6 @@ class FamilyMemberListCreateView(APIView):
             # Added adult verifies own number by OTP login (claim);
             # invite tells them, phone stays unverified until then.
             self._notify_merged(request, fam, member)
-        _mark_detail_verification(
-            member, request.user,
-            [f for f in _DETAIL_FIELDS if data.get(f)])
         self._save_consents(member, request.data.get("consents"))
         payload = FamilyMemberSerializer(member).data
         if phone_stripped_for_minor:
@@ -408,15 +370,16 @@ class FamilyMemberListCreateView(APIView):
 
     @staticmethod
     def _save_consents(member, consents):
-        # Children under 18: birthday/tagging/photo permission is never switched on
-        # without a guardian; keep them off regardless of payload.
+        # Opt-outs only (hide_phone / no_tagging); old kinds
+        # (birthday/photo/contact_sharing/social_tagging) are
+        # ignored. Minors are always opted out, whatever was sent.
         if not isinstance(consents, dict):
             return
         for kind, granted in consents.items():
             if kind in Consent.Kind.values:
                 Consent.objects.update_or_create(
                     member=member, kind=kind,
-                    defaults={"granted": bool(granted) and not member.is_minor})
+                    defaults={"granted": bool(granted) or member.is_minor})
 
 
 class FamilyMemberDetailView(APIView):
@@ -435,6 +398,7 @@ class FamilyMemberDetailView(APIView):
             return Response({"detail": "No family yet."}, status=404)
         data = dict(request.data)
         data.pop("confirm_merge", None)
+        data.pop("date_of_birth", None)
         if _payload_is_minor(data, instance=member):
             # Becoming/being a minor strips phone + username.
             if data.get("phone") or member.phone:
@@ -463,16 +427,10 @@ class FamilyMemberDetailView(APIView):
             return Response(
                 {"detail": "A family must have at least one number."},
                 status=400)
-        before = {f: getattr(member, f) for f in _DETAIL_FIELDS}
         serializer = FamilyMemberSerializer(member, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         member.refresh_from_db()
-        _mark_detail_verification(
-            member, request.user,
-            [f for f in _DETAIL_FIELDS
-             if f in data and str(getattr(member, f) or "")
-             != str(before[f] or "")])
         FamilyMemberListCreateView._save_consents(member, request.data.get("consents"))
         member.refresh_from_db()
         return Response(FamilyMemberSerializer(member).data)
@@ -548,61 +506,3 @@ class MemberConsentView(APIView):
         FamilyMemberListCreateView._save_consents(member, request.data)
         return Response(ConsentSerializer(member.consents.all(), many=True).data)
 
-
-class MemberConfirmDetailsView(APIView):
-    """POST families/me/members/{id}/confirm-details/
-
-    The person confirms their OWN profile details after claiming:
-    {confirm: ["date_of_birth"]} marks
-    existing (e.g. supervisor-supplied) values verified, and/or new
-    values may be supplied in the same call. Only the member linked
-    to the signed-in user can confirm their own details — nobody can
-    verify someone else's DOB. Until confirmed, birthday logic
-    skips the value.
-    """
-
-    serializer_class = FamilyMemberSerializer
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, member_id):
-        fam = _own_family_or_404(request)
-        if fam is None:
-            return Response({"detail": "No family yet."}, status=404)
-        member = get_object_or_404(FamilyMember, pk=member_id, family=fam)
-        if member.user_id != request.user.id:
-            return Response(
-                {"detail": "Only the person themselves can confirm "
-                           "their own details, after signing in with "
-                           "their phone number so we can match them to "
-                           "their record.",
-                 "code": "not_own_record"}, status=403)
-        data = {f: request.data[f] for f in _DETAIL_FIELDS
-                if f in request.data}
-        if data:
-            serializer = FamilyMemberSerializer(member, data=data,
-                                                partial=True)
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-            member.refresh_from_db()
-        confirm = request.data.get("confirm") or []
-        if isinstance(confirm, str):
-            confirm = [confirm]
-        confirmed = []
-        for field in confirm:
-            if field in _DETAIL_FIELDS and getattr(member, field):
-                setattr(member, _DETAIL_FIELDS[field], True)
-                confirmed.append(field)
-        for field in data:
-            if getattr(member, field):
-                setattr(member, _DETAIL_FIELDS[field], True)
-                if field not in confirmed:
-                    confirmed.append(field)
-        if confirmed:
-            member.profile_details_source = "self"
-            member.save(update_fields=[*_DETAIL_FIELDS.values(),
-                                       "profile_details_source",
-                                       "updated_at"])
-        member.refresh_from_db()
-        payload = FamilyMemberSerializer(member).data
-        payload["confirmed_fields"] = confirmed
-        return Response(payload)

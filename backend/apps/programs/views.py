@@ -378,9 +378,7 @@ class ProgramMembersView(APIView):
         `attest_whatsapp_opt_in: true` for the standard basis) records
         the supervisor's attestation that this existing volunteer
         agreed to WhatsApp coordination; without a basis the opt-in
-        stays unknown and no shift messages are sent. Optional
-        date_of_birth is supervisor-supplied
-        and stored UNVERIFIED until the person claims and confirms.
+        stays unknown and no shift messages are sent.
         """
         program = _program_or_404(request, slug, manage=True)
         family = None
@@ -402,21 +400,10 @@ class ProgramMembersView(APIView):
                 family = Family.objects.create(
                     name=request.data.get("family_name") or name,
                     contact_email=request.data.get("email", ""))
-                from datetime import date as _date
-
-                dob = None
-                if request.data.get("date_of_birth"):
-                    try:
-                        dob = _date.fromisoformat(
-                            str(request.data["date_of_birth"]))
-                    except ValueError:
-                        return Response(
-                            {"detail": "date_of_birth must be YYYY-MM-DD."},
-                            status=400)
                 FamilyMember.objects.create(
                     family=family, user=None, name=name,
                     relationship=FamilyMember.Relationship.SELF,
-                    phone=phone, is_primary=True, date_of_birth=dob,
+                    phone=phone, is_primary=True,
                     profile_details_source="supervisor_create")
             else:
                 family = member.family

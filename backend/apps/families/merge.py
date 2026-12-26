@@ -20,7 +20,7 @@ from .models import Consent, Family, FamilyMember
 
 _FILL_FIELDS = ("home_address", "contact_email", "city", "area",
                 "preferred_shelter")
-_MEMBER_FILL = ("name", "phone", "date_of_birth", "whatsapp_id")
+_MEMBER_FILL = ("name", "phone", "whatsapp_id")
 
 
 def _merge_member_into(existing, absorbed):
@@ -36,15 +36,14 @@ def _merge_member_into(existing, absorbed):
         if not getattr(existing, field) and getattr(absorbed, field):
             setattr(existing, field, getattr(absorbed, field))
             changed.append(field)
-    for flag in ("date_of_birth_verified",):
-        if getattr(absorbed, flag) and not getattr(existing, flag):
-            setattr(existing, flag, True)
-            changed.append(flag)
+    if absorbed.is_minor_override and not existing.is_minor_override:
+        existing.is_minor_override = True
+        changed.append("is_minor_override")
     if changed:
         existing.save(update_fields=[*changed, "updated_at"])
-    # Consents move unchanged; an existing choice wins, never widened
-    # by the merge itself.
-    for consent in absorbed.consents.all():
+    # Privacy opt-outs move unchanged; an existing choice wins.
+    # Only current opt-out kinds move (old kinds are dead).
+    for consent in absorbed.consents.filter(kind__in=Consent.Kind.values):
         Consent.objects.get_or_create(
             member=existing, kind=consent.kind,
             defaults={"granted": consent.granted})

@@ -1,6 +1,5 @@
 from django.conf import settings
 from django.db import models
-from django.utils import timezone
 
 from apps.core.models import TimeStampedUUIDModel
 
@@ -52,13 +51,12 @@ class FamilyMember(TimeStampedUUIDModel):
                                     default=Relationship.SELF)
     phone = models.CharField(max_length=20, blank=True, db_index=True)
     phone_verified = models.BooleanField(default=False)
-    # DOB is finish-later and consent-gated (see Consent).
-    # facebook/instagram columns are deprecated (Dec 21, 2026): no
-    # longer collected or exposed; kept to avoid data-loss migration.
-    # Supervisor-supplied values (CSV upload / supervisor create) are
-    # UNVERIFIED until the person claims the record and confirms their
-    # own details; recognition tagging and birthday logic skip
-    # unverified values. Claiming via OTP verifies the phone only.
+    # date_of_birth / facebook / instagram columns are deprecated
+    # (DOB removed Dec 25, 2026; FB/IG Dec 21): no longer collected,
+    # exposed, or read. Kept one release to avoid a data-loss
+    # migration; dropped in a follow-up. Minor status is the
+    # explicit is_minor_override flag only (migration backfilled it
+    # from stored DOB before this change).
     date_of_birth = models.DateField(null=True, blank=True)
     date_of_birth_verified = models.BooleanField(default=False)
     facebook_id = models.CharField(max_length=120, blank=True)
@@ -70,8 +68,9 @@ class FamilyMember(TimeStampedUUIDModel):
     profile_details_source = models.CharField(max_length=40, blank=True)
     whatsapp_id = models.CharField(max_length=120, blank=True)
     is_primary = models.BooleanField(default=False)
-    is_minor_override = models.BooleanField(null=True, blank=True,
-                                            help_text="Set when DOB is not yet provided.")
+    is_minor_override = models.BooleanField(
+        null=True, blank=True,
+        help_text="True for a child under 18 (kept private).")
 
     class Meta:
         ordering = ["-is_primary", "name"]
@@ -84,15 +83,6 @@ class FamilyMember(TimeStampedUUIDModel):
 
     @property
     def is_minor(self) -> bool:
-        # An explicit minor flag is never cleared by an unverified,
-        # supervisor-supplied DOB that claims adulthood.
-        if self.is_minor_override:
-            return True
-        if self.date_of_birth:
-            today = timezone.localdate()
-            age = today.year - self.date_of_birth.year - (
-                (today.month, today.day) < (self.date_of_birth.month, self.date_of_birth.day))
-            return age < 18
         return bool(self.is_minor_override)
 
     def save(self, *args, **kwargs):
@@ -103,20 +93,21 @@ class FamilyMember(TimeStampedUUIDModel):
 
     @property
     def profile_complete(self) -> bool:
-        return bool(self.date_of_birth)
+        return bool(self.name and (self.phone or self.is_minor))
 
     def __str__(self):
         return f"{self.name} ({self.family.name})"
 
 
 class Consent(TimeStampedUUIDModel):
-    """Explicit, revocable consent. Defaults are all OFF."""
+    """Privacy opt-outs (Kamal, Dec 25, 2026). Both default OFF:
+    phone is visible to the Signup team and organizers, and tagging
+    in thank-you posts is allowed, unless the member turns the
+    matching opt-out ON (granted=True means opted out)."""
 
     class Kind(models.TextChoices):
-        BIRTHDAY = "birthday", "Birthday wishes (month/day only, never year)"
-        SOCIAL_TAGGING = "social_tagging", "Tag me in recognition posts"
-        PHOTO = "photo", "Use my photo in posts"
-        CONTACT_SHARING = "contact_sharing", "Share my phone with my shift team"
+        HIDE_PHONE = "hide_phone", "Hide my number from other volunteers in my Signups"
+        NO_TAGGING = "no_tagging", "Do not tag me in thank-you posts"
 
     member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE, related_name="consents")
     kind = models.CharField(max_length=30, choices=Kind.choices)

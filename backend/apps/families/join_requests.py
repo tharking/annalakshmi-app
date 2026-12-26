@@ -17,7 +17,6 @@ requester's name and how many people would join, never their
 phone. Minors are never contacted and can never approve.
 """
 import re
-from datetime import date, timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -108,9 +107,7 @@ def _searchable_families(user):
     adult_with_phone = FamilyMember.objects.filter(
         family=OuterRef("pk")).exclude(phone="").filter(
         Q(is_minor_override__isnull=True)
-        | Q(is_minor_override=False)).filter(
-        Q(date_of_birth__isnull=True)
-        | Q(date_of_birth__lte=date.today() - timedelta(days=365 * 18)))
+        | Q(is_minor_override=False))
     qs = Family.objects.filter(is_active=True, is_demo=False).annotate(
         _has_approver=Exists(adult_with_phone)).filter(
         _has_approver=True)
@@ -138,9 +135,7 @@ def search_families(user, query):
     adult_name_match = FamilyMember.objects.filter(
         family=OuterRef("pk"), name__icontains=query).filter(
         Q(is_minor_override__isnull=True)
-        | Q(is_minor_override=False)).filter(
-        Q(date_of_birth__isnull=True)
-        | Q(date_of_birth__lte=date.today() - timedelta(days=365 * 18)))
+        | Q(is_minor_override=False))
     families = (_searchable_families(user)
                 .annotate(_member_match=Exists(adult_name_match))
                 .filter(Q(name__icontains=query) | Q(_member_match=True))

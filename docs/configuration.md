@@ -86,10 +86,9 @@ requires the channel enabled in the supervisor's channel settings,
 posting mode set to live there, and that program's page/account ID +
 token. The env fallback keeps the same triple safety
 (`SOCIAL_POSTING_ENABLED`, channel switch, `SOCIAL_POSTING_MODE=live`).
-Enabled-but-dry-run only logs what would post, in both paths. Tagging includes only
-adult members who granted `social_tagging` consent; posts never
-contain phone numbers, DOBs, addresses, or social IDs of
-non-consenting members.
+Enabled-but-dry-run only logs what would post, in both paths. Tagging is allowed by default for adult members unless they turned
+on the `no_tagging` opt-out, which organizers must honor; posts
+never contain phone numbers, addresses, or social IDs.
 
 ## Changing a choice later
 

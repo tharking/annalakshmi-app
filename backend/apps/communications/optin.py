@@ -534,8 +534,7 @@ def is_manual_only(program, family):
 def _is_minor_for_messaging(member):
     if member.is_minor:
         return True
-    return member.relationship == "child" and not (
-        member.date_of_birth and member.date_of_birth_verified)
+    return member.relationship == "child"
 
 
 def adult_contact(family):

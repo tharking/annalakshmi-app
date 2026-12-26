@@ -46,7 +46,6 @@ from apps.families.views import (
     FamilyMemberDetailView,
     FamilyMemberInviteView,
     FamilyMemberListCreateView,
-    MemberConfirmDetailsView,
     MemberConsentView,
     MyFamilyView,
 )
@@ -360,8 +359,6 @@ api = [
          FamilyMemberInviteView.as_view(), name="member-invite"),
     path("families/me/members/<uuid:member_id>/consents/",
          MemberConsentView.as_view(), name="member-consents"),
-    path("families/me/members/<uuid:member_id>/confirm-details/",
-         MemberConfirmDetailsView.as_view(), name="member-confirm-details"),
     path("shelters/", ShelterListCreateView.as_view(), name="shelter-list"),
     path("shelters/<uuid:shelter_id>/", ShelterDetailView.as_view(), name="shelter-detail"),
     path("shelters/<uuid:shelter_id>/volunteers/",

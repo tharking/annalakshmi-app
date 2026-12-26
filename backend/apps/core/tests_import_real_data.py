@@ -367,8 +367,9 @@ class ImportRealDataTests(AnnalakshmiAPITestCase):
         data = staging_login(ORG_PHONE)
         self.assertTrue(data["claimed_volunteer_record"])
         self.assertTrue(data["user"]["is_organizer"])
-        self.assertTrue(data["user"]["profile_setup_needed"])
-        self.assertIn("consents", data["user"]["profile_setup_reasons"])
+        # Privacy opt-outs default OFF: no setup prompt for consents.
+        self.assertNotIn("consents",
+                         data["user"]["profile_setup_reasons"])
         organizer = User.objects.get(phone=ORG_PHONE)
         self.assertEqual(
             FamilyMember.objects.get(phone=ORG_PHONE).user, organizer)
@@ -385,17 +386,18 @@ class ImportRealDataTests(AnnalakshmiAPITestCase):
             summary["volunteer"]["history"]["total_services"], 1)
         self.assertTrue(summary["volunteer"]["history"]["award_tier"])
 
-        # Plain volunteer: same claim + history + setup prompt, and
-        # confirming consents clears the prompt.
+        # Plain volunteer: same claim + history; opt-outs default
+        # OFF so no consent setup prompt.
         data = staging_login(VOL_PHONE)
         self.assertTrue(data["claimed_volunteer_record"])
         self.assertFalse(data["user"]["is_organizer"])
-        self.assertTrue(data["user"]["profile_setup_needed"])
+        self.assertNotIn("consents",
+                         data["user"]["profile_setup_reasons"])
         member = FamilyMember.objects.get(phone=VOL_PHONE)
         resp = self.client.post(
             f"/api/v1/families/me/members/{member.id}/consents/",
-            {"photo": False, "social_tagging": False,
-             "birthday": False, "contact_sharing": False}, format="json")
+            {"hide_phone": False, "no_tagging": False,
+             "photo": True, "birthday": True}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         me = self.client.get("/api/v1/auth/me/").data
         self.assertFalse(me["profile_setup_needed"], me)

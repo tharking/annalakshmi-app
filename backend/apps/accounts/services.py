@@ -186,7 +186,7 @@ def _record_claim_event(user, member, phone, signup_name="",
     programs = list(Program.objects.filter(
         memberships__family=family).distinct())
     sensitive = bool(
-        family.home_address or member.date_of_birth
+        family.home_address
         or family.service_records.exists()
         or family.shift_offers.filter(
             status__in=["accepted", "completed"]).exists()

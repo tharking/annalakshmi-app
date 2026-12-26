@@ -95,17 +95,17 @@ class AddMemberTests(APITestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn("name", str(resp.data["name"][0]).lower())
 
-    def test_bad_date_of_birth_human_per_field_error(self):
+    def test_date_of_birth_ignored_and_not_exposed(self):
+        # DOB removed Dec 25, 2026: old clients sending it store
+        # nothing and never see it back.
         resp = self.add({"name": "Kid", "relationship": "child",
-                         "date_of_birth": "not-a-date"})
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("YYYY-MM-DD", str(resp.data["date_of_birth"][0]))
-
-    def test_future_date_of_birth_rejected_humanly(self):
-        resp = self.add({"name": "Kid", "relationship": "child",
-                         "date_of_birth": "2999-01-01"})
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("future", str(resp.data["date_of_birth"][0]))
+                         "is_minor_override": True,
+                         "date_of_birth": "2016-01-01"})
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertNotIn("date_of_birth", resp.data)
+        from apps.families.models import FamilyMember
+        self.assertIsNone(
+            FamilyMember.objects.get(pk=resp.data["id"]).date_of_birth)
 
     def test_child_under_18_social_usernames_never_stored(self):
         resp = self.add({"name": "Kid", "relationship": "child",
@@ -151,3 +151,39 @@ class AddMemberTests(APITestCase):
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(serializer.validated_data["relationship"],
                          "spouse")
+
+
+class PrivacyFlipMigrationTests(APITestCase):
+    def test_backfill_minor_from_dob_and_reset_consents(self):
+        import importlib.util
+        from datetime import date
+        from pathlib import Path
+
+        from django.apps import apps as django_apps
+
+        from .models import Consent
+
+        family = Family.objects.create(name="Migration Family")
+        kid = FamilyMember.objects.create(
+            family=family, name="Kid", relationship="child",
+            date_of_birth=date(date.today().year - 10, 1, 1))
+        adult = FamilyMember.objects.create(
+            family=family, name="Adult", relationship="self",
+            phone="+14255550111", is_primary=True,
+            date_of_birth=date(1990, 1, 1))
+        Consent.objects.create(member=adult, kind="hide_phone",
+                               granted=True)
+        spec = importlib.util.spec_from_file_location(
+            "migration_0006",
+            Path(__file__).parent / "migrations"
+            / "0006_privacy_optouts_remove_dob.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.forwards(django_apps, None)
+        kid.refresh_from_db()
+        adult.refresh_from_db()
+        self.assertTrue(kid.is_minor_override)
+        self.assertTrue(kid.is_minor)
+        self.assertFalse(adult.is_minor)
+        # Stored choices reset: defaults (both opt-outs OFF) for all.
+        self.assertEqual(Consent.objects.count(), 0)

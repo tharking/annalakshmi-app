@@ -229,7 +229,7 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         self.assertIn(resp.status_code, (200, 201), resp.data)
         self.assertTrue(ShelterVolunteer.objects.filter(
             shelter=self.shelter_a2, family=family, is_active=True).exists())
-        # Family profile + consents update (FB/IG no longer collected).
+        # Family profile + privacy opt-outs (FB/IG/DOB not collected).
         resp = self.client.patch("/api/v1/families/me/", {
             "name": "Phone Only Family", "city": "Bothell",
             "contact_email": "family@example.org"}, format="json")
@@ -238,19 +238,21 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         resp = self.client.patch(
             f"/api/v1/families/me/members/{member.id}/", {
                 "facebook_id": "fb.phoneonly", "instagram_id": "@phoneonly",
-                "consents": {"social_tagging": True, "photo": True}},
+                "consents": {"hide_phone": True, "no_tagging": True,
+                             "photo": True, "birthday": True}},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertNotIn("facebook_id", resp.data)
         self.assertNotIn("instagram_id", resp.data)
         granted = {c["kind"] for c in resp.data["consents"] if c["granted"]}
-        self.assertEqual(granted, {"social_tagging", "photo"})
+        self.assertEqual(granted, {"hide_phone", "no_tagging"})
         resp = self.client.post(
             f"/api/v1/families/me/members/{member.id}/consents/",
-            {"birthday": True, "photo": False}, format="json")
+            {"hide_phone": False, "birthday": True, "photo": False},
+            format="json")
         self.assertEqual(resp.status_code, 200)
         granted = {c["kind"] for c in resp.data if c["granted"]}
-        self.assertEqual(granted, {"social_tagging", "birthday"})
+        self.assertEqual(granted, {"no_tagging"})
         # Direct member phone edit is refused: verified flow only.
         resp = self.client.patch(
             f"/api/v1/families/me/members/{member.id}/",

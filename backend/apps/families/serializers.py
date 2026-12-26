@@ -1,15 +1,15 @@
 """Privacy-first serializers.
 
-- Own family (or organizer): full member detail incl. date of
-  birth and phone. FB/IG usernames are no longer collected.
-- Any other volunteer: family name + area only. Never date of birth,
-  usernames, home address, or phone. Children under 18 get no extra
-  exposure anywhere.
+- Own family (or organizer): full member detail incl. phone.
+  Date of birth and FB/IG usernames are not collected.
+- Any other volunteer: family name + area only. Never home
+  address or phone (except the Signup-team host contact in
+  delivery details, unless that member hid their number).
+  Children under 18 get no extra exposure anywhere.
 
 Errors are written for people, per field: the app shows each message
 next to the field it belongs to, so no raw choice/enum text leaks.
 """
-from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.permissions import get_user_family, is_coordinator
@@ -46,9 +46,8 @@ class ConsentSerializer(serializers.ModelSerializer):
         kind = str(value).strip().lower()
         if kind not in Consent.Kind.values:
             raise serializers.ValidationError(
-                "Choose one of: birthday wishes, tagging in thank-you "
-                "posts, using a photo in thank-you posts, or sharing a "
-                "phone number with the Signup team.")
+                "Choose one of: hide my number from other volunteers "
+                "in my Signups, or do not tag me in thank-you posts.")
         return kind
 
 
@@ -60,9 +59,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
     consents = ConsentSerializer(many=True, read_only=True)
     # Declared explicitly: the model defaults made phone required in
     # DRF even though it is labelled optional in the app, so a spouse
-    # or child without a phone could not be added at all. Phone,
-    # usernames and date of birth are all truly optional: omitted,
-    # blank and null are all accepted.
+    # or child without a phone could not be added at all.
     name = serializers.CharField(
         max_length=120,
         error_messages={"required": "Please enter their name.",
@@ -73,11 +70,6 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
         required=False, allow_blank=True, allow_null=True, max_length=20,
         error_messages={"max_length": "That phone number looks too long. "
                                      "Check it and try again."})
-    date_of_birth = serializers.DateField(
-        required=False, allow_null=True,
-        error_messages={"invalid": "Enter the date of birth as "
-                                   "YYYY-MM-DD, or leave it blank and "
-                                   "finish it later."})
     whatsapp_id = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, max_length=120)
     is_minor_override = serializers.BooleanField(
@@ -112,27 +104,11 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
     def validate_whatsapp_id(self, value):
         return str(value or "").strip()
 
-    def validate_date_of_birth(self, value):
-        if value and value > timezone.localdate():
-            raise serializers.ValidationError(
-                "That date of birth is in the future. Check it, or "
-                "leave it blank and finish it later.")
-        return value
-
     def validate(self, attrs):
-        # Children under 18 are kept private: no WhatsApp username
-        # is stored for them, whatever was sent.
-        dob = attrs.get("date_of_birth",
-                        getattr(self.instance, "date_of_birth", None))
         minor_flag = attrs.get(
             "is_minor_override",
             getattr(self.instance, "is_minor_override", None))
         is_child = bool(minor_flag)
-        if not is_child and dob:
-            today = timezone.localdate()
-            age = today.year - dob.year - (
-                (today.month, today.day) < (dob.month, dob.day))
-            is_child = age < 18
         if is_child:
             # Children under 18: no phone or username is stored,
             # whatever was sent.
@@ -144,23 +120,19 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
     class Meta:
         model = FamilyMember
         fields = ["id", "family", "name", "relationship", "phone", "phone_verified",
-                  "date_of_birth", "date_of_birth_verified",
                   "whatsapp_id",
                   "profile_details_source",
                   "is_primary", "is_minor", "is_minor_override",
                   "profile_complete", "consents",
                   "created_at", "updated_at"]
-        # Verified flags are set only by the person's own confirmation
-        # (confirm-details / self edit), never by a payload flag.
         read_only_fields = ["id", "family", "phone_verified",
-                            "date_of_birth_verified",
                             "profile_details_source",
                             "created_at", "updated_at"]
 
 
 class PublicFamilySerializer(serializers.ModelSerializer):
     name = serializers.SerializerMethodField()
-    """Safe view for other volunteers: no address/phone/DOB, ever."""
+    """Safe view for other volunteers: no address/phone, ever."""
 
     member_count = serializers.SerializerMethodField()
     avatar_url = serializers.SerializerMethodField()

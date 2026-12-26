@@ -95,7 +95,7 @@ class PrivacyDeliveryTests(Dec23Base):
         resp = self.client.get(f"/api/v1/parties/{party.id}/")
         self.assertEqual(resp.data["address"], "42 Secret Street")
 
-    def test_delivery_details_consent_gated_contact(self):
+    def test_delivery_details_host_contact_default_visible_hide_optout(self):
         shift = self.sunday()
         assign_family(shift, self.host, "cook")
         assign_family(shift, self.driver, "delivery")
@@ -105,18 +105,20 @@ class PrivacyDeliveryTests(Dec23Base):
         details = resp.data["delivery_details"]
         self.assertEqual(details["pickup"]["address"],
                          "42 Secret Street")
-        self.assertIsNone(details["pickup"]["host_contact"])
+        # Default: host number visible to Signup team.
+        self.assertEqual(details["pickup"]["host_contact"]["phone"],
+                         self.host_user.phone)
         self.assertEqual(details["dropoffs"][0]["address"],
                          "100 Shelter Way")
         self.assertEqual(details["dropoffs"][0]["contact_name"],
                          "Sam Shelter")
         self.assertEqual(details["dropoffs"][0]["meals_needed"], 40)
         Consent.objects.create(
-            member=self.host_member, kind="contact_sharing",
+            member=self.host_member, kind="hide_phone",
             granted=True)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
-        contact = resp.data["delivery_details"]["pickup"]["host_contact"]
-        self.assertEqual(contact["phone"], self.host_user.phone)
+        self.assertIsNone(
+            resp.data["delivery_details"]["pickup"]["host_contact"])
         # A bystander family sees no delivery details at all.
         auth(self.client, self.guest_user)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")

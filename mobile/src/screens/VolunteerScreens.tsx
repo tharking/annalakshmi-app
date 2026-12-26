@@ -1050,14 +1050,11 @@ export function FamilyProfileScreen() {
   }>>({});
   const [consentMemberId, setConsentMemberId] = useState<Id | undefined>();
   const [consent, setConsent] = useState({
-    contact_sharing: false, social_tagging: false, photo: false, birthday: false,
+    hide_phone: false, no_tagging: false,
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const [ownDetails, setOwnDetails] = useState({
-    date_of_birth: '',
-  });
 
   useEffect(() => {
     const f = family.data;
@@ -1078,14 +1075,6 @@ export function FamilyProfileScreen() {
         }
       }
       setMemberEdits(edits);
-      const digits = (v?: string) => (v ?? '').replace(/\D/g, '');
-      const own = (f.members ?? []).find(
-        (m) => m.phone && digits(m.phone) === digits(user?.phone));
-      if (own) {
-        setOwnDetails({
-          date_of_birth: own.date_of_birth ?? '',
-        });
-      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [family.data]);
@@ -1101,9 +1090,7 @@ export function FamilyProfileScreen() {
 
   useEffect(() => {
     if (consentMember) {
-      const next = {
-        contact_sharing: false, social_tagging: false, photo: false, birthday: false,
-      };
+      const next = { hide_phone: false, no_tagging: false };
       for (const c of consentMember.consents ?? []) {
         if (c.kind in next) next[c.kind as keyof typeof next] = c.granted;
       }
@@ -1287,19 +1274,6 @@ export function FamilyProfileScreen() {
                   Mobile / WhatsApp: {m.phone}
                 </Text>
               ) : null}
-              {m.date_of_birth ? (
-                <Text style={typography.small}>
-                  Date of birth: {m.date_of_birth}
-                  {m.date_of_birth_verified ? ' · confirmed' : ' · not confirmed yet'}
-                </Text>
-              ) : null}
-              {(!m.date_of_birth_verified && m.date_of_birth) ? (
-                <Text style={typography.small}>
-                  Date of birth that is not confirmed yet is not used for
-                  birthday wishes until the person
-                  confirms their own details.
-                </Text>
-              ) : null}
               {m.is_minor ? (
                 <Text style={typography.small}>
                   Children under 18 are kept private: no phone number,
@@ -1308,9 +1282,8 @@ export function FamilyProfileScreen() {
               ) : null}
               {String(m.id) === String(ownMemberId) ? (
                 <Text style={typography.small}>
-                  This is you. Your name is edited above and your date
-                  of birth in &ldquo;Confirm your own details&rdquo;
-                  below, so you only enter them once.
+                  This is you. Your name is edited above, so you only
+                  enter it once.
                 </Text>
               ) : (
                 <>
@@ -1376,89 +1349,6 @@ export function FamilyProfileScreen() {
             </Card>
           );
         })}
-      {(() => {
-        const digits = (v?: string) => (v ?? '').replace(/\D/g, '');
-        const ownMember = members.find(
-          (m) => m.phone && digits(m.phone) === digits(user?.phone));
-        if (!ownMember?.id) {
-          return (
-            <Card>
-              <Text style={typography.heading}>Confirm your own details</Text>
-              <Text style={typography.small}>
-                No family member matches your signed-in phone
-                {user?.phone ? ` (${user.phone})` : ''}, so there is
-                nothing to confirm here. Details an organizer supplied
-                stay unconfirmed until the person themselves confirms
-                them after signing in with their phone.
-              </Text>
-            </Card>
-          );
-        }
-        const fields = [
-          ['date_of_birth', 'Date of birth (YYYY-MM-DD)',
-            ownMember.date_of_birth_verified],
-        ] as const;
-        const unverified = fields.filter(
-          ([key, , verified]) => ownDetails[key].trim() && !verified);
-        return (
-          <Card>
-            <Text style={typography.heading}>Confirm your own details</Text>
-            <Text style={typography.small}>
-              For {ownMember.name}. An organizer may have supplied
-              this when adding you; it stays unconfirmed, no birthday
-              wish, until you confirm
-              them yourself. Only you can confirm your own details.
-              Correct anything wrong, then confirm.
-            </Text>
-            {fields.map(([key, label, verified]) => (
-              <View key={key} style={{ gap: 4 }}>
-                <TextField label={label} value={ownDetails[key]}
-                  onChangeText={(v) => setOwnDetails(
-                    (d) => ({ ...d, [key]: v }))}
-                  autoCapitalize="none"
-                  placeholder={key === 'date_of_birth' ? '1990-01-31' : undefined} />
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {ownDetails[key].trim()
-                    ? <Chip label={verified ? 'Confirmed' : 'Not confirmed yet'}
-                        selected={!verified} />
-                    : <Chip label="Not set" />}
-                </View>
-              </View>
-            ))}
-            <Button
-              title={unverified.length
-                ? 'These are my details — confirm them'
-                : 'Save and confirm my details'}
-              loading={busy}
-              onPress={() => void act(async () => {
-                const values = {
-                  ...(ownDetails.date_of_birth.trim()
-                    ? { date_of_birth: ownDetails.date_of_birth.trim() } : {}),
-                };
-                if (!Object.keys(values).length) {
-                  throw new Error('Enter at least one detail to confirm.');
-                }
-                const result = await api.confirmMyDetails(ownMember.id!, {
-                  confirm: Object.keys(values) as (
-                    'date_of_birth')[],
-                  ...values,
-                });
-                const confirmed = result.confirmed_fields ?? [];
-                if (!confirmed.length) {
-                  throw new Error(
-                    'The server did not confirm any field. Check the '
-                    + 'values and try again.');
-                }
-                const names: Record<string, string> = {
-                  date_of_birth: 'date of birth',
-                };
-                return `Confirmed: ${confirmed
-                  .map((f) => names[f] ?? 'detail').join(', ')}.`;
-              }, 'own')} />
-            {sectionNotice('own')}
-          </Card>
-        );
-      })()}
       <Button title="Add / finish family members" variant="secondary"
         onPress={() => navigation.navigate('AddMembers')} />
       {consentMember?.id ? (
@@ -1472,17 +1362,19 @@ export function FamilyProfileScreen() {
             ))}
           </View>
           <Text style={typography.small}>
-            For {consentMember.name}. All sharing is off by default.
-            Changes save as you tap — there is no separate Save step,
-            and switching person above never loses a change. Children
-            under 18 are kept private and have no sharing choices here.
+            For {consentMember.name}. Both choices are off by default:
+            their number is visible to their Signup team and
+            organizers, and tagging in thank-you posts is allowed.
+            Turn a choice on to opt out. Changes save as you tap.
+            Children under 18 are kept private and have no choices
+            here. No photo setting: when pics are uploaded, the
+            uploader confirms everyone pictured consented to sharing.
           </Text>
           {([
-            ['contact_sharing', 'Share phone with the Signup team', undefined],
-            ['social_tagging', 'Tag in thank-you posts',
-              'Facebook / Instagram usernames are never collected; this only allows tagging if already connected there.'],
-            ['photo', 'Use photo in thank-you posts', undefined],
-            ['birthday', 'Birthday wishes (month/day only)', undefined],
+            ['hide_phone', 'Hide my number from other volunteers in my Signups',
+              'Off: the Signup team can see the number. Organizers can always see it to coordinate.'],
+            ['no_tagging', 'Do not tag me in thank-you posts',
+              'Off: tagging is allowed. Facebook / Instagram usernames are never collected.'],
           ] as const).map(([key, label, description]) => (
             <ToggleRow key={key} label={label} description={description}
               value={consent[key]}

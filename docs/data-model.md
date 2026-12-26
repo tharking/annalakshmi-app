@@ -104,9 +104,8 @@ volunteer is a family of one for scheduling purposes.
 | `user` | FK, nullable — only verified adults have a login |
 | `name`, `relationship` | e.g. spouse, son, daughter, parent |
 | `phone` | Adults verify their own phone before it is used |
-| `date_of_birth` | Optional, finish-later; used for minor protection and age-appropriate recognition only |
-| `facebook_id`, `instagram_id`, `whatsapp_id` | Optional, finish-later; private by default (see privacy doc) |
-| `is_minor` | Derived from DOB where known; minors are never contacted or displayed directly |
+| `is_minor_override` | Child-under-18 flag; minors are never contacted or displayed directly. Deprecated DOB/FB/IG columns remain unread one release, dropped in follow-up |
+| Consent opt-outs | `hide_phone` / `no_tagging`, both OFF by default (granted = opted out) |
 | `profile_completed_at` | Null while finish-later fields are outstanding |
 
 ### FamilyJoinRequest
