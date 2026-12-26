@@ -69,6 +69,7 @@ export function NotificationsScreen() {
   useEffect(() => { void refreshPushStep(); }, [refreshPushStep]);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [markingAll, setMarkingAll] = useState(false);
 
   const act = async (item: AppNotification, action: string) => {
     setBusyId(item.id); setError(undefined); setNotice(undefined);
@@ -104,10 +105,17 @@ export function NotificationsScreen() {
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {unread > 0 ? (
-        <TextLink title={`Mark all ${unread} read`}
+        <Button title={`Mark all as read (${unread})`}
+          loading={markingAll}
           onPress={() => void (async () => {
-            await api.markAllNotificationsRead();
-            await inbox.reload();
+            setMarkingAll(true); setError(undefined);
+            try {
+              await api.markAllNotificationsRead();
+              await inbox.reload();
+            } catch (e) {
+              setError(e instanceof Error ? e.message
+                : 'That did not go through. Please try again.');
+            } finally { setMarkingAll(false); }
           })()} />
       ) : null}
       {inbox.loading && !inbox.data ? <Loading /> : null}
