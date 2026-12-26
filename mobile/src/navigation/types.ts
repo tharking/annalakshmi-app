@@ -66,7 +66,9 @@ export type TabParamList = {
   Home: undefined;
   /** The one Signups list, preset by state/role/shelter filter. */
   Shifts: { filter?: SignupFilter; role?: SignupRoleFilter;
-    shelterId?: string; resetAt?: number } | undefined;
+    shelterId?: string; resetAt?: number;
+    /** Exact Signup landing: its month + exact need keys. */
+    date?: string; needs?: string } | undefined;
   Manage: undefined; Profile: undefined;
 };
 
