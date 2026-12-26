@@ -94,7 +94,7 @@ class Shift(TimeStampedUUIDModel):
     meals_needed = models.PositiveIntegerField(default=50)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
-    # Host confirmation after the Signup (Waiting for pics -> Ready).
+    # Host confirmation after the Signup (pics/details -> Ready).
     host_attendees = models.TextField(blank=True)
     host_meal = models.CharField(max_length=255, blank=True)
     host_meals_count = models.PositiveIntegerField(null=True, blank=True)
@@ -165,9 +165,9 @@ class Shift(TimeStampedUUIDModel):
 
     @property
     def lifecycle_stage(self):
-        """Unassigned -> Confirmed -> Waiting for pics -> Ready for
-        post -> Completed. Past Confirmed Signups derive Waiting for
-        pics on read; imported past Signups are stored Completed."""
+        """Unassigned -> Confirmed -> Pics/details needed -> Ready
+        for post -> Completed. Past Confirmed derive pics/details
+        needed on read; imported past Signups are stored Completed."""
         from django.utils import timezone
         if self.is_linked:
             # Linked Signups derive their stage from the primary
@@ -199,7 +199,24 @@ class Shift(TimeStampedUUIDModel):
         return self.Stage.UNASSIGNED
 
     @property
+    def consented_photo_count(self):
+        """Photos shared with consent on the primary Signup.
+
+        This is the count the waiting stage actually gates on
+        (submit_host_details), unlike photo_count which counts
+        every upload. Iterating .all() reuses a prefetched photos
+        relation when the caller loaded one."""
+        return sum(1 for photo in self.primary_sunday.photos.all()
+                   if photo.consent_confirmed)
+
+    @property
     def lifecycle_label(self):
+        # #77: the waiting stage covers pics AND host details, so
+        # name what is actually missing instead of blaming pics
+        # after they are already shared.
+        if self.lifecycle_stage == self.Stage.WAITING_FOR_PICS:
+            return ("Details needed" if self.consented_photo_count
+                    else "Pics needed")
         return self.Stage(self.lifecycle_stage).label
 
     def __str__(self):

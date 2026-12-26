@@ -2382,7 +2382,7 @@ def respond_to_join_request(join, accept):
     return join
 
 
-# --- Signup lifecycle: Waiting for pics -> Ready for post -> Completed ---
+# --- Signup lifecycle: Pics/details needed -> Ready -> Completed ---
 
 def sunday_post_caption(shift, family_name=""):
     """Copy-paste FB/IG caption from host-submitted details.
@@ -2531,6 +2531,7 @@ def host_submit_prefill(shift):
             for g in grouped[1:]],
         "total_meals": sum(g.meals_needed for g in grouped),
         "photo_count": shift.photos.count(),
+        "consented_photo_count": shift.consented_photo_count,
         "checklist": checklist["items"],
         "missing": checklist["missing"],
         "sources": {"attendees": attendees_source, "meal": meal_source,
@@ -2551,7 +2552,7 @@ def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=
             "Add your real family name first (family_name), so "
             "the thank-you post does not say 'My family'.")
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
-        raise ValueError("This Signup is not waiting for pics.")
+        raise ValueError("This Signup does not need pics or details.")
     if not str(attendees or "").strip():
         raise ValueError("Confirm who attended.")
     if not str(meal or "").strip():
@@ -2599,7 +2600,7 @@ def confirm_sunday_posted(shift, actor, family_name=""):
     return shift
 
 
-# --- Waiting-for-pics chase (O4) ------------------------------------
+# --- Pics/details chase (O4) ------------------------------------
 
 def waiting_for_pics_checklist(shift):
     """What the organizer still needs from the host family.
@@ -2613,9 +2614,9 @@ def waiting_for_pics_checklist(shift):
     cook = slot_family(shift, "cook")
     pics = shift.photos.filter(consent_confirmed=True).count()
     items = [
-        {"key": "pics", "label": "Pictures (with consent)",
+        {"key": "pics", "label": "Pictures shared (with consent)",
          "done": pics > 0,
-         "detail": f"{pics} picture(s) uploaded" if pics
+         "detail": f"{pics} picture(s) shared with consent" if pics
          else "No consented pictures yet"},
         {"key": "attendees", "label": "Who attended",
          "done": bool((shift.host_attendees or "").strip()),
@@ -2634,7 +2635,8 @@ def waiting_for_pics_checklist(shift):
     ]
     missing = [i["key"] for i in items if not i["done"]]
     return {"items": items, "missing": missing, "ready": not missing,
-            "photo_count": shift.photos.count()}
+            "photo_count": shift.photos.count(),
+            "consented_photo_count": pics}
 
 
 def last_nudge_at(shift):
@@ -2664,7 +2666,7 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
     """
     shift = primary_of(shift)
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
-        raise ValueError("This Signup is not waiting for pics.")
+        raise ValueError("This Signup does not need pics or details.")
     cook = slot_family(shift, "cook")
     if cook is None:
         raise ValueError(
@@ -3013,7 +3015,7 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
         raise ValueError(
             "Add the host family's real name first (family_name).")
     if shift.lifecycle_stage != Shift.Stage.WAITING_FOR_PICS:
-        raise ValueError("This Signup is not waiting for pics.")
+        raise ValueError("This Signup does not need pics or details.")
     note = f"Ready without pics: {reason}"
     shift.notes = (f"{shift.notes}\n{note}".strip()
                    if shift.notes else note)

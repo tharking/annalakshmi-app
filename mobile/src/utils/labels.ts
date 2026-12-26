@@ -92,7 +92,7 @@ const STATUS_LABELS: Record<string, string> = {
   // Signups / service
   open: 'Needs a family',
   unassigned: 'Needs a family',
-  waiting_for_pics: 'Waiting for pics',
+  waiting_for_pics: 'Needs pics / details',
   ready_for_post: 'Ready for post',
   assigned: 'Confirmed',
   confirmed: 'Confirmed',

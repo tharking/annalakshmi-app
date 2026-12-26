@@ -100,6 +100,40 @@ class RemainingJourneyTests(AnnalakshmiAPITestCase):
             {"force": True}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
 
+    def test_dynamic_pics_details_label_and_consented_count(self):
+        # #77: label names what is missing; unconsented uploads do
+        # not count toward the pics step.
+        shift = self._shift(-2, family=self.host)
+        self.assertEqual(shift.lifecycle_label, "Pics needed")
+        self.assertEqual(shift.consented_photo_count, 0)
+        Photo.objects.create(
+            shift=shift, image_url="https://example.com/no.jpg",
+            consent_confirmed=False)
+        shift.refresh_from_db()
+        self.assertEqual(shift.lifecycle_label, "Pics needed")
+        self.assertEqual(shift.consented_photo_count, 0)
+        Photo.objects.create(
+            shift=shift, image_url="https://example.com/yes.jpg",
+            consent_confirmed=True)
+        shift.refresh_from_db()
+        self.assertEqual(shift.lifecycle_label, "Details needed")
+        self.assertEqual(shift.consented_photo_count, 1)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(resp.data["photo_count"], 2)
+        self.assertEqual(resp.data["consented_photo_count"], 1)
+        self.assertEqual(resp.data["lifecycle_label"], "Details needed")
+        home = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/home-summary/")
+        waiting = home.data["supervisor"]["waiting_for_pics_items"]
+        item = [i for i in waiting if i["shift_id"] == str(shift.id)][0]
+        self.assertEqual(item["photo_count"], 2)
+        self.assertEqual(item["consented_photo_count"], 1)
+        pics_row = [c for c in item["checklist"]
+                    if c["key"] == "pics"][0]
+        self.assertTrue(pics_row["done"])
+        self.assertIn("shared with consent", pics_row["detail"])
+        self.assertNotIn("pics", item["missing"])
+
     def test_nudge_checklist_shrinks_and_placeholder_flagged(self):
         self.host.name = "My family"
         self.host.save()

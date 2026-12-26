@@ -326,7 +326,7 @@ export function ManageHubScreen() {
             + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
           onPress={() => navigation.navigate('Volunteers')} />
         <ListRow tone="gold" icon="heart" title="Thank-you posts"
-          subtitle="Ready to post, waiting for pics, drafts to approve"
+          subtitle="Ready to post, needs pics/details, drafts to approve"
           badgeCount={(att?.ready_for_post ?? 0)
             + (att?.waiting_for_pics ?? 0)
             + (att?.recognition_drafts ?? 0)
@@ -352,7 +352,7 @@ export function ManageHubScreen() {
             + (att?.needs_name ?? 0) + (att?.inactive ?? 0)}
           onPress={() => navigation.navigate('Volunteers')} />
         <ListRow tone="gold" icon="camera" title="Thank-you posts"
-          subtitle="Ready to post, waiting for pics, drafts for your shelters"
+          subtitle="Ready to post, needs pics/details, drafts for your shelters"
           badgeCount={(att?.ready_for_post ?? 0)
             + (att?.waiting_for_pics ?? 0)
             + (att?.recognition_drafts ?? 0)
