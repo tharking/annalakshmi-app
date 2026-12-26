@@ -519,34 +519,57 @@ class CoordinatorShiftTests(RoleFixture):
 
 
 class VolunteerFlowTests(RoleFixture):
-    def test_apply_approve_reject_and_filled_slot(self):
+    def test_apply_instant_confirms_and_filled_slot(self):
+        # Issue #87: open slot confirms immediately, confirmation
+        # WhatsApp/inbox sent, organizers alerted in-app.
+        from apps.communications.models import AppNotification
+
         self.as_user(self.vol1)
         resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
                                 {"role": "cook", "message": "We can cook"},
                                 format="json")
-        self.assertEqual(resp.status_code, 201)
-        app1 = resp.data["id"]
-        # No auto-assign: slot still open until coordinator approves.
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["status"], "approved")
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=self.shift_a1, family=self.fam1,
+            status="accepted").exists())
+        self.assertTrue(NotificationLog.objects.filter(
+            phone=self.vol1.phone).exists())
+        self.assertTrue(AppNotification.objects.filter(
+            kind="signup_confirmed",
+            recipient_user__in=[self.sup_a, self.coord_a1]).exists())
+        # Filled slot: clear 409, no silent pending ask.
+        self.as_user(self.vol2)
+        resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
+                                {"role": "cook"}, format="json")
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("already filled", resp.data["detail"])
+        self.assertFalse(ShiftApplication.objects.filter(
+            shift=self.shift_a1, family=self.fam2,
+            status="pending").exists())
+
+    def test_blocked_number_never_instant_confirmed(self):
+        # Blocked numbers check (Kamal Dec 25): 403, no assignment,
+        # no application, slot stays open for others.
+        self.prog_a.blocked_phone_numbers = [self.vol1.phone]
+        self.prog_a.save(update_fields=["blocked_phone_numbers"])
+        self.as_user(self.vol1)
+        resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
+                                {"role": "cook"}, format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "number_blocked")
         self.assertFalse(ShiftOffer.objects.filter(
             shift=self.shift_a1, status="accepted").exists())
+        self.assertFalse(ShiftApplication.objects.filter(
+            shift=self.shift_a1, family=self.fam1).exists())
+        # An unblocked family can still take the open slot.
         self.as_user(self.vol2)
-        app2 = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
-                                {"role": "cook"}, format="json").data["id"]
-        self.as_user(self.coord_a1)
-        listing = self.client.get(
-            f"/api/v1/shifts/{self.shift_a1.id}/applications/").data
-        self.assertEqual(len(listing), 2)
-        resp = self.client.post(f"/api/v1/applications/{app1}/approve/", {},
-                                format="json")
-        self.assertEqual(resp.data["status"], "approved")
-        self.assertEqual(ShiftApplication.objects.get(pk=app2).status, "rejected")
-        # Filled slot rejects new applications.
-        self.as_user(self.vol3)
-        self.assertEqual(self.client.post(
-            f"/api/v1/shifts/{self.shift_a1.id}/apply/", {"role": "cook"},
-            format="json").status_code, 409)
-        mine = self.client.get("/api/v1/applications/mine/").data
-        self.assertEqual(mine, [])
+        resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
+                                {"role": "cook"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=self.shift_a1, family=self.fam2,
+            status="accepted").exists())
 
     def test_replacement_claim_confirm_and_decline(self):
         self.as_user(self.coord_a1)

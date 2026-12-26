@@ -191,17 +191,15 @@ class EndToEndFlowTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertTrue(resp.data["family_id"])
         host_user = User.objects.get(phone="+14255550402")
-        # 2 sign up for Sunday (ask), 3 organizer confirms
+        # 2 sign up for Sunday: instant confirmation (#87), no
+        # organizer approval step.
         auth(self.client, host_user)
         resp = self.client.post(
             f"/api/v1/shifts/{shift.id}/applications/",
             {"role": "cook_delivery"}, format="json")
         self.assertIn(resp.status_code, (200, 201), resp.data)
-        app_id = resp.data["id"]
+        self.assertEqual(resp.data["status"], "approved")
         auth(self.client, organizer)
-        resp = self.client.post(
-            f"/api/v1/applications/{app_id}/approve/", {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
         self.assertEqual(resp.data["lifecycle_stage"], "confirmed")
         self.assertTrue(resp.data["party_id"])

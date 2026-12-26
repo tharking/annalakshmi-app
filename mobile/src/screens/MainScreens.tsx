@@ -330,9 +330,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           + 'and delivers. You can unlink a shelter later if grouped.',
     ];
     const ok = await confirmAction(
-      action === 'accept' ? 'Confirm this Signup?' : 'Ask to serve?',
+      action === 'accept' ? 'Confirm this Signup?' : 'Confirm this Signup?',
       lines.join('\n'),
-      action === 'accept' ? 'Yes, we can serve' : 'Send ask');
+      action === 'accept' ? 'Yes, we can serve' : 'Sign up');
     if (!ok) return;
     if (action === 'accept' && offer) {
       await act(() => api.acceptOffer(offer.id),
@@ -340,8 +340,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         + `across ${shelters.length} ${plural(shelters.length, 'shelter', 'shelters')}.`);
     } else {
       await act(() => api.applyForShift(s.id, role),
-        `Thank you, you asked to serve. Total ${bundleTotal} meals. `
-        + 'The organizer will confirm on WhatsApp.');
+        `Confirmed. Thank you for serving. Total ${bundleTotal} meals. `
+        + 'Confirmation sent on WhatsApp.');
     }
   };
   const canAsk = isVolunteer && !isHost && !isDelivery && !isPast

@@ -492,13 +492,14 @@ class ShelterMenuSelection(TimeStampedUUIDModel):
 
 
 class ShiftApplication(TimeStampedUUIDModel):
-    """A volunteer family applies for an open shift slot.
+    """A volunteer family signs up for an open shift slot.
 
-    Documented behavior: applying never auto-assigns. The shelter
-    coordinator (or program supervisor) approves/rejects; approval
-    assigns the slot and auto-rejects other pending applications for
-    the same role. This keeps fairness/coordinator judgement in the
-    loop instead of first-tap-wins.
+    Instant confirmation (issue #87, Kamal Dec 25 2026): signing
+    up for an open slot confirms immediately and records an
+    approved application; other pending applications for the
+    filled slot are rejected with notice. Legacy pending rows can
+    still be approved/rejected by a coordinator. Blocked numbers
+    are refused before any confirmation.
     """
 
     class Status(models.TextChoices):
