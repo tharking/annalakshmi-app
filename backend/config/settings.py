@@ -241,6 +241,17 @@ SPECTACULAR_SETTINGS = {
 OTP_EXPIRY_MINUTES = int(os.environ.get("OTP_EXPIRY_MINUTES", "10"))
 OTP_MAX_ATTEMPTS = int(os.environ.get("OTP_MAX_ATTEMPTS", "5"))
 OTP_RESEND_COOLDOWN_SECONDS = int(os.environ.get("OTP_RESEND_COOLDOWN_SECONDS", "60"))
+# OTP abuse throttle by IP/device (issue #4 Phase 0). On unless
+# explicitly disabled; limits are per fixed window.
+OTP_IP_THROTTLE_ENABLED = os.environ.get(
+    "OTP_IP_THROTTLE_ENABLED", "true").lower() in ("1", "true", "yes")
+OTP_IP_THROTTLE_WINDOW_SECONDS = int(
+    os.environ.get("OTP_IP_THROTTLE_WINDOW_SECONDS", "3600"))
+OTP_IP_THROTTLE_LIMIT = int(os.environ.get("OTP_IP_THROTTLE_LIMIT", "300"))
+OTP_IP_PHONE_THROTTLE_LIMIT = int(
+    os.environ.get("OTP_IP_PHONE_THROTTLE_LIMIT", "10"))
+OTP_DEVICE_THROTTLE_LIMIT = int(
+    os.environ.get("OTP_DEVICE_THROTTLE_LIMIT", "10"))
 # console | cloud (env account) | program (per-program DB config,
 # supervisor-editable in-app; env values below are the fallback)
 WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "console")

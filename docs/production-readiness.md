@@ -33,6 +33,24 @@ after Meta Advanced Access approval, store only in Railway, verify
 granular WABA access, then test Kamal, then Radha, before any batch.
 Back up encryption key + secret key in Kamal's password manager.
 
+## Phase 0 hardening (issue #4, Dec 26, 2026)
+
+Done in code, no spend: console WhatsApp/social logs carry masked
+numbers and lengths/counts only, never phone, body, code, post text,
+or tags (`apps/core/log_scrub.py` for free text); OTP request/verify
+throttled by IP, IP+phone, and device header when sent
+(`OTP_IP_THROTTLE_*`, hashed cache keys, 429 `otp_rate_limited`),
+on top of per-phone cooldown/attempt caps.
+
+Still open, Kamal decisions (placeholders, not filled in by code):
+second GitHub + Railway admin: TBD (Kamal names); on-call/alert
+recipient besides Kamal: TBD; monitoring: decide Sentry vs none
+and uptime provider in Phase 1, no spend authorized in Phase 0;
+GitHub secret scanning / Dependabot alerts: verify in Settings >
+Code security (browser route) and record evidence on issue #4.
+Phases 1-3 (beta env/backups/drill, production env/S3/PITR with
+cost approval, go-live gate) remain open on issue #4.
+
 ## Backups, media, monitoring
 
 - Enable Postgres automated backups/PITR if plan allows; floor daily,
