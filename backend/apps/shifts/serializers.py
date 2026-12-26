@@ -90,6 +90,7 @@ class ShiftSerializer(serializers.ModelSerializer):
     host_submitted_at = serializers.SerializerMethodField()
     posted_at = serializers.SerializerMethodField()
     photo_count = serializers.SerializerMethodField()
+    consented_photo_count = serializers.SerializerMethodField()
     post_caption = serializers.SerializerMethodField()
     menu_items_detail = serializers.SerializerMethodField()
     menu_names = serializers.SerializerMethodField()
@@ -107,6 +108,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "status", "lifecycle_stage", "lifecycle_label",
                   "host_attendees", "host_meal", "host_meals_count",
                   "host_submitted_at", "posted_at", "photo_count",
+                  "consented_photo_count",
                   "post_caption",
                   "menu_items", "menu_items_detail", "menu_names", "supplies_checklist", "notes",
                   "assigned_family", "cook_family", "delivery_family",
@@ -306,6 +308,9 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_photo_count(self, obj) -> int:
         return self._primary(obj).photos.count()
+
+    def get_consented_photo_count(self, obj) -> int:
+        return obj.consented_photo_count
 
     def get_photo_thumbnails(self, obj) -> list:
         """Uploaded photo URLs for the card strip (max 4).

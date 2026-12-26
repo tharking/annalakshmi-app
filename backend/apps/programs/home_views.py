@@ -220,6 +220,7 @@ def _lifecycle_items(program, shelter_ids=None):
                  "meals_needed": g.meals_needed}
                 for g in shift.linked_shifts.all()],
             "photo_count": shift.photos.count(),
+            "consented_photo_count": shift.consented_photo_count,
             "caption": (sunday_post_caption(shift)
                         if shift.lifecycle_stage == "ready_for_post"
                         else None),
@@ -258,6 +259,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "host_meal": shift.host_meal,
             "host_meals_count": shift.host_meals_count,
             "photo_count": shift.photos.count(),
+            "consented_photo_count": shift.consented_photo_count,
             "caption": None,
             "photos": [photo_public_url(ph)
                        for ph in shift.photos.all()
@@ -293,7 +295,7 @@ def _volunteer_section(program, family, today):
         total=Count("id"), meals=Sum("meals_served"),
         last=Max("service_date"))
     last12 = records.filter(service_date__gte=since).count()
-    # Host Signups waiting for pics / ready for post are real service
+    # Host Signups needing pics/details / ready for post are service
     # even before a ServiceRecord exists (record lands at delivery/
     # completion). Count them so history never reads 0 after serving.
     from apps.shifts.services import slot_family
@@ -373,6 +375,7 @@ def _volunteer_section(program, family, today):
             "shelter_name": shift.shelter.name,
             "shelter_id": str(shift.shelter_id),
             "photo_count": shift.photos.count(),
+            "consented_photo_count": shift.consented_photo_count,
             "total_meals": shift.meals_needed + sum(
                 g.meals_needed for g in shift.linked_shifts.all()),
         })

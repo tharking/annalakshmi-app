@@ -26,6 +26,7 @@ import { colors, fonts, radius, spacing, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { storage } from '../utils/storage';
 import { isPlaceholderFamilyName } from '../utils/displayName';
+import { picsSharedLine } from '../utils/picsLabel';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -263,28 +264,44 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {/* Joining a shelter is the family's choice. The family
           can turn auto-scheduling on/off here; only an
           organizer sets the main shelter. */}
-      {(vol.waiting_for_pics_items ?? []).filter((w) => String(w.date) <= localTodayISO()).map((w) => (
+      {(vol.waiting_for_pics_items ?? []).filter((w) => String(w.date) <= localTodayISO()).map((w) => {
+        const shared = picsSharedLine(w.consented_photo_count);
+        return (
         <Card key={w.shift_id}>
-          <Text style={typography.heading}>Waiting for your pics</Text>
+          <Text style={typography.heading}>
+            {shared ? 'Confirm your details' : 'Your pics are needed'}
+          </Text>
           <Text style={typography.body}>
             {formatDate(w.date)} · {w.shelter_name}
             {w.total_meals ? ` · ${w.total_meals} meals` : ''}
-            {w.photo_count
-              ? ` · ${w.photo_count} pic${w.photo_count === 1 ? '' : 's'} added`
-              : ' · no pics yet'}
+            {shared ? ` · ${shared}` : ' · no pics yet'}
           </Text>
           <Text style={typography.small}>
-            Add 2 to 4 pics, then confirm who attended and the meal
-            so we can make your thank-you post.
+            {shared
+              ? 'Confirm who attended and the meal so we can make your thank-you post.'
+              : 'Add 2 to 4 pics, then confirm who attended and the meal so we can make your thank-you post.'}
           </Text>
-          <Button title="Upload pics"
-            onPress={() => navigation.navigate('PhotoUpload',
-              { shiftId: w.shift_id })} />
-          <TextLink title="Confirm details in Signups"
-            onPress={() => sundays(navigation, 'needs', undefined,
-              w.shelter_id)} />
+          {shared ? (
+            <Button title="Confirm details"
+              onPress={() => sundays(navigation, 'needs', undefined,
+                w.shelter_id)} />
+          ) : (
+            <Button title="Upload pics"
+              onPress={() => navigation.navigate('PhotoUpload',
+                { shiftId: w.shift_id })} />
+          )}
+          {shared ? (
+            <TextLink title="Add more pics"
+              onPress={() => navigation.navigate('PhotoUpload',
+                { shiftId: w.shift_id })} />
+          ) : (
+            <TextLink title="Confirm details in Signups"
+              onPress={() => sundays(navigation, 'needs', undefined,
+                w.shelter_id)} />
+          )}
         </Card>
-      ))}
+        );
+      })}
       {vol.pending_offers_count ? (
         <Card>
           <Text style={typography.heading}>
@@ -920,7 +937,7 @@ export function HomeScreen() {
                       ?? sup?.pending.waiting_for_pics}{' '}
                     {plural(coord?.totals.waiting_for_pics
                       ?? sup?.pending.waiting_for_pics ?? 0,
-                    'Signup', 'Signups')} waiting for pics.
+                    'Signup', 'Signups')} need pics or details.
                   </AttentionLine>
                 ) : null}
                 {(coord?.totals.recognition_pending

@@ -518,10 +518,13 @@ export function PhotoUploadScreen(
 
   const shift = sunday.data?.shift;
   const prefill = sunday.data?.prefill;
+  // Consented count only (#77): an unconsented upload does not
+  // satisfy the pics step. This session's uploads are consented
+  // at upload time, so they count too.
   const photoCount = Math.max(
     photos.data?.length ?? 0,
-    shift?.photo_count ?? 0,
-    prefill?.photo_count ?? 0,
+    shift?.consented_photo_count ?? 0,
+    prefill?.consented_photo_count ?? 0,
   );
   const attendees = prefill?.attendees?.trim()
     || (prefill?.attendee_names ?? []).join(', ')
@@ -543,7 +546,7 @@ export function PhotoUploadScreen(
     {
       key: 'pics', done: photoCount > 0,
       label: photoCount > 0
-        ? `Pics added (${photoCount})` : 'Pics — add at least one below',
+        ? `Pics shared (${photoCount}, with consent)` : 'Pics — add at least one below',
     },
     {
       key: 'attendees', done: Boolean(attendees),

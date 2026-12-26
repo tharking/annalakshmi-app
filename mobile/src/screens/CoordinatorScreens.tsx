@@ -20,6 +20,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { statusLabel } from '../utils/labels';
+import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -1310,11 +1311,12 @@ function WaitingForPicsCard({ item, onDone }: {
   return (
     <Card>
       <Text style={typography.heading}>
+        {waitingStageLabel(item.consented_photo_count)} ·{' '}
         {item.shelter_name} · {formatDate(item.date)}
       </Text>
       <Text style={typography.small}>
         Host: {displayName(item.family_name, 'host family')} ·{' '}
-        {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
+        {picsSharedLine(item.consented_photo_count) ?? 'no pics yet'}
         {item.last_nudged_at
           ? ` · last nudged ${formatDate(item.last_nudged_at.slice(0, 10))}`
           : ' · not nudged yet'}
@@ -1322,7 +1324,7 @@ function WaitingForPicsCard({ item, onDone }: {
       {checklist.map((c) => (
         <Text key={c.key} style={typography.body}>
           {c.done ? '✓' : '○'} {c.label}
-          {c.done ? '' : ` — missing (${c.detail})`}
+          {c.done ? ` — ${c.detail}` : ` — missing (${c.detail})`}
         </Text>
       ))}
       {notice ? <Notice message={notice} tone="success" /> : null}
@@ -1374,8 +1376,8 @@ function WaitingForPicsCard({ item, onDone }: {
 type QueueTab = 'ready' | 'waiting' | 'approve';
 
 /**
- * Thank-you queue in three tabs: Ready (post it), Waiting (nudge
- * for pics) and Approve (thank-you drafts, with already-approved
+ * Thank-you queue in three tabs: Ready (post it), Needs
+ * pics/details (nudge host) and Approve (thank-you drafts, with
  * posts in a secondary section below them, ready to publish).
  * Opens on the first tab that has work, so an empty Ready tab
  * never hides waiting or approve work behind it.
@@ -1418,6 +1420,7 @@ export function RecognitionQueueScreen(
     host_attendees: i.host_attendees, host_meal: i.host_meal,
     host_meals_count: i.host_meals_count,
     photo_count: i.photo_count ?? 0,
+    consented_photo_count: i.consented_photo_count ?? 0,
     caption: i.caption ?? i.post_caption ?? null,
     photos: i.photos ?? [],
   });
@@ -1488,7 +1491,8 @@ export function RecognitionQueueScreen(
       </Text>
       <Text style={typography.small}>
         Host: {displayName(item.family_name, 'host family')} ·{' '}
-        {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
+        {picsSharedLine(item.consented_photo_count)
+          ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
       </Text>
       <Text style={typography.small}>
         {item.photos.length} photo{item.photos.length === 1 ? '' : 's'}.
@@ -1567,12 +1571,12 @@ export function RecognitionQueueScreen(
       <Text style={typography.title}>Thank-you posts</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
-        Post ready Signups, nudge hosts waiting for pics, approve
+        Post ready Signups, nudge hosts who need pics or details, approve
         thank-you posts.
       </Text>
       <FilterRow value={tab} onChange={setChosenTab} options={[
         ['ready', `Ready (${counts.ready})`],
-        ['waiting', `Waiting (${counts.waiting})`],
+        ['waiting', `Needs pics/details (${counts.waiting})`],
         ['approve', `Approve (${counts.approve + counts.approved + counts.other})`],
       ]} />
       {readyNotice ? <Notice message={readyNotice} tone="success" /> : null}
@@ -1601,14 +1605,14 @@ export function RecognitionQueueScreen(
         : tabCount === 0
           ? <EmptyState
               title={tab === 'ready' ? 'Nothing ready to post'
-                : tab === 'waiting' ? 'Nobody waiting for pics'
+                : tab === 'waiting' ? 'Nobody needs pics or details'
                 : 'No thank-you posts to approve'}
               message={elsewhere.length
-                ? `${counts.ready} ready · ${counts.waiting} waiting for pics · ${counts.approve} to approve — switch tabs above.`
-                : 'Nothing ready, waiting, or to approve here. Next: check Signups that need a family.'}
+                ? `${counts.ready} ready · ${counts.waiting} need pics/details · ${counts.approve} to approve — switch tabs above.`
+                : 'Nothing ready, needing pics/details, or to approve here. Next: check Signups that need a family.'}
               actionTitle={elsewhere.length
                 ? elsewhere[0] === 'ready' ? 'See ready to post'
-                  : elsewhere[0] === 'waiting' ? 'See waiting for pics'
+                  : elsewhere[0] === 'waiting' ? 'See needs pics/details'
                   : 'See posts to approve'
                 : 'See Signups that need action'}
               onAction={() => (elsewhere.length

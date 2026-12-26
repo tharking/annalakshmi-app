@@ -742,6 +742,9 @@ export interface Shift {
   host_attendees?: string; host_meal?: string;
   host_meals_count?: number | null; host_submitted_at?: string | null;
   posted_at?: string | null; photo_count?: number;
+  /** Photos shared with consent; the count the waiting stage
+   * gates on (#77). photo_count counts every upload. */
+  consented_photo_count?: number;
   post_caption?: string | null;
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
   supplies_checklist?: SupplyLine[];
@@ -792,7 +795,8 @@ export interface HostSubmitPrefill {
   meal: string; meals_count: number | null;
   family_name?: string; needs_family_name?: boolean;
   menu_names?: string[]; party_id?: string | null;
-  photo_count?: number; missing?: string[];
+  photo_count?: number; consented_photo_count?: number;
+  missing?: string[];
   sources?: { attendees?: string; meal?: string; meals_count?: string };
 }
 /** POST shifts/<id>/unlink/ — host/organizer removes one shelter
@@ -990,6 +994,7 @@ export interface HomeVolunteer {
   help_signups?: HomeShiftRef[]; joinable_signups?: HomeShiftRef[];
   waiting_for_pics_items?: { shift_id: string; date: string;
     shelter_name: string; shelter_id: string; photo_count: number;
+    consented_photo_count?: number;
     total_meals?: number }[];
 }
 export interface AttentionCounts {
@@ -1036,12 +1041,14 @@ export interface HomeLifecycleItem {
   last_nudged_at?: string | null;
   host_attendees?: string; host_meal?: string;
   host_meals_count?: number | null;
-  photo_count: number; caption?: string | null; photos: string[];
+  photo_count: number; consented_photo_count?: number;
+  caption?: string | null; photos: string[];
 }
 export interface NudgeResult {
   shift_id: string; missing: string[];
   checklist: { items: WaitingChecklistItem[]; missing: string[];
-    ready: boolean; photo_count: number };
+    ready: boolean; photo_count: number;
+    consented_photo_count?: number };
   notification: { id: string; status: string; template: string;
     simulation: boolean; environment: string;
     blocked_reason?: string | null; created_at: string };

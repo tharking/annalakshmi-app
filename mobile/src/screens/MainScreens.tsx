@@ -29,6 +29,7 @@ import { groupOffers } from '../utils/historyGroups';
 import {
   cardMenuLine, confirmDialogDetailLines, partyMenuLine,
 } from '../utils/menuDisplay';
+import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
 import { useShelters } from './OnboardingScreens';
 import { ProgramSwitcher } from './ProgramScreens';
 import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
@@ -64,7 +65,7 @@ function useSignupsLayout() {
 /** Plain-language labels (audit §5); raw API values never shown. */
 const STATUS_LABELS: Record<string, string> = {
   open: 'Needs a family', unassigned: 'Needs a family', assigned: 'Confirmed', confirmed: 'Confirmed',
-  waiting_for_pics: 'Waiting for pics', ready_for_post: 'Ready for post',
+  waiting_for_pics: 'Needs pics / details', ready_for_post: 'Ready for post',
   offered: 'Waiting for your reply', accepted: 'Confirmed',
   declined: 'Declined', pending: 'Waiting', approved: 'Confirmed',
   rejected: 'Not this time', completed: 'Completed', cancelled: 'Cancelled',
@@ -389,7 +390,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     primary = <Button title="Yes, we can serve" loading={busy}
       onPress={() => void confirmServe(
         (offer.role as ShiftRole) ?? 'cook_delivery', 'accept')} />;
-  } else if (hostSubmit && !(s.photo_count ?? 0)) {
+  } else if (hostSubmit && !(s.consented_photo_count ?? s.photo_count ?? 0)) {
     primary = <Button loading={busy} title="Add pics first"
       onPress={() => navigation.navigate('PhotoUpload',
         { shiftId: s.id, partyId: s.party_id ?? undefined })} />;
@@ -478,7 +479,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         ? 'Cook needed'
         : s.cook_family && s.delivery_family
           ? 'Confirmed' : 'Needs a family'
-    : s.lifecycle_label ?? statusLabel(stage);
+    : stage === 'waiting_for_pics'
+      ? waitingStageLabel(s.consented_photo_count)
+      : s.lifecycle_label ?? statusLabel(stage);
   const accent = statusText === 'Needs a family' ? 'maroon' as const
     : statusText === 'Confirmed' || statusText === 'Completed'
       ? 'green' as const
@@ -744,7 +747,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           Ready to confirm: {attendees || 'who attended to add'} ·{' '}
           {meal || 'meal to add'}
           {meals ? ` · ${meals} meals` : ''}
-          {s.photo_count ? ` · ${s.photo_count} pic${s.photo_count === 1 ? '' : 's'} added` : ' · no pics yet'}.
+          {picsSharedLine(s.consented_photo_count) ? ` · ${picsSharedLine(s.consented_photo_count)}` : ' · no pics yet'}.
           {prefillSource ? ` ${prefillSource}` : ''}
         </Text>
         <TextLink
@@ -802,7 +805,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       {/* Upload pics is a main job after serving, not a detail:
           surface it on the card, not behind the Details toggle. */}
       {(isHost || canManage) && actions.uploadPics ? (
-        <TextLink title={`Upload pics${s.photo_count ? ` (${s.photo_count} added)` : ''}`}
+        <TextLink title={`Upload pics${s.consented_photo_count ? ` (${s.consented_photo_count} shared)` : ''}`}
           onPress={() => navigation.navigate('PhotoUpload',
             { shiftId: s.id, partyId: s.party_id ?? undefined })} />
       ) : null}
@@ -1009,7 +1012,7 @@ const NEEDS_OPTIONS: [NeedsKey, string][] = [
   ['needs_host', 'Needs host'],
   ['needs_delivery', 'Needs delivery'],
   ['needs_menu', 'Needs menu'],
-  ['pending_pics', 'Pending pics'],
+  ['pending_pics', 'Needs pics / details'],
   ['ready_to_post', 'Ready to post'],
   ['completed', '✓ Completed'],
 ];
