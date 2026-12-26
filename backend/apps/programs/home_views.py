@@ -338,6 +338,7 @@ def _volunteer_section(program, family, today):
     # the next 3 months; if none, next 3 joinable with other hosts.
     own_shift_ids = {o.shift_id for o in accepted}
     upcoming_3m = _upcoming_shifts(program, today=today, days=92)
+
     def _needs_help(s):
         if s.id in own_shift_ids:
             return False
@@ -345,6 +346,7 @@ def _volunteer_section(program, family, today):
             return True
         party = next(iter(s.parties.all()), None)
         return bool(party) and not s.menu_items.all()
+
     help_shifts = [s for s in upcoming_3m if _needs_help(s)][:3]
     joinable_shifts = []
     if not help_shifts:
