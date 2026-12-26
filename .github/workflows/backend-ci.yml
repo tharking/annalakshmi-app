@@ -1,17 +1,10 @@
-# Backend CI: runs only when backend code (or this workflow) changes,
-# so docs-only and mobile-only PRs stay fast.
+# Backend CI: runs on every pull request and push to main.
 name: Backend CI
 
 "on":
   push:
     branches: [main]
-    paths:
-      - "backend/**"
-      - ".github/workflows/backend-ci.yml"
   pull_request:
-    paths:
-      - "backend/**"
-      - ".github/workflows/backend-ci.yml"
 
 permissions:
   contents: read
