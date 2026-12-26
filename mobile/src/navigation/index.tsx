@@ -136,6 +136,9 @@ function MainTabs() {
         title: currentProgram
           ? `${currentProgram.brand_name ?? currentProgram.name}`
           : 'Annalakshmi',
+        // Title lives in content and scrolls away; a fixed tab
+        // header was a blank band (Kamal, Dec 25).
+        headerShown: false,
       }} />
       <Tabs.Screen name="Shifts" component={ShiftsScreen} options={{
         tabBarLabel: 'Signups', tabBarAccessibilityLabel: 'Signups', title: 'Signups',
@@ -146,10 +149,11 @@ function MainTabs() {
       {showManage ? (
         <Tabs.Screen name="Manage" component={ManageHubScreen} options={{
           tabBarLabel: 'Manage', tabBarAccessibilityLabel: 'Manage', title: 'Manage',
+          headerShown: false,
         }} />
       ) : null}
       <Tabs.Screen name="Profile" component={ProfilePrivacyScreen}
-        options={{ tabBarLabel: 'Profile', tabBarAccessibilityLabel: 'Profile', title: 'Profile' }} />
+        options={{ tabBarLabel: 'Profile', tabBarAccessibilityLabel: 'Profile', title: 'Profile', headerShown: false }} />
     </Tabs.Navigator>
   );
 }

@@ -591,33 +591,37 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
 
 function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
   const navigation = useNav();
+  const needsAttention = row.upcoming_unfilled_count > 0
+    || row.attention.length > 0;
+  const otherAttention = row.attention.filter(
+    (a) => !a.startsWith('Unfilled shift'));
   return (
     <Pressable accessibilityRole="button"
+      accessibilityLabel={`${row.shelter.name}. ${needsAttention ? 'Needs attention. ' : 'On track. '}Manage ${row.shelter.name}`}
       onPress={() => navigation.navigate('ShelterManage',
         { shelterId: row.shelter.id, shelterName: row.shelter.name })}>
       <Card>
         <View style={styles.rowBetween}>
           <Text style={[typography.heading, styles.flex]}>{row.shelter.name}</Text>
-          {row.attention.length
+          {needsAttention
             ? <Chip label="Needs attention" /> : <Chip label="On track" selected />}
         </View>
         <Text style={typography.body}>
-          Next service: {row.next_service_date
-            ? formatDate(row.next_service_date) : 'none published'}
-          {' · '}{row.filled_upcoming_count} of {row.upcoming_shifts} upcoming Signups have a family
+          {row.next_available_slot
+            ? `Next unfilled: ${formatDate(row.next_available_slot.date)}`
+              + (row.next_available_slot.open_roles?.length
+                ? ` · ${openLabel(row.next_available_slot.open_roles)}` : '')
+            : row.upcoming_shifts
+              ? 'All upcoming Signups have a family'
+              : 'No upcoming Signups published'}
           {row.upcoming_unfilled_count
-            ? ` · ${row.upcoming_unfilled_count} unfilled` : ''}
+            ? ` · ${row.upcoming_unfilled_count} unfilled in the next 8 weeks`
+            : ''}
         </Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-          <IconLabel icon="people" label={`${row.coordinators.length} organizers`} />
-          <IconLabel icon="refresh" label={`${row.queue.queued_volunteers} in rotation`} />
-          <IconLabel icon="restaurant" label={`${row.served.meals_last_12m} meals / 12 mo`} />
-        </View>
-        {row.attention.map((a) => (
-          <View key={a} style={styles.rowBetween}>
-            <Text style={[styles.attention, styles.flex]}>{a}</Text>
-            <Text style={styles.attention}>›</Text>
-          </View>
+        <IconLabel icon="refresh"
+          label={`${row.queue.queued_volunteers} ${plural(row.queue.queued_volunteers, 'family', 'families')} in rotation`} />
+        {otherAttention.map((a) => (
+          <Text key={a} style={styles.attention}>{a}</Text>
         ))}
         <Text style={[typography.body, styles.manageLink]}>
           Manage {row.shelter.name} ›
@@ -642,20 +646,6 @@ function LeadOrganizerSection({ sup }: {
             onAction={() => navigation.navigate('ShelterEdit', {})} />
         : sup.shelters.map((row) => (
             <LeadOrganizerShelterCard key={row.shelter.id} row={row} />))}
-      <SectionTitle>Accounts</SectionTitle>
-      <Card>
-        <Text style={typography.body}>
-          WhatsApp: {sup.channels.whatsapp_enabled
-            ? `on${sup.channels.whatsapp_display_number
-              ? ` (${sup.channels.whatsapp_display_number})` : ''}`
-            : 'not connected'}
-          {' · '}Facebook: {sup.channels.facebook_enabled
-            ? sup.channels.facebook_handle || 'on' : 'not connected'}
-          {' · '}Instagram: {sup.channels.instagram_enabled
-            ? sup.channels.instagram_handle || 'on' : 'not connected'}
-          {' · '}Posting: {sup.channels.posting_mode === 'live' ? 'live' : 'preview mode'}
-        </Text>
-      </Card>
       {sup.recent_service.length ? (
         <Card>
           <Text style={styles.cardLabel}>Recent service</Text>
@@ -1079,12 +1069,16 @@ export function HomeScreen() {
             ) : null}
             {coord || sup ? (
               <>
+                {/* One shelter list (Kamal, Dec 25): the Shelters
+                    attention list below; the coordinator list
+                    only when there is no supervisor list. */}
+                {!sup ? (<>
                 <SectionTitle>Organizer</SectionTitle>
                 <Text style={typography.small}>
-                  {sup ? 'Organizer — all shelters.'
-                    : 'Organizer — your shelters.'}
+                  Organizer — your shelters.
                 </Text>
-                {coord ? (
+                </>) : null}
+                {coord && !sup ? (
                   coord.shelters.length === 0
                     ? <EmptyState title="No shelter yet"
                         message="Ask an organizer to add your shelter, then Signups you organize appear here."
@@ -1095,15 +1089,6 @@ export function HomeScreen() {
                 ) : null}
                 {sup ? <LeadOrganizerSection sup={sup} /> : null}
               </>
-            ) : null}
-            {sup ? (
-              <Text style={typography.small}>
-                {sup.totals.engaged_volunteers} of{' '}
-                {sup.totals.active_volunteers} families serving ·{' '}
-                {sup.totals.services_last_12m} services (last 12 months) ·{' '}
-                {sup.totals.meals_served_all_time} meals ·{' '}
-                {sup.totals.services_all_time} services all time.
-              </Text>
             ) : null}
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"

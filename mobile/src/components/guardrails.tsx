@@ -256,19 +256,11 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       turnOn ? 'Turn on auto-scheduling?'
         : 'Turn off auto-scheduling?',
       turnOn
-        ? `Main shelter: ${effectiveMain}\n\n`
-          + 'Signups at your main shelter may be offered to '
-          + 'your family automatically on WhatsApp, starting '
-          + 'with the next open Signup. Nearby shelters that '
-          + 'still need a family that Signup are grouped into '
-          + 'the same cooking party when you accept. Nothing '
-          + 'is booked without your reply, and you can turn '
-          + 'this off any time.'
-        : 'No Signups will be offered automatically. Your '
-          + 'family can still pick Signups itself and will '
-          + 'still get confirmations and reminders for Signups '
-          + 'you chose. You can turn auto-scheduling back on '
-          + 'any time.',
+        ? `Main shelter: ${effectiveMain}. `
+          + "We'll offer open Sundays on WhatsApp. "
+          + 'Nothing is booked without your reply.'
+        : 'No Signups will be offered automatically. '
+          + 'You can turn this back on any time.',
       turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -299,12 +291,18 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         <Text style={typography.heading}>Auto-scheduling</Text>
         <Text style={typography.body}>
           {on ? 'On' : 'Off'}
-          {shownMainName ? ` · main shelter ${shownMainName}` : ' · pick a main shelter to turn on'}
+          {shownMainName ? ` · Main shelter: ${shownMainName}` : ''}
+          {on ? '' : ' · Get offered open Sundays on WhatsApp.'}
         </Text>
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
-        <Button title="Auto-scheduling details" variant="secondary"
-          onPress={() => setExpanded(true)} />
+        {!on && shownMainName && programSlug ? (
+          <Button title="Turn on" loading={busy}
+            onPress={() => void toggle(true)} />
+        ) : null}
+        <Button title={on || !shownMainName
+            ? 'Auto-scheduling details' : 'Change main shelter'}
+          variant="secondary" onPress={() => setExpanded(true)} />
       </Card>
     );
   }
@@ -317,32 +315,11 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       <Text style={typography.body}>
         Main shelter: {shownMainName ?? 'not picked yet'}
       </Text>
-      <Text style={typography.body}>
-        {on
-          ? 'Signups at your main shelter may be offered to '
-            + 'your family automatically on WhatsApp. Reply to '
-            + 'accept or pass — nothing is booked without '
-            + 'your reply.'
-          : shownMainName
-            ? 'Off: no Signups are offered automatically. '
-              + 'Your family picks Signups itself, and still '
-              + 'gets confirmations and reminders for Signups '
-              + 'you chose. Turn it on any time, no approval '
-              + 'needed.'
-            : 'Off: no Signups are offered automatically. '
-              + 'Pick your main shelter below and turn it on '
-              + 'yourselves, no approval needed.'}
-      </Text>
-      {joinedShelterNames.length ? (
-        <Text style={typography.small}>
-          Joined: {joinedShelterNames.join(', ')}
+      {!on ? (
+        <Text style={typography.body}>
+          Get offered open Sundays on WhatsApp.
         </Text>
-      ) : (
-        <Text style={typography.small}>
-          Your family has not joined a shelter yet. Picking a
-          main shelter above joins it for auto-scheduling.
-        </Text>
-      )}
+      ) : null}
       {offered && on ? (
         <Text style={typography.body}>
           Offered Signup: {offeredSignupText(offered)} — waiting
