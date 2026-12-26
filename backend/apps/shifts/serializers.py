@@ -188,6 +188,11 @@ class ShiftSerializer(serializers.ModelSerializer):
             "shift_id": str(grouped_shift.id),
             "shelter_id": str(grouped_shift.shelter_id),
             "name": grouped_shift.shelter.name,
+            "address": grouped_shift.shelter.address,
+            "notes": (grouped_shift.shelter.notes
+                      if getattr(getattr(self.context.get("request"),
+                                         "user", None),
+                                 "is_authenticated", False) else ""),
             "city": grouped_shift.shelter.city,
             "area": grouped_shift.shelter.area,
             "meals_needed": grouped_shift.meals_needed,
@@ -266,6 +271,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                 "shelter_id": str(g.shelter_id),
                 "name": g.shelter.name,
                 "address": g.shelter.address,
+                "notes": g.shelter.notes or "",
                 "city": g.shelter.city,
                 "area": g.shelter.area,
                 "contact_name": g.shelter.contact_name,
@@ -724,7 +730,8 @@ class ReplacementRequestSerializer(serializers.ModelSerializer):
         return self._family_cache
 
     def get_shelter(self, obj) -> dict:
-        return PublicShelterSerializer(obj.shift.shelter).data
+        return PublicShelterSerializer(
+            obj.shift.shelter, context=self.context).data
 
     def get_primary_shift_id(self, obj) -> str:
         return str(obj.shift.primary_shift_id or obj.shift_id)

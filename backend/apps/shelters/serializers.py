@@ -82,6 +82,29 @@ class VolunteerCountMixin(serializers.Serializer):
 class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
     program_slug = serializers.CharField(source="program.slug", read_only=True)
     program_name = serializers.CharField(source="program.name", read_only=True)
+    address_missing = serializers.SerializerMethodField()
+
+    def get_address_missing(self, obj) -> bool:
+        return bool(obj.is_active and not (obj.address or "").strip())
+
+    def validate(self, attrs):
+        # Unrelated patches (e.g. coordinates) on a legacy shelter
+        # with no address yet are not blocked; the Manage flag
+        # stays until an organizer adds the address. Create, edit
+        # (address sent) and reopen (is_active sent) are blocked.
+        if self.instance and "address" not in attrs \
+                and "is_active" not in attrs:
+            return attrs
+        is_active = attrs.get(
+            "is_active",
+            self.instance.is_active if self.instance else True)
+        address = attrs.get(
+            "address", self.instance.address if self.instance else "")
+        if is_active and not (address or "").strip():
+            raise serializers.ValidationError(
+                {"address": "Add the shelter address. Volunteers "
+                            "need it before they sign up."})
+        return attrs
 
     class Meta:
         model = Shelter
@@ -89,23 +112,39 @@ class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
                   "slug", "address", "city", "area", "latitude", "longitude",
                   "meals_needed",
                   "contact_name", "contact_phone", "notes", "is_active",
+                  "address_missing",
                   "volunteer_count", "volunteer_count_visible",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "slug", "program_slug", "program_name",
                             "volunteer_count", "volunteer_count_visible",
-                            "created_at", "updated_at"]
+                            "address_missing", "created_at", "updated_at"]
         extra_kwargs = {"program": {"required": False}}
 
 
 class PublicShelterSerializer(VolunteerCountMixin,
                               serializers.ModelSerializer):
     """What a signed-in volunteer / public signup sees (no contact
-    phone; volunteer_count only for own shelter, else null)."""
+    phone; volunteer_count only for own shelter, else null).
+    Address is a public facility address; organizer notes for
+    volunteers are signed-in only, empty when not signed in."""
+
+    notes = serializers.SerializerMethodField()
+    address_missing = serializers.SerializerMethodField()
+
+    def get_notes(self, obj) -> str:
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated:
+            return obj.notes or ""
+        return ""
+
+    def get_address_missing(self, obj) -> bool:
+        return bool(obj.is_active and not (obj.address or "").strip())
 
     class Meta:
         model = Shelter
         fields = ["id", "program", "name", "slug", "address", "city", "area",
-                  "latitude", "longitude",
+                  "latitude", "longitude", "notes", "address_missing",
                   "meals_needed", "is_active",
                   "volunteer_count", "volunteer_count_visible"]
         read_only_fields = fields

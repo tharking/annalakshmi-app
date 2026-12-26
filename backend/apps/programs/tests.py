@@ -67,7 +67,8 @@ class ProgramIsolationTests(AnnalakshmiAPITestCase):
     def test_supervisor_manages_own_program_only(self):
         auth(self.client, self.supervisor_b)
         resp = self.client.post("/api/v1/shelters/", {
-            "name": "Austin Shelter", "program_slug": self.other.slug},
+            "name": "Austin Shelter", "program_slug": self.other.slug,
+            "address": "1 Main St, Austin"},
             format="json")
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.data["program_slug"], self.other.slug)
