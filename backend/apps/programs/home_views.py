@@ -359,7 +359,6 @@ def _volunteer_section(program, family, today):
             if len(joinable_shifts) >= 3:
                 break
     from apps.communications.optin import whatsapp_messages_enabled
-
     from apps.shifts.services import auto_scheduling_payload
 
     waiting_items = []
