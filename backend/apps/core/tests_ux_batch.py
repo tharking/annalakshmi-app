@@ -435,3 +435,31 @@ class UpcomingExcludesCancelledTests(UxBatchBase):
         shift.save(update_fields=["status"])
         self.assertFalse(fairness_for_families([self.host])[self.host.id]
                          ["has_upcoming_accepted_shift"])
+
+
+class ContributorsThumbnailsTests(UxBatchBase):
+    def test_contributors_adults_only_and_thumbnails_only_uploaded(self):
+        from apps.families.models import FamilyMember
+        from apps.shifts.models import Photo
+
+        FamilyMember.objects.create(
+            family=self.host, name="Host Kid", relationship="child",
+            is_minor_override=True)
+        shift = Shift.objects.create(
+            shelter=self.shelter, date=self.today - timedelta(days=7),
+            meals_needed=40)
+        assign_family(shift, self.host, "cook_delivery", notify=False)
+        auth(self.client, self.organizer)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(resp.status_code, 200)
+        names = [c["name"] for c in resp.data["contributors"]]
+        self.assertIn("Host Family Parent", names)
+        self.assertNotIn("Host Kid", names)
+        self.assertEqual(resp.data["contributor_count"], len(names))
+        # No uploaded pics: empty strip, app shows nothing.
+        self.assertEqual(resp.data["photo_thumbnails"], [])
+        Photo.objects.create(
+            shift=shift, image_url="https://example.org/cooking.jpg")
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(resp.data["photo_thumbnails"],
+                         ["https://example.org/cooking.jpg"])

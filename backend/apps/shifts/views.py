@@ -126,7 +126,9 @@ class ShiftListView(APIView):
         # on its card (linked_shifts/total_meals), never as duplicates.
         qs = Shift.objects.filter(primary_shift__isnull=True) \
             .select_related("shelter", "shelter__program") \
-            .prefetch_related("offers__family__members", "menu_items",
+            .prefetch_related("offers__family__members__user",
+                              "menu_items", "photos",
+                              "parties__join_requests__family__members__user",
                               "parties", "linked_shifts__shelter")
         ids = user_program_ids(request.user)
         if ids is not None:

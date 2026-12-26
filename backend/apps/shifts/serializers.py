@@ -96,6 +96,9 @@ class ShiftSerializer(serializers.ModelSerializer):
     supplies_checklist = serializers.SerializerMethodField()
     pending_applications = serializers.SerializerMethodField()
     delivery_details = serializers.SerializerMethodField()
+    contributors = serializers.SerializerMethodField()
+    contributor_count = serializers.SerializerMethodField()
+    photo_thumbnails = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -110,6 +113,8 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "party_id", "primary_shift_id", "is_primary",
                   "is_linked", "linked_shifts", "group_basis", "group",
                   "pending_applications", "delivery_details",
+                  "contributors", "contributor_count",
+                  "photo_thumbnails",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -298,6 +303,85 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_photo_count(self, obj) -> int:
         return self._primary(obj).photos.count()
+
+    def get_photo_thumbnails(self, obj) -> list:
+        """Uploaded photo URLs for the card strip (max 4).
+
+        Empty when nothing was uploaded, so the app shows no strip
+        at all rather than placeholders."""
+        from apps.core.utils import public_media_url
+
+        urls = []
+        for photo in self._primary(obj).photos.all():
+            url = (public_media_url(photo.image.url)
+                   if photo.image else photo.image_url)
+            if url:
+                urls.append(url)
+            if len(urls) >= 4:
+                break
+        return urls
+
+    def _contributors(self, obj) -> list:
+        """Adult people contributing: host family, delivery family
+        and accepted cook-together joiner families. Minors are
+        never included; names pass the safe display-name filter;
+        avatar is the person's uploaded profile picture or None
+        (app renders the character placeholder)."""
+        cache = getattr(self, "_contributors_cache", None)
+        if cache is None:
+            cache = self._contributors_cache = {}
+        primary = self._primary(obj)
+        if primary.pk in cache:
+            return cache[primary.pk]
+        from apps.core.utils import display_name, public_media_url
+        from .services import slot_family
+
+        families = []
+        for role in ("cook", "delivery"):
+            fam = slot_family(primary, role)
+            if fam is not None:
+                families.append((fam, role))
+        party = self._group_party(obj)
+        if party is not None:
+            for join in party.join_requests.all():
+                if join.status == "accepted":
+                    families.append((join.family, "joiner"))
+        people = []
+        seen_members = set()
+        seen_families = set()
+        for fam, role in families:
+            adults = []
+            for member in fam.members.all():
+                if member.is_minor or member.pk in seen_members:
+                    continue
+                name = display_name(member.name, "")
+                if not name:
+                    continue
+                seen_members.add(member.pk)
+                avatar = None
+                user = getattr(member, "user", None)
+                if user is not None and user.profile_picture:
+                    avatar = public_media_url(user.profile_picture.url)
+                adults.append({"name": name, "avatar_url": avatar,
+                               "role": role,
+                               "family_name": display_name(fam.name)})
+            if adults:
+                people.extend(adults)
+            elif fam.pk not in seen_families:
+                # Family with no named adult on file still shows as
+                # one contributing circle under its family name.
+                seen_families.add(fam.pk)
+                people.append({
+                    "name": display_name(fam.name), "avatar_url": None,
+                    "role": role, "family_name": display_name(fam.name)})
+        cache[primary.pk] = people
+        return people
+
+    def get_contributors(self, obj) -> list:
+        return self._contributors(obj)[:12]
+
+    def get_contributor_count(self, obj) -> int:
+        return len(self._contributors(obj))
 
     def get_post_caption(self, obj) -> str | None:
         if obj.lifecycle_stage not in ("ready_for_post", "completed"):

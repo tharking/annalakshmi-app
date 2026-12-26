@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { PixelRatio, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import {
+  Image, Modal, PixelRatio, Pressable, ScrollView, Text, View,
+  useWindowDimensions,
+} from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
@@ -48,6 +51,9 @@ function useSignupsLayout() {
     eyebrow: font(0.015 * height, 10.5, 12.5),
     title: font(0.026 * height, 17, 22),
     small: font(0.017 * height, 11.5, 13.5),
+    month: font(0.022 * height, 16, 20),
+    avatar: clampN(0.038 * height, 26, 34),
+    thumb: clampN(0.085 * height, 56, 76),
     pad: clampN(0.055 * width, 16, 28),
   };
 }
@@ -504,7 +510,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       </View>
       <RoleTiles
         cook={{
-          label: 'Cooking',
+          label: 'Host',
+          emptyLabel: 'Needs host',
           name: s.cook_family
             ? displayName(s.cook_family.name, 'host family') : undefined,
           avatar: s.cook_family ? (
@@ -512,7 +519,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               avatarUrl={s.cook_family.avatar_url} size={32} />) : undefined,
         }}
         delivery={{
-          label: 'Delivering',
+          label: 'Delivery',
+          emptyLabel: 'Needs delivery',
           name: s.delivery_family
             ? displayName(s.delivery_family.name, 'delivery family')
             : undefined,
@@ -520,6 +528,57 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             <FamilyAvatar name={displayName(s.delivery_family.name, 'delivery family')}
               avatarUrl={s.delivery_family.avatar_url} size={32} />) : undefined,
         }} />
+      {/* Contributing people: overlapping profile-pic circles for
+          host, delivery and accepted joiners (adults only, from
+          the API; older backend falls back to the two families). */}
+      {(() => {
+        const people = s.contributors?.length ? s.contributors
+          : [s.cook_family, s.delivery_family]
+            .filter(Boolean)
+            .map((f) => ({ name: displayName(f!.name, 'family'),
+              avatar_url: f!.avatar_url }));
+        if (!people.length) return null;
+        const total = s.contributor_count ?? people.length;
+        const shown = people.slice(0, 6);
+        return (
+          <View style={{ flexDirection: 'row', alignItems: 'center',
+            gap: layout.gap }}
+            accessibilityLabel={`Contributing: ${people.map((p) => p.name).join(', ')}`}>
+            <View style={{ flexDirection: 'row' }}>
+              {shown.map((p, i) => (
+                <View key={`${p.name}-${i}`}
+                  style={{ marginLeft: i === 0 ? 0 : -layout.avatar * 0.32,
+                    borderWidth: 2, borderColor: colors.surface,
+                    borderRadius: layout.avatar / 2 + 2 }}>
+                  <FamilyAvatar name={p.name} avatarUrl={p.avatar_url}
+                    size={layout.avatar} />
+                </View>
+              ))}
+            </View>
+            <Text style={{ fontFamily: fonts.regular,
+              color: colors.muted, fontSize: layout.small }}>
+              {total} {plural(total, 'person', 'people')} contributing
+            </Text>
+          </View>
+        );
+      })()}
+      {/* Completed cards show uploaded pics only when pics exist:
+          no placeholders, no strip when nothing was uploaded. */}
+      {stage === 'completed' && s.photo_thumbnails?.length ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="View signup photos"
+          onPress={() => navigation.navigate('PhotoUpload',
+            { shiftId: s.id, partyId: s.party_id ?? undefined })}
+          style={{ flexDirection: 'row', gap: layout.gap }}>
+          {s.photo_thumbnails.slice(0, 4).map((uri, i) => (
+            <Image key={`${uri}-${i}`} source={{ uri }}
+              style={{ width: layout.thumb, height: layout.thumb,
+                borderRadius: layout.thumb * 0.18 }}
+              accessibilityLabel="Signup photo" />
+          ))}
+        </Pressable>
+      ) : null}
       {grouped ? (<>
         <Text style={typography.small}>
           One grouped Signup:{' '}
@@ -860,26 +919,128 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
 }
 
 /**
- * The one Signups list. State filter (needs / mine / open / cook
- * together / upcoming / all) + role filter (cook / deliver / cook
- * together) + shelter filter replace the old Cook tab, Open
- * Signups, Signups we asked for, Substitutes, Delivery, Offer and
- * All Signups (roster) screens. Deep links from Home / Manage /
- * Profile land here with a preset filter instead of a duplicate list.
+ * The one Signups list, by month (Kamal, Dec 25): ‹ Month Year ›
+ * pager forward/back into history, Plus / Filter top-right like
+ * Manage Volunteers, multiple filters (needs/status, mine,
+ * shelter) with only applied filters shown as ×-out chips, and
+ * sorting. Deep links from Home / Manage / Profile land here with
+ * a preset that maps onto the same filter system.
  */
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May',
+  'June', 'July', 'August', 'September', 'October', 'November',
+  'December'];
+type NeedsKey = 'needs_host' | 'needs_delivery' | 'needs_menu'
+  | 'pending_pics' | 'ready_to_post' | 'completed';
+type MineKey = 'mine' | 'my_hosting' | 'my_delivering';
+type SortKey = 'date' | 'shelter' | 'meals' | 'status';
+const NEEDS_OPTIONS: [NeedsKey, string][] = [
+  ['needs_host', 'Needs host'],
+  ['needs_delivery', 'Needs delivery'],
+  ['needs_menu', 'Needs menu'],
+  ['pending_pics', 'Pending pics'],
+  ['ready_to_post', 'Ready to post'],
+  ['completed', '✓ Completed'],
+];
+const MINE_OPTIONS: [MineKey, string][] = [
+  ['mine', 'Mine'],
+  ['my_hosting', 'My family hosting'],
+  ['my_delivering', 'My family delivering'],
+];
+const SORT_OPTIONS: [SortKey, string][] = [
+  ['date', 'Date'], ['shelter', 'Shelter'],
+  ['meals', 'Meals'], ['status', 'Status'],
+];
+
 export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
     shelterId?: string; resetAt?: number } };
 }) {
   const navigation = useNav();
+  const layout = useSignupsLayout();
   const {
     currentProgram, isSupervisor, isCoordinator, isVolunteer,
     isOrganizer, organizerShelterIds,
     coordinatorShelterIds, user, hasFamily,
   } = useAuth();
   const slug = currentProgram?.slug;
+  const today = localTodayISO();
+  const [curY, curM] = today.split('-').map(Number);
+  const [month, setMonth] = useState({ y: curY, m: curM - 1 });
+  const monthKey = `${month.y}-${String(month.m + 1).padStart(2, '0')}`;
+  const monthFrom = `${monthKey}-01`;
+  const monthTo = `${monthKey}-${String(
+    new Date(month.y, month.m + 1, 0).getDate()).padStart(2, '0')}`;
+  const isCurrentMonth = month.y === curY && month.m === curM - 1;
+  const isPastMonth = monthKey < today.slice(0, 7);
+  const stepMonth = (delta: number) => {
+    const d = new Date(month.y, month.m + delta, 1);
+    setMonth({ y: d.getFullYear(), m: d.getMonth() });
+  };
+
+  const preset = (f?: SignupFilter, role?: SignupRoleFilter,
+    shelterId?: string) => {
+    const needs: NeedsKey[] = f === 'needs'
+      ? ['needs_host', 'needs_delivery', 'needs_menu',
+        'pending_pics', 'ready_to_post']
+      : f === 'open' ? ['needs_host', 'needs_delivery'] : [];
+    const mineSel: MineKey[] = f === 'mine' ? ['mine'] : [];
+    if (role === 'cook' && !needs.includes('needs_host')) {
+      needs.push('needs_host');
+    }
+    if (role === 'delivery' && !needs.includes('needs_delivery')) {
+      needs.push('needs_delivery');
+    }
+    return {
+      needs, mineSel,
+      shelters: shelterId && shelterId !== 'all' ? [shelterId] : [],
+      cookTogether: f === 'cook' || role === 'together',
+    };
+  };
+  const initial = preset(route?.params?.filter, route?.params?.role,
+    route?.params?.shelterId);
+  const [needsSel, setNeedsSel] = useState<NeedsKey[]>(initial.needs);
+  const [mineSel, setMineSel] = useState<MineKey[]>(initial.mineSel);
+  const [shelterSel, setShelterSel] = useState<string[]>(initial.shelters);
+  const [cookTogether, setCookTogether] = useState(initial.cookTogether);
+  const [matchMode, setMatchMode] = useState<'all' | 'any'>('all');
+  const [sortKey, setSortKey] = useState<SortKey>('date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [showCount, setShowCount] = useState(30);
+  useEffect(() => {
+    // A shortcut that names a view is a fresh entry: filters it
+    // does not name reset instead of silently retaining a shelter
+    // or role filter from an earlier visit (#15).
+    if (route?.params?.filter || route?.params?.role
+      || route?.params?.shelterId) {
+      const p = preset(route.params.filter, route.params.role,
+        route.params.shelterId);
+      setNeedsSel(p.needs); setMineSel(p.mineSel);
+      setShelterSel(p.shelters); setCookTogether(p.cookTogether);
+      setMonth({ y: curY, m: curM - 1 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.params?.filter, route?.params?.role,
+    route?.params?.shelterId, route?.params?.resetAt]);
+  const filtersKey = [needsSel.join(','), mineSel.join(','),
+    shelterSel.join(','), cookTogether, matchMode, sortKey,
+    sortDir].join('|');
+  useEffect(() => { setShowCount(30); }, [monthKey, filtersKey]);
+  const toggleIn = <T,>(list: T[], value: T,
+    set: (v: T[]) => void) => set(list.includes(value)
+    ? list.filter((x) => x !== value) : [...list, value]);
+  const clearFilters = () => {
+    setNeedsSel([]); setMineSel([]); setShelterSel([]);
+    setCookTogether(false);
+  };
+  const appliedCount = needsSel.length + mineSel.length
+    + shelterSel.length + (cookTogether ? 1 : 0);
+
   const bundle = useAsync(async () => {
-    const shifts = await api.shifts(slug);
+    const shifts = await api.shifts(slug, {
+      from: monthFrom, to: monthTo, limit: 500,
+    });
     const optional = await Promise.allSettled([
       api.parties(slug), api.myOffers(), api.myApplications(),
       api.replacements(slug, 'open'), api.replacements(slug, 'claimed'),
@@ -891,12 +1052,9 @@ export function ShiftsScreen({ route }: {
         ? (optional[i] as PromiseFulfilledResult<T>).value : fallback);
     const replacements = [
       ...pick<Replacement[]>(3, []), ...pick<Replacement[]>(4, [])];
-    // A live substitute request must land in Needs action even
-    // when its Signup is outside the list window / first page
-    // (the shelter filter is client-side, so it cannot rescue a
-    // Signup that was never fetched). Fetch those few Signups
-    // directly — the primary card, if the request is on a linked
-    // shelter — and merge them in.
+    // A live substitute request in the shown month must land on
+    // its card even when its Signup was outside the month fetch
+    // (opened on a linked shelter). Fetch those few directly.
     const loaded = new Set(shifts.map((s) => String(s.id)));
     const missing = [...new Set(replacements
       .map((r) => String(r.primary_shift_id ?? r.shift))
@@ -906,12 +1064,10 @@ export function ShiftsScreen({ route }: {
         .filter((r): r is PromiseFulfilledResult<Shift> =>
           r.status === 'fulfilled')
         .map((r) => r.value)
+        .filter((s) => String(s.date).startsWith(monthKey))
       : [];
     return {
       shifts: [...shifts, ...fetched],
-      // Server-list count only, for the load-later offset: the
-      // directly fetched substitute Signups are not a list page.
-      listedShiftCount: shifts.length,
       parties: pick<Party[]>(0, []),
       offers: pick<Offer[]>(1, []),
       applications: pick<ShiftApplication[]>(2, []),
@@ -919,76 +1075,26 @@ export function ShiftsScreen({ route }: {
       deliveryRuns: pick<DeliveryRun[]>(5, []),
       family: pick(6, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
     };
-  }, [slug, hasFamily]);
-  const [filter, setFilter] = useState<SignupFilter>(route?.params?.filter ?? 'open');
-  // Until the user picks a view themselves, Needs action only
-  // leads when it is populated; otherwise Open leads (#14).
-  const [filterTouched, setFilterTouched] = useState(
-    Boolean(route?.params?.filter));
-  const pickFilter = (f: SignupFilter) => {
-    setFilterTouched(true); setFilter(f);
-  };
-  const [role, setRole] = useState<SignupRoleFilter>(route?.params?.role ?? 'all');
-  const [shelterId, setShelterId] = useState<string>(route?.params?.shelterId ?? 'all');
-  // Role + shelter filters collapse behind one toggle so the first
-  // screen is Signups, not ~25 chips. Active choices stay visible
-  // in the toggle label while collapsed.
-  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
-  // Render in pages of 30; fetch the next server page (200) only
-  // when the organizer pages past what is loaded, so weeks 9-12
-  // are reachable without one huge response.
-  const [showCount, setShowCount] = useState(30);
-  const [extraShifts, setExtraShifts] = useState<Shift[]>([]);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<string | undefined>();
-  const [serverExhausted, setServerExhausted] = useState(false);
-  useEffect(() => {
-    // A shortcut that names a view is a fresh entry: filters it
-    // does not name reset instead of silently retaining a shelter
-    // or role filter from an earlier visit (#15).
-    if (route?.params?.filter) {
-      setFilter(route.params.filter);
-      setFilterTouched(true);
-      setRole(route.params.role ?? 'all');
-      setShelterId(route.params.shelterId ?? 'all');
-    } else {
-      if (route?.params?.role) setRole(route.params.role);
-      if (route?.params?.shelterId) setShelterId(route.params.shelterId);
-    }
-  }, [route?.params?.filter, route?.params?.role, route?.params?.shelterId, route?.params?.resetAt]);
-
-  const canManage = (id?: string | number) => isSupervisor
-    || (id !== undefined && (coordinatorShelterIds.includes(String(id))
-      || organizerShelterIds.includes(String(id))));
-  const organizer = isOrganizer || isSupervisor || isCoordinator;
-  const today = localTodayISO();
+  }, [slug, hasFamily, monthKey]);
   const data = bundle.data;
-  // One card per grouped Signup: linked shifts never list separately
-  // (counts below are over primaries, so filters stay truthful).
-  const fetchedCount = (data?.listedShiftCount
-    ?? (data?.shifts ?? []).length) + extraShifts.length;
+  // One card per grouped Signup: linked shifts never list separately.
   const sorted = [...new Map(
-    [...(data?.shifts ?? []), ...extraShifts]
-      .map((s) => [String(s.id), s] as const)).values()]
-    .filter((s) => !s.primary_shift_id && !s.is_linked)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    (data?.shifts ?? []).map((s) => [String(s.id), s] as const)).values()]
+    .filter((s) => !s.primary_shift_id && !s.is_linked
+      && String(s.date).startsWith(monthKey));
   const partyByShift = new Map<string, Party>();
   for (const p of data?.parties ?? []) {
     if (p.shift) partyByShift.set(String(p.shift), p);
   }
   const shiftIds = new Set(sorted.map((s) => String(s.id)));
   const partyOnly = (data?.parties ?? []).filter(
-    (p) => !p.shift || !shiftIds.has(String(p.shift)));
+    (p) => (!p.shift || !shiftIds.has(String(p.shift)))
+      && String(p.date ?? '').startsWith(monthKey));
   const offerByShift = new Map((data?.offers ?? [])
     .filter((o) => o.shift?.id).map((o) => [String(o.shift!.id), o]));
   const applicationByShift = new Map((data?.applications ?? [])
     .filter((a) => a.status === 'pending')
     .map((a) => [String(a.shift), a]));
-  // Keyed by the primary card (a request on a linked shelter folds
-  // onto it). One card shows one request: the one this viewer can
-  // act on wins — claimed awaiting my confirm, then my own open
-  // request / one I organize, then an open request I could claim,
-  // then a claim I am waiting on — never whichever came last.
   const replacementRank = (r: Replacement) => (
     r.status === 'claimed' && r.can_confirm ? 0
       : r.status === 'open' && (r.is_mine || r.can_coordinate_shelter) ? 1
@@ -1013,87 +1119,45 @@ export function ShiftsScreen({ route }: {
         (p) => String(p.id) === String(s.party_id)) : undefined),
     offer: offerByShift.get(String(s.id)),
     application: applicationByShift.get(String(s.id)),
-    // Primary key first; linked-shift key is the fallback for a
-    // backend that does not send primary_shift_id yet.
     replacement: replacementByShift.get(String(s.id))
       ?? (s.linked_shifts ?? []).map(
         (g) => replacementByShift.get(String(g.shift_id)))
         .find(Boolean),
     deliveryRun: deliveryByShift.get(String(s.id)),
   });
-  // Organizer of the primary or of any linked shelter in the group.
-  const canManageAny = (s: Shift) => canManage(s.shelter?.id)
-    || (s.linked_shifts ?? []).some((g) => canManage(g.shelter_id));
-  const needsAction = (s: Shift) => {
-    const actions = sundayActions(stageOf(s), String(s.date),
-    localTodayISO(), Boolean(s.cook_family));
-  const stage = actions.stage;
-    const ex = extrasFor(s);
-    if (stage === 'waiting_for_pics' && (mine(s) || canManage(s.shelter?.id))) return true;
-    if (stage === 'ready_for_post' && canManage(s.shelter?.id)) return true;
-    if (String(s.date) < today || stage === 'completed' || stage === 'cancelled') return false;
-    if (ex.offer?.status === 'offered') return true;
-    // Open substitute request: Needs action for the family who
-    // asked, for the organizer (even one who does not volunteer
-    // and so cannot claim it), and for volunteer families who
-    // could take it. Claimed: for whoever confirms it, and for
-    // the claiming family waiting on that confirm.
-    if (ex.replacement?.status === 'open'
-      && (ex.replacement.is_mine
-        || ex.replacement.can_coordinate_shelter
-        || canManageAny(s)
-        || (isVolunteer && !ex.replacement.is_mine))) return true;
-    if (ex.replacement?.status === 'claimed'
-      && (ex.replacement.can_confirm
-        || ex.replacement.is_mine
-        || ex.replacement.is_claimed_by_me)) return true;
-    if (organizer && canManage(s.shelter?.id)
-      && (s.pending_applications ?? 0) > 0) return true;
-    if (organizer && canManage(s.shelter?.id)
-      && (stage === 'unassigned' || !s.cook_family || !s.delivery_family)) return true;
-    return mine(s);
-  };
+  const canManage = (id?: string | number) => isSupervisor
+    || (id !== undefined && (coordinatorShelterIds.includes(String(id))
+      || organizerShelterIds.includes(String(id))));
   const isMineState = (s: Shift) => mine(s)
     || Boolean(extrasFor(s).application)
     || extrasFor(s).offer?.status === 'offered'
     || Boolean(extrasFor(s).replacement?.is_mine)
     || Boolean(extrasFor(s).replacement?.is_claimed_by_me);
-  const matchesStateFor = (s: Shift, f: SignupFilter) => {
-    const actions = sundayActions(stageOf(s), String(s.date),
-    localTodayISO(), Boolean(s.cook_family));
-  const stage = actions.stage;
-    switch (f) {
-      case 'needs': return needsAction(s);
-      case 'mine': return isMineState(s);
-      case 'open': return String(s.date) >= today
-        && stage !== 'completed' && stage !== 'cancelled'
-        && (!s.cook_family || !s.delivery_family
-          || extrasFor(s).replacement?.status === 'open');
-      case 'cook': return Boolean(s.party_id || extrasFor(s).party);
-      case 'upcoming': return String(s.date) >= today && stage !== 'cancelled';
-      default: return true;
+  const stage = (s: Shift) => sundayActions(stageOf(s), String(s.date),
+    today, Boolean(s.cook_family)).stage;
+  const needsPred = (s: Shift, key: NeedsKey) => {
+    const st = stage(s);
+    const future = String(s.date) >= today;
+    switch (key) {
+      case 'needs_host': return future && !s.cook_family
+        && st !== 'completed' && st !== 'cancelled';
+      case 'needs_delivery': return future && !s.delivery_family
+        && st !== 'completed' && st !== 'cancelled';
+      case 'needs_menu': return future && Boolean(s.cook_family)
+        && !s.menu_names?.length
+        && st !== 'completed' && st !== 'cancelled';
+      case 'pending_pics': return st === 'waiting_for_pics';
+      case 'ready_to_post': return st === 'ready_for_post';
+      case 'completed': return st === 'completed';
     }
   };
-  const matchesRoleFor = (s: Shift, f: SignupFilter) => {
-    if (role === 'all') return true;
-    if (role === 'together') {
-      return f !== 'cook' || Boolean(s.party_id || extrasFor(s).party);
-    }
-    // A live substitute request for this role stays visible under
-    // the role filter (the slot looks filled — that family is the
-    // one asking to be replaced).
-    const replacement = extrasFor(s).replacement;
-    if (replacement && (replacement.status === 'open'
-      || replacement.status === 'claimed')
-      && (replacement.role === 'cook_delivery'
-        || replacement.role === role)) return true;
-    if (role === 'cook') return mine(s)
-      ? String(user?.family_id) === String(s.cook_family?.id ?? '')
-      : !s.cook_family || canManage(s.shelter?.id);
-    return mine(s)
-      ? String(user?.family_id) === String(s.delivery_family?.id ?? '')
-      : !s.delivery_family || canManage(s.shelter?.id);
-  };
+  const minePred = (s: Shift, key: MineKey) => (
+    key === 'mine' ? isMineState(s)
+      : key === 'my_hosting'
+        ? Boolean(user?.family_id && s.cook_family?.id
+          && String(user.family_id) === String(s.cook_family.id))
+        : Boolean(user?.family_id && s.delivery_family?.id
+          && String(user.family_id) === String(s.delivery_family.id)));
   const shelters = [...new Map(sorted.flatMap((s) => [
     ...(s.shelter?.name
       ? [[String(s.shelter.id ?? s.shelter.name), s.shelter.name] as const]
@@ -1101,192 +1165,266 @@ export function ShiftsScreen({ route }: {
     ...(s.linked_shifts ?? []).map(
       (g) => [String(g.shelter_id), g.name] as const),
   ])).entries()];
-  const matchesShelter = (s: Shift) => shelterId === 'all'
-    || String(s.shelter?.id ?? s.shelter?.name) === shelterId
-    || (s.linked_shifts ?? []).some(
-      (g) => String(g.shelter_id) === shelterId)
-    // The substitute request's own shelter, in case it is the
-    // linked one the organizer filtered to.
-    || String(extrasFor(s).replacement?.shelter?.id ?? '') === shelterId;
-  const visible = sorted.filter((s) => matchesStateFor(s, filter)
-    && matchesRoleFor(s, filter)
-    && matchesShelter(s))
-    .sort((a, b) => {
-      if (filter !== 'needs') return String(a.date).localeCompare(String(b.date));
-      const rank = (s: Shift) => {
-        const ex = extrasFor(s);
-        if (ex.offer?.status === 'offered') return 0;
-        if (stageOf(s) === 'ready_for_post') return 1;
-        if (stageOf(s) === 'waiting_for_pics') return 2;
-        if (ex.replacement) return 3;
-        if (mine(s)) return 4;
-        return 5;
-      };
-      return rank(a) - rank(b) || String(a.date).localeCompare(String(b.date));
-    });
-  // Party-only cards honour the shelter filter too (they used to
-  // ignore it and bury the selected shelter's own Signups).
-  const partyMatchesShelter = (p: Party) => shelterId === 'all'
-    || String(p.invite_card?.shelter?.id ?? '') === shelterId
-    || p.invite_card?.shelter?.name === shelterId
-    || (p.linked_shifts ?? p.group_shelters ?? []).some(
-      (g) => String(g.shelter_id) === shelterId || g.name === shelterId);
-  const partyVisibleFor = (f: SignupFilter) => {
-    if (role !== 'all' && role !== 'together') return [];
-    return partyOnly.filter((p) => {
-      if (String(p.date ?? '') < today || !partyMatchesShelter(p)) {
-        return false;
-      }
-      // Party-only cards: All and Cook together always; Mine only
-      // when it is ours; Needs action only when waiting on us.
-      if (f === 'all' || f === 'cook') return true;
-      if (f === 'mine') return Boolean(p.my_join_status
-        || p.invite_card?.is_host);
-      if (f === 'needs') return p.my_join_status === 'pending'
-        || Boolean(p.invite_card?.is_host);
-      return false;
-    });
+  const shelterPred = (s: Shift) => shelterSel.some((id) =>
+    String(s.shelter?.id ?? s.shelter?.name) === id
+    || (s.linked_shifts ?? []).some((g) => String(g.shelter_id) === id)
+    || String(extrasFor(s).replacement?.shelter?.id ?? '') === id);
+  const matches = (s: Shift) => {
+    const sections: boolean[] = [];
+    if (needsSel.length) {
+      sections.push(needsSel.some((k) => needsPred(s, k)));
+    }
+    if (mineSel.length) {
+      sections.push(mineSel.some((k) => minePred(s, k)));
+    }
+    if (shelterSel.length) sections.push(shelterPred(s));
+    if (cookTogether) {
+      sections.push(Boolean(s.party_id || extrasFor(s).party));
+    }
+    if (!sections.length) return true;
+    return matchMode === 'all'
+      ? sections.every(Boolean) : sections.some(Boolean);
   };
-  const visibleParties = partyVisibleFor(filter);
-  // Counts are under the active role + shelter filters, so a chip
-  // never promises Signups the filtered list will not show.
-  const countFor = (f: SignupFilter) => sorted.filter(
-    (s) => matchesStateFor(s, f) && matchesRoleFor(s, f)
-      && matchesShelter(s)).length + partyVisibleFor(f).length;
+  const statusRank = (s: Shift) => (
+    needsPred(s, 'needs_host') ? 0
+      : needsPred(s, 'needs_delivery') ? 1
+        : needsPred(s, 'needs_menu') ? 2
+          : stage(s) === 'waiting_for_pics' ? 3
+            : stage(s) === 'ready_for_post' ? 4
+              : stage(s) === 'completed' ? 6
+                : stage(s) === 'cancelled' ? 7 : 5);
+  const visible = sorted.filter(matches).sort((a, b) => {
+    const dir = sortDir === 'asc' ? 1 : -1;
+    let cmp = 0;
+    if (sortKey === 'date') {
+      cmp = String(a.date).localeCompare(String(b.date));
+    } else if (sortKey === 'shelter') {
+      cmp = (a.shelter?.name ?? '').localeCompare(b.shelter?.name ?? '');
+    } else if (sortKey === 'meals') {
+      cmp = (a.total_meals ?? a.meals_needed ?? 0)
+        - (b.total_meals ?? b.meals_needed ?? 0);
+    } else {
+      cmp = statusRank(a) - statusRank(b);
+    }
+    return cmp * dir
+      || String(a.date).localeCompare(String(b.date));
+  });
+  const visibleParties = partyOnly.filter((p) => {
+    if (needsSel.length && !cookTogether) return false;
+    if (shelterSel.length && !shelterSel.some((id) =>
+      String(p.invite_card?.shelter?.id ?? '') === id
+      || p.invite_card?.shelter?.name === id
+      || (p.linked_shifts ?? p.group_shelters ?? []).some(
+        (g) => String(g.shelter_id) === id || g.name === id))) {
+      return false;
+    }
+    if (mineSel.length && !p.my_join_status
+      && !p.invite_card?.is_host) return false;
+    return true;
+  });
   const memberNames = (data?.family?.members ?? [])
     .map((m) => m.name).filter(Boolean);
-  const needsCount = bundle.loading ? undefined : countFor('needs');
-  useEffect(() => {
-    if (filterTouched || needsCount === undefined) return;
-    setFilter(needsCount > 0 ? 'needs' : 'open');
-  }, [filterTouched, needsCount]);
-  // Loading counts are unknown, not zero (#14).
-  const countLabel = (f: SignupFilter) =>
-    bundle.loading ? '…' : String(countFor(f));
+  const appliedChips: { key: string; label: string;
+    remove: () => void }[] = [
+    ...needsSel.map((k) => ({
+      key: `needs-${k}`,
+      label: NEEDS_OPTIONS.find(([v]) => v === k)?.[1] ?? k,
+      remove: () => setNeedsSel(needsSel.filter((x) => x !== k)),
+    })),
+    ...mineSel.map((k) => ({
+      key: `mine-${k}`,
+      label: MINE_OPTIONS.find(([v]) => v === k)?.[1] ?? k,
+      remove: () => setMineSel(mineSel.filter((x) => x !== k)),
+    })),
+    ...shelterSel.map((id) => ({
+      key: `shelter-${id}`,
+      label: shelters.find(([sid]) => sid === id)?.[1] ?? 'Shelter',
+      remove: () => setShelterSel(shelterSel.filter((x) => x !== id)),
+    })),
+    ...(cookTogether ? [{
+      key: 'cook-together', label: 'Cook together',
+      remove: () => setCookTogether(false),
+    }] : []),
+  ];
+  const sortLabel = SORT_OPTIONS.find(([v]) => v === sortKey)?.[1];
+  const circleButton = (label: string, glyph: string,
+    onPress: () => void, badge?: number) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label}
+      onPress={onPress}
+      style={{ width: 44, height: 44, borderRadius: 22,
+        alignItems: 'center', justifyContent: 'center',
+        backgroundColor: badge ? colors.purple : colors.purpleTint }}>
+      <Text style={{ fontFamily: fonts.bold,
+        color: badge ? colors.surface : colors.purple,
+        fontSize: layout.month }}>{glyph}</Text>
+      {badge ? (
+        <View style={{ position: 'absolute', top: -2, right: -2,
+          minWidth: 18, height: 18, borderRadius: 9,
+          backgroundColor: colors.maroon, alignItems: 'center',
+          justifyContent: 'center', paddingHorizontal: 4 }}>
+          <Text style={{ fontFamily: fonts.bold,
+            color: colors.surface, fontSize: layout.small }}>
+            {badge}
+          </Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+  const sheet = (open: boolean, close: () => void,
+    title: string, children: React.ReactNode) => (
+    <Modal visible={open} transparent animationType="slide"
+      onRequestClose={close}>
+      <Pressable accessibilityLabel="Close" onPress={close}
+        style={{ flex: 1, backgroundColor: 'rgba(33,22,49,0.45)',
+          justifyContent: 'flex-end' }}>
+        <Pressable onPress={() => undefined}
+          style={{ backgroundColor: colors.surface,
+            borderTopLeftRadius: 20, borderTopRightRadius: 20,
+            padding: layout.pad, maxHeight: '85%' }}>
+          <ScrollView>
+            <View style={{ gap: layout.gap * 1.5 }}>
+              <Text style={{ fontFamily: fonts.bold,
+                color: colors.text, fontSize: layout.title }}>
+                {title}
+              </Text>
+              {children}
+            </View>
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+  const chipRow = (options: [string, string][],
+    selected: string[], onToggle: (v: string) => void) => (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap',
+      gap: layout.gap }}>
+      {options.map(([value, label]) => (
+        <Chip key={value} label={label}
+          selected={selected.includes(value)}
+          onPress={() => onToggle(value)} />
+      ))}
+    </View>
+  );
+  const sectionLabel = (text: string) => (
+    <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
+      fontSize: layout.eyebrow, letterSpacing: 0.8,
+      textTransform: 'uppercase' }}>{text}</Text>
+  );
+  const plusRow = (label: string, hint: string,
+    onPress: () => void) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label}
+      onPress={onPress}
+      style={{ minHeight: 52, justifyContent: 'center',
+        paddingVertical: layout.gap,
+        borderBottomWidth: 1, borderBottomColor: colors.purpleTint }}>
+      <Text style={{ fontFamily: fonts.bold, color: colors.text,
+        fontSize: layout.small * 1.15 }}>{label}</Text>
+      <Text style={{ fontFamily: fonts.regular, color: colors.muted,
+        fontSize: layout.small }}>{hint}</Text>
+    </Pressable>
+  );
 
   return (
     <Screen>
-      <ScreenHeader eyebrow="Host · Join · Deliver" title="Signups"
-        subtitle={`${currentProgram?.brand_name ?? currentProgram?.name ?? ''} · ${organizerLabel(currentProgram)}. One list for serving, cooking together, substitutes and delivery. Fair turns: every family is offered 2 to 3 Signups a year.`} />
-      <FilterRow value={filter} onChange={pickFilter} options={[
-        ['needs', `Needs action ${countLabel('needs')}`],
-        ['mine', `Mine ${countLabel('mine')}`],
-        ['open', `Open ${countLabel('open')}`],
-        ['cook', `Cook together ${countLabel('cook')}`],
-        ['upcoming', `Upcoming ${countLabel('upcoming')}`],
-        ['all', `All ${countLabel('all')}`],
-      ]} />
-      <TextLink
-        title={`${moreFiltersOpen ? 'Hide' : 'More'} filters`
-          + `${role !== 'all' ? ` · ${role === 'cook' ? 'Cooking' : role === 'delivery' ? 'Delivering' : 'Cook together'}` : ''}`
-          + `${shelterId !== 'all'
-            ? ` · ${shelters.find(([id]) => id === shelterId)?.[1] ?? 'one shelter'}`
-            : ''}`}
-        onPress={() => setMoreFiltersOpen(!moreFiltersOpen)} />
-      {role !== 'all' || shelterId !== 'all' ? (
-        <TextLink
-          title={'Showing only: '
-            + [role !== 'all'
-              ? (role === 'cook' ? 'Cooking'
-                : role === 'delivery' ? 'Delivering' : 'Cook together')
-              : '',
-              shelterId !== 'all'
-                ? shelters.find(([id]) => id === shelterId)?.[1]
-                  ?? 'one shelter' : '']
-              .filter(Boolean).join(' · ')
-            + ' — Clear filters'}
-          onPress={() => { setRole('all'); setShelterId('all'); }} />
-      ) : null}
-      {moreFiltersOpen ? (<>
-        <FilterRow value={role} onChange={setRole} options={[
-          ['all', 'All roles'], ['cook', 'Cooking'],
-          ['delivery', 'Delivering'], ['together', 'Cook together'],
-        ]} />
-        {shelters.length > 1 ? (
-          <FilterRow value={shelterId} onChange={setShelterId} options={[
-            ['all', 'All shelters'], ...shelters,
-          ]} />
+      <View style={{ flexDirection: 'row', alignItems: 'center',
+        gap: layout.gap }}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
+            fontSize: layout.eyebrow, letterSpacing: 0.8,
+            textTransform: 'uppercase' }}>Host · Join · Deliver</Text>
+          <Text style={typography.largeTitle}>Signups</Text>
+        </View>
+        {circleButton('Add', '+', () => setPlusOpen(true))}
+        {circleButton('Filter and sort', '≡', () => setFilterOpen(true),
+          appliedCount || undefined)}
+      </View>
+      <Text style={typography.small}>
+        {currentProgram?.brand_name ?? currentProgram?.name ?? ''}
+        {' · '}{organizerLabel(currentProgram)}. One list for serving,
+        cooking together, substitutes and delivery.
+      </Text>
+      {/* Month pager: forward into coming months, back into
+          history. Smaller month label (Kamal, Dec 25). */}
+      <View style={{ flexDirection: 'row', alignItems: 'center',
+        gap: layout.gap }}>
+        <Pressable accessibilityRole="button"
+          accessibilityLabel="Previous month"
+          onPress={() => stepMonth(-1)}
+          style={{ width: 44, height: 44, borderRadius: 22,
+            alignItems: 'center', justifyContent: 'center',
+            backgroundColor: colors.purpleTint }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.purple,
+            fontSize: layout.month }}>‹</Text>
+        </Pressable>
+        <View style={{ flex: 1, alignItems: 'center' }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.text,
+            fontSize: layout.month }}>
+            {MONTH_NAMES[month.m]} {month.y}
+          </Text>
+          <Text style={{ fontFamily: fonts.regular,
+            color: colors.muted, fontSize: layout.small }}>
+            {isCurrentMonth ? 'This month'
+              : isPastMonth ? 'Past month' : 'Coming month'}
+          </Text>
+        </View>
+        {!isCurrentMonth ? (
+          <Chip label="Today"
+            onPress={() => setMonth({ y: curY, m: curM - 1 })} />
         ) : null}
+        <Pressable accessibilityRole="button"
+          accessibilityLabel="Next month"
+          onPress={() => stepMonth(1)}
+          style={{ width: 44, height: 44, borderRadius: 22,
+            alignItems: 'center', justifyContent: 'center',
+            backgroundColor: colors.purpleTint }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.purple,
+            fontSize: layout.month }}>›</Text>
+        </Pressable>
+      </View>
+      {/* Only applied filters show, each with × to remove just
+          that one. Nothing applied = no chip row at all. */}
+      {appliedChips.length ? (<>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap',
+          gap: layout.gap }}>
+          {appliedChips.map((chip) => (
+            <Chip key={chip.key} label={`${chip.label} ×`} selected
+              onPress={chip.remove} />
+          ))}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center',
+          gap: layout.gap }}>
+          <Text style={{ flex: 1, fontFamily: fonts.regular,
+            color: colors.muted, fontSize: layout.small }}>
+            {appliedCount} {plural(appliedCount, 'filter', 'filters')}
+            {' · matching '}{matchMode === 'all' ? 'all' : 'any'}
+          </Text>
+          <TextLink title="Clear all" onPress={clearFilters} />
+        </View>
       </>) : null}
+      <TextLink
+        title={`Sort: ${sortLabel} ${sortDir === 'asc' ? '↑' : '↓'}`}
+        onPress={() => setFilterOpen(true)} />
       {bundle.loading ? <Loading />
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
-          ? (organizer && !isVolunteer ? (
+          ? (
             <EmptyState
-              title={filter === 'needs' ? 'Nothing needs you right now'
-                : filter === 'open' ? 'No open Signups right now'
-                : filter === 'cook' ? 'No cook-together Signups here'
-                : 'No Signups match these filters'}
-              message={filter === 'needs'
-                ? 'Every Signup here has a family, or is waiting on '
-                  + 'someone else. Check Manage for asks to serve, '
-                  + 'thank-you posts and shelter setup.'
-                : filter === 'open'
-                  ? 'Every published Signup has a family. Add more '
-                    + 'Signups from Manage shelter, or clear the '
-                    + 'role/shelter filters above.'
-                  : 'Try another filter above, or open Manage to add '
-                    + 'Signups and shelters.'}
-              actionTitle={filter === 'needs' || filter === 'open'
-                ? 'Open Manage' : 'See Signups that need action'}
-              onAction={() => (filter === 'needs' || filter === 'open'
-                ? navigation.navigate('Tabs', { screen: 'Manage' })
-                : pickFilter('needs'))} />
-          ) : (
-            <EmptyState
-              title={filter === 'needs' ? 'Nothing needs you right now'
-                : filter === 'cook' ? 'No cook-together Signups here'
-                : filter === 'open' ? 'No open Signups right now'
-                : 'No Signups match'}
-              message={filter === 'open'
-                ? 'Cook together with another family, or check back when new Signups open.'
-                : 'Try another filter above.'}
-              actionTitle="See open Signups"
-              onAction={() => pickFilter('open')} />
-          ))
+              title={appliedCount
+                ? 'No Signups match these filters'
+                : `No signups in ${MONTH_NAMES[month.m]} ${month.y}`}
+              message={appliedCount
+                ? 'Try removing a filter above, or page to another month.'
+                : isPastMonth
+                  ? 'Nothing was scheduled this month. Page forward to see later Signups.'
+                  : 'New Signups are generated about 12 weeks ahead. Page back for history.'}
+              actionTitle={appliedCount ? 'Clear filters'
+                : isCurrentMonth ? undefined : 'Back to this month'}
+              onAction={appliedCount ? clearFilters
+                : isCurrentMonth ? undefined
+                  : () => setMonth({ y: curY, m: curM - 1 })} />
+          )
           : (<>
-              {filter === 'needs' && !organizer ? (<>
-                {visible.some((s) => !extrasFor(s).replacement
-                  || extrasFor(s).replacement?.is_mine) ? (
-                  <Text style={typography.heading}>Waiting for you</Text>
-                ) : null}
-                {visible.slice(0, showCount)
-                  .filter((s) => !extrasFor(s).replacement
-                    || extrasFor(s).replacement?.is_mine)
-                  .map((s) => (
-                    <SignupCard key={String(s.id)} s={s}
-                      extras={extrasFor(s)}
-                      canManage={canManage(s.shelter?.id)}
-                      canManageShelter={canManage}
-                      isHost={Boolean(user?.family_id && s.cook_family?.id
-                        && String(user.family_id) === String(s.cook_family.id))}
-                      isDelivery={Boolean(user?.family_id && s.delivery_family?.id
-                        && String(user.family_id) === String(s.delivery_family.id))}
-                      isVolunteer={isVolunteer} memberNames={memberNames}
-                      myFamilyName={data?.family?.name}
-                      onDone={bundle.reload} />
-                  ))}
-                {visible.some((s) => extrasFor(s).replacement
-                  && !extrasFor(s).replacement?.is_mine) ? (
-                  <Text style={typography.heading}>Substitutes</Text>
-                ) : null}
-                {visible.slice(0, showCount)
-                  .filter((s) => extrasFor(s).replacement
-                    && !extrasFor(s).replacement?.is_mine)
-                  .map((s) => (
-                    <SignupCard key={String(s.id)} s={s}
-                      extras={extrasFor(s)}
-                      canManage={canManage(s.shelter?.id)}
-                      canManageShelter={canManage}
-                      isHost={Boolean(user?.family_id && s.cook_family?.id
-                        && String(user.family_id) === String(s.cook_family.id))}
-                      isDelivery={Boolean(user?.family_id && s.delivery_family?.id
-                        && String(user.family_id) === String(s.delivery_family.id))}
-                      isVolunteer={isVolunteer} memberNames={memberNames}
-                      myFamilyName={data?.family?.name}
-                      onDone={bundle.reload} />
-                  ))}
-              </>) : visible.slice(0, showCount).map((s) => (
+              {visible.slice(0, showCount).map((s) => (
                 <SignupCard key={String(s.id)} s={s} extras={extrasFor(s)}
                   canManage={canManage(s.shelter?.id)}
                   canManageShelter={canManage}
@@ -1302,38 +1440,79 @@ export function ShiftsScreen({ route }: {
                 <PartyOnlyCard key={String(p.id)} party={p}
                   isVolunteer={isVolunteer} onDone={bundle.reload} />
               ))}
-              {moreError ? <Notice message={moreError} tone="error" /> : null}
-              {visible.length > showCount
-                || (!serverExhausted && fetchedCount >= 200) ? (
-                <Button variant="secondary" loading={loadingMore}
-                  title={visible.length > showCount
-                    ? `Show more Signups (${visible.length - showCount} more loaded)`
-                    : 'Load later Signups'}
-                  onPress={() => void (async () => {
-                    if (visible.length > showCount) {
-                      setShowCount(showCount + 30);
-                      return;
-                    }
-                    setLoadingMore(true); setMoreError(undefined);
-                    try {
-                      const page = await api.shifts(slug, {
-                        limit: 200, offset: fetchedCount,
-                      });
-                      if (page.length < 200) setServerExhausted(true);
-                      setExtraShifts((cur) => [...cur, ...page]);
-                      setShowCount(showCount + 30);
-                    } catch (e) {
-                      setMoreError(e instanceof Error ? e.message
-                        : 'Could not load later Signups.');
-                    } finally { setLoadingMore(false); }
-                  })()} />
+              {visible.length > showCount ? (
+                <Button variant="secondary"
+                  title={`Show more Signups (${visible.length - showCount} more)`}
+                  onPress={() => setShowCount(showCount + 30)} />
               ) : null}
             </>)}
       <TextLink title="Refresh" onPress={bundle.reload} />
+      {sheet(plusOpen, () => setPlusOpen(false), 'Add', (<>
+        {plusRow('Host a signup', 'Cook for an open Signup',
+          () => {
+            setPlusOpen(false);
+            setMonth({ y: curY, m: curM - 1 });
+            setNeedsSel(['needs_host']);
+          })}
+        {plusRow('Sign up to deliver', 'Pick up and deliver meals',
+          () => {
+            setPlusOpen(false);
+            setMonth({ y: curY, m: curM - 1 });
+            setNeedsSel(['needs_delivery']);
+          })}
+        {isOrganizer ? (<>
+          {plusRow('Add a signup', 'Create one Signup in Manage',
+            () => {
+              setPlusOpen(false);
+              navigation.navigate('Tabs', { screen: 'Manage' });
+            })}
+          {plusRow('Generate signups',
+            'Next 12 weeks, in Manage',
+            () => {
+              setPlusOpen(false);
+              navigation.navigate('Tabs', { screen: 'Manage' });
+            })}
+        </>) : null}
+      </>))}
+      {sheet(filterOpen, () => setFilterOpen(false),
+        'Filter & sort', (<>
+          {sectionLabel('Match')}
+          {chipRow([['all', 'All filters (AND)'],
+            ['any', 'Any filter (OR)']], [matchMode],
+            (v) => setMatchMode(v as 'all' | 'any'))}
+          {sectionLabel('Needs / status')}
+          {chipRow(NEEDS_OPTIONS, needsSel,
+            (v) => toggleIn(needsSel, v as NeedsKey, setNeedsSel))}
+          {sectionLabel('Mine')}
+          {chipRow(MINE_OPTIONS, mineSel,
+            (v) => toggleIn(mineSel, v as MineKey, setMineSel))}
+          {shelters.length > 1 ? (<>
+            {sectionLabel('Shelter')}
+            {chipRow(shelters, shelterSel,
+              (v) => toggleIn(shelterSel, v, setShelterSel))}
+          </>) : null}
+          {sectionLabel('Sort by')}
+          {chipRow(SORT_OPTIONS, [sortKey],
+            (v) => setSortKey(v as SortKey))}
+          {chipRow([['asc', sortKey === 'date'
+            ? 'Soonest first ↑' : 'Ascending ↑'],
+            ['desc', sortKey === 'date'
+              ? 'Latest first ↓' : 'Descending ↓']], [sortDir],
+            (v) => setSortDir(v as 'asc' | 'desc'))}
+          <View style={{ flexDirection: 'row', gap: layout.gap }}>
+            <View style={{ flex: 1 }}>
+              <Button variant="secondary" title="Clear all"
+                onPress={clearFilters} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button title="Show results"
+                onPress={() => setFilterOpen(false)} />
+            </View>
+          </View>
+        </>))}
     </Screen>
   );
 }
-
 
 export function MenuPartyCardScreen(
   { route }: { route: { params?: { shiftId?: string | number } } },

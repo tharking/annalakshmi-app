@@ -171,8 +171,10 @@ export function ScreenHeader({ eyebrow, title, subtitle }: {
  * treatment) instead of one flat text line. A missing family reads
  * as an amber tile, so the open role is visible at a glance. */
 export function RoleTiles({ cook, delivery }: {
-  cook: { label: string; name?: string; avatar?: React.ReactNode };
-  delivery: { label: string; name?: string; avatar?: React.ReactNode };
+  cook: { label: string; name?: string; avatar?: React.ReactNode;
+    emptyLabel?: string };
+  delivery: { label: string; name?: string; avatar?: React.ReactNode;
+    emptyLabel?: string };
 }) {
   const tile = (r: typeof cook) => (
     <View style={[styles.roleTile,
@@ -182,7 +184,7 @@ export function RoleTiles({ cook, delivery }: {
         {r.avatar}
         <Text style={[styles.roleTileName,
           !r.name && styles.roleTileNameOpen]} numberOfLines={2}>
-          {r.name ?? 'Needs a family'}
+          {r.name ?? r.emptyLabel ?? 'Needs a family'}
         </Text>
       </View>
     </View>
