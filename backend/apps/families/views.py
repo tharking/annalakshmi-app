@@ -503,6 +503,20 @@ class MemberConsentView(APIView):
         if fam is None:
             return Response({"detail": "No family yet."}, status=404)
         member = get_object_or_404(FamilyMember, pk=member_id, family=fam)
+        # Privacy choices are personal (#25): only the member
+        # themselves (linked login or matching phone) may change
+        # them. Family admins still add/remove members, but cannot
+        # set another adult's opt-outs.
+        own = member.user_id == request.user.id or (
+            bool(member.phone) and bool(request.user.phone)
+            and normalize_phone(member.phone)
+            == normalize_phone(request.user.phone))
+        if not own:
+            return Response(
+                {"detail": "Privacy choices can only be changed by "
+                           "that person themselves, signed in with "
+                           "their own number.",
+                 "code": "privacy_own_only"}, status=403)
         FamilyMemberListCreateView._save_consents(member, request.data)
         return Response(ConsentSerializer(member.consents.all(), many=True).data)
 
