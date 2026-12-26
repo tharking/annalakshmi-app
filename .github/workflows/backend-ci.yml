@@ -75,7 +75,7 @@ jobs:
       # cache-dependency-path file can fail the setup step.
       - name: Set up Python (with pip cache)
         if: steps.layout.outputs.requirements == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -83,7 +83,7 @@ jobs:
 
       - name: Set up Python (no requirements.txt yet)
         if: steps.layout.outputs.requirements != 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
