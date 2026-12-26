@@ -5,7 +5,7 @@
 export const colors = {
   purple: '#4B1E6E', purpleDeep: '#3B1454', purpleLight: '#6D3FA0',
   purpleTint: '#F1EAF8', maroon: '#7B1E2B', maroonTint: '#F9E8EA',
-  gold: '#9A7600', goldBright: '#E8B93C', goldLight: '#F3D27A',
+  gold: '#9A7600', goldText: '#7A5E00', switchOff: '#6E6079', goldBright: '#E8B93C', goldLight: '#F3D27A',
   goldTint: '#FBF3DC',
   cream: '#FAF8F5', paper: '#FAF8F5', surface: '#FFFFFF',
   inputFill: '#F6F2EC', hairline: '#EDE6DA',

@@ -13,7 +13,7 @@ import type {
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
   FilterRow, ListRow, Loading, Notice, RecipeDetails, RoleTiles, Screen,
-  ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
+  ResultCount, ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
 } from '../components/ui';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
@@ -740,14 +740,14 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           </Text>
           {placeholderFamily ? (<>
             <Notice message="Add the host family's real name, so the thank-you post does not say 'My family'." tone="error" />
-            <TextField label="Host family name" value={familyName}
+            <TextField required label="Host family name" value={familyName}
               onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
           </>) : null}
-          <TextField label="Who attended" value={attendees}
+          <TextField required label="Who attended" value={attendees}
             onChangeText={(v) => { edited.current.attendees = true; setAttendees(v); }} placeholder="Names of everyone who cooked" />
-          <TextField label="Meal prepared" value={meal}
+          <TextField required label="Meal prepared" value={meal}
             onChangeText={(v) => { edited.current.meal = true; setMeal(v); }} placeholder="e.g. Rajma, rice and salad" />
-          <TextField label="Number of meals" value={meals}
+          <TextField required label="Number of meals" value={meals}
             onChangeText={(v) => { edited.current.meals = true; setMeals(v); }} keyboardType="numeric" />
         </>) : null}
       </>) : null}
@@ -1346,7 +1346,8 @@ export function ShiftsScreen({ route }: {
       <Pressable accessibilityLabel="Close" onPress={close}
         style={{ flex: 1, backgroundColor: 'rgba(33,22,49,0.45)',
           justifyContent: 'flex-end' }}>
-        <Pressable onPress={() => undefined}
+        <Pressable onPress={() => undefined} accessibilityViewIsModal
+          accessibilityLabel={title}
           style={{ backgroundColor: colors.surface,
             borderTopLeftRadius: 20, borderTopRightRadius: 20,
             padding: layout.pad, maxHeight: '85%' }}>
@@ -1457,6 +1458,14 @@ export function ShiftsScreen({ route }: {
           <TextLink title="Clear all" onPress={clearFilters} />
         </View>
       </>) : null}
+      {!bundle.loading && !bundle.error ? (
+        <ResultCount>
+          {visible.length + visibleParties.length}{' '}
+          {visible.length + visibleParties.length === 1 ? 'Signup' : 'Signups'}{' '}
+          in {MONTH_NAMES[month.m]} {month.y}
+          {appliedCount ? ' matching filters' : ''}
+        </ResultCount>
+      ) : null}
       {bundle.loading ? <Loading />
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
@@ -1725,7 +1734,7 @@ export function MenuPartyCardScreen(
           <Text style={typography.small}>
             Saved to the menu list for everyone to reuse.
           </Text>
-          <TextField label="Item name" value={newName} onChangeText={setNewName}
+          <TextField required label="Item name" value={newName} onChangeText={setNewName}
             placeholder="e.g. Paneer Butter Masala" />
           <Text style={typography.small}>Category</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -1738,7 +1747,7 @@ export function MenuPartyCardScreen(
           <TextField label="Description (optional)" value={newDescription}
             onChangeText={setNewDescription}
             placeholder="e.g. Mild, no onion/garlic" />
-          <TextField label="Serves about how many meals each time? (required)"
+          <TextField required label="Serves about how many meals each time?"
             value={newServes}
             onChangeText={setNewServes} keyboardType="numeric"
             hint="Quantities below are for making it once; the app scales them to the Signup's meals." />
@@ -1766,7 +1775,7 @@ export function MenuPartyCardScreen(
         value={custom} onChangeText={setCustom}
         placeholder="e.g. Pizza and salad from a restaurant" />
       {custom.trim() ? (
-        <TextField label="Serves about how many meals each time? (required)"
+        <TextField required label="Serves about how many meals each time?"
           value={customServes} onChangeText={setCustomServes}
           keyboardType="numeric" />
       ) : null}

@@ -10,7 +10,7 @@ import type {
 } from '../api/types';
 import {
   Button, Card, CheckboxRow, confirmAction, EmptyState, ErrorState,
-  Loading, Notice, Screen, TextField,
+  Loading, Notice, ResultCount, Screen, TextField,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -372,14 +372,14 @@ export function FamilyCleanupScreen() {
     return (
       <>
         <Text style={typography.heading}>{label}</Text>
-        <Text style={typography.small}>
+        <ResultCount>
           Showing {shown.length} of {choices.length} matching{' '}
           {choices.length === 1 ? 'family' : 'families'}
           {choices.length > PICKER_CAP
             ? ` (first ${PICKER_CAP}) — search above to narrow the list`
             : ''}
           {picked ? `. Picked: ${displayName(picked.name)}` : ''}.
-        </Text>
+        </ResultCount>
         {rows.map((f) => (
           <CheckboxRow key={String(f.id)}
             label={displayName(f.name)}

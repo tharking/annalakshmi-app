@@ -231,10 +231,10 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
         )}
         {!hasFamily || needsFamilyName ? (
           <>
-            <TextField label="Family name" value={familyName}
+            <TextField required label="Family name" value={familyName}
               onChangeText={setFamilyName} placeholder="e.g. Sharma family"
               hint="Your real family name, for thank-you posts. Your family serves as one unit; members can be added later." />
-            <TextField label="Your name" value={yourName}
+            <TextField required label="Your name" value={yourName}
               onChangeText={setYourName} placeholder="e.g. Priya Sharma" />
           </>
         ) : null}
@@ -551,14 +551,14 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
       <Text style={typography.body}>
         Only organizers with setup access add or edit shelters.
       </Text>
-      <TextField label="Shelter name" value={form.name}
+      <TextField required label="Shelter name" value={form.name}
         onChangeText={(v) => set({ name: v })} />
       <TextField label="City" value={form.city} onChangeText={(v) => set({ city: v })} />
       <TextField label="Area" value={form.area} onChangeText={(v) => set({ area: v })} />
-      <TextField label="Address (required)" value={form.address}
+      <TextField required label="Address" value={form.address}
         hint="Shown to signed-in volunteers before they sign up."
         onChangeText={(v) => set({ address: v })} />
-      <TextField label="Meals needed each service" value={form.meals_needed}
+      <TextField required label="Meals needed each service" value={form.meals_needed}
         onChangeText={(v) => set({ meals_needed: v })} keyboardType="number-pad" />
       <TextField label="Latitude (approximate, for nearby grouping)"
         value={form.latitude} onChangeText={(v) => set({ latitude: v })}
@@ -1336,7 +1336,7 @@ export function VolunteerDetailScreen(
       <PastCookPhotos photos={detail.data?.past_cook_photos} size={96} />
       <Card>
         <Text style={typography.heading}>Family details</Text>
-        <TextField label="Family name" value={form.name}
+        <TextField required label="Family name" value={form.name}
           onChangeText={(v) => set({ name: v })} />
         <TextField label="Contact email" value={form.contact_email}
           onChangeText={(v) => set({ contact_email: v })}
