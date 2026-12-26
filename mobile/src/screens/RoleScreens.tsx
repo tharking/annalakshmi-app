@@ -25,7 +25,9 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
-import { groupOffers, groupServiceRecords } from '../utils/historyGroups';
+import {
+  groupOffers, HOW_SERVICE_IS_COUNTED, mergePastHistory,
+} from '../utils/historyGroups';
 import { joinedViaLabel, roleLabel, statusLabel } from '../utils/labels';
 import { shareOrCopy } from '../utils/share';
 import { absoluteSignupUrl } from '../utils/signupLink';
@@ -1571,8 +1573,9 @@ export function VolunteerDetailScreen(
           <>
             {counts ? (
               <Text style={typography.small}>
-                {counts.upcoming} upcoming · {counts.past} past ·{' '}
-                {counts.service_records} service records · {counts.meals_served} meals
+                {counts.upcoming} upcoming ·{' '}
+                {counts.service_records} Signups served ·{' '}
+                {counts.meals_served} meals credited
               </Text>
             ) : null}
             <Text style={typography.body}>Upcoming</Text>
@@ -1593,42 +1596,61 @@ export function VolunteerDetailScreen(
                   </Text>
                 </Card>))}
             <Text style={typography.body}>Past</Text>
-            {(history.data?.past_shifts ?? []).length === 0
-              ? <Text style={typography.small}>No past Signups yet.</Text>
-              : groupOffers(history.data!.past_shifts).map((group) => (
-                <Card key={group.key}>
-                  <Text style={typography.body}>
-                    {formatDate(group.date)}
-                    {group.shelterNames.length
-                      ? ` · ${group.shelterNames.join(' + ')}` : ''}
-                    {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
-                  </Text>
-                  <Text style={typography.small}>
-                    {[...group.roles.map((role) => roleLabel(role)),
-                      ...group.statuses.map((status) => statusLabel(status))]
-                      .filter(Boolean).join(' · ')}
-                  </Text>
-                </Card>))}
-            {(history.data?.service_records ?? []).length ? (
-              <>
-                <Text style={typography.body}>Signups served</Text>
-                {groupServiceRecords(history.data!.service_records).map((group) => (
-                  <Card key={group.key}>
-                    <Text style={typography.body}>
-                      {formatDate(group.date)}
-                      {group.shelterNames.length
-                        ? ` · ${group.shelterNames.join(' + ')}` : ''}
-                      {group.kind ? ` · ${statusLabel(group.kind)}` : ''}
-                      {group.mealsServed ? ` · ${group.mealsServed} meals` : ''}
-                    </Text>
-                    {group.recordCount > 1 ? (
-                      <Text style={typography.small}>
-                        {group.recordCount} services that day, meals combined.
+            {(() => {
+              const merged = mergePastHistory(
+                history.data?.past_shifts ?? [],
+                history.data?.service_records ?? []);
+              return (
+                <>
+                  {merged.served.length === 0
+                    ? <Text style={typography.small}>
+                        No past Signups yet.
                       </Text>
-                    ) : null}
-                  </Card>))}
-              </>
-            ) : null}
+                    : merged.served.map((row) => (
+                      <Card key={row.key}>
+                        <Text style={typography.body}>
+                          {formatDate(row.date)}
+                          {row.shelterNames.length
+                            ? ` · ${row.shelterNames.join(' + ')}` : ''}
+                          {` · ${row.label}`}
+                          {row.mealsCredited
+                            ? ` · ${row.mealsCredited} meals credited`
+                            : ''}
+                        </Text>
+                        {row.recordCount > 1 ? (
+                          <Text style={typography.small}>
+                            {row.recordCount} shelters that day,
+                            meals combined.
+                          </Text>
+                        ) : null}
+                      </Card>))}
+                  {merged.declined.length ? (
+                    <>
+                      <Text style={typography.body}>
+                        Declined or cancelled
+                      </Text>
+                      {merged.declined.map((group) => (
+                        <Card key={group.key}>
+                          <Text style={typography.body}>
+                            {formatDate(group.date)}
+                            {group.shelterNames.length
+                              ? ` · ${group.shelterNames.join(' + ')}`
+                              : ''}
+                          </Text>
+                          <Text style={typography.small}>
+                            {group.statuses.map((status) =>
+                              statusLabel(status))
+                              .filter(Boolean).join(' · ')}
+                          </Text>
+                        </Card>))}
+                    </>
+                  ) : null}
+                  <Text style={typography.small}>
+                    {HOW_SERVICE_IS_COUNTED}
+                  </Text>
+                </>
+              );
+            })()}
           </>
         )}
       {notice ? <Notice message={notice} tone="success" /> : null}

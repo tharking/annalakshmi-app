@@ -629,12 +629,17 @@ class PhotoSerializer(serializers.ModelSerializer):
 
 class ServiceRecordSerializer(serializers.ModelSerializer):
     family = PublicFamilySerializer(read_only=True)
+    shelter_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ServiceRecord
-        fields = ["id", "family", "shelter", "shift", "party", "service_date",
-                  "kind", "meals_served", "verified", "source", "created_at"]
+        fields = ["id", "family", "shelter", "shelter_name", "shift",
+                  "party", "service_date", "kind", "meals_served",
+                  "verified", "source", "created_at"]
         read_only_fields = fields
+
+    def get_shelter_name(self, obj):
+        return obj.shelter.name if obj.shelter_id else None
 
 
 class ShelterMenuSelectionSerializer(serializers.ModelSerializer):

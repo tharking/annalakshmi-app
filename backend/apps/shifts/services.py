@@ -816,6 +816,47 @@ def decline_offer(offer, reason=""):
     return alternate_shifts(offer)
 
 
+def record_service_credit(family, shelter, service_date, kind,
+                          meals_served, shift=None, party=None,
+                          source="app"):
+    """Record one family's credited service for a shelter+date.
+
+    One credit per family+shelter+date, whatever recorded it first
+    (issue #13): an existing verified record of another kind — an
+    imported past service, say — is linked to this Signup/party and
+    kept as-is, so imported meals stay authoritative and completing
+    in-app never creates a second record that double-counts meals
+    or the service itself. Different families (cook vs delivery)
+    still each get their own credit.
+    """
+    existing = None
+    if shelter is not None:
+        existing = (ServiceRecord.objects
+                    .filter(family=family, shelter=shelter,
+                            service_date=service_date)
+                    .order_by("created_at").first())
+    if existing is not None:
+        updates = []
+        if shift is not None and existing.shift_id is None:
+            existing.shift = shift
+            updates.append("shift")
+        if party is not None and existing.party_id is None:
+            existing.party = party
+            updates.append("party")
+        if not existing.verified:
+            existing.verified = True
+            updates.append("verified")
+        if updates:
+            existing.save(update_fields=[*updates, "updated_at"])
+        return existing, False
+    record, created = ServiceRecord.objects.get_or_create(
+        family=family, shelter=shelter, service_date=service_date,
+        kind=kind,
+        defaults={"shift": shift, "party": party, "source": source,
+                  "meals_served": meals_served})
+    return record, created
+
+
 @transaction.atomic
 def complete_delivery(run, meals=None):
     """Mark the primary delivery delivered; record verified service.
@@ -855,12 +896,10 @@ def complete_delivery(run, meals=None):
                         else run.meals_delivered
                         or grouped_shift.meals_needed)
         for family in served.values():
-            ServiceRecord.objects.get_or_create(
-                family=family, shelter=grouped_shift.shelter,
-                service_date=grouped_shift.date,
-                kind=ServiceRecord.Kind.COOK_DELIVERY,
-                defaults={"shift": grouped_shift,
-                          "meals_served": meals_served})
+            record_service_credit(
+                family, grouped_shift.shelter, grouped_shift.date,
+                ServiceRecord.Kind.COOK_DELIVERY, meals_served,
+                shift=grouped_shift)
     return run
 
 
@@ -2325,17 +2364,17 @@ def respond_to_join_request(join, accept):
                    else JoinRequest.Status.DECLINED)
     join.save(update_fields=["status", "responded_at", "updated_at"])
     if accept:
-        ServiceRecord.objects.get_or_create(
-            family=join.family,
-            shelter=join.party.shift.shelter if join.party.shift else None,
-            service_date=join.party.date,
-            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN,
-            defaults={"party": join.party, "source": "cooking_party",
-                      # One party cooks for the whole group: the
-                      # guest's service covers its total meals.
-                      "meals_served": join.party.total_meals or (
-                          group_total_meals(join.party.shift)
-                          if join.party.shift else 0)})
+        record_service_credit(
+            join.family,
+            join.party.shift.shelter if join.party.shift else None,
+            join.party.date,
+            ServiceRecord.Kind.COOKING_PARTY_JOIN,
+            # One party cooks for the whole group: the guest's
+            # service covers its total meals.
+            join.party.total_meals or (
+                group_total_meals(join.party.shift)
+                if join.party.shift else 0),
+            party=join.party, source="cooking_party")
     try:
         _notify_family(
             join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,

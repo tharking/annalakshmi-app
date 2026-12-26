@@ -561,7 +561,7 @@ def volunteer_history(program, family):
         family=family, shift__shelter__program=program).select_related(
         "shift", "shift__shelter", "family").order_by("-shift__date")
     records = ServiceRecord.objects.filter(
-        family=family, shelter__program=program).select_related("family")
+        family=family, shelter__program=program).select_related("family", "shelter")
     upcoming = [o for o in offers if o.shift.date >= today
                 and o.status in ("offered", "accepted")]
     past = [o for o in offers if o.shift.date < today
@@ -733,7 +733,7 @@ def my_history(family, program_slug=None):
             family=family, shift__shelter__program=program).select_related(
             "shift", "shift__shelter", "family").order_by("-shift__date"))
         records = list(ServiceRecord.objects.filter(
-            family=family, shelter__program=program).select_related("family")
+            family=family, shelter__program=program).select_related("family", "shelter")
             .order_by("-service_date"))
         upcoming = [o for o in offers if o.shift.date >= today
                     and o.status in ("offered", "accepted")]

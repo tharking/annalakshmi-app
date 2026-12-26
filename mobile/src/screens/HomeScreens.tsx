@@ -502,7 +502,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       <RelativeTiles layout={layout} tiles={[
         { value: vol.history.services_last_12m, label: 'Services (12 mo)',
           onPress: () => navigation.navigate('MyHistory') },
-        { value: vol.history.meals_served, label: 'Meals served',
+        { value: vol.history.meals_served, label: 'Meals credited',
           onPress: () => navigation.navigate('MyHistory') },
         { value: vol.history.pending_post_services ?? 0,
           label: 'Thank-you posts waiting' },
@@ -519,7 +519,7 @@ function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
       <Text style={typography.heading}>{row.shelter.name}</Text>
       <Text style={typography.small}>
         {row.served.families_served_last_12m} families served ·{' '}
-        {row.served.meals_last_12m} meals (last 12 months) ·{' '}
+        {row.served.meals_last_12m} meals credited (last 12 months) ·{' '}
         {row.queue.queued_volunteers} families in rotation
         ({row.queue.mapped_volunteers} main-shelter families)
       </Text>
@@ -1030,7 +1030,7 @@ export function HomeScreen() {
                   label: 'families serving',
                   onPress: () => navigation.navigate('Volunteers') },
                 { value: sup.totals.meals_served_last_12m.toLocaleString(),
-                  label: 'meals · 12 mo',
+                  label: 'meals credited · 12 mo',
                   onPress: () => sundays(navigation, 'open') },
               ]} />
             ) : coord ? (
