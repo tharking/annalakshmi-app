@@ -1763,6 +1763,8 @@ def nearby_group_preview(shift):
             "shift_id": str(grouped_shift.id),
             "shelter_id": str(grouped_shift.shelter_id),
             "name": shelter.name,
+            "address": shelter.address,
+            "notes": shelter.notes,
             "city": shelter.city,
             "area": shelter.area,
             "meals_needed": grouped_shift.meals_needed,

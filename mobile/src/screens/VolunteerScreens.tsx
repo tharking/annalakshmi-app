@@ -35,6 +35,7 @@ import {
   groupOffers, HOW_SERVICE_IS_COUNTED, mergePastHistory,
 } from '../utils/historyGroups';
 import { absoluteSignupUrl } from '../utils/signupLink';
+import { partyMenuLine } from '../utils/menuDisplay';
 import {
   ensureCameraPermission, ensurePhotoPermission, isPermissionError,
   openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
@@ -404,6 +405,7 @@ export function PartyDetailScreen(
           ? <Text style={typography.small}>
               {spotsLeft} {plural(spotsLeft, 'guest spot', 'guest spots')} open
             </Text> : null}
+        <Text style={typography.body}>{partyMenuLine(menu)}</Text>
         {p.address
           ? <Text style={typography.body}>Address: {p.address}</Text>
           : <Text style={typography.small}>

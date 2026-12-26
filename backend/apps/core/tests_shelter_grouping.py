@@ -974,6 +974,7 @@ class NearbyGroupPreviewTests(AnnalakshmiAPITestCase):
                       program=None, is_active=True):
         shelter = Shelter.objects.create(
             name=name, program=program or self.program, city=city,
+            address="1 Harbor Way", notes="Use the side door.",
             area=area, latitude=latitude, longitude=longitude,
             meals_needed=meals, is_active=is_active)
         shift = Shift.objects.create(
@@ -1068,6 +1069,8 @@ class NearbyGroupPreviewTests(AnnalakshmiAPITestCase):
         self.assertTrue(linked["already_grouped"])
         self.assertGreater(linked["distance_miles"], 0)
         self.assertLess(linked["distance_miles"], 10)
+        self.assertEqual(garden["address"], "1 Harbor Way")
+        self.assertEqual(garden["notes"], "Use the side door.")
         self.assertEqual(garden["city"], "Bellevue")
         self.assertEqual(garden["area"], "Eastside")
         self.assertEqual(garden["meals_needed"], 20)
