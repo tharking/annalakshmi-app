@@ -476,9 +476,10 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     <Card accent={accent}>
       <Pressable accessibilityRole="button"
         accessibilityLabel={`${detailOpen ? 'Hide' : 'View'} signup details, ${s.shelter?.name ?? 'Signup'}, ${formatDate(s.date)}`}
-        onPress={() => setDetailOpen(!detailOpen)}>
+        onPress={() => setDetailOpen(!detailOpen)}
+        style={{ gap: layout.gap * 1.2 }}>
       <View style={{ gap: layout.gap }}>
-        <View style={{ gap: 2 }}>
+        <View style={{ gap: layout.gap * 0.6 }}>
           <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
             fontSize: layout.eyebrow, letterSpacing: 0.8,
             textTransform: 'uppercase' }}>
@@ -506,7 +507,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               long shelter name, status stays one short phrase. */}
           {!['Needs a family', 'Driver needed', 'Cook needed',
             'Confirmed'].includes(statusText) ? (
-            <View style={{ flexDirection: 'row' }}>
+            <View style={{ flexDirection: 'row',
+              marginTop: layout.gap * 0.4 }}>
               <Chip label={statusText} />
             </View>) : null}
           {isHost || isDelivery ? (
@@ -1377,8 +1379,10 @@ export function ShiftsScreen({ route }: {
 
   return (
     <Screen>
+      {/* Breathing space at top, inside the scroll content so it
+          scrolls away — not a fixed header band (Kamal, Dec 25). */}
       <View style={{ flexDirection: 'row', alignItems: 'center',
-        gap: layout.gap }}>
+        gap: layout.gap, paddingTop: layout.gap * 1.6 }}>
         <Text style={{ flex: 1, fontFamily: fonts.bold,
           color: colors.text, fontSize: layout.title * 1.35 }}>Signups</Text>
         {circleButton('Add', '+', () => setPlusOpen(true))}
