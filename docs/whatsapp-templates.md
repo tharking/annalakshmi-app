@@ -16,12 +16,13 @@ Language en_US. Variables are positional {{1}}, {{2}}, ...; the
 provider passes them as body parameters and quick-reply payloads
 (annalakshmi:v1:<kind>:<action>:<reference_id>) centrally in
 communications/providers.py TEMPLATE_SPECS; button taps route in
-communications/inbound.py with sender-ownership re-checks. 10
-approved Active (quality pending) Dec 22, 2026, plus
-`family_join_request` below, which is **not yet submitted to Meta**:
-create and approve it in the WhatsApp account before relying on the
-WhatsApp buttons (cloud sends log as failed until then; the in-app
-approve/decline card works regardless).
+communications/inbound.py with sender-ownership re-checks. 11
+approved Active (quality pending): 10 on Dec 22, 2026, plus
+`family_join_request` approved Dec 26, 2026 (wording below).
+Approved template bodies are Meta-locked: do not edit a body here or
+in code without resubmitting the template for Meta review. This
+includes "Annalakshmi scheduling" and Sunday wording in approved
+bodies, which stay as documented exceptions.
 
 ## annalakshmi_otp (Authentication)
 Meta authentication template format, copy-code button.
@@ -62,10 +63,10 @@ Variables: {{1}} first name, {{2}} shelter, {{3}} date
 Buttons: Yes, confirm / Stop
 Variables: {{1}} first name, {{2}} inviter name
 
-## family_join_request (Utility) - account/family update, PENDING Meta approval
-"Namaste {{1}}, {{2}} signed up on Annalakshmi by Sewa Seattle and asked to join {{3}} for Sunday food service scheduling. Tap Approve to add them to your family, or Decline if this is not your family member. You can also decide in the app."
+## family_join_request (Utility) - account/family update, approved Dec 26, 2026
+"Hello {{1}}, {{2}} has asked to join your family in Annalakshmi. Approve only if you know them."
 Buttons: Approve / Decline
-Variables: {{1}} approver first name, {{2}} requester name, {{3}} family name
+Variables: {{1}} approver first name, {{2}} requester name
 Sent only to adult members of the family being asked (never minors,
 never opted-out numbers); the requester's phone is never included.
 Button taps route as `family_join:approve|decline` and re-check that

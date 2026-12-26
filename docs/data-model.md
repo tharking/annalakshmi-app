@@ -43,7 +43,7 @@ erDiagram
 
 ### Program
 
-One supervisor-run service (Annalakshmi = Sewa Annalakshmi, slug
+One supervisor-run service (Annalakshmi = Annalakshmi by Sewa Seattle, slug
 `sewa-annalakshmi`, the seeded default). Fields: name, unique slug,
 description, city/region, branding (brand name, tagline, logo URL),
 `is_active`, `is_default`. **ProgramMembership** links families to

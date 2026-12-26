@@ -1,7 +1,7 @@
 """Programs: the multi-program tenancy unit.
 
 Design decisions (Kamal, Dec 20 2026):
-- A Program (e.g. Sewa Annalakshmi) owns its shelters, volunteer
+- A Program (e.g. Annalakshmi by Sewa Seattle) owns its shelters, volunteer
   families, and its own WhatsApp / Facebook / Instagram channels,
   editable in-app by its Program Supervisor(s). The Program is the
   isolation boundary, NOT the city: one city can have several
@@ -120,7 +120,7 @@ class Program(TimeStampedUUIDModel):
 
 
 def get_default_program():
-    """The seeded Sewa Annalakshmi program, created on first use.
+    """The seeded Annalakshmi by Sewa Seattle, created on first use.
 
     Used by the data migration, seed_demo, legacy shelter-only signup
     links, and any pre-program rows, so existing behavior keeps
