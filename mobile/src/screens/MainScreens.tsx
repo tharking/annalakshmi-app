@@ -429,27 +429,28 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         </View>
       </View>);
   } else if (canManage && !isPast && stage !== 'completed'
-    && stage !== 'cancelled') {
+    && stage !== 'cancelled'
+    && ((s.pending_applications ?? 0) > 0 || !s.cook_family
+      || !s.delivery_family)) {
     // Organizer primary is organizing; own ask/join live in Details.
     primary = <Button loading={busy}
       title={(s.pending_applications ?? 0) > 0
         ? `Review ${s.pending_applications} ${plural(s.pending_applications!, 'ask', 'asks')}`
-        : s.cook_family && s.delivery_family
-          ? 'Manage this Signup' : 'Assign a family'}
+        : 'Assign family'}
       onPress={() => navigation.navigate('ShiftManage', { shiftId: s.id })} />;
   } else if (canAsk && chosenAskRole) {
     primary = <Button loading={busy}
-      title={chosenAskRole === 'cook_delivery' ? 'Host this signup'
-        : chosenAskRole === 'cook' ? 'Sign up to cook'
-          : 'Deliver meals'}
+      title="Sign up"
       onPress={() => void confirmServe(chosenAskRole, 'ask')} />;
   } else if (canJoinParty && party) {
     primary = <GuestAskForm party={party} onDone={onDone} />;
+  } else if (stage === 'confirmed' && !isPast && (isHost || canManage)) {
+    primary = <Button title="Invite others" loading={busy}
+      onPress={() => party
+        ? navigation.navigate('PartyDetail', { partyId: party.id })
+        : navigation.navigate('MenuPartyCard', { shiftId: s.id })} />;
   } else {
-    // Approved mock: every card carries one clear action. When no
-    // serve/manage action applies, View signup opens the details.
-    primary = <Button title={detailOpen ? 'Hide signup' : 'View signup'}
-      onPress={() => setDetailOpen(!detailOpen)} />;
+    primary = null;
   }
 
   // Designer-mock ranking: status pill and accent bar lead the card,
@@ -473,6 +474,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     : s.meals_needed ? `${s.meals_needed} meals` : '';
   return (
     <Card accent={accent}>
+      <Pressable accessibilityRole="button"
+        accessibilityLabel={`${detailOpen ? 'Hide' : 'View'} signup details, ${s.shelter?.name ?? 'Signup'}, ${formatDate(s.date)}`}
+        onPress={() => setDetailOpen(!detailOpen)}>
       <View style={{ gap: layout.gap }}>
         <View style={{ gap: 2 }}>
           <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
@@ -480,21 +484,31 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             textTransform: 'uppercase' }}>
             {formatDate(s.date)}
             {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-            {mealsText ? ` · ${mealsText}` : ''}
+            {mealsText ? ` · ${mealsText}` : ''} {detailOpen ? '⌃' : '›'}
           </Text>
           <Text style={{ fontFamily: fonts.bold, color: colors.text,
             fontSize: layout.title,
             lineHeight: layout.title * 1.25 }}>
             {grouped
-              ? `${s.shelter?.name ?? 'Signup'} + ${linked.length} `
-                + plural(linked.length, 'shelter', 'shelters')
+              ? linked.length === 1
+                ? `${s.shelter?.name ?? 'Signup'} + ${linked[0].name}`
+                : `${s.shelter?.name ?? 'Signup'} + ${linked.length} more`
               : s.shelter?.name ?? 'Signup'}
           </Text>
+          {grouped ? (
+            <Text style={{ fontFamily: fonts.regular,
+              color: colors.muted, fontSize: layout.small }}>
+              {[`${s.shelter?.name ?? 'Primary'} ${s.meals_needed ?? 0}`,
+                ...linked.map((g) => `${g.name} ${g.meals_needed}`)]
+                .join(' · ')}
+            </Text>) : null}
           {/* Pill below the title (approved mock): never overlaps a
               long shelter name, status stays one short phrase. */}
-          <View style={{ flexDirection: 'row' }}>
-            <Chip label={statusText} />
-          </View>
+          {!['Needs a family', 'Driver needed', 'Cook needed',
+            'Confirmed'].includes(statusText) ? (
+            <View style={{ flexDirection: 'row' }}>
+              <Chip label={statusText} />
+            </View>) : null}
           {isHost || isDelivery ? (
             <Text style={typography.small}>
               {isHost ? 'Your family cooks' : 'Your family delivers'}
@@ -514,7 +528,13 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           emptyLabel: 'Needs host',
           name: s.cook_family
             ? displayName(s.cook_family.name, 'host family') : undefined,
-          avatar: s.cook_family ? (
+          avatar: !s.cook_family ? (
+            <View style={{ width: 32, height: 32, borderRadius: 16,
+              borderWidth: 1.5, borderStyle: 'dashed',
+              borderColor: colors.maroon, alignItems: 'center',
+              justifyContent: 'center' }}>
+              <Text style={{ fontFamily: fonts.bold,
+                color: colors.maroon }}>?</Text></View>) : s.cook_family ? (
             <FamilyAvatar name={displayName(s.cook_family.name, 'host family')}
               avatarUrl={s.cook_family.avatar_url} size={32} />) : undefined,
         }}
@@ -524,10 +544,17 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           name: s.delivery_family
             ? displayName(s.delivery_family.name, 'delivery family')
             : undefined,
-          avatar: s.delivery_family ? (
+          avatar: !s.delivery_family ? (
+            <View style={{ width: 32, height: 32, borderRadius: 16,
+              borderWidth: 1.5, borderStyle: 'dashed',
+              borderColor: colors.maroon, alignItems: 'center',
+              justifyContent: 'center' }}>
+              <Text style={{ fontFamily: fonts.bold,
+                color: colors.maroon }}>?</Text></View>) : s.delivery_family ? (
             <FamilyAvatar name={displayName(s.delivery_family.name, 'delivery family')}
               avatarUrl={s.delivery_family.avatar_url} size={32} />) : undefined,
         }} />
+      </Pressable>
       {/* Contributing people: overlapping profile-pic circles for
           host, delivery and accepted joiners (adults only, from
           the API; older backend falls back to the two families). */}
@@ -579,7 +606,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ))}
         </Pressable>
       ) : null}
-      {grouped ? (<>
+      {grouped && detailOpen ? (<>
         <Text style={typography.small}>
           One grouped Signup:{' '}
           {[`${s.shelter?.name ?? 'Primary'} (${s.meals_needed ?? 0})`,
@@ -660,12 +687,13 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             ? 'You offered — waiting for confirm'
             : 'Substitute found — confirm'} /> : null}
       </View>
-      {s.cook_family ? (
+      {s.cook_family && !isPast && stage === 'confirmed' ? (
         <Text style={typography.small}>
           Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'host to choose'}
         </Text>
       ) : null}
-      {s.delivery_details && (isDelivery || isHost || canManage) ? (
+      {s.delivery_details && String(s.date) === localTodayISO()
+        && (isDelivery || isHost || canManage) ? (
         <View style={{ gap: 2 }}>
           <Text style={typography.small}>
             Pickup: {s.delivery_details.pickup.address
@@ -757,8 +785,15 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           onPress={() => navigation.navigate('PhotoUpload',
             { shiftId: s.id, partyId: s.party_id ?? undefined })} />
       ) : null}
-      <TextLink title={detailOpen ? 'Hide details' : 'Details · cook together · menu · substitute'}
-        onPress={() => setDetailOpen(!detailOpen)} />
+      {/* State secondary actions */}
+      {stage === 'confirmed' && !isPast && (isHost || canManage) ? (
+        <TextLink title="Menu & supplies"
+          onPress={() => navigation.navigate('MenuPartyCard',
+            { shiftId: s.id })} />) : null}
+      {String(s.date) === localTodayISO() && stage === 'confirmed'
+        && (isDelivery || isHost || canManage) ? (
+        <TextLink title="Delivery route"
+          onPress={() => setDetailOpen(true)} />) : null}
       {detailOpen ? (
         <View style={{ gap: 4 }}>
           {party ? (<>
@@ -1328,21 +1363,12 @@ export function ShiftsScreen({ route }: {
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center',
         gap: layout.gap }}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
-            fontSize: layout.eyebrow, letterSpacing: 0.8,
-            textTransform: 'uppercase' }}>Host · Join · Deliver</Text>
-          <Text style={typography.largeTitle}>Signups</Text>
-        </View>
+        <Text style={{ flex: 1, fontFamily: fonts.bold,
+          color: colors.text, fontSize: layout.title * 1.35 }}>Signups</Text>
         {circleButton('Add', '+', () => setPlusOpen(true))}
         {circleButton('Filter and sort', '≡', () => setFilterOpen(true),
           appliedCount || undefined)}
       </View>
-      <Text style={typography.small}>
-        {currentProgram?.brand_name ?? currentProgram?.name ?? ''}
-        {' · '}{organizerLabel(currentProgram)}. One list for serving,
-        cooking together, substitutes and delivery.
-      </Text>
       {/* Month pager: forward into coming months, back into
           history. Smaller month label (Kamal, Dec 25). */}
       <View style={{ flexDirection: 'row', alignItems: 'center',
@@ -1367,6 +1393,8 @@ export function ShiftsScreen({ route }: {
               : isPastMonth ? 'Past month' : 'Coming month'}
           </Text>
         </View>
+        <Chip label={`Sort: ${sortLabel} ${sortDir === 'asc' ? '↑' : '↓'}`}
+          onPress={() => setFilterOpen(true)} />
         {!isCurrentMonth ? (
           <Chip label="Today"
             onPress={() => setMonth({ y: curY, m: curM - 1 })} />
@@ -1395,15 +1423,11 @@ export function ShiftsScreen({ route }: {
           gap: layout.gap }}>
           <Text style={{ flex: 1, fontFamily: fonts.regular,
             color: colors.muted, fontSize: layout.small }}>
-            {appliedCount} {plural(appliedCount, 'filter', 'filters')}
-            {' · matching '}{matchMode === 'all' ? 'all' : 'any'}
+            matching {matchMode === 'all' ? 'all' : 'any'}
           </Text>
           <TextLink title="Clear all" onPress={clearFilters} />
         </View>
       </>) : null}
-      <TextLink
-        title={`Sort: ${sortLabel} ${sortDir === 'asc' ? '↑' : '↓'}`}
-        onPress={() => setFilterOpen(true)} />
       {bundle.loading ? <Loading />
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
