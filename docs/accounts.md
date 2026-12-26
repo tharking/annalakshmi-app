@@ -15,7 +15,7 @@ the service's secret manager / environment variables (see
 | Meta / WhatsApp | Business portfolio **Annalakshmi**; WhatsApp Business account **Annalakshmi**; developer app **Annalakshmi** | WhatsApp Cloud API sign-in codes and utility templates, business profile | Active; App Review approved |
 | Google (dev) | `annalakshmi.app.dev@gmail.com` | Development Google account; current Google Play account (below) | Created; Google Voice number was not assigned |
 | Expo / EAS | Signed in with GitHub `tharking`; organisation `tharkings-team`; project `annalakshmi-alpha` | Alpha internal builds, OTA updates, push registration | Project created; repo linked with EAS project ID (PR #60); alpha Android APK built Dec 25, 2026 |
-| Apple Developer / App Store | Kamal Choudhary, individual enrolment; Apple Account `annalakshmi.app.dev@gmail.com` (same dev account as Google Play) | iOS builds, TestFlight, App Store | **Enrolled Dec 25, 2026**: US$99/year individual membership paid, auto-renew on, order W1626973951. Seller/developer name is **Kamal Choudhary**: Apple shows an individual account holder's exact legal name and does not allow a different display name such as Nakul & Kamal Choudhary. **Activated Dec 25, 2026**; team `C28PNB3KWY`. Bundle ID `org.sewaseattle.annalakshmi` registered; App Store Connect app record created (`ascAppId` `6852229426`) with draft metadata, screenshots, and privacy saved. Not submitted for review; no TestFlight build yet, Apple signing credentials still need Kamal |
+| Apple Developer / App Store | Kamal Choudhary, individual enrolment; Apple Account `annalakshmi.app.dev@gmail.com` (same dev account as Google Play) | iOS builds, TestFlight, App Store | **Enrolled Dec 25, 2026**: US$99/year individual membership paid, auto-renew on, order W1626973951. Seller/developer name is **Kamal Choudhary**: Apple shows an individual account holder's exact legal name and does not allow a different display name such as Nakul & Kamal Choudhary. **Activated Dec 25, 2026**; team `C28PNB3KWY`. Bundle ID `org.sewaseattle.annalakshmi` registered; App Store Connect app record created (`ascAppId` `6852229426`) with draft metadata, screenshots, and privacy saved. Not submitted for review; TestFlight build 5 uploaded Dec 25, 2026 and processing in App Store Connect |
 | Google Play (Parth attempt) | `zorro.parth@gmail.com`; developer name **Parth Choudhary** | Android internal testing and Play Store | Account created Dec 25, 2026; identity verification pending. Age risk: Parth is 12, so verification may not pass. Do not rely on this account until Google approves it |
 | Google Play (Kamal original) | `kamal.choudhary@gmail.com`; developer name **Kamal Choudhary** | Former Play developer account | Closed Jul 26, 2022 for inactivity. Google says it cannot be reactivated, and a new developer account cannot be created under the same Google account. The developer name **Kamal Choudhary** is already registered, so it cannot be reused |
 | Google Play (current) | `annalakshmi.app.dev@gmail.com`; developer name **Nakul & Parth Choudhary**; payments/legal profile **Kamal Choudhary** (Kamal's name and card) | Android internal testing and Play Store | Account created Dec 25, 2026; $25 registration fee paid. Trader status declared **Non-trader**; identity verified, Android-device verification done, and contact phone verified Dec 25, 2026. Android draft app **Annalakshmi** (`org.sewaseattle.annalakshmi`) created Dec 25, 2026; internal-testing AAB, store listing, real-UI screenshots, and declarations saved as draft. Not rolled out to testers, not sent for review, not production-published |
@@ -51,12 +51,12 @@ the service's secret manager / environment variables (see
   devices. App Store Connect app record exists (`ascAppId`
   `6852229426`, team `C28PNB3KWY`, bundle ID registered;
   draft metadata, screenshots, and privacy saved Dec 25,
-  2026, not submitted). First TestFlight build still needs
-  Apple credentials for EAS signing (interactive Apple sign-in by
-  Kamal, or an App Store Connect API key stored in EAS
-  secrets), and an APNs key for iOS push (EAS can create it
-  during that same interactive sign-in). None of those
-  credentials belong in this repo. See
+  2026, not submitted). EAS signing credentials were set up
+  with an App Store Connect API key (stored outside this repo);
+  TestFlight build 5 was uploaded Dec 25, 2026 and is
+  processing in App Store Connect. Internal testers still need
+  adding once processing finishes. None of those credentials
+  belong in this repo. See
   [release-tracks.md](release-tracks.md).
 - WhatsApp sender/profile details are in
   [whatsapp-setup.md](whatsapp-setup.md). Keep phone numbers out

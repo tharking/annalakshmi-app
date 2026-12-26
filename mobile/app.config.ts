@@ -76,6 +76,7 @@ const config: ExpoConfig = {
     favicon: './assets/favicon.png',
   },
   plugins: [
+    './plugins/withIosDeploymentTarget',
     'expo-secure-store',
     ['expo-image-picker', {
       // iOS purpose strings, shown only when the person taps
