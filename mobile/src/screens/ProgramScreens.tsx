@@ -131,7 +131,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
         onChangeText={setOrgName} placeholder="e.g. Priya Sharma" />
       <TextField label="New organizer mobile number" value={orgPhone}
         onChangeText={setOrgPhone} keyboardType="phone-pad"
-        placeholder="+1 425 555 0123" />
+        placeholder="Mobile number" />
       <Button title="Add organizer" loading={busy}
         onPress={() => void act('add_organizer', orgPhone.trim(),
           'Organizer added. They see the organizer view when '
@@ -159,7 +159,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
         ))}
       <TextField label="Mobile number to block" value={blockPhone}
         onChangeText={setBlockPhone} keyboardType="phone-pad"
-        placeholder="+1 425 555 0123" />
+        placeholder="Mobile number" />
       <Button title="Block number" variant="danger" loading={busy}
         onPress={() => void (async () => {
           if (await confirmAction('Block this number?',
@@ -191,7 +191,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
         ))}
       <TextField label="Mobile number to invite to beta" value={betaPhone}
         onChangeText={setBetaPhone} keyboardType="phone-pad"
-        placeholder="+1 425 555 0123" />
+        placeholder="Mobile number" />
       <Button title="Add to beta list" loading={busy}
         onPress={() => void act('beta_add', betaPhone.trim(),
           'Added to the beta list. They can sign in on the beta '
