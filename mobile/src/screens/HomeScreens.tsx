@@ -21,6 +21,7 @@ import { NotificationBell } from '../components/NotificationBell';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts, radius, spacing, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
@@ -692,7 +693,7 @@ export function HomeScreen() {
   const slug = currentProgram?.slug;
   const summary = useAsync(
     () => (slug ? api.homeSummary(slug) : Promise.resolve(undefined)),
-    [slug]);
+    [slug], { pollMs: LIST_POLL_MS });
   // Onboarding resume: AuthContext exposes no setup state, so derive
   // it from family + shelter membership. Dismissal is local only.
   // null = dismissal not loaded yet: never flash the nag, then hide it.
@@ -799,7 +800,8 @@ export function HomeScreen() {
   const partyJoinHidden = Math.max(0,
     (coord?.totals.party_join_pending ?? 0) - partyJoinShown);
   return (
-    <Screen>
+    <Screen onRefresh={() => void summary.reload()}
+      refreshing={summary.refreshing}>
       <View style={styles.homeHeader}>
         <Text style={{ fontFamily: fonts.bold, fontSize: layout.eyebrow,
           letterSpacing: 1.1, textTransform: 'uppercase',
@@ -1116,7 +1118,6 @@ export function HomeScreen() {
                 onAction={() => navigation.navigate(
                   hasFamily ? 'MyShelters' : 'FamilyProfile')} />
             ) : null}
-            <Button title="Refresh" variant="ghost" onPress={summary.reload} />
           </>
         )}
     </Screen>

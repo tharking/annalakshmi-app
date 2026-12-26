@@ -20,6 +20,7 @@ import {
 } from '../components/guardrails';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
@@ -1166,7 +1167,7 @@ export function ShiftsScreen({ route }: {
       deliveryRuns: pick<DeliveryRun[]>(5, []),
       family: pick(6, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
     };
-  }, [slug, hasFamily, monthKey]);
+  }, [slug, hasFamily, monthKey], { pollMs: LIST_POLL_MS });
   const data = bundle.data;
   // One card per grouped Signup: linked shifts never list separately.
   const sorted = [...new Map(
@@ -1416,7 +1417,8 @@ export function ShiftsScreen({ route }: {
   );
 
   return (
-    <Screen>
+    <Screen onRefresh={() => void bundle.reload()}
+      refreshing={bundle.refreshing}>
       {/* Breathing space at top, inside the scroll content so it
           scrolls away — not a fixed header band (Kamal, Dec 25). */}
       <View style={{ flexDirection: 'row', alignItems: 'center',
@@ -1529,7 +1531,6 @@ export function ShiftsScreen({ route }: {
                   onPress={() => setShowCount(showCount + 30)} />
               ) : null}
             </>)}
-      <TextLink title="Refresh" onPress={bundle.reload} />
       {sheet(plusOpen, () => setPlusOpen(false), 'Add', (<>
         {plusRow('Host a signup', 'Cook for an open Signup',
           () => {
