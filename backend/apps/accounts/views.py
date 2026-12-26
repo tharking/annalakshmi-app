@@ -34,6 +34,18 @@ def staging_code_shown(program=None):
     return resolve_whatsapp(program).source == "console"
 
 
+def _otp_throttled(request, phone):
+    from .throttle import otp_rate_limited
+
+    if otp_rate_limited(request, phone):
+        return Response(
+            {"detail": "Too many code requests. Please wait and try again.",
+             "code": "otp_rate_limited",
+             "retry_after": settings.OTP_IP_THROTTLE_WINDOW_SECONDS},
+            status=429)
+    return None
+
+
 def _otp_error_response(exc):
     data = {"detail": exc.message}
     if exc.code:
@@ -64,6 +76,9 @@ class OTPRequestView(APIView):
         if gate:
             return Response({"detail": gate[0], "code": gate[1]},
                             status=403)
+        throttled = _otp_throttled(request, phone)
+        if throttled:
+            return throttled
         try:
             challenge, code = request_otp(phone, program=program)
         except OTPError as exc:
@@ -124,6 +139,9 @@ class OTPVerifyView(APIView):
         if gate:
             return Response({"detail": gate[0], "code": gate[1]},
                             status=403)
+        throttled = _otp_throttled(request, phone)
+        if throttled:
+            return throttled
         try:
             result = verify_otp_detailed(
                 phone, code, program=program,

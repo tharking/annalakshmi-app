@@ -113,7 +113,13 @@ class ConsoleProvider:
               template_kind=None):
         from .models import NotificationLog
 
-        logger.info("[whatsapp:console] to=%s template=%s body=%s", phone, template, body)
+        # Never log phone/body/code (issue #4): masked number,
+        # template name, and body length only. NotificationLog row
+        # keeps the full record for authorized admin views.
+        from apps.core.utils import mask_phone
+
+        logger.info("[whatsapp:console] to=%s template=%s body_len=%s",
+                    mask_phone(phone), template, len(body or ""))
         return NotificationLog.objects.create(
             user=user, program=program, phone=phone, template=template, body=body,
             payload=payload or {}, status=NotificationLog.Status.DEV,
