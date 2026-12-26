@@ -178,12 +178,11 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         self.user = make_user("+14255550200", "Asha")
         self.family, self.member = make_family(
             "Demo Test Family", phone="+14255550200", user=self.user)
-        self.member.date_of_birth = date(1990, 5, 4)
         self.member.instagram_id = "@asha.example"
         self.member.save()
         self.child = FamilyMember.objects.create(
             family=self.family, name="Kid", relationship="child",
-            date_of_birth=date(timezone.localdate().year - 9, 1, 1))
+            is_minor_override=True)
         self.other = make_user("+14255550201", "Other")
         make_family("Other Family", phone="+14255550201", user=self.other)
 
@@ -211,7 +210,7 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         row = [p for p in resp.data if p["id"] == str(party.id)][0]
         self.assertIsNone(row["address"])  # not accepted yet
         blob = str(resp.data)
-        for secret in ["1990", "@asha.example", "+14255550200", "1 Private Ln"]:
+        for secret in ["@asha.example", "+14255550200", "1 Private Ln"]:
             self.assertNotIn(secret, blob)
 
     def test_party_address_after_host_accepts_and_join_counts(self):
@@ -236,16 +235,20 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         row = self.client.get("/api/v1/parties/").data[0]
         self.assertEqual(row["address"], "1 Private Ln")
 
-    def test_minor_cannot_be_invited_and_consents_stay_off(self):
+    def test_minor_cannot_be_invited_and_optouts_forced_on(self):
         self.auth(self.user)
         resp = self.client.post(
             f"/api/v1/families/me/members/{self.child.id}/invite/", {}, format="json")
         self.assertEqual(resp.status_code, 400)
         resp = self.client.patch(
             f"/api/v1/families/me/members/{self.child.id}/",
-            {"consents": {"birthday": True, "social_tagging": True}}, format="json")
+            {"consents": {"hide_phone": False, "no_tagging": False,
+                          "birthday": True, "photo": True}},
+            format="json")
         self.assertEqual(resp.status_code, 200)
-        self.assertTrue(all(not c["granted"] for c in resp.data["consents"]))
+        kinds = {c["kind"]: c["granted"] for c in resp.data["consents"]}
+        # Minors always opted out; old kinds ignored.
+        self.assertEqual(kinds, {"hide_phone": True, "no_tagging": True})
 
     def test_create_family_and_member_flow(self):
         solo = make_user("+14255550299", "Solo")
@@ -662,12 +665,13 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
         child = FamilyMember.objects.create(
             family=fam, name="Kid", relationship="child",
             facebook_id="fb.kid", is_minor_override=True)
-        Consent.objects.create(member=child, kind="social_tagging", granted=True)
+        Consent.objects.create(member=child, kind="no_tagging", granted=True)
         post = self._draft_post(family=fam)
-        # No consent from the adult yet; minor is never tagged.
+        # Tagging allowed by default; auto-tagging still never
+        # happens (FB/IG IDs no longer collected), minor never tagged.
         self.assertEqual(consented_tags(post, "facebook"), [])
-        Consent.objects.create(member=member, kind="social_tagging", granted=True)
-        self.assertEqual(consented_tags(post, "facebook"), [])  # FB/IG IDs no longer collected
+        Consent.objects.create(member=member, kind="no_tagging", granted=True)
+        self.assertEqual(consented_tags(post, "facebook"), [])
 
 
 class HealthzTests(AnnalakshmiAPITestCase):

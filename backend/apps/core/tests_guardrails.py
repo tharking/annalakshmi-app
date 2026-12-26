@@ -6,7 +6,7 @@ routing to a parent/guardian contact."""
 import hashlib
 import hmac
 import json
-from datetime import date, timedelta
+from datetime import timedelta
 
 from django.test import override_settings
 from django.utils import timezone
@@ -33,7 +33,7 @@ from apps.programs.models import (
     ProgramSupervisor,
 )
 from apps.recognition.models import RecognitionPost
-from apps.recognition.services import birthday_wishes_due, consented_tags
+from apps.recognition.services import consented_tags
 from apps.shelters.models import Shelter
 from apps.shifts.models import ServiceRecord, Shift
 from apps.shifts.services import assign_family, send_due_reminders
@@ -307,7 +307,7 @@ class OptInAttestationTests(GuardrailFixture):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(send_due_reminders(today=self.today), 1)
 
-    def test_supervisor_create_direct_with_basis_and_unverified(self):
+    def test_supervisor_create_direct_with_basis_dob_ignored(self):
         auth(self.client, self.supervisor)
         resp = self.client.post(
             f"/api/v1/programs/{self.program.slug}/members/",
@@ -318,7 +318,7 @@ class OptInAttestationTests(GuardrailFixture):
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["whatsapp_opt_in"]["status"], "attested")
         member = FamilyMember.objects.get(phone="+14255554094")
-        self.assertFalse(member.date_of_birth_verified)
+        self.assertIsNone(member.date_of_birth)  # DOB not collected
         self.assertEqual(member.facebook_id, "")  # not collected
         self.assertEqual(member.profile_details_source, "supervisor_create")
 
@@ -426,8 +426,8 @@ class DuplicateReviewTests(GuardrailFixture):
             url, {"action": "discard"}, format="json").status_code, 400)
 
 
-class UnverifiedDetailsTests(GuardrailFixture):
-    def test_unverified_social_not_tagged_verified_tagged(self):
+class RemovedDetailsTests(GuardrailFixture):
+    def test_social_and_dob_not_collected_no_auto_tag(self):
         self.upload([{"name": "Tag Parent", "phone": "4255554090",
                       "facebook_id": "fb.supplied",
                       "date_of_birth": "1990-05-04"}],
@@ -435,7 +435,8 @@ class UnverifiedDetailsTests(GuardrailFixture):
         family = Family.objects.get(name="Tag Parent")
         member = family.members.get()
         self.assertEqual(member.facebook_id, "")  # not collected
-        Consent.objects.create(member=member, kind="social_tagging",
+        self.assertIsNone(member.date_of_birth)
+        Consent.objects.create(member=member, kind="no_tagging",
                                granted=True)
         post = RecognitionPost.objects.create(
             title="Thanks", body="Thanks", family=family,
@@ -445,20 +446,6 @@ class UnverifiedDetailsTests(GuardrailFixture):
         member.save(update_fields=["facebook_id_verified"])
         self.assertEqual(consented_tags(post, "facebook"), [])
 
-    def test_birthday_skips_unverified_dob(self):
-        family, member = make_family("Birthday Family",
-                                     phone="+14255554089")
-        join_program(family, self.program)
-        member.date_of_birth = date(1990, self.today.month, self.today.day)
-        member.save()
-        Consent.objects.create(member=member, kind="birthday",
-                               granted=True)
-        self.assertEqual(birthday_wishes_due(today=self.today), [])
-        member.date_of_birth_verified = True
-        member.save(update_fields=["date_of_birth_verified"])
-        due = birthday_wishes_due(today=self.today)
-        self.assertEqual([d["member_id"] for d in due], [str(member.id)])
-        self.assertNotIn("year", due[0])
 
 
 class MinorRoutingTests(GuardrailFixture):
@@ -467,7 +454,7 @@ class MinorRoutingTests(GuardrailFixture):
         FamilyMember.objects.create(
             family=family, name="Kid", relationship="child",
             phone=f"+142555540{phone_suffix}", is_primary=True,
-            date_of_birth=date(self.today.year - 12, 1, 1))
+            is_minor_override=True)
         parent = FamilyMember.objects.create(
             family=family, name="Parent", relationship="parent",
             phone=f"+142555541{phone_suffix}", is_primary=False)
@@ -488,7 +475,7 @@ class MinorRoutingTests(GuardrailFixture):
         FamilyMember.objects.create(
             family=family, name="Kid", relationship="child",
             phone="+14255554087", is_primary=True,
-            date_of_birth=date(self.today.year - 12, 1, 1))
+            is_minor_override=True)
         join_program(family, self.program)
         ensure_opt_in(self.program, family, status="attested",
                       basis=DEFAULT_ATTESTATION_BASIS,
@@ -527,8 +514,7 @@ class ClaimGuardrailTests(GuardrailFixture):
         member = family.members.get()
         self.assertIsNotNone(member.user)
         self.assertTrue(member.phone_verified)  # OTP verifies phone
-        # DOB/social remain unverified until the person confirms.
-        self.assertFalse(member.date_of_birth_verified)
+        self.assertIsNone(member.date_of_birth)  # not collected
         self.assertEqual(member.facebook_id, "")  # not collected
         event = VolunteerClaimEvent.objects.get(family=family)
         self.assertTrue(event.name_mismatch)
@@ -537,13 +523,11 @@ class ClaimGuardrailTests(GuardrailFixture):
         self.assertTrue(NotificationLog.objects.filter(
             phone=self.supervisor.phone, template="volunteer_claimed",
             reference_id=str(event.id)).exists())
-        # The person confirms their own details.
+        # confirm-details endpoint is gone with DOB removal.
         resp = self.client.post(
             f"/api/v1/families/me/members/{member.id}/confirm-details/",
             {"confirm": ["date_of_birth"]}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        member.refresh_from_db()
-        self.assertTrue(member.date_of_birth_verified)
+        self.assertEqual(resp.status_code, 404)
         # Supervisor sees the claim and revokes the link pending review.
         auth(self.client, self.supervisor)
         listing = self.client.get(

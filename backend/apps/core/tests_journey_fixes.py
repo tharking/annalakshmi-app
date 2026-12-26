@@ -147,14 +147,15 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.data["phone"], "")
         self.assertTrue(resp.data["phone_stripped_for_minor"])
         self.assertTrue(Family.objects.filter(pk=other.pk).exists())
-        # DOB-under-18 also strips.
-        dob = self.today.replace(year=self.today.year - 10).isoformat()
+        # DOB is ignored now; child flag is what strips the phone.
         resp = self.client.post("/api/v1/families/me/members/", {
             "name": "Kid Two", "relationship": "child",
-            "phone": "+14255550607", "date_of_birth": dob},
+            "phone": "+14255550607", "is_minor_override": True,
+            "date_of_birth": "2016-01-01"},
             format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["phone"], "")
+        self.assertNotIn("date_of_birth", resp.data)
 
     def test_minor_record_cannot_be_claimed_by_otp(self):
         family, _ = make_family("Kid Family", phone="+14255550608")

@@ -644,20 +644,13 @@ export interface MetaConnectSelectResult {
 export interface Consent { id?: Id; kind: string; granted: boolean; }
 export interface FamilyMember {
   id?: Id; name: string; relationship?: string; phone?: string;
-  date_of_birth?: string;
   whatsapp_id?: string; is_minor?: boolean; is_minor_override?: boolean | null;
   /** Only after the user confirms combining two families into one. */
   confirm_merge?: boolean; merged?: boolean; already_member?: boolean;
   phone_stripped_for_minor?: boolean; detail?: string;
   is_primary?: boolean; phone_verified?: boolean; profile_complete?: boolean;
-  /** Supervisor-supplied DOB/FB/IG stay unverified (no tagging, no
-   * birthday wish) until the person confirms their own details. */
-  date_of_birth_verified?: boolean; profile_details_source?: string;
+  profile_details_source?: string;
   consents?: Consent[];
-}
-/** confirm-details response: the member plus which fields verified. */
-export interface ConfirmDetailsResult extends FamilyMember {
-  confirmed_fields?: string[];
 }
 /** Privacy-safe family search result: name/city/adult first names
  * only. Never a phone, address, email, or a child's name. */

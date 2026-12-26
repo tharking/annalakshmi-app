@@ -217,9 +217,9 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_delivery_details(self, obj) -> dict | None:
         """Pickup + drop-off for the delivery family (and host /
-        organizer): pickup address/time, host contact only when the
-        host member consented to share their phone with the shift
-        team, and each shelter's drop-off address/contact/meals.
+        organizer): pickup address/time, host contact (visible to
+        the Signup team by default unless that member turned on
+        hide_phone), and each shelter's drop-off details.
         Nobody else sees any of this."""
         primary = self._primary(obj)
         grouped = self._grouped(obj)
@@ -242,9 +242,10 @@ class ShiftSerializer(serializers.ModelSerializer):
                           else (cook.home_address if cook else ""))
         host_contact = None
         if cook is not None:
-            member = cook.members.filter(
-                consents__kind="contact_sharing",
-                consents__granted=True).exclude(phone="").first()
+            member = cook.members.exclude(phone="").exclude(
+                consents__kind="hide_phone",
+                consents__granted=True).order_by(
+                "-is_primary", "name").first()
             if member is not None:
                 host_contact = {"name": member.name,
                                 "phone": member.phone}

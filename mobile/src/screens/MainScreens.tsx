@@ -1952,12 +1952,16 @@ export function ProfilePrivacyScreen() {
             onPress={() => navigation.navigate(
               hasFamily || isVolunteer ? 'FamilyProfile' : 'JoinProgram')} />
           <Text style={typography.small}>
-            Who sees what: your address and phone are visible only to
-            your lead and shelter organizers and that Signup&apos;s
-            cooking and delivering families. Date of birth stays
-            private unless you turn sharing on. Children under 18 are
-            never shown publicly. A host family&apos;s address is
-            shared only after they accept a family who asked to join.
+            Who sees what: organizers see your phone to coordinate.
+            Your Signup team sees your number unless you turn on
+            &ldquo;Hide my number&rdquo; in Privacy choices. Tagging
+            in thank-you posts is allowed unless you turn on
+            &ldquo;Do not tag me&rdquo;. No photo setting: when pics
+            are uploaded, the uploader confirms everyone pictured
+            consented to sharing. Pickup address is shared only for
+            that Signup with the delivery family, accepted cooking
+            guests, and organizers. Children under 18 are never
+            shown publicly.
           </Text>
         </Card>
       ) : null}

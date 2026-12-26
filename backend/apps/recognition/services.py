@@ -51,8 +51,9 @@ def generate_recognition_posts(shelter=None, publish=False, program=None):
     """Draft one post per award tier present (coordinator reviews, then publishes).
 
     Every post carries the public signup link so social readers can join.
-    Only family names appear: no phone/DOB/social IDs are ever put in a post
-    (tagging happens on the social platform only with member consent).
+    Only family names appear: no phone/social IDs are ever put in a post.
+    Tagging is allowed by default unless a member turned on the
+    no_tagging opt-out; organizers honor that when tagging manually.
     """
     program = program or (shelter.program if shelter else None)
     rankings = award_rankings(shelter=shelter, program=program)
@@ -86,7 +87,9 @@ def generate_recognition_posts(shelter=None, publish=False, program=None):
 
 def consented_tags(post, channel):
     """FB/IG usernames are no longer collected (Dec 21, 2026), so
-    posts are never auto-tagged; organizer tags manually if known."""
+    posts are never auto-tagged. Tagging is allowed by default;
+    a member's no_tagging opt-out must be honored by the organizer
+    tagging manually."""
     return []
 
 
@@ -137,27 +140,3 @@ def publish_recognition_post(post, channels=("facebook", "instagram")):
         post.save(update_fields=["status", "published_at", "updated_at"])
     return results
 
-
-def birthday_wishes_due(today=None, program=None):
-    """Members due a birthday wish today: verified DOB only.
-
-    Supervisor-supplied (unverified) DOBs are skipped until the person
-    claims and confirms their own details; minors and members without
-    birthday consent are skipped too. Month/day only — the year is
-    never exposed. Returns [{member_id, family_id, name, month, day}].
-    """
-    from apps.families.models import FamilyMember
-
-    today = today or timezone.localdate()
-    qs = FamilyMember.objects.filter(
-        date_of_birth__isnull=False, date_of_birth_verified=True,
-        date_of_birth__month=today.month, date_of_birth__day=today.day,
-        consents__kind="birthday", consents__granted=True,
-    ).select_related("family").distinct()
-    if program is not None:
-        qs = qs.filter(
-            family__program_memberships__program=program,
-            family__program_memberships__status="active").distinct()
-    return [{"member_id": str(m.id), "family_id": str(m.family_id),
-             "name": m.name, "month": today.month, "day": today.day}
-            for m in qs if not m.is_minor]

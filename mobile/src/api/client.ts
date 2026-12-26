@@ -3,7 +3,7 @@ import { storage } from '../utils/storage';
 import type {
   AccessSettings,
   ActionLink, Award, ChannelConfig, ChannelTestResult, ClaimEvent,
-  ClaimEventAction, ConfirmDetailsResult, CoordinatorAssignment,
+  ClaimEventAction, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
   FamilyJoinRequest, FamilyMember, FamilyMergeResult,
   FamilySearchResult, HistoryImportBatch, Id,
@@ -256,15 +256,6 @@ export const api = {
     request<unknown>(`families/me/members/${memberId}/`, { method: 'DELETE' }),
   updateMemberConsents: (memberId: Id, body: Record<string, boolean>) =>
     request<unknown>(`families/me/members/${memberId}/consents/`, { method: 'POST', body }),
-  /** Confirm your OWN date of birth (supervisor-supplied values stay
-   * unverified until then). Only the claimed person themselves can
-   * verify; confirming someone else's details is refused (403). */
-  confirmMyDetails: (memberId: Id, body: {
-    confirm?: ('date_of_birth')[];
-    date_of_birth?: string;
-  }) => request<ConfirmDetailsResult>(
-    `families/me/members/${memberId}/confirm-details/`,
-    { method: 'POST', body }),
 
   // --- Programs & roles (program-first entry)
   myPrograms: () => list<Program>('programs/mine/'),
@@ -316,11 +307,10 @@ export const api = {
    * (name required; no login account is created). WhatsApp opt-in:
    * whatsapp_opt_in_basis / attest_whatsapp_opt_in records the
    * supervisor attestation; no basis -> unknown, no shift messages.
-   * Optional date of birth is stored unverified. */
+   */
   addProgramMember: (slug: string, body: {
     phone: string; name?: string; family_name?: string; email?: string;
     whatsapp_opt_in_basis?: string; attest_whatsapp_opt_in?: boolean;
-    date_of_birth?: string;
   }) => request<ProgramMembership & { whatsapp_opt_in?: WhatsAppOptIn }>(
     `programs/${enc(slug)}/members/`, { method: 'POST', body }),
   programMember: (slug: string, familyId: Id) =>

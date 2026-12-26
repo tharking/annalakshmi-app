@@ -145,7 +145,7 @@ carries only `claim_conflict: true`, never another family's details.
 | Shift assignments (assign/reassign/unassign cook & delivery) | ✅ | ✅ own shelter | ❌ |
 | Add/delete single shifts | ✅ | ✅ own shelter | ❌ |
 | Shelter-volunteer mapping for scheduling | ✅ program-wide | ✅ own shelter | join/leave self |
-| Program volunteer list (`GET /programs/<slug>/members/`) | ✅ | ✅ own program, read-only, privacy-safe (family id/name, membership status, shelter mappings; no phone/email/DOB/social/address) | ❌ (`403` in own program, `404` other program) |
+| Program volunteer list (`GET /programs/<slug>/members/`) | ✅ | ✅ own program, read-only, privacy-safe (family id/name, membership status, shelter mappings; no phone/email/social/address) | ❌ (`403` in own program, `404` other program) |
 | Shelter menus/recipes (selection from global library) | ✅ | ✅ own shelter | read |
 | Approve/edit/reject FB/IG recognition posts | ✅ program-wide | ✅ own shelter | ❌ |
 | Publish approved posts via providers | ✅ | ✅ own shelter | ❌ |
@@ -156,7 +156,7 @@ carries only `claim_conflict: true`, never another family's details.
 
 A coordinator listing program volunteers is read-only: adding, editing,
 importing, or removing volunteers stays supervisor-only. The list never
-carries phone/email/DOB/social/address; a coordinator who needs a
+carries phone/email/social/address; a coordinator who needs a
 family's phone for their own shelter uses that shelter's
 volunteer-mapping endpoint, where it is already allowed. A volunteer
 reads their own shelter join state via `GET /me/shelter-mappings/`
@@ -195,7 +195,7 @@ wrong-role access inside your program returns `403`.
   dedupe by phone re-checked at confirm). Columns: `name, phone,
   email?, shelter?` (shelter name/slug in this program; also maps
   the family to that shelter), `whatsapp_opt_in_basis?`,
-  `date_of_birth?/facebook_id?/instagram_id?` (unverified, below).
+  A `date_of_birth` column, if present, is ignored.
   Reports created/queued/errors; duplicate phones queue for merge
   review (below), never silent skip/merge.
 - **Deleting a volunteer** soft-removes the membership by default;
@@ -348,13 +348,7 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   shelter mapping + attestation applied to the existing family;
   memberships/history preserved, nothing deleted),
   `create_separate`, or `discard` — audit-logged on the row.
-- **Unverified supervisor-supplied details.** DOB and FB/IG IDs from
-  CSV/supervisor create are stored with `*_verified=false` and
-  `profile_details_source`; recognition tagging and birthday logic
-  skip unverified values. Claiming via OTP verifies the phone only;
-  DOB/social stay unverified until the person confirms their own
-  details (`POST families/me/members/<id>/confirm-details/`, or a
-  self edit — editing someone else never verifies theirs).
+- **Privacy opt-outs.** Phone visible to Signup team and organizers and tagging allowed by default; `hide_phone` / `no_tagging` opt-outs (both OFF) are honored. No DOB, birthday, or standing photo setting.
 - **Claim review.** Every claim writes a `VolunteerClaimEvent`
   (name-mismatch vs signup `name`, sensitive-history flag) visible
   to supervisors (`GET programs/<slug>/claim-events/`), who are

@@ -5,10 +5,8 @@ without writing; confirm re-parses the same payload and writes, so a
 stale preview can never create duplicates (dedupe re-checked at write).
 Columns (header row, case-insensitive): name, phone, email (optional),
 shelter / shelter_preference (optional, name or slug in this program),
-family_name (optional; defaults to name), area/city (optional),
-date_of_birth
-(optional, supervisor-supplied and therefore UNVERIFIED until the
-person claims and confirms them).
+family_name (optional; defaults to name), area/city (optional).
+A date_of_birth/dob column, if present, is ignored.
 
 Duplicate phones (already in this program, in another family, or
 repeated in the file) are never silently skipped/merged/duplicated:
@@ -18,7 +16,6 @@ and reports them as queued for a supervisor to resolve.
 import csv
 import io
 import re
-from datetime import date as date_cls
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -110,12 +107,7 @@ def classify_volunteer_rows(program, rows, default_basis=""):
                 validate_email(email)
             except ValidationError:
                 errors.append("email is not valid")
-        dob_raw = (row.get("date_of_birth") or row.get("dob") or "").strip()
-        if dob_raw:
-            try:
-                date_cls.fromisoformat(dob_raw)
-            except ValueError:
-                errors.append("date_of_birth must be YYYY-MM-DD")
+        # date_of_birth/dob columns are ignored (removed Dec 25, 2026).
         shelter = _shelter_for(program, shelter_pref) if shelter_pref else None
         if shelter_pref and shelter is None:
             errors.append(f"unknown shelter '{shelter_pref}' in this program")
@@ -271,14 +263,10 @@ def confirm_volunteer_rows(program, rows, actor, default_basis=""):
             contact_email=entry["email"],
             city=row.get("city", ""), area=row.get("area", ""),
             preferred_shelter=shelter)
-        dob_raw = (row.get("date_of_birth") or row.get("dob") or "").strip()
         FamilyMember.objects.create(
             family=family, user=None, name=entry["name"],
             relationship=FamilyMember.Relationship.SELF,
             phone=entry["phone"], is_primary=True,
-            # Supervisor-supplied profile details: unverified until
-            # the person claims and confirms them.
-            date_of_birth=date_cls.fromisoformat(dob_raw) if dob_raw else None,
             profile_details_source="supervisor_csv")
         _apply_shelter_and_membership(program, family, shelter, actor)
         record, _ = _record_upload_opt_in(

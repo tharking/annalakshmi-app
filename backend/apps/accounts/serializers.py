@@ -60,10 +60,10 @@ class UserSerializer(serializers.ModelSerializer):
 
         Imported volunteers/organizers are not users yet: on first
         OTP login they claim their record and should be prompted
-        (skippably) to confirm name/family and consents, while
-        history/awards are already visible. A claimed family needs
-        setup when its name is still a phone number or no consent
-        choices were ever recorded. Signup does not map a family to
+        (skippably) to confirm name/family, while history/awards
+        are already visible. Privacy opt-outs default OFF, so no
+        consent row is a complete answer and never a setup prompt.
+        Signup does not map a family to
         a shelter, so no shelter is ever a setup prompt.
         Organizer-only users (no family) never need this.
         """
@@ -92,8 +92,6 @@ class UserSerializer(serializers.ModelSerializer):
                         or is_placeholder_person_name(member.name))) \
                 or is_placeholder_person_name(obj.name):
             reasons.append("name")
-        if member is not None and not member.consents.exists():
-            reasons.append("consents")
         return reasons
 
     def get_profile_setup_needed(self, obj) -> bool:

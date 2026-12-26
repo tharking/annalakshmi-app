@@ -71,8 +71,7 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
   const [name, setName] = useState(pendingSignup.familyName ?? '');
   const [yourName, setYourName] = useState(pendingSignup.yourName ?? '');
   const [consent, setConsent] = useState({
-    photo: false, social_tagging: false, birthday: false,
-    contact_sharing: false,
+    hide_phone: false, no_tagging: false,
   });
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -121,8 +120,9 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
       });
       recordOnboardingProgress('members',
         { shelterSlug: linkShelterSlug });
-      // Permissions are for the person signing up, all off unless they
-      // turn them on, and skippable: leaving them off is a full answer.
+      // Privacy opt-outs for the person signing up, both off by
+      // default (number visible to Signup team, tagging allowed).
+      // Skippable: leaving them off is a full answer.
       if (Object.values(consent).some(Boolean)) {
         const me = family.members?.find((m) => m.is_primary)
           ?? family.members?.[0];
@@ -181,28 +181,25 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
       <TextField label="Your name" value={yourName}
         onChangeText={setYourName} placeholder="e.g. Priya Sharma" />
       <Card>
-        <Text style={typography.heading}>Your permissions (optional)</Text>
+        <Text style={typography.heading}>Privacy choices (optional)</Text>
         <Text style={typography.body}>
-          Skip this if you like — everything stays off, and you can
-          change your mind any time in your profile. Choices here save
-          when you tap Save below. Children under 18
-          are always kept private and are never asked for these.
+          By default your number is visible to your Signup team and
+          organizers, and we may tag you in thank-you posts. Turn a
+          choice on only if you want to opt out. Skip this if you
+          like, and change your mind any time in your profile.
+          Choices here save when you tap Save below. Children under
+          18 are always kept private and are never asked for these.
+          No photo setting: when pics are uploaded, the uploader
+          confirms everyone pictured consented to sharing.
         </Text>
-        <ToggleRow label="Use my photo in thank-you posts"
-          value={consent.photo}
-          onChange={(v) => setConsent((c) => ({ ...c, photo: v }))} />
-        <ToggleRow label="Tag me in thank-you posts"
-          description="We never collect Facebook or Instagram usernames; this only says we may tag you if you are already connected there."
-          value={consent.social_tagging}
-          onChange={(v) => setConsent((c) => ({ ...c, social_tagging: v }))} />
-        <ToggleRow label="Send me birthday wishes"
-          description="Month and day only, never the year."
-          value={consent.birthday}
-          onChange={(v) => setConsent((c) => ({ ...c, birthday: v }))} />
-        <ToggleRow label="Share my phone number with my Signup team"
-          description="Only the family cooking or delivering with you that Signup."
-          value={consent.contact_sharing}
-          onChange={(v) => setConsent((c) => ({ ...c, contact_sharing: v }))} />
+        <ToggleRow label="Hide my number from other volunteers in my Signups"
+          description="Off: the family cooking or delivering with you that Signup can see your number. Organizers can always see it to coordinate."
+          value={consent.hide_phone}
+          onChange={(v) => setConsent((c) => ({ ...c, hide_phone: v }))} />
+        <ToggleRow label="Do not tag me in thank-you posts"
+          description="Off: we may tag you. We never collect Facebook or Instagram usernames."
+          value={consent.no_tagging}
+          onChange={(v) => setConsent((c) => ({ ...c, no_tagging: v }))} />
       </Card>
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title={saved ? 'Continue to family members'
@@ -222,7 +219,7 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
   );
 }
 
-const EMPTY_MEMBER: FamilyMember = { name: '', relationship: '', phone: '', date_of_birth: '',
+const EMPTY_MEMBER: FamilyMember = { name: '', relationship: '', phone: '',
   is_minor_override: false };
 
 const RELATIONSHIPS: { value: string; label: string }[] = [
@@ -231,21 +228,6 @@ const RELATIONSHIPS: { value: string; label: string }[] = [
   { value: 'parent', label: 'Parent' },
   { value: 'other', label: 'Other' },
 ];
-
-/** Age from a YYYY-MM-DD date of birth, or undefined if not usable. */
-function ageFromDob(dob?: string): number | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dob ?? '').trim());
-  if (!match) return undefined;
-  const born = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  if (Number.isNaN(born.getTime())) return undefined;
-  const now = new Date();
-  let age = now.getFullYear() - born.getFullYear();
-  if (now.getMonth() < born.getMonth()
-    || (now.getMonth() === born.getMonth() && now.getDate() < born.getDate())) {
-    age -= 1;
-  }
-  return age;
-}
 
 /** Reused in onboarding and from Profile. `onDone` decides where Done goes. */
 export function AddMembersScreen({ onDone }: { onDone: () => void }) {
@@ -270,9 +252,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const age = ageFromDob(member.date_of_birth);
-  const isChildUnder18 = Boolean(member.is_minor_override)
-    || (age !== undefined && age < 18);
+  const isChildUnder18 = Boolean(member.is_minor_override);
 
   const setChildUnder18 = (v: boolean) => set(v
     // Children under 18 are kept private: no phone or usernames.
@@ -290,10 +270,6 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
       problems.phone = 'That phone number looks too short. Check it, '
         + 'or leave it blank — a phone number is optional.';
     }
-    if (member.date_of_birth?.trim() && age === undefined) {
-      problems.date_of_birth = 'Enter the date of birth as YYYY-MM-DD, '
-        + 'or leave it blank and finish it later.';
-    }
     if (Object.keys(problems).length) {
       setFields(problems);
       setError(Object.values(problems).join(' '));
@@ -308,8 +284,6 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         relationship: member.relationship,
         ...(member.phone?.trim() && !isChildUnder18
           ? { phone: member.phone.trim() } : {}),
-        ...(member.date_of_birth?.trim()
-          ? { date_of_birth: member.date_of_birth.trim() } : {}),
         ...(isChildUnder18 ? { is_minor_override: true } : {}),
         ...(confirmMerge ? { confirm_merge: true } : {}),
       };
@@ -349,9 +323,8 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
     <Screen>
       <Text style={typography.title}>Family members</Text>
       <Text style={typography.body}>
-        Optional but recommended, so everyone can be thanked. Date of
-        birth can be finished later. We never collect Facebook or
-        Instagram usernames.
+        Optional but recommended, so everyone can be thanked. We
+        never collect Facebook or Instagram usernames.
         Adults verify their own phone number; children under 18 are
         kept private and their details are never shared publicly.
       </Text>
@@ -405,9 +378,8 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
           ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
           : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'} />
       {isChildUnder18 ? (
-        <Notice message={'For a child under 18 we only keep their name and, '
-          + 'if you add it, their date of birth. No phone number or '
-          + 'username is asked for or stored.'} />
+        <Notice message={'For a child under 18 we only keep their name. '
+          + 'No phone number or username is asked for or stored.'} />
       ) : (
         <>
           <TextField label="Their mobile number — also their WhatsApp (optional)"
@@ -418,10 +390,6 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
               ?? 'One number only: the mobile they use for WhatsApp. Leave blank if they do not have one; adults verify their own number with a WhatsApp code.'} />
         </>
       )}
-      <TextField label="Date of birth (optional, finish later)" value={member.date_of_birth}
-        onChangeText={(v) => set({ date_of_birth: v })} placeholder="YYYY-MM-DD"
-        hint={fields.date_of_birth
-          ?? 'Private. Used only for birthday wishes and keeping children under 18 private.'} />
       {error ? <Notice message={error} tone="error" /> : null}
       {savedMsg ? <Notice message={savedMsg} tone="success" /> : null}
       <Button title="Add this member" onPress={() => void add()} loading={busy} />
