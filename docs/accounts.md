@@ -60,4 +60,6 @@ the service's secret manager / environment variables (see
   [release-tracks.md](release-tracks.md).
 - WhatsApp sender/profile details are in
   [whatsapp-setup.md](whatsapp-setup.md). Keep phone numbers out
-  of this page.
+  of this page. Token last rotated Dec 26, 2026 (revoke-all, then
+  replacement permanent token in Railway staging); see the rotation
+  note and caveat in whatsapp-setup.md.
