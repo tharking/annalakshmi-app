@@ -139,6 +139,9 @@ function MainTabs() {
       }} />
       <Tabs.Screen name="Shifts" component={ShiftsScreen} options={{
         tabBarLabel: 'Signups', tabBarAccessibilityLabel: 'Signups', title: 'Signups',
+        // Title lives in content; an empty tab header was a blank
+        // band above it (Kamal, Dec 25).
+        headerShown: false,
       }} />
       {showManage ? (
         <Tabs.Screen name="Manage" component={ManageHubScreen} options={{
