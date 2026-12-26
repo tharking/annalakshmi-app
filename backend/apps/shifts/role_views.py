@@ -134,7 +134,8 @@ class ShiftDetailView(APIView):
         # Bundle preview for anyone deciding on this Signup:
         # organizer assigning, or a family accepting an offer /
         # asking for an open Signup. An already-assigned host does
-        # not get the coordinator preview. Names + meals only.
+        # not get the coordinator preview. Shelter name/meals/address/
+        # notes only (signed-in visible per #73); never host address.
         from apps.core.permissions import get_user_family
         fam = get_user_family(request.user)
         deciding = bool(

@@ -26,6 +26,9 @@ import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { sundayActions } from '../utils/sundayActions';
 import { displayName } from '../utils/displayName';
 import { groupOffers } from '../utils/historyGroups';
+import {
+  cardMenuLine, confirmDialogDetailLines, partyMenuLine,
+} from '../utils/menuDisplay';
 import { useShelters } from './OnboardingScreens';
 import { ProgramSwitcher } from './ProgramScreens';
 import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
@@ -305,15 +308,21 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     role: ShiftRole, action: 'accept' | 'ask') => {
     setBusy(true); setError(undefined);
     let preview = s.nearby_group_preview;
+    let detail: Shift | undefined;
     try {
-      preview = (await api.shift(s.id)).nearby_group_preview ?? preview;
+      detail = await api.shift(s.id);
+      preview = detail.nearby_group_preview ?? preview;
     } catch { /* fall back to card data */ }
     setBusy(false);
     const groupedRole = role === 'cook_delivery';
     const shelters = groupedRole && preview?.shelters?.length
       ? preview.shelters
       : [{ name: s.shelter?.name ?? 'Shelter',
-          meals_needed: s.meals_needed ?? 0 }];
+          meals_needed: s.meals_needed ?? 0,
+          address: detail?.shelter?.address ?? s.shelter?.address,
+          notes: detail?.shelter?.notes ?? s.shelter?.notes,
+          city: detail?.shelter?.city ?? s.shelter?.city,
+          area: detail?.shelter?.area ?? s.shelter?.area }];
     const bundleTotal = groupedRole && preview
       ? preview.total_meals
       : shelters.reduce((n, x) => n + (x.meals_needed ?? 0), 0);
@@ -322,6 +331,12 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       `Your role: ${roleLabel(role)}`,
       ...shelters.map((x) => `${x.name}: ${x.meals_needed} meals`),
       `Total: ${bundleTotal} meals`,
+      ...confirmDialogDetailLines(
+        detail?.menu_names ?? s.menu_names,
+        groupedRole && preview?.shelters?.length ? shelters
+          : [...shelters, ...linked.map((g) => ({
+              name: g.name, address: g.address, notes: g.notes,
+              city: g.city, area: g.area }))]),
       groupedRole && shelters.length > 1
         ? 'Nearby shelters are grouped into one cooking party. '
           + 'You can unlink a shelter later from this card if it is '
@@ -689,11 +704,14 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             ? 'You offered — waiting for confirm'
             : 'Substitute found — confirm'} /> : null}
       </View>
-      {s.cook_family && !isPast && stage === 'confirmed' ? (
-        <Text style={typography.small}>
-          Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'host to choose'}
-        </Text>
-      ) : null}
+      {(() => {
+        const line = cardMenuLine({
+          menuNames: s.menu_names, isPast, stage,
+          hasCook: Boolean(s.cook_family),
+          hasDelivery: Boolean(s.delivery_family),
+        });
+        return line ? <Text style={typography.small}>{line}</Text> : null;
+      })()}
       {s.delivery_details && !isPast
         && (isDelivery || isHost || canManage) ? (
         <View style={{ gap: 2 }}>
@@ -945,6 +963,9 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
         {party.invite_card?.shelter ? ` · serving ${party.invite_card.shelter.name}` : ''}
         {spotsLeft !== undefined ? ` · ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}
         {party.address ? ` · ${party.address}` : ' · address shared after the host family accepts you.'}
+      </Text>
+      <Text style={typography.small}>
+        {partyMenuLine(party.invite_card?.menu)}
       </Text>
       {party.my_join_status
         ? <Chip label={`You asked to join: ${statusLabel(party.my_join_status)}`} selected /> : null}

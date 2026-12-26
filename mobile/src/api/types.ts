@@ -705,6 +705,7 @@ export interface LinkedShift {
  * `added_meals` what grouping adds over this shelter alone. */
 export interface NearbyGroupShelter {
   shift_id: Id; shelter_id: Id; name: string;
+  address?: string | null; notes?: string | null;
   city?: string | null; area?: string | null;
   meals_needed: number;
   distance_miles?: number | null;
