@@ -93,18 +93,20 @@ def _shift_ref(shift, role=None, offer_id=None):
         "party_id": str(party.id) if party else None,
         "party_title": party.title if party else None,
         "open_roles": _open_roles(shift),
+        "needs_menu": bool(shift.parties.all()) and not shift.menu_items.all(),
+        "host_family_name": (party.host_family.name if party else None),
     }
 
 
-def _upcoming_shifts(program, shelter_ids=None, today=None):
+def _upcoming_shifts(program, shelter_ids=None, today=None, days=HORIZON_DAYS):
     today = today or timezone.localdate()
     # Primary Signups only; linked shelters ride on the primary.
     qs = (Shift.objects.filter(shelter__program=program, date__gte=today,
-                               date__lte=today + timedelta(days=HORIZON_DAYS),
+                               date__lte=today + timedelta(days=days),
                                primary_shift__isnull=True)
           .exclude(status=Shift.Status.CANCELLED)
           .select_related("shelter")
-          .prefetch_related("offers", "menu_items", "parties",
+          .prefetch_related("offers", "menu_items", "parties__host_family",
                             "linked_shifts__shelter")
           .order_by("date", "shelter__name"))
     if shelter_ids is not None:
@@ -332,7 +334,31 @@ def _volunteer_section(program, family, today):
         .order_by("shift__date"))
     open_shifts = [s for s in _upcoming_shifts(program, today=today)
                    if _open_roles(s)][:5]
+    # Home cleanup (Kamal, Dec 25): next 3 Signups needing help in
+    # the next 3 months; if none, next 3 joinable with other hosts.
+    own_shift_ids = {o.shift_id for o in accepted}
+    upcoming_3m = _upcoming_shifts(program, today=today, days=92)
 
+    def _needs_help(s):
+        if s.id in own_shift_ids:
+            return False
+        if _open_roles(s):
+            return True
+        party = next(iter(s.parties.all()), None)
+        return bool(party) and not s.menu_items.all()
+
+    help_shifts = [s for s in upcoming_3m if _needs_help(s)][:3]
+    joinable_shifts = []
+    if not help_shifts:
+        for s in upcoming_3m:
+            if s.id in own_shift_ids or _open_roles(s):
+                continue
+            party = next(iter(s.parties.all()), None)
+            if party and party.host_family_id != family.id:
+                joinable_shifts.append(s)
+            if len(joinable_shifts) >= 3:
+                break
+    from apps.communications.optin import whatsapp_messages_enabled
     from apps.shifts.services import auto_scheduling_payload
 
     waiting_items = []
@@ -385,6 +411,10 @@ def _volunteer_section(program, family, today):
         },
         "party_actions": _party_pending(program, host_family=family,
                                         today=today),
+        "whatsapp_messages_enabled": whatsapp_messages_enabled(
+            program, family),
+        "help_signups": [_shift_ref(s) for s in help_shifts],
+        "joinable_signups": [_shift_ref(s) for s in joinable_shifts],
     }
 
 
