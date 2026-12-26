@@ -116,7 +116,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
   const submit = () => {
     if (busy) return;
     if (!complete) {
-      setLocalError('Enter your 10-digit mobile number, like 425-555-0123.');
+      setLocalError('Enter your 10-digit mobile number.');
       return;
     }
     setLocalError(undefined);
@@ -162,7 +162,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber"
-              placeholder="425-555-0123" placeholderTextColor={colors.muted}
+              placeholder="Your mobile number" placeholderTextColor={colors.muted}
               accessibilityLabel="Mobile number"
               accessibilityHint="Enter your 10-digit US mobile number"
               returnKeyType="go" onSubmitEditing={submit}
@@ -189,7 +189,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
               accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
             <Text allowFontScaling={false}
               style={[styles.whatsappText, { fontSize: L.whatsapp }]}>
-              We will send a WhatsApp code to this number.
+              We'll send a WhatsApp code to this number.
             </Text>
           </View>
         </View>

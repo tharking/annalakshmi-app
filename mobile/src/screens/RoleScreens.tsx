@@ -820,7 +820,7 @@ export function VolunteersScreen({ route }: {
             placeholder="e.g. Priya Sharma" />
           <TextField label="Mobile / WhatsApp number" value={phone}
             onChangeText={setPhone} keyboardType="phone-pad"
-            placeholder="+1 425 555 0123" />
+            placeholder="Mobile number" />
           <TextField label="Email (optional)" value={email}
             onChangeText={setEmail} keyboardType="email-address"
             autoCapitalize="none" />
@@ -1435,7 +1435,7 @@ export function VolunteerDetailScreen(
                 onChangeText={(v) => setMemberForm(
                   (f) => ({ ...f, phone: v }))}
                 keyboardType="phone-pad"
-                placeholder="+1 425 555 0123" />
+                placeholder="Mobile number" />
             ) : null}
             {!memberForm.is_minor ? (
             <CheckboxRow label="Primary contact"

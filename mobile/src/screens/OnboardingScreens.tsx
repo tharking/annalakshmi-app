@@ -413,7 +413,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
           <TextField label="Their mobile number — also their WhatsApp (optional)"
             value={member.phone}
             onChangeText={(v) => set({ phone: v })} keyboardType="phone-pad"
-            placeholder="+1 425 555 0123"
+            placeholder="Mobile number"
             hint={fields.phone
               ?? 'One number only: the mobile they use for WhatsApp. Leave blank if they do not have one; adults verify their own number with a WhatsApp code.'} />
         </>

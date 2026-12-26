@@ -1006,7 +1006,7 @@ export function PhoneChangeScreen() {
       {error ? <Notice message={error} tone="error" /> : null}
       <TextField label="New mobile number (WhatsApp)" value={newPhone}
         onChangeText={setNewPhone} keyboardType="phone-pad"
-        placeholder="+1 425 555 0123" />
+        placeholder="Mobile number" />
       <Button title={codeSent ? 'Resend code to new number' : 'Send code to new number'}
         variant={codeSent ? 'secondary' : 'primary'}
         onPress={request} loading={busy} />
@@ -1334,7 +1334,7 @@ export function FamilyProfileScreen() {
                       label="Their mobile number — also their WhatsApp (optional)"
                       value={edit.phone}
                       onChangeText={(v) => setEdit({ phone: v })}
-                      keyboardType="phone-pad" placeholder="+1 425 555 0123"
+                      keyboardType="phone-pad" placeholder="Mobile number"
                       hint="One number only. With it, they can sign in and Signups can reach them on WhatsApp." />
                   ) : null}
                   <Button title="Save" variant="secondary"
