@@ -6,6 +6,7 @@ longest ago, who live in the shelter's area (distance proxy), and who are
 not in a post-decline cooldown. The score is explainable: every component
 is returned so a coordinator can see *why* a family ranks where it does.
 """
+import logging
 import math
 from datetime import timedelta
 
@@ -28,8 +29,11 @@ from .models import (
     ReplacementRequest,
     ServiceRecord,
     Shift,
+    ShiftApplication,
     ShiftOffer,
 )
+
+logger = logging.getLogger(__name__)
 
 DECLINE_COOLDOWN_DAYS = 30
 TARGET_MIN, TARGET_MAX = 2, 3
@@ -2108,6 +2112,99 @@ def assign_family(shift, family, role, actor=None, notify=True,
     if group_nearby and role == ShiftOffer.Role.COOK_DELIVERY:
         group_nearby_shifts(current, family, actor=actor, notify=notify)
     return offer
+
+
+@transaction.atomic
+def confirm_self_signup(shift, family, role, actor=None, message=""):
+    """Instant confirmation for an open slot (issue #87, Kamal
+    Dec 25 2026): first family in gets it, no pending ask.
+
+    Race-safe: the shift row is locked and the slot re-checked
+    inside the transaction, so a slot filled meanwhile raises
+    ValueError instead of displacing the family that got it.
+    Blocked numbers are refused here too (assign_family re-checks
+    via ensure_family_not_blocked), so a blocked family can never
+    be instant-confirmed. Confirmation WhatsApp + inbox mirror
+    come from assign_family; organizers get an inbox alert.
+    Returns the approved ShiftApplication record."""
+    from apps.programs.access import ensure_family_not_blocked
+
+    locked = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(pk=shift.pk)
+    ensure_family_not_blocked(locked.shelter.program, family)
+    if locked.date < timezone.localdate():
+        raise ValueError("That signup has passed, so you can no "
+                         "longer sign up for it.")
+    if locked.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
+        raise ValueError("This shift is no longer open.")
+    if not slot_open(locked, role):
+        raise ValueError("That slot is already filled. Watch the "
+                         "replacement list for openings.")
+    assign_family(locked, family, role, actor=actor)
+    application, _created = ShiftApplication.objects.update_or_create(
+        shift=locked, family=family, role=role,
+        status=ShiftApplication.Status.PENDING,
+        defaults={"message": message or ""})
+    application.status = ShiftApplication.Status.APPROVED
+    application.reviewed_at = timezone.now()
+    application.save(update_fields=["status", "reviewed_at", "updated_at"])
+    # Other pending asks for a now-filled slot close out, told why.
+    for other in locked.applications.filter(
+            status=ShiftApplication.Status.PENDING).exclude(
+            pk=application.pk):
+        if not slot_open(locked, other.role):
+            other.status = ShiftApplication.Status.REJECTED
+            other.rejection_reason = "Slot filled by another family."
+            other.reviewed_at = timezone.now()
+            other.save(update_fields=[
+                "status", "rejection_reason", "reviewed_at", "updated_at"])
+            notify_family(
+                other.family,
+                f"Thank you for applying for {locked.shelter.name} "
+                f"on {locked.date:%b %d}; that slot is now filled.",
+                program=locked.shelter.program, reference_id=other.id)
+    _alert_organizers_signup(locked, family, role)
+    return application
+
+
+def _alert_organizers_signup(shift, family, role):
+    """App-inbox alert to program supervisors + shelter
+    coordinators when a family instant-confirms (issue #87).
+    Inbox only: no WhatsApp to organizers. Never raises."""
+    try:
+        from apps.communications.app_notifications import send_push
+        from apps.communications.models import AppNotification
+        from apps.programs.models import ProgramSupervisor
+        from apps.shelters.models import CoordinatorAssignment
+
+        users = {}
+        for row in ProgramSupervisor.objects.filter(
+                program=shift.shelter.program, is_active=True
+        ).select_related("user"):
+            users[row.user_id] = row.user
+        for row in CoordinatorAssignment.objects.filter(
+                shelter=shift.shelter).select_related("user"):
+            users[row.user_id] = row.user
+        body = (f"{family.name} signed up ({role.replace('_', ' + ')}) "
+                f"for {shift.shelter.name} on {shift.date:%b %d}. "
+                f"Confirmed automatically; unassign in the app if "
+                f"this needs to change.")
+        for user in users.values():
+            notification = AppNotification.objects.create(
+                recipient_user=user,
+                recipient_phone=getattr(user, "phone", "") or "",
+                program=shift.shelter.program,
+                kind="signup_confirmed",
+                title="New Signup confirmed",
+                body=body,
+                deep_link={"route": "signups",
+                           "params": {"filter": "mine"}},
+                reference_type="shift",
+                reference_id=str(shift.id))
+            send_push(notification)
+    except Exception:  # alert must never break the signup
+        logger.exception("organizer signup alert failed")
+
 
 
 @transaction.atomic

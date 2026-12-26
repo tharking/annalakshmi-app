@@ -5,7 +5,8 @@ Permission shape (program-first):
   of THIS shelter, program supervisor, or global admin. Coordinator of
   another shelter in the same program: 403. Other program: 404.
 - Apply/claim: volunteer family that is an active member of the
-  shift's program. Applying never auto-assigns (coordinator approves).
+  shift's program. Applying to an open slot instant-confirms
+  (issue #87); blocked numbers are refused before that.
 - Replacement confirm: original family or coordinator/supervisor.
 """
 import math
@@ -245,9 +246,12 @@ class ShiftAssignView(APIView):
 
 
 class ShiftApplyView(APIView):
-    """POST shifts/{id}/apply/ {role, message?} — volunteer applies for
-    an open slot. Pending until the coordinator approves (documented:
-    no auto-assign). GET lists applications (coordinator/supervisor)."""
+    """POST shifts/{id}/apply/ {role, message?} — volunteer signs up
+    for an open slot and is confirmed immediately (issue #87, Kamal
+    Dec 25 2026): confirmation WhatsApp + inbox at once, organizers
+    alerted in-app, filled slot is a clear 409. Blocked numbers get
+    403 and are never confirmed. GET lists applications
+    (coordinator/supervisor)."""
 
     serializer_class = ShiftApplicationSerializer
     permission_classes = [IsAuthenticated]
@@ -299,12 +303,19 @@ class ShiftApplyView(APIView):
             return Response(
                 {"detail": "That slot is already filled. Watch the "
                            "replacement list for openings."}, status=409)
-        application, created = ShiftApplication.objects.get_or_create(
-            shift=shift, family=family, role=role,
-            status=ShiftApplication.Status.PENDING,
-            defaults={"message": request.data.get("message", "")})
+        try:
+            application = services.confirm_self_signup(
+                shift, family, role, actor=request.user,
+                message=request.data.get("message", ""))
+        except ValueError as exc:
+            # BlockedNumberError is a ValueError with the blocked
+            # code; keep its 403 instead of a generic 409.
+            if getattr(exc, "code", None) == BLOCKED_CODE:
+                return Response({"detail": BLOCKED_DETAIL,
+                                 "code": BLOCKED_CODE}, status=403)
+            return Response({"detail": str(exc)}, status=409)
         return Response(ShiftApplicationSerializer(application).data,
-                        status=201 if created else 200)
+                        status=201)
 
 
 class MyApplicationsView(APIView):

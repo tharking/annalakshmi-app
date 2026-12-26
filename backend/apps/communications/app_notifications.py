@@ -49,6 +49,7 @@ TITLES = {
     "party_join": "Cooking party update",
     "service_completed": "Thank you for serving",
     "volunteer_claimed": "Volunteer record claimed",
+    "signup_confirmed": "New Signup confirmed",
     "phone_change": "Phone number changed",
 }
 
@@ -109,7 +110,7 @@ def _deep_link(kind, reference_type, reference_id):
     if kind in ("offer", "reminder_1month", "reminder_1week",
                 "replacement"):
         return {"route": "signups", "params": {"filter": "needs"}}
-    if kind in ("confirmed", "service_completed"):
+    if kind in ("confirmed", "service_completed", "signup_confirmed"):
         return {"route": "signups", "params": {"filter": "mine"}}
     if kind == "party_join":
         return {"route": "signups", "params": {"filter": "mine"}}
