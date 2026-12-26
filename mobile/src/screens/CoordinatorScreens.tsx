@@ -16,6 +16,7 @@ import {
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
@@ -1400,7 +1401,7 @@ export function RecognitionQueueScreen(
   }, [route.params?.tab]);
   const queue = useAsync(
     () => api.recognitionQueue({ shelter: shelterId }),
-    [shelterId]);
+    [shelterId], { pollMs: LIST_POLL_MS });
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   // The queue runs on GET shifts/queue/ (counts + items, ready
@@ -1408,7 +1409,7 @@ export function RecognitionQueueScreen(
   // items, so old waiting Signups cannot fall out of view.
   const home = useAsync(
     () => api.shiftQueue(slug, shelterId),
-    [slug, shelterId]);
+    [slug, shelterId], { pollMs: LIST_POLL_MS });
   const toItem = (i: ShiftQueueItem): HomeLifecycleItem => ({
     shift_id: String(i.id), date: String(i.date ?? ''),
     shelter_name: i.shelter?.name ?? i.shelter_name ?? 'Shelter',
@@ -1567,7 +1568,10 @@ export function RecognitionQueueScreen(
   );
 
   return (
-    <Screen>
+    <Screen onRefresh={() => {
+        void queue.reload(); void home.reload();
+      }}
+      refreshing={queue.refreshing || home.refreshing}>
       <Text style={typography.title}>Thank-you posts</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
@@ -1630,8 +1634,6 @@ export function RecognitionQueueScreen(
                   {postSection('Approved — ready to publish', approvedPosts)}
                   {postSection('Other posts', otherPosts)}
                 </>)}
-      <TextLink title="Refresh queue"
-        onPress={() => { void queue.reload(); void home.reload(); }} />
     </Screen>
   );
 }

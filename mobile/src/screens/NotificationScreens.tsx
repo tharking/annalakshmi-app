@@ -9,6 +9,7 @@ import {
   Screen, TextLink, ToggleRow,
 } from '../components/ui';
 import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, spacing, typography } from '../theme';
 import {
@@ -59,7 +60,8 @@ function whenLabel(iso: string): string {
  * actions. Acting here or on WhatsApp resolves both (dedupe). */
 export function NotificationsScreen() {
   const navigation = useNavigation<Nav>();
-  const inbox = useAsync(() => api.myNotifications(), []);
+  const inbox = useAsync(() => api.myNotifications(), [],
+    { pollMs: LIST_POLL_MS });
   const prefs = useAsync(() => api.notificationPreferences(), []);
   const [busyId, setBusyId] = useState<string | undefined>();
   const [pushStep, setPushStep] = useState<PermissionStep | undefined>();
@@ -96,7 +98,8 @@ export function NotificationsScreen() {
   const items = inbox.data?.notifications ?? [];
   const unread = inbox.data?.unread_count ?? 0;
   return (
-    <Screen>
+    <Screen onRefresh={() => void inbox.reload()}
+      refreshing={inbox.refreshing}>
       <Text style={typography.title}>Notifications</Text>
       <Text style={typography.small}>
         The same messages we send on WhatsApp, with the same

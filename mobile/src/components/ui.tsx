@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  AccessibilityInfo, ActivityIndicator, findNodeHandle, Image, Modal, Platform, Pressable, ScrollView, StyleSheet,
+  AccessibilityInfo, ActivityIndicator, findNodeHandle, Image, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet,
   Text, TextInput, useWindowDimensions, View, type TextInputProps,
 } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
@@ -9,15 +9,28 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, fonts, radius, shadow, spacing, typography } from '../theme';
 import type { Menu, Shelter } from '../api/types';
 
-export function Screen({ children, scroll = true, footer }: {
+export function Screen({ children, scroll = true, footer, onRefresh, refreshing }: {
   children: React.ReactNode; scroll?: boolean;
   /** Sticky bar pinned under the scroll area (assign/save bars). */
   footer?: React.ReactNode;
+  /** Pull-to-refresh for list screens (issue #82). Native only;
+   * web lists rely on polling + foreground refetch. */
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }) {
   const inner = <View style={styles.content}>{children}</View>;
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
-      {scroll ? <ScrollView contentContainerStyle={styles.scroll}>{inner}</ScrollView> : inner}
+      {scroll ? (
+        <ScrollView contentContainerStyle={styles.scroll}
+          refreshControl={onRefresh ? (
+            <RefreshControl refreshing={Boolean(refreshing)}
+              onRefresh={onRefresh} tintColor={colors.purple}
+              colors={[colors.purple]} />
+          ) : undefined}>
+          {inner}
+        </ScrollView>
+      ) : inner}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
       {/* Global confirm host: confirmAction() renders here, on every
           platform. Alert.alert is a silent no-op on web (audit P0-1). */}

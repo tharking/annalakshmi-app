@@ -14,11 +14,12 @@
     "test:permissions": "node scripts/test-permissions.mjs",
     "test:profile-character": "node scripts/test-profile-character.mjs",
     "test:release": "node scripts/test-release.mjs",
-    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label",
+    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label && npm run test:auto-refresh",
     "test:e2e": "playwright test",
     "test:accessibility": "node scripts/test-accessibility.mjs",
     "test:menu-display": "node scripts/test-menu-display.mjs",
-    "test:pics-label": "node scripts/test-pics-label.mjs"
+    "test:pics-label": "node scripts/test-pics-label.mjs",
+    "test:auto-refresh": "node scripts/test-auto-refresh.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",

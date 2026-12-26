@@ -1,25 +1,26 @@
-import React, { useCallback, useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
+import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { AppIcon } from './ui';
 
 /** Bell at the top-right of Home with the unread count badge.
- * Refetches on focus so answering a notification clears it. */
+ * Refetches on focus, polls while Home is focused, and refetches
+ * on foreground (issue #82), so answering a notification clears
+ * it and a new one appears without leaving Home. */
 export function NotificationBell() {
   const navigation = useNavigation<
     NativeStackNavigationProp<MainStackParamList>>();
-  const [unread, setUnread] = useState(0);
-  useFocusEffect(useCallback(() => {
-    let live = true;
-    void api.myNotifications()
-      .then((data) => { if (live) setUnread(data.unread_count); })
-      .catch(() => { /* badge is best-effort; inbox shows errors */ });
-    return () => { live = false; };
-  }, []));
+  // Badge is best-effort; the inbox shows errors. A failed
+  // background refresh keeps the last count.
+  const inbox = useAsync(() => api.myNotifications(), [],
+    { pollMs: LIST_POLL_MS });
+  const unread = inbox.data?.unread_count ?? 0;
   return (
     <Pressable accessibilityRole="button"
       accessibilityLabel={unread > 0

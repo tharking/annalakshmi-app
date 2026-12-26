@@ -22,6 +22,7 @@ import {
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
@@ -609,7 +610,8 @@ export function VolunteersScreen({ route }: {
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   const members = useAsync(
-    () => (slug ? api.programMembers(slug) : Promise.resolve([])), [slug]);
+    () => (slug ? api.programMembers(slug) : Promise.resolve([])), [slug],
+    { pollMs: LIST_POLL_MS });
   // Returning from a volunteer detail (soft-remove, rename) must
   // not show the stale list: refetch on focus after first load.
   const membersLoaded = useRef(false);
@@ -765,7 +767,8 @@ export function VolunteersScreen({ route }: {
   };
 
   return (
-    <Screen>
+    <Screen onRefresh={() => void members.reload()}
+      refreshing={members.refreshing}>
       <View style={{ flexDirection: 'row', alignItems: 'center',
         justifyContent: 'space-between' }}>
         <Text style={typography.title}>Volunteers</Text>
