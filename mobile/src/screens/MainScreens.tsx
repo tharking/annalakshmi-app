@@ -989,7 +989,8 @@ const SORT_OPTIONS: [SortKey, string][] = [
 
 export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
-    shelterId?: string; resetAt?: number } };
+    shelterId?: string; resetAt?: number;
+    date?: string; needs?: string } };
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
@@ -1001,7 +1002,10 @@ export function ShiftsScreen({ route }: {
   const slug = currentProgram?.slug;
   const today = localTodayISO();
   const [curY, curM] = today.split('-').map(Number);
-  const [month, setMonth] = useState({ y: curY, m: curM - 1 });
+  const [month, setMonth] = useState(() => {
+    const [dy, dm] = (route?.params?.date ?? '').split('-').map(Number);
+    return dy && dm ? { y: dy, m: dm - 1 } : { y: curY, m: curM - 1 };
+  });
   const monthKey = `${month.y}-${String(month.m + 1).padStart(2, '0')}`;
   const monthFrom = `${monthKey}-01`;
   const monthTo = `${monthKey}-${String(
@@ -1014,8 +1018,12 @@ export function ShiftsScreen({ route }: {
   };
 
   const preset = (f?: SignupFilter, role?: SignupRoleFilter,
-    shelterId?: string) => {
-    const needs: NeedsKey[] = f === 'needs'
+    shelterId?: string, needsParam?: string) => {
+    const exact = (needsParam ?? '').split(',')
+      .filter((k): k is NeedsKey => NEEDS_OPTIONS
+        .some(([v]) => v === k));
+    const needs: NeedsKey[] = exact.length ? exact
+      : f === 'needs'
       ? ['needs_host', 'needs_delivery', 'needs_menu',
         'pending_pics', 'ready_to_post']
       : f === 'open' ? ['needs_host', 'needs_delivery'] : [];
@@ -1033,7 +1041,7 @@ export function ShiftsScreen({ route }: {
     };
   };
   const initial = preset(route?.params?.filter, route?.params?.role,
-    route?.params?.shelterId);
+    route?.params?.shelterId, route?.params?.needs);
   const [needsSel, setNeedsSel] = useState<NeedsKey[]>(initial.needs);
   const [mineSel, setMineSel] = useState<MineKey[]>(initial.mineSel);
   const [shelterSel, setShelterSel] = useState<string[]>(initial.shelters);
@@ -1049,16 +1057,24 @@ export function ShiftsScreen({ route }: {
     // does not name reset instead of silently retaining a shelter
     // or role filter from an earlier visit (#15).
     if (route?.params?.filter || route?.params?.role
-      || route?.params?.shelterId) {
+      || route?.params?.shelterId || route?.params?.date
+      || route?.params?.needs) {
       const p = preset(route.params.filter, route.params.role,
-        route.params.shelterId);
+        route.params.shelterId, route.params.needs);
       setNeedsSel(p.needs); setMineSel(p.mineSel);
       setShelterSel(p.shelters); setCookTogether(p.cookTogether);
-      setMonth({ y: curY, m: curM - 1 });
+      setMatchMode('all');
+      // Exact Signup links land in that Signup's month, not
+      // always the current month.
+      const d = route.params.date;
+      const [dy, dm] = (d ?? '').split('-').map(Number);
+      setMonth(dy && dm ? { y: dy, m: dm - 1 }
+        : { y: curY, m: curM - 1 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route?.params?.filter, route?.params?.role,
-    route?.params?.shelterId, route?.params?.resetAt]);
+    route?.params?.shelterId, route?.params?.date,
+    route?.params?.needs, route?.params?.resetAt]);
   const filtersKey = [needsSel.join(','), mineSel.join(','),
     shelterSel.join(','), cookTogether, matchMode, sortKey,
     sortDir].join('|');
@@ -1982,6 +1998,8 @@ export function ProfilePrivacyScreen() {
           {isVolunteer ? (
             <AutoSchedulingStatusCard
               info={family.data?.auto_scheduling}
+              mainShelterId={mainMapping
+                ? String(mainMapping.shelter_id) : undefined}
               mainShelterName={mainMapping?.shelter_name
                 ?? mainShelterOf(family.data?.auto_scheduling,
                   family.data).name}

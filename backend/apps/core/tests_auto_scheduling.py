@@ -685,6 +685,21 @@ class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
         self.assertFalse(record.auto_scheduling_enabled)
         self.assertTrue(record.auto_scheduling_opted_out)
 
+    def test_family_on_with_stored_main_only(self):
+        # Home shows main from family.preferred_shelter even when
+        # no preferred mapping exists; turning on must accept it
+        # (Kamal, Dec 25) and sync the mapping.
+        self.family.preferred_shelter = self.main
+        self.family.save(update_fields=["preferred_shelter"])
+        ShelterVolunteer.objects.filter(
+            family=self.family).update(preferred=False)
+        resp = self.toggle(True)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
+        mapping = ShelterVolunteer.objects.get(
+            family=self.family, shelter=self.main)
+        self.assertTrue(mapping.preferred)
+
     def test_family_on_without_main_picks_shelter_in_flow(self):
         target = Shift.objects.create(shelter=self.main,
                                       date=self.sundays[1])

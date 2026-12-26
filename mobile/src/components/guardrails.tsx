@@ -197,10 +197,12 @@ export function eligibilityText(input: {
  * picks one here in the same flow. Blocked families are
  * refused by the API and get no offers. */
 export function AutoSchedulingStatusCard({ info, mainShelterName,
+  mainShelterId,
   joinedShelterNames, offeredSignup, lastCookingPartyDate,
   onJoinShelter, programSlug, onChanged, collapsed }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   mainShelterName?: string;
+  mainShelterId?: string;
   joinedShelterNames: string[];
   offeredSignup?: OfferedSignup;
   lastCookingPartyDate?: string | null;
@@ -223,16 +225,20 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
   const shown = localInfo ?? info;
   const mode = explicitSchedulingMode(shown) ?? 'manual_only';
   const on = mode === 'auto';
-  const shownMainName = mainShelterName
-    ?? mainShelterOf(shown).name;
+  const currentMain = mainShelterOf(shown);
+  const shownMainName = mainShelterName ?? currentMain.name;
+  const currentMainId = mainShelterId ?? currentMain.id;
+  const selectedId = pickedId ?? currentMainId;
   useEffect(() => {
-    if (!expanded || on || shownMainName || !programSlug) return;
+    // Always load shelters when expanded: an already-selected
+    // main shelter must be changeable, not just pickable once.
+    if (!expanded || !programSlug) return;
     let live = true;
     api.shelters(programSlug)
       .then((rows) => { if (live) setShelters(rows); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [expanded, on, shownMainName, programSlug]);
+  }, [expanded, programSlug]);
   const offered = offeredSignup ?? offeredSignupOf(shown);
   const eligibleFrom = autoSchedulingEligibleFrom(
     { info: shown, lastCookingPartyDate });
@@ -240,8 +246,8 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
   const toggle = async (turnOn: boolean) => {
     if (!programSlug) return;
     const picked = shelters.find(
-      (s) => String(s.id) === String(pickedId));
-    const effectiveMain = shownMainName ?? picked?.name;
+      (s) => String(s.id) === String(selectedId));
+    const effectiveMain = picked?.name ?? shownMainName;
     if (turnOn && !effectiveMain) {
       setError('Pick your main shelter first, then turn on.');
       return;
@@ -268,7 +274,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const result = await api.setMyAutoScheduling(
-        programSlug, turnOn, turnOn ? pickedId : undefined);
+        programSlug, turnOn, turnOn ? selectedId : undefined);
       if (result.auto_scheduling) setLocalInfo(result.auto_scheduling);
       const resultOffered = result.offered_sunday
         ?? offeredSignupOf(result.auto_scheduling);
@@ -350,21 +356,29 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      {!on && !shownMainName && shelters.length ? (
+      {shelters.length ? (<>
+        <Text style={typography.small}>
+          Main shelter — tap to change:
+        </Text>
         <View style={styles.chipRow}>
           {shelters.map((s) => (
             <Chip key={String(s.id)} label={s.name}
-              selected={String(pickedId) === String(s.id)}
-              onPress={() => setPickedId(s.id)} />
+              selected={String(selectedId) === String(s.id)}
+              onPress={() => { setPickedId(s.id);
+                setError(undefined); }} />
           ))}
         </View>
-      ) : null}
+      </>) : null}
       {programSlug ? (
-        on ? (
+        on ? (<>
+          {pickedId && String(pickedId) !== String(currentMainId) ? (
+            <Button title="Save main shelter" loading={busy}
+              onPress={() => void toggle(true)} />
+          ) : null}
           <Button title="Turn off auto-scheduling"
             variant="secondary" loading={busy}
             onPress={() => void toggle(false)} />
-        ) : (
+        </>) : (
           <Button title="Turn on auto-scheduling" loading={busy}
             onPress={() => void toggle(true)} />
         )

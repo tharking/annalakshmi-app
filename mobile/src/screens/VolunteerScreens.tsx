@@ -125,6 +125,8 @@ export function MySheltersScreen() {
       {isVolunteer && !mappings.loading ? (
         <AutoSchedulingStatusCard
           info={family.data?.auto_scheduling}
+          mainShelterId={mainMapping
+            ? String(mainMapping.shelter_id) : undefined}
           mainShelterName={mainMapping?.shelter_name
             ?? family.data?.main_shelter_name ?? undefined}
           joinedShelterNames={joinedMappings.map((m) => m.shelter_name)}

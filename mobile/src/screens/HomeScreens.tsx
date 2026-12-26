@@ -31,9 +31,12 @@ type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
 /** Every Signup-shaped link lands in the one Signups list, preset. */
 const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
-  role?: 'cook' | 'delivery' | 'together', shelterId?: string) =>
+  role?: 'cook' | 'delivery' | 'together', shelterId?: string,
+  exact?: { date?: string; needs?: string }) =>
   navigation.navigate('Tabs',
-    { screen: 'Shifts', params: { filter, role, shelterId, resetAt: Date.now() } });
+    { screen: 'Shifts', params: { filter, role, shelterId,
+      date: exact?.date, needs: exact?.needs,
+      resetAt: Date.now() } });
 
 /** Approved Home redesign (Kamal, Dec 25): every size derives from
  * the available screen height/width; fixed numbers are clamp
@@ -228,9 +231,10 @@ const stillOpenToAsk = (date: string, startTime?: string | null) => {
 };
 
 function VolunteerSection({ vol, reload, joinedShelterNames,
-  mainShelterName, programSlug, organizerView = false }: {
+  mainShelterName, mainShelterId, programSlug, organizerView = false }: {
   vol: HomeVolunteer; reload: () => void;
   joinedShelterNames: string[]; mainShelterName?: string;
+  mainShelterId?: string;
   programSlug?: string; organizerView?: boolean;
 }) {
   const navigation = useNav();
@@ -443,7 +447,18 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                   accessibilityLabel={`${formatDate(x.date)}, ${x.shelter.name}. ${need}. ${help.length ? 'Sign up' : 'Join'}`}
                   onPress={() => sundays(navigation,
                     help.length ? 'open' : 'cook',
-                    help.length ? undefined : 'together', x.shelter.id)}
+                    help.length ? undefined : 'together', x.shelter.id,
+                    // Land on this Signup: its month, and the
+                    // exact need (incl. needs-menu, which the
+                    // generic open preset excluded).
+                    { date: x.date,
+                      needs: help.length ? [
+                        ...(x.open_roles ?? []).map((r) =>
+                          r === 'cook' ? 'needs_host'
+                            : 'needs_delivery'),
+                        ...(x.needs_menu && !x.open_roles?.length
+                          ? ['needs_menu'] : []),
+                      ].join(',') || undefined : undefined })}
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
                     <FamilyAvatar name={x.host_family_name ?? x.shelter.name}
@@ -472,6 +487,8 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         info={vol.auto_scheduling}
         mainShelterName={mainShelterName
           ?? mainShelterOf(vol.auto_scheduling).name}
+        mainShelterId={mainShelterId
+          ?? mainShelterOf(vol.auto_scheduling).id}
         joinedShelterNames={joinedShelterNames}
         lastCookingPartyDate={lastSuccessfulCookingPartyDate({
           fallback: vol.auto_scheduling
@@ -1056,7 +1073,9 @@ export function HomeScreen() {
                 programSlug={slug}
                 joinedShelterNames={joinedMappings.map(
                   (m) => m.shelter_name)}
-                mainShelterName={mainMapping?.shelter_name} />
+                mainShelterName={mainMapping?.shelter_name}
+                mainShelterId={mainMapping
+                  ? String(mainMapping.shelter_id) : undefined} />
             ) : null}
             {coord || sup ? (
               <>

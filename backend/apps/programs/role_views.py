@@ -890,6 +890,7 @@ class MyAutoSchedulingView(APIView):
         from apps.shelters.models import ShelterVolunteer
         from apps.shifts.services import (
             auto_scheduling_payload,
+            main_shelter_for_family,
             offered_sunday_payload,
         )
 
@@ -925,13 +926,13 @@ class MyAutoSchedulingView(APIView):
                            "Reply START on WhatsApp first.",
                  "code": "whatsapp_opted_out"}, status=409)
 
-        mapping = (ShelterVolunteer.objects.filter(
-            family=family, shelter__program=program,
-            shelter__is_active=True, is_active=True, eligible=True,
-            preferred=True)
-            .select_related("shelter")
-            .order_by("-updated_at").first())
-        main_shelter = mapping.shelter if mapping else None
+        # Same main-shelter definition the UI shows: the family's
+        # stored preferred shelter, else its preferred mapping.
+        # (Reading only the mapping rejected families whose main
+        # shelter was already selected on Home.)
+        main_shelter = main_shelter_for_family(program, family)
+        if main_shelter is not None and not main_shelter.is_active:
+            main_shelter = None
         chosen_id = (request.data.get("main_shelter_id")
                      or request.data.get("shelter_id"))
         if enabled and chosen_id:
@@ -963,10 +964,11 @@ class MyAutoSchedulingView(APIView):
                     basis="Family turned off auto-scheduling "
                           "in the app")
             else:
-                if chosen_id:
-                    _set_main_shelter(
-                        program, family, main_shelter, request.user,
-                        source=ShelterVolunteer.Source.SELF)
+                # Sync stored fields even when the main shelter
+                # was already selected, so mapping/preferred agree.
+                _set_main_shelter(
+                    program, family, main_shelter, request.user,
+                    source=ShelterVolunteer.Source.SELF)
                 set_auto_scheduling_opt_out(
                     program, family, False, "family_self",
                     recorded_by=request.user,
