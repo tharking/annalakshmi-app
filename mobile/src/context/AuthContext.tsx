@@ -2,7 +2,7 @@ import React, {
   createContext, useCallback, useContext, useEffect, useMemo, useState,
 } from 'react';
 import { storage } from '../utils/storage';
-import { api, tokenStore } from '../api/client';
+import { api, ApiError, tokenStore } from '../api/client';
 import type { Program, Role, User } from '../api/types';
 
 export interface PendingSignup {
@@ -285,7 +285,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           try { setPendingSignupState(JSON.parse(rawPending)); } catch { /* ignore */ }
         }
         if (await tokenStore.get()) await loadSession();
-      } catch { await tokenStore.clear(); } // stale token: start signed out
+      } catch (error) {
+        // Only a real auth rejection means the token is stale. A
+        // network/server failure (offline, wrong API URL in a bad
+        // OTA) must keep the saved token so the next launch signs
+        // back in by itself instead of forcing a new OTP.
+        if (error instanceof ApiError && error.status === 401) {
+          await tokenStore.clear();
+        }
+      }
       finally { setRestoring(false); }
     })();
   }, [loadSession]);
