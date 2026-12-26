@@ -771,6 +771,13 @@ export interface Shift {
    * assigned cook+delivery with grouping on (shift detail). */
   nearby_group_preview?: NearbyGroupPreview | null;
   pending_applications?: number; open_replacements?: number;
+  /** Adult contributing people (host, delivery, accepted joiners);
+   * minors never included. Capped at 12; count is the true total. */
+  contributors?: { name: string; avatar_url?: string | null;
+    role?: string; family_name?: string }[];
+  contributor_count?: number;
+  /** Uploaded photo URLs (max 4); empty/absent = show no strip. */
+  photo_thumbnails?: string[];
   /** Organizer-only on shift detail: waiting offers. */
   offers?: Offer[];
   delivery_details?: DeliveryDetails | null;
