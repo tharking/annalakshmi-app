@@ -5,10 +5,10 @@
 Annalakshmi is a volunteer coordination app for Sewa Seattle's Signup
 cooking, pickup, and delivery service to homeless shelters. Families sign
 up once, get offered a fair share of signups over WhatsApp and the
-mobile app, cook together (sometimes as a cooking party), and deliver a
+mobile app, cook together, and deliver a
 meal to a shelter. The app handles the scheduling, reminders, menus,
-delivery status, photos, recognition posts, and service awards so
-coordinators do not have to run it all from spreadsheets and group chats.
+delivery status, photos, thank-you posts so
+organizers do not have to run it all from spreadsheets and group chats.
 
 Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
 
@@ -18,13 +18,13 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   their own programs (own shelters, volunteers, WhatsApp account,
   Facebook/Instagram pages) on the same deployment. One city can
   have several programs; the program, not the city, is the
-  isolation boundary. A Program
-  Supervisor manages their program in-app, including channel tokens
+  isolation boundary. An Organizer manages their program in-app,
+  including channel tokens
   (encrypted, write-only). Signup links carry the program:
   `/signup/<program-slug>`. Volunteers never pick a shelter at
   signup; an organizer sets a family's main shelter when turning on
   auto-scheduling for them.
-- **Five starting shelters** (Sewa Annalakshmi program) — Porchlight,
+- **Five starting shelters** (Annalakshmi by Sewa Seattle) — Porchlight,
   Helen's Place, Auburn Shelter, Friends of Youth, and Sophia's Way —
   with an add-a-shelter flow so the list can grow without code changes.
 - **Mobile + WhatsApp sign-in only.** A one-time code (OTP) is sent to the
@@ -38,17 +38,17 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   minors are protected and never contacted or displayed directly.
   See [docs/privacy.md](docs/privacy.md).
 - **Fair scheduling.** Each family unit is offered roughly 2–3
-  cook-and-delivery shifts per year. Auto-scheduling is off by
+  Signups per year. Auto-scheduling is off by
   default: an organizer (or the family, once an organizer has set
   their main shelter) turns it on, eligibility starts one week after
-  the last successful cooking party, and a daily cron offers the
+  the last successful Signup, and a daily cron offers the
   next open Signup. Confirming a host bundles nearby shelters into
-  one cooking party. Offers arrive on WhatsApp with Yes / No and up
+  one Signup. Offers arrive on WhatsApp with Yes / No and up
   to 3 alternate dates, and expire after 3 days. Reminders go out
   about 1 month and 1 week ahead, with a replacement flow if a
   family has to drop out.
-- **Menus, cooking parties, and delivery.** A menu library, a party card
-  for each cooking party, and delivery-run tracking from pickup to
+- **Menus and delivery.** A menu library, a Signup card,
+  and delivery tracking from pickup to
   shelter drop-off.
 - **Public signup from social links.** Recognition posts carry signup
   links. Signup is minimal: branding, phone number, Go, then the
@@ -56,14 +56,14 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   volunteers. Organizer access changes only in organizer
   Profile > Program settings, which also holds blocked numbers.
   Volunteers can host an open signup, sign up to deliver, or
-  request to join an existing signup's cooking party. A host must accept a
-  join request before their address is shared, and joining a party
+  request to join an existing Signup. A host must accept a
+  join request before their address is shared, and joining
   counts as a service.
-- **Recognition and awards.** Recognition posts name the volunteers who
+- **Thank-you posts.** Thank-you posts name the volunteers who
   served. Awards are per shelter on a rolling 12-month window: top 5
   families Platinum, next 10 Gold, the rest Silver.
 - **Past-meals import.** Historical meals can be imported with
-  de-duplication, conflict detection, and coordinator approval before
+  de-duplication, conflict detection, and organizer approval before
   anything counts toward awards.
 
 ## Repository map

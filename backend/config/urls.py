@@ -164,7 +164,7 @@ from apps.shifts.views import (
     WaitlistGoneView,
 )
 
-admin.site.site_header = "Annalakshmi — Sewa Seattle"
+admin.site.site_header = "Annalakshmi by Sewa Seattle"
 admin.site.site_title = "Annalakshmi admin"
 admin.site.index_title = "Coordinator admin"
 

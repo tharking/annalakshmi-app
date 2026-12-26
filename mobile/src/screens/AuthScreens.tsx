@@ -274,7 +274,7 @@ const styles = StyleSheet.create({
  * WhatsApp. Links carry the program being joined:
  *   annalakshmi://signup/sewa-annalakshmi/sophias-way
  * Legacy shelter-only links (annalakshmi://signup/sophias-way) resolve
- * to the default Sewa Annalakshmi program.
+ * to the default Annalakshmi by Sewa Seattle.
  */
 export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'PublicSignup'>) {
   const { setPendingSignup } = useAuth();

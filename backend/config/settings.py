@@ -226,7 +226,7 @@ REST_FRAMEWORK = {
 }
 SPECTACULAR_SETTINGS = {
     "TITLE": "Annalakshmi API",
-    "DESCRIPTION": "Sewa Seattle Annalakshmi volunteer scheduling API (v1). "
+    "DESCRIPTION": "Annalakshmi by Sewa Seattle volunteer scheduling API (v1). "
                    "Sign-in is mobile + WhatsApp OTP only; no passwords.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,

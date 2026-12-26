@@ -5,6 +5,7 @@
  * cook together, ask, swap. Internal scheduling words (shift, slot,
  * offer, application, claim, replacement, queue, roster, channel,
  * opt-in, attestation, trial batch, program) must not reach the UI.
+ * Exception: organizer-only "Program settings" (Kamal-approved).
  * API/model names keep their internal names; every user-visible enum
  * value goes through a label function here so terms cannot drift.
  */
@@ -14,7 +15,7 @@ export const terms = {
   appName: 'Annalakshmi',
   orgName: 'Sewa Seattle',
   tagline: 'Together We Serve Better',
-  headline: 'Cook a meal. Serve with love.',
+  headline: 'Cook together. Serve with love.',
   // The unit of service is a Signup, never a shift/slot/run.
   sunday: 'Signup',
   sundays: 'Signups',

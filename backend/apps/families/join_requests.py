@@ -207,8 +207,7 @@ def _notify_approvers(join_request):
                       "the app, under Family profile."),
                 payload={
                     "template_params": [
-                        first_name(member.name), requester,
-                        display_name(target.name)],
+                        first_name(member.name), requester],
                     "button_payloads": [
                         button_payload("family_join", action,
                                        join_request.id)

@@ -257,7 +257,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         : 'Turn off auto-scheduling?',
       turnOn
         ? `Main shelter: ${effectiveMain}. `
-          + "We'll offer open Sundays on WhatsApp. "
+          + "We'll offer open Signups on WhatsApp. "
           + 'Nothing is booked without your reply.'
         : 'No Signups will be offered automatically. '
           + 'You can turn this back on any time.',
@@ -292,7 +292,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         <Text style={typography.body}>
           {on ? 'On' : 'Off'}
           {shownMainName ? ` · Main shelter: ${shownMainName}` : ''}
-          {on ? '' : ' · Get offered open Sundays on WhatsApp.'}
+          {on ? '' : ' · Get offered open Signups on WhatsApp.'}
         </Text>
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
@@ -317,7 +317,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       </Text>
       {!on ? (
         <Text style={typography.body}>
-          Get offered open Sundays on WhatsApp.
+          Get offered open Signups on WhatsApp.
         </Text>
       ) : null}
       {offered && on ? (

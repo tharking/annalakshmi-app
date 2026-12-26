@@ -186,7 +186,7 @@ class Command(BaseCommand):
                             help="Past services CSV path.")
         parser.add_argument("--program", metavar="SLUG",
                             help="Program slug (default: the default "
-                                 "Sewa Annalakshmi program).")
+                                 "Annalakshmi by Sewa Seattle).")
         parser.add_argument("--replace-demo", action="store_true",
                             help="Delete seeded demo families and 555 "
                                  "demo logins first. Nothing is deleted "
