@@ -281,6 +281,8 @@ class SupervisorVolunteerManagementTests(RoleFixture):
         resp = self.client.post(f"{url}/preview/", {"csv": self.CSV},
                                 format="json")
         self.assertEqual(resp.status_code, 200)
+        # Legacy email column is ignored: never previewed/stored.
+        self.assertTrue(all("email" not in r for r in resp.data["rows"]))
         # Duplicate phones queue for merge review, never silent skip.
         self.assertEqual(resp.data["summary"],
                          {"total": 4, "create": 1, "duplicate_review": 2,
@@ -296,7 +298,9 @@ class SupervisorVolunteerManagementTests(RoleFixture):
         self.assertEqual(resp.data["summary"]["errors"], 1)
         membership = ProgramMembership.objects.get(
             program=self.prog_a, family__name="New Family")
-        self.assertEqual(membership.family.contact_email, "new@example.org")
+        self.assertFalse(hasattr(membership.family, "contact_email"))
+        self.assertTrue(all("email" not in r
+                            for r in resp.data["created"] + resp.data["queued"]))
         self.assertTrue(ShelterVolunteer.objects.filter(
             shelter=self.shelter_a1, family=membership.family,
             source="import").exists())
@@ -308,11 +312,17 @@ class SupervisorVolunteerManagementTests(RoleFixture):
     def test_edit_soft_and_hard_delete(self):
         self.as_user(self.sup_a)
         url = f"/api/v1/programs/{self.prog_a.slug}/members/{self.fam1.id}/"
+        # Legacy city/area/contact_email from old clients are
+        # accepted and ignored, never stored or echoed back.
         resp = self.client.patch(url, {"name": "Family One Renamed",
-                                       "contact_email": "one@example.org"},
+                                       "contact_email": "one@example.org",
+                                       "city": "Bothell",
+                                       "area": "Bothell"},
                                  format="json")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["name"], "Family One Renamed")
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, resp.data)
         self.assertNotIn("home_address", resp.data)
         self.assertEqual(self.client.patch(
             url, {"home_address": "secret"}, format="json").status_code, 400)
@@ -737,8 +747,6 @@ class BackendGapFixTests(RoleFixture):
         # Mapping in another program must not leak into program A's list.
         ShelterVolunteer.objects.create(
             shelter=self.shelter_b1, family=self.fam1)
-        self.fam1.contact_email = "one@example.org"
-        self.fam1.save(update_fields=["contact_email"])
         self.as_user(self.coord_a1)
         resp = self.client.get(f"/api/v1/programs/{self.prog_a.slug}/members/")
         self.assertEqual(resp.status_code, 200)
@@ -758,12 +766,15 @@ class BackendGapFixTests(RoleFixture):
             [m["shelter_id"] for m in rows["Family Two"]["shelter_mappings"]],
             [str(self.shelter_a2.id)])
         self.assertEqual(rows["Family Three"]["shelter_mappings"], [])
-        # Privacy: no phone/email/DOB/social/address anywhere in payload.
+        # Privacy: no phone/DOB/social/address anywhere in payload,
+        # and no removed family city/area/contact_email fields.
         blob = str(resp.data)
-        for secret in ("+14255551011", "one@example.org", "1 Private Ln",
+        for secret in ("+14255551011", "1 Private Ln",
                        "date_of_birth", "facebook", "instagram",
                        "home_address", "contact_email", "primary_phone"):
             self.assertNotIn(secret, blob)
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, row["family"])
         # Writes stay supervisor-only for coordinators.
         self.assertEqual(self.client.post(
             f"/api/v1/programs/{self.prog_a.slug}/members/",

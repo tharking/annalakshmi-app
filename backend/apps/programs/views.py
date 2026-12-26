@@ -302,8 +302,8 @@ class ProgramMembersView(APIView):
             "family__whatsapp_opt_ins")
         rows = list(qs)
         # Assign pool fairness (bulk). ?shelter=<id> (a shelter in
-        # this program) adds the area/city distance proxy vs that
-        # shelter; without it distance is null.
+        # this program) sets prefers_this_shelter vs that shelter;
+        # without it that flag is false.
         shelter = None
         shelter_id = request.query_params.get("shelter")
         if shelter_id:
@@ -397,9 +397,10 @@ class ProgramMembersView(APIView):
                                    "(no account needed), or ask them to sign "
                                    "up: " f"{program.signup_url()}"},
                         status=404)
+                # Legacy email/city/area params are ignored:
+                # families carry no contact email or location.
                 family = Family.objects.create(
-                    name=request.data.get("family_name") or name,
-                    contact_email=request.data.get("email", ""))
+                    name=request.data.get("family_name") or name)
                 FamilyMember.objects.create(
                     family=family, user=None, name=name,
                     relationship=FamilyMember.Relationship.SELF,

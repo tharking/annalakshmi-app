@@ -79,7 +79,7 @@ export interface Shelter {
 
 /** Privacy-safe family view used in lists (no phone/address/DOB). */
 export interface PublicFamily {
-  id: Id; name: string; city?: string; area?: string; member_count?: number;
+  id: Id; name: string; member_count?: number;
   /** Primary adult's profile picture; null = character placeholder. */
   avatar_url?: string | null;
 }
@@ -95,8 +95,7 @@ export interface ProgramMemberShelterMapping {
 }
 
 /** Assign-time fairness, one shape on pool / asks / shelter
- * volunteers / claimed replacements. Distance is an
- * area/city proxy (no coordinates exist; distance_km is null). */
+ * volunteers / claimed replacements. */
 export interface Fairness {
   last_served?: string | null;
   services_last_12m?: number; services_12m?: number;
@@ -104,11 +103,7 @@ export interface Fairness {
   never_served?: boolean;
   target_services_per_year?: number;
   has_upcoming_accepted_shift?: boolean;
-  distance?: {
-    basis?: string | null; label?: string;
-    same_area?: boolean | null; same_city?: boolean | null;
-    prefers_this_shelter?: boolean; distance_km?: number | null;
-  } | null;
+  prefers_this_shelter?: boolean;
 }
 
 /** Privacy-safe program volunteer row from GET programs/<slug>/members/
@@ -162,8 +157,8 @@ export interface PastCookPhoto {
 }
 
 export interface SupervisorFamily {
-  family_id: string; name: string; city?: string; area?: string;
-  contact_email?: string; preferred_shelter_id?: string | null;
+  family_id: string; name: string;
+  preferred_shelter_id?: string | null;
   primary_name?: string; primary_phone?: string; member_count?: number;
   members?: SupervisorFamilyMember[];
   membership_status?: string | null; joined_via?: string | null;
@@ -346,7 +341,7 @@ export interface DuplicatePhoneReview {
   phone: string; reason: DuplicateReviewReason;
   status: 'open' | 'resolved' | 'discarded';
   incoming_name?: string; incoming_family_name?: string;
-  incoming_email?: string; incoming_shelter?: Id | null;
+  incoming_shelter?: Id | null;
   incoming_shelter_name?: string; opt_in_basis?: string;
   existing_family?: Id | null; existing_family_name?: string;
   existing_member?: Id | null; uploaded_by_phone?: string | null;
@@ -474,7 +469,7 @@ export interface MyShelterMapping {
 }
 export interface ShelterVolunteer {
   id: Id; shelter: Id; shelter_name?: string; family: Id;
-  family_name?: string; family_area?: string; primary_phone?: string;
+  family_name?: string; primary_phone?: string;
   eligible: boolean; preferred: boolean; is_active: boolean;
   /** The organizer-set main shelter for auto-scheduling. */
   is_main_shelter?: boolean; is_main?: boolean;
@@ -653,10 +648,10 @@ export interface FamilyMember {
   profile_details_source?: string;
   consents?: Consent[];
 }
-/** Privacy-safe family search result: name/city/adult first names
+/** Privacy-safe family search result: name/adult first names
  * only. Never a phone, address, email, or a child's name. */
 export interface FamilySearchResult {
-  id: Id; name: string; city?: string;
+  id: Id; name: string;
   adult_first_names: string[]; already_requested?: boolean;
 }
 export type FamilyJoinStatus =
@@ -664,7 +659,7 @@ export type FamilyJoinStatus =
 /** My request to join an existing family (requester's view). */
 export interface FamilyJoinRequest {
   id: Id; status: FamilyJoinStatus;
-  family: { id: Id; name: string; city?: string };
+  family: { id: Id; name: string };
   relationship?: string; message?: string;
   created_at?: string; decided_at?: string | null;
 }
@@ -679,8 +674,7 @@ export interface IncomingFamilyJoinRequest {
 }
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
-  home_address?: string; contact_email?: string;
-  city?: string; area?: string;
+  home_address?: string;
   preferred_shelter?: Id | null; target_services_per_year?: number;
   main_shelter_id?: Id | null; main_shelter_name?: string | null;
   auto_scheduling?: AutoSchedulingInfo | null;
@@ -732,7 +726,7 @@ export interface ShiftGroup {
   party_id?: string | null;
   delivery_pickup?: {
     label: string; host_family?: string;
-    address?: string | null; city?: string; area?: string;
+    address?: string | null;
   } | null;
 }
 export interface SupplyLine {
@@ -779,7 +773,7 @@ export interface Shift {
 }
 export interface DeliveryDetails {
   pickup: { label: string; host_family?: string | null;
-    address?: string | null; city?: string; area?: string;
+    address?: string | null;
     time?: string | null;
     host_contact?: { name: string; phone: string } | null };
   dropoffs: { shelter_id: string; name: string; address?: string;
@@ -869,7 +863,7 @@ export interface InviteCard {
   host_family?: PublicFamily; menu: InviteMenuItem[];
   meals_needed?: number | null; capacity_guests?: number;
   accepted_guest_count?: number; spots_left?: number;
-  address?: string | null; city?: string; area?: string; is_host?: boolean;
+  address?: string | null; is_host?: boolean;
 }
 export interface JoinRequest {
   id: Id; party: Id; family?: PublicFamily; status: string;
@@ -887,7 +881,7 @@ export interface Party {
   my_join_request_id?: string | null;
   menu_items?: Menu[]; supplies_checklist?: SupplyLine[];
   // Address is only sent by the API to host / accepted guests / coordinator.
-  address?: string | null; city?: string; area?: string; notes?: string;
+  address?: string | null; notes?: string;
   invite_card?: InviteCard; join_requests?: JoinRequest[];
 }
 export interface ActionLink {

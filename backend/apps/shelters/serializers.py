@@ -175,11 +175,10 @@ class ShelterVolunteerSerializer(serializers.ModelSerializer):
     supervisor / self checks (never public lists)."""
 
     family_name = serializers.CharField(source="family.name", read_only=True)
-    family_area = serializers.CharField(source="family.area", read_only=True)
     primary_phone = serializers.SerializerMethodField()
     shelter_name = serializers.CharField(source="shelter.name", read_only=True)
     # Assign-time fairness vs this shelter (last served / 12m /
-    # area-city distance proxy).
+    # prefers_this_shelter).
     fairness = serializers.SerializerMethodField()
     is_main_shelter = serializers.SerializerMethodField()
     is_main = serializers.SerializerMethodField()
@@ -187,11 +186,11 @@ class ShelterVolunteerSerializer(serializers.ModelSerializer):
     class Meta:
         model = ShelterVolunteer
         fields = ["id", "shelter", "shelter_name", "family", "family_name",
-                  "family_area", "primary_phone", "eligible", "preferred",
+                  "primary_phone", "eligible", "preferred",
                   "is_main_shelter", "is_main", "fairness",
                   "is_active", "source", "notes", "created_at", "updated_at"]
         read_only_fields = ["id", "shelter", "shelter_name", "family_name",
-                            "family_area", "primary_phone", "fairness",
+                            "primary_phone", "fairness",
                             "is_main_shelter", "is_main", "source",
                             "created_at", "updated_at"]
 

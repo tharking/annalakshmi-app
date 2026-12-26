@@ -617,7 +617,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           cooking party, one delivery pickup
           {s.group?.delivery_pickup
             ? ` from ${s.group.delivery_pickup.address
-              || `the host family's place${s.group.delivery_pickup.city ? ` in ${s.group.delivery_pickup.city}` : ''}`}`
+              || `the host family's place`}`
             : ''}.
           {s.group?.basis === 'city_area'
             ? ' Grouped because they are in the same city or area.'
@@ -699,7 +699,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         <View style={{ gap: 2 }}>
           <Text style={typography.small}>
             Pickup: {s.delivery_details.pickup.address
-              ?? `host family's place${s.delivery_details.pickup.city ? ` in ${s.delivery_details.pickup.city}` : ''}`}
+              ?? `host family's place`}
             {s.delivery_details.pickup.time
               ? ` · ${formatTime(s.delivery_details.pickup.time)}` : ''}
             {s.delivery_details.pickup.host_family
@@ -817,7 +817,6 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           {party ? (<>
             <Text style={typography.small}>
               Cook together with {displayName(party.host_family?.name, 'the host family')}
-              {party.area ? ` · ${party.area}` : ''}
               {party.address ? ` · ${party.address}`
                 : ' · address shared after the host family accepts you.'}
             </Text>
@@ -941,8 +940,6 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
       <Text style={typography.heading}>
         {party.title ?? displayName(party.host_family?.name, 'Cook together')}
       </Text>
-      {party.area ? (
-        <Text style={typography.body}>{party.area}</Text>) : null}
       <Text style={typography.small}>
         Cook together
         {party.invite_card?.shelter ? ` · serving ${party.invite_card.shelter.name}` : ''}
@@ -1950,12 +1947,6 @@ export function ProfilePrivacyScreen() {
                         {m.is_minor ? ' · under 18' : ''}
                       </Text>
                     ))}
-                    {[family.data?.city, family.data?.area].filter(Boolean).length ? (
-                      <Text style={typography.small}>
-                        {[family.data?.city, family.data?.area]
-                          .filter(Boolean).join(' · ')}
-                      </Text>
-                    ) : null}
                   </>))
             : (
               <Text style={typography.small}>
@@ -1977,7 +1968,7 @@ export function ProfilePrivacyScreen() {
               onPress={() => navigation.navigate('FamilyProfile',
                 { section: 'whatsapp' })} />
             <ListRow title="Family details"
-              subtitle="Family name, city, home address"
+              subtitle="Family name, home address"
               onPress={() => navigation.navigate('FamilyProfile',
                 { section: 'family' })} />
             <ListRow title="Family members / Add member"

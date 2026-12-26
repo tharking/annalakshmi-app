@@ -330,9 +330,9 @@ class MyApplicationsView(APIView):
         rows = list(qs)
         from .fairness import fairness_for_families
 
-        # Own fairness; distance is per-Signup shelter, so the bulk
-        # map (one shelter) is not reused across shelters — the
-        # serializer recomputes when the shelter differs.
+        # Own fairness; prefers_this_shelter is per-Signup shelter
+        # and recomputed by the serializer against each row's
+        # shelter, so the bulk stats map is safe to reuse.
         context = {"request": request, "fairness_by_family":
                    fairness_for_families([family])}
         return Response(ShiftApplicationSerializer(
@@ -622,8 +622,7 @@ class PartyDetailView(APIView):
                               - party.accepted_guest_count, 0),
             # Serializer already nulls address unless host/accepted/
             # coordinator-of-program; invite card mirrors that exactly.
-            "address": data["address"], "city": party.city,
-            "area": party.area, "is_host": is_host,
+            "address": data["address"], "is_host": is_host,
         }
         if is_host or (party.shift_id and can_coordinate_shelter(
                 request.user, party.shift.shelter)):

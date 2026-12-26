@@ -142,6 +142,8 @@ class OptInAttestationTests(GuardrailFixture):
         self.assertEqual(row["member_names"], ["No Basis"])
         self.assertIn("days_since_last_served", row["fairness"])
         self.assertIn("services_last_12m", row["fairness"])
+        self.assertNotIn("distance", row["fairness"])
+        self.assertIn("prefers_this_shelter", row["fairness"])
 
     def test_member_names_skip_phone_as_name_members(self):
         # A member whose name is their phone has no name to show

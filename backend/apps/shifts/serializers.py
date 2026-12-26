@@ -259,10 +259,6 @@ class ShiftSerializer(serializers.ModelSerializer):
                 "label": "Host family's place",
                 "host_family": cook.name if cook else None,
                 "address": pickup_address or None,
-                "city": (party.city if party else
-                         (cook.city if cook else "")),
-                "area": (party.area if party else
-                         (cook.area if cook else "")),
                 "time": (primary.start_time.isoformat()
                          if primary.start_time else None),
                 "host_contact": host_contact,
@@ -441,8 +437,6 @@ class ShiftSerializer(serializers.ModelSerializer):
                 "label": "Host family's place",
                 "host_family": party.host_family.name,
                 "address": party.address if allowed else None,
-                "city": party.city,
-                "area": party.area,
             }
         linked = [self._shelter_entry(primary, g) for g in grouped[1:]]
         return {
@@ -498,7 +492,7 @@ class CookingPartySerializer(serializers.ModelSerializer):
                   "primary_shift_id", "total_meals", "group_shelters",
                   "linked_shifts", "title", "date",
                   "start_time",
-                  "address", "city", "area", "capacity_guests", "accepted_guest_count",
+                  "address", "capacity_guests", "accepted_guest_count",
                   "status", "menu_items", "supplies_checklist", "notes", "my_join_status",
                   "my_join_request_id",
                   "created_at", "updated_at"]

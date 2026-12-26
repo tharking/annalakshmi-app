@@ -268,7 +268,6 @@ export function PartyDetailScreen(
     `Cook together with us — ${p.title ?? 'Annalakshmi'}`,
     `${formatDate(card?.date ?? p.date)}${(card?.start_time ?? p.start_time) ? ` · ${formatTime(card?.start_time ?? p.start_time)}` : ''}`,
     card?.shelter ? `Serving ${card.shelter.name}${card.shelter.city ? `, ${card.shelter.city}` : ''}` : '',
-    (card?.area ?? p.area) ? `Area: ${card?.area ?? p.area}` : '',
     `Host family: ${displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}`,
     menu.length
       ? `Menu: ${menu.map((m) => `${m.name ?? 'item'}${m.batches_needed ? ` (make it ${m.batches_needed} ${plural(m.batches_needed, 'time', 'times')})` : ''}`).join(', ')}`
@@ -277,11 +276,8 @@ export function PartyDetailScreen(
     spotsLeft !== undefined
       ? `${spotsLeft} ${plural(spotsLeft, 'guest spot', 'guest spots')} open` : '',
     // Privacy: share text never carries the street address, even
-    // when this viewer can see it. Area/city only; the address is
-    // shared after the host accepts a family.
-    [card?.area ?? p.area, card?.city ?? p.city].filter(Boolean).length
-      ? `Area: ${[card?.area ?? p.area, card?.city ?? p.city]
-          .filter(Boolean).join(', ')}` : '',
+    // when this viewer can see it; the address is shared after
+    // the host accepts a family.
     'Exact address is shared after the host family accepts you.',
     'New here? Join Annalakshmi, then ask to cook together: '
       + absoluteSignupUrl(currentProgram?.signup_url,
@@ -392,11 +388,6 @@ export function PartyDetailScreen(
         {card?.shelter
           ? <Text style={typography.body}>Serving {card.shelter.name}
               {card.shelter.city ? `, ${card.shelter.city}` : ''}</Text> : null}
-        {(card?.area ?? p.area) || (card?.city ?? p.city)
-          ? <Text style={typography.body}>
-              Area: {[card?.area ?? p.area, card?.city ?? p.city]
-                .filter(Boolean).join(', ')}
-            </Text> : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <FamilyAvatar
             name={displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
@@ -1078,7 +1069,7 @@ export function FamilyProfileScreen() {
   const [whatsappEnabled, setWhatsappEnabled] =
     useState<boolean | undefined>();
   const [form, setForm] = useState({
-    name: '', city: '', area: '', contact_email: '', home_address: '',
+    name: '', home_address: '',
   });
   const [yourName, setYourName] = useState('');
   // One number per person: their mobile is their WhatsApp. There is
@@ -1099,8 +1090,7 @@ export function FamilyProfileScreen() {
       setForm({
         // Never prefill the placeholder: prompt for the real name.
         name: isPlaceholderFamilyName(f.name) ? '' : (f.name ?? ''),
-        city: f.city ?? '', area: f.area ?? '',
-        contact_email: f.contact_email ?? '', home_address: f.home_address ?? '',
+        home_address: f.home_address ?? '',
       });
       setYourName(isPlaceholderPersonName(user?.name)
         ? '' : (user?.name ?? ''));
@@ -1261,13 +1251,6 @@ export function FamilyProfileScreen() {
         <TextField required label="Your name" value={yourName}
           placeholder="e.g. Priya Sharma"
           onChangeText={setYourName} />
-        <TextField label="City" value={form.city}
-          onChangeText={(v) => setForm((f) => ({ ...f, city: v }))} />
-        <TextField label="Area" value={form.area}
-          onChangeText={(v) => setForm((f) => ({ ...f, area: v }))} />
-        <TextField label="Contact email" value={form.contact_email}
-          onChangeText={(v) => setForm((f) => ({ ...f, contact_email: v }))}
-          keyboardType="email-address" autoCapitalize="none" />
         <TextField label="Home address (for hosting; shared only after you accept a family who asked to join)"
           value={form.home_address}
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
@@ -1286,8 +1269,7 @@ export function FamilyProfileScreen() {
               }
             }
             await api.updateMyFamily({
-              name: form.name.trim(), city: form.city.trim(),
-              area: form.area.trim(), contact_email: form.contact_email.trim(),
+              name: form.name.trim(),
               home_address: form.home_address.trim(),
             });
             return 'Saved. Names updated everywhere.';

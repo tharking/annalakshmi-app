@@ -318,8 +318,6 @@ class CookingParty(TimeStampedUUIDModel):
     start_time = models.TimeField(null=True, blank=True)
     # Address is private: host / accepted guests / coordinator only (serializer).
     address = models.CharField(max_length=255, blank=True)
-    city = models.CharField(max_length=80, blank=True)
-    area = models.CharField(max_length=80, blank=True)
     capacity_guests = models.PositiveIntegerField(default=8)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)

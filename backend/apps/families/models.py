@@ -13,12 +13,6 @@ class Family(TimeStampedUUIDModel):
                                    on_delete=models.SET_NULL, related_name="created_families")
     home_address = models.CharField(max_length=255, blank=True,
                                     help_text="Private: coordinator + same-shift helpers only.")
-    # Optional contact email (supervisor CSV upload / family profile).
-    # Private like phone: own family + program supervisor/coordinator.
-    contact_email = models.EmailField(blank=True)
-    city = models.CharField(max_length=80, blank=True)
-    area = models.CharField(max_length=80, blank=True, db_index=True,
-                            help_text="Area proxy for distance in fair scheduling.")
     preferred_shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
                                           on_delete=models.SET_NULL, related_name="preferred_by")
     target_services_per_year = models.PositiveSmallIntegerField(default=3)

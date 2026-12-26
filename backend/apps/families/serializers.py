@@ -139,8 +139,7 @@ class PublicFamilySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Family
-        fields = ["id", "name", "city", "area", "member_count",
-                  "avatar_url"]
+        fields = ["id", "name", "member_count", "avatar_url"]
         read_only_fields = fields
 
     def get_avatar_url(self, obj) -> str | None:
@@ -185,10 +184,6 @@ class FamilySerializer(serializers.ModelSerializer):
         max_length=160,
         error_messages={"required": "Please enter your family name.",
                         "blank": "Please enter your family name."})
-    contact_email = serializers.EmailField(
-        required=False, allow_blank=True, allow_null=True,
-        error_messages={"invalid": "That email address does not look "
-                                   "right. Check it, or leave it blank."})
 
     def get_needs_family_name(self, obj) -> bool:
         from apps.core.utils import is_placeholder_family_name
@@ -246,13 +241,9 @@ class FamilySerializer(serializers.ModelSerializer):
                 "\"My family\".")
         return name
 
-    def validate_contact_email(self, value):
-        return str(value or "").strip()
-
     class Meta:
         model = Family
         fields = ["id", "name", "needs_family_name", "home_address",
-                  "contact_email", "city", "area",
                   "preferred_shelter", "main_shelter_id",
                   "main_shelter_name", "auto_scheduling",
                   "target_services_per_year", "is_demo", "is_active", "members",
@@ -273,7 +264,6 @@ class FamilySerializer(serializers.ModelSerializer):
         own = get_user_family(user)
         if not (user and (is_coordinator(user) or (own and own.id == instance.id))):
             data.pop("home_address", None)
-            data.pop("contact_email", None)
             data.pop("auto_scheduling", None)
             data["members"] = []
         return data

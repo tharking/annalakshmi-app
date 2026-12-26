@@ -83,8 +83,7 @@ class PrivacyDeliveryTests(Dec23Base):
         party = CookingParty.objects.create(
             host_family=self.host, program=self.program,
             date=self.today + timedelta(days=7),
-            address="42 Secret Street", city="Bellevue",
-            area="Bellevue", capacity_guests=10)
+            address="42 Secret Street", capacity_guests=10)
         auth(self.client, self.guest_user)
         resp = self.client.get(f"/api/v1/parties/{party.id}/")
         self.assertEqual(resp.status_code, 200, resp.data)
@@ -105,6 +104,8 @@ class PrivacyDeliveryTests(Dec23Base):
         details = resp.data["delivery_details"]
         self.assertEqual(details["pickup"]["address"],
                          "42 Secret Street")
+        self.assertNotIn("city", details["pickup"])
+        self.assertNotIn("area", details["pickup"])
         # Default: host number visible to Signup team.
         self.assertEqual(details["pickup"]["host_contact"]["phone"],
                          self.host_user.phone)

@@ -33,8 +33,6 @@ SHELTER_INFO = {
     "Friends of Youth": ("Kirkland", "Eastside", 26),
     "Sophia's Way": ("Bellevue", "Bellevue", 40),
 }
-AREAS = ["Bellevue", "Redmond", "Kirkland", "Bothell", "Seattle", "Auburn",
-         "Issaquah", "Sammamish"]
 MENUS = [
     ("Vegetable Biryani", "main", "Fragrant rice with seasonal vegetables and raita."),
     ("Dal Tadka", "main", "Yellow lentils tempered with ghee, garlic and cumin."),
@@ -122,8 +120,7 @@ class Command(BaseCommand):
         for i, person in enumerate(names, start=1):
             fam, _ = Family.objects.update_or_create(
                 name=f"{person.split()[-1]} family",
-                defaults={"city": AREAS[i % len(AREAS)], "area": AREAS[i % len(AREAS)],
-                          "preferred_shelter": shelter_list[i % len(shelter_list)],
+                defaults={"preferred_shelter": shelter_list[i % len(shelter_list)],
                           "is_demo": True, "is_active": True,
                           "home_address": streets[i % len(streets)]})
             phone = f"+1555010{i:04d}"  # 555-010-xxxx fictional range
@@ -162,7 +159,7 @@ class Command(BaseCommand):
             host_family=families[0], date=party_date,
             defaults={"program": program, "title": "Sunday cooking together",
                       "address": "Maple Grove Lane",
-                      "city": "Bellevue", "area": "Bellevue", "capacity_guests": 8})
+                      "capacity_guests": 8})
         party.menu_items.set(MenuItem.objects.all()[:4])
 
         # Correct any future shifts seeded on a wrong weekday

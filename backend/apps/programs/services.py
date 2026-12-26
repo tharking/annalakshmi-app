@@ -3,10 +3,11 @@
 CSV upload is two-step and stateless: preview parses + classifies rows
 without writing; confirm re-parses the same payload and writes, so a
 stale preview can never create duplicates (dedupe re-checked at write).
-Columns (header row, case-insensitive): name, phone, email (optional),
+Columns (header row, case-insensitive): name, phone,
 shelter / shelter_preference (optional, name or slug in this program),
-family_name (optional; defaults to name), area/city (optional).
-A date_of_birth/dob column, if present, is ignored.
+family_name (optional; defaults to name).
+Email/city/area and date_of_birth/dob columns, if present, are
+ignored: families carry no contact email or location.
 
 Duplicate phones (already in this program, in another family, or
 repeated in the file) are never silently skipped/merged/duplicated:
@@ -18,8 +19,6 @@ import io
 import re
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
-from django.core.validators import validate_email
 from django.db import transaction
 from django.utils import timezone
 
@@ -88,12 +87,11 @@ def classify_volunteer_rows(program, rows, default_basis=""):
         name = row.get("name") or row.get("family_name") or ""
         family_name = row.get("family_name") or name
         phone = normalize_phone(row.get("phone") or "")
-        email = row.get("email") or row.get("contact_email") or ""
         shelter_pref = (row.get("shelter") or row.get("shelter_preference")
                         or row.get("preferred_shelter") or "")
         basis = _row_basis(row, default_basis)
         entry = {"row": i, "name": name, "family_name": family_name,
-                 "phone": phone, "email": email,
+                 "phone": phone,
                  "shelter_preference": shelter_pref,
                  "whatsapp_opt_in_basis": basis,
                  "whatsapp_opt_in_status": "attested" if basis else "unknown"}
@@ -102,12 +100,8 @@ def classify_volunteer_rows(program, rows, default_basis=""):
             errors.append("name is required")
         if len(re.sub(r"\D", "", phone)) < 10:
             errors.append("a valid phone is required")
-        if email:
-            try:
-                validate_email(email)
-            except ValidationError:
-                errors.append("email is not valid")
-        # date_of_birth/dob columns are ignored (removed Dec 25, 2026).
+        # Email/city/area and date_of_birth/dob columns are ignored
+        # (families carry no contact email or location).
         shelter = _shelter_for(program, shelter_pref) if shelter_pref else None
         if shelter_pref and shelter is None:
             errors.append(f"unknown shelter '{shelter_pref}' in this program")
@@ -215,10 +209,12 @@ def _queue_duplicate(program, entry, row, actor):
             "reason": entry.get("duplicate_reason")
             or DuplicatePhoneReview.Reason.OTHER_FAMILY,
             "incoming_family_name": entry["family_name"],
-            "incoming_email": entry["email"],
             "incoming_shelter": shelter,
             "opt_in_basis": entry["whatsapp_opt_in_basis"],
-            "row_data": {k: v for k, v in row.items()},
+            # Never retain removed family fields from the upload.
+            "row_data": {k: v for k, v in row.items()
+                         if k not in ("email", "contact_email",
+                                      "city", "area")},
             "existing_family": member.family if member else None,
             "existing_member": member,
             "uploaded_by": actor,
@@ -260,8 +256,6 @@ def confirm_volunteer_rows(program, rows, actor, default_basis=""):
         # (linked) with history/memberships preserved.
         family = Family.objects.create(
             name=entry["family_name"], created_by=None,
-            contact_email=entry["email"],
-            city=row.get("city", ""), area=row.get("area", ""),
             preferred_shelter=shelter)
         FamilyMember.objects.create(
             family=family, user=None, name=entry["name"],
@@ -309,9 +303,6 @@ def resolve_duplicate_review(review, action, actor, note=""):
         if family is None:
             raise ValueError("The existing family no longer exists; "
                              "create separate or discard instead.")
-        if review.incoming_email and not family.contact_email:
-            family.contact_email = review.incoming_email
-            family.save(update_fields=["contact_email", "updated_at"])
         _apply_shelter_and_membership(program, family,
                                       review.incoming_shelter, actor)
         _record_upload_opt_in(program, family, review.opt_in_basis, actor,
@@ -409,17 +400,16 @@ def supervisor_family_payload(family, program):
         program=program, is_active=True)
         .values_list("user__phone", flat=True))
 
-    # Distance vs the family's preferred shelter when one is set
-    # (and in this program); the assign pool endpoint takes an
-    # explicit ?shelter= for the Signup being assigned.
+    # Fairness prefers_this_shelter vs the family's preferred
+    # shelter when one is set (and in this program); the assign
+    # pool endpoint takes an explicit ?shelter= for the Signup
+    # being assigned.
     preferred = family.preferred_shelter
     if preferred is not None and preferred.program_id != program.id:
         preferred = None
 
     return {
         "family_id": str(family.id), "name": family.name,
-        "city": family.city, "area": family.area,
-        "contact_email": family.contact_email,
         "preferred_shelter_id": str(family.preferred_shelter_id)
         if family.preferred_shelter_id else None,
         "primary_name": primary.name if primary else "",

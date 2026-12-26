@@ -230,11 +230,16 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         self.assertTrue(ShelterVolunteer.objects.filter(
             shelter=self.shelter_a2, family=family, is_active=True).exists())
         # Family profile + privacy opt-outs (FB/IG/DOB not collected).
+        # Legacy city/area/contact_email from old clients are
+        # ignored on PATCH, never stored or echoed back.
         resp = self.client.patch("/api/v1/families/me/", {
             "name": "Phone Only Family", "city": "Bothell",
+            "area": "Bothell",
             "contact_email": "family@example.org"}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["contact_email"], "family@example.org")
+        self.assertEqual(resp.data["name"], "Phone Only Family")
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, resp.data)
         resp = self.client.patch(
             f"/api/v1/families/me/members/{member.id}/", {
                 "facebook_id": "fb.phoneonly", "instagram_id": "@phoneonly",

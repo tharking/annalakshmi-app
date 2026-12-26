@@ -1,7 +1,7 @@
 """API for searching/requesting to join an existing family.
 
 Thin views over join_requests.py. Every response is phone-free:
-search shows family name/city/adult first names, the approver sees
+search shows family name/adult first names, the approver sees
 the requester's name and headcount, the requester sees status.
 """
 from django.shortcuts import get_object_or_404
