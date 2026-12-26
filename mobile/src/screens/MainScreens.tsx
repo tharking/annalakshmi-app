@@ -1954,31 +1954,31 @@ export function ProfilePrivacyScreen() {
                 {' Add your family to volunteer.'}
               </Text>
             )}
-          {hasFamily ? (
+          {hasFamily ? (<>
+            <ListRow title="My privacy choices"
+              subtitle="Hide my number, do not tag me. Only you can change these."
+              onPress={() => navigation.navigate('FamilyProfile',
+                { section: 'privacy' })} />
             <ListRow title="WhatsApp messages"
               subtitle={whatsapp.loading ? 'Loading…'
-                : whatsapp.error ? "Couldn't load. Tap to check in family profile."
+                : whatsapp.error ? "Couldn't load. Tap to check."
                 : whatsapp.data?.enabled
                   ? 'On. Sign-in codes always arrive.'
                   : 'Off. Sign-in codes still arrive.'}
-              onPress={() => navigation.navigate('FamilyProfile')} />
-          ) : null}
-          <Button title={hasFamily || isVolunteer
-            ? 'Edit family, members and privacy' : 'Add a family to volunteer'}
-            onPress={() => navigation.navigate(
-              hasFamily || isVolunteer ? 'FamilyProfile' : 'JoinProgram')} />
-          <Text style={typography.small}>
-            Who sees what: organizers see your phone to coordinate.
-            Your Signup team sees your number unless you turn on
-            &ldquo;Hide my number&rdquo; in Privacy choices. Tagging
-            in thank-you posts is allowed unless you turn on
-            &ldquo;Do not tag me&rdquo;. No photo setting: when pics
-            are uploaded, the uploader confirms everyone pictured
-            consented to sharing. Pickup address is shared only for
-            that Signup with the delivery family, accepted cooking
-            guests, and organizers. Children under 18 are never
-            shown publicly.
-          </Text>
+              onPress={() => navigation.navigate('FamilyProfile',
+                { section: 'whatsapp' })} />
+            <ListRow title="Family details"
+              subtitle="Family name, city, home address"
+              onPress={() => navigation.navigate('FamilyProfile',
+                { section: 'family' })} />
+            <ListRow title="Family members / Add member"
+              subtitle="Members, children under 18, add a member"
+              onPress={() => navigation.navigate('FamilyProfile',
+                { section: 'members' })} />
+          </>) : (
+            <Button title="Add a family to volunteer"
+              onPress={() => navigation.navigate('JoinProgram')} />
+          )}
         </Card>
       ) : null}
       {section === 'shelters' ? (

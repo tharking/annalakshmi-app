@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Platform, Pressable, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 import { api } from '../api/client';
@@ -1064,6 +1065,10 @@ export function PhoneChangeScreen() {
  */
 export function FamilyProfileScreen() {
   const navigation = useNav();
+  const route = useRoute<RouteProp<MainStackParamList,
+    'FamilyProfile'>>();
+  const only = route.params?.section;
+  const show = (s: string) => !only || only === s;
   const { currentProgram, refreshSession, user, hasFamily } = useAuth();
   const family = useAsync(() => api.myFamily());
   const slug = currentProgram?.slug;
@@ -1081,7 +1086,6 @@ export function FamilyProfileScreen() {
   const [memberEdits, setMemberEdits] = useState<Record<string, {
     name: string; phone: string; is_minor: boolean;
   }>>({});
-  const [consentMemberId, setConsentMemberId] = useState<Id | undefined>();
   const [consent, setConsent] = useState({
     hide_phone: false, no_tagging: false,
   });
@@ -1113,13 +1117,13 @@ export function FamilyProfileScreen() {
   }, [family.data]);
 
   const members = family.data?.members ?? [];
-  const adultMembers = members.filter((m) => !m.is_minor);
-  const consentMember = adultMembers.find(
-    (m) => String(m.id) === String(consentMemberId))
-    ?? adultMembers.find((m) => m.is_primary) ?? adultMembers[0];
   const digitsOf = (v?: string) => (v ?? '').replace(/\D/g, '');
-  const ownMemberId = members.find(
-    (m) => m.phone && digitsOf(m.phone) === digitsOf(user?.phone))?.id;
+  const ownMember = members.find(
+    (m) => m.phone && digitsOf(m.phone) === digitsOf(user?.phone));
+  const ownMemberId = ownMember?.id;
+  // Privacy choices are personal (#25): own record only.
+  const consentMember = ownMember && !ownMember.is_minor
+    ? ownMember : undefined;
 
   useEffect(() => {
     if (consentMember) {
@@ -1204,6 +1208,7 @@ export function FamilyProfileScreen() {
             void family.reload(); void refreshSession();
           }} />
         ) : null}
+      {show('whatsapp') ? (<>
       <Card>
         <Text style={typography.heading}>WhatsApp messages</Text>
         <ToggleRow label="WhatsApp messages"
@@ -1211,7 +1216,7 @@ export function FamilyProfileScreen() {
             ? 'Loading your WhatsApp setting...'
             : whatsapp.error
               ? 'Could not load your WhatsApp setting. Tap Try again below.'
-              : 'Signup offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Signups in the app.'}
+              : 'Signup offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Signups in the app. Changes save as you tap.'}
           value={whatsappEnabled ?? whatsapp.data?.enabled ?? false}
           disabled={whatsapp.loading || Boolean(whatsapp.error)}
           onChange={(v) => {
@@ -1241,8 +1246,10 @@ export function FamilyProfileScreen() {
         ) : null}
         {sectionNotice('whatsapp')}
       </Card>
+      </>) : null}
+      {show('family') ? (<>
       <Card>
-        <Text style={typography.heading}>Family</Text>
+        <Text style={typography.heading}>Family details</Text>
         {family.data.needs_family_name
           || isPlaceholderFamilyName(family.data.name) ? (
             <Notice tone="error"
@@ -1287,6 +1294,8 @@ export function FamilyProfileScreen() {
           }, 'family')} />
         {sectionNotice('family')}
       </Card>
+      </>) : null}
+      {show('members') ? (<>
       <Text style={typography.heading}>Family members</Text>
       {members.length === 0
         ? <EmptyState title="No members yet" message="Next: Add / finish family members below so everyone is thanked." />
@@ -1384,24 +1393,22 @@ export function FamilyProfileScreen() {
         })}
       <Button title="Add / finish family members" variant="secondary"
         onPress={() => navigation.navigate('AddMembers')} />
-      {consentMember?.id ? (
+      </>) : null}
+      {show('privacy') ? (
+        consentMember?.id ? (
         <Card>
-          <Text style={typography.heading}>Privacy choices</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {adultMembers.filter((m) => m.id).map((m) => (
-              <Chip key={String(m.id)} label={m.name}
-                selected={String(consentMember.id) === String(m.id)}
-                onPress={() => setConsentMemberId(m.id)} />
-            ))}
-          </View>
+          <Text style={typography.heading}>My privacy choices</Text>
           <Text style={typography.small}>
-            For {consentMember.name}. Both choices are off by default:
-            their number is visible to their Signup team and
-            organizers, and tagging in thank-you posts is allowed.
-            Turn a choice on to opt out. Changes save as you tap.
+            Both choices are off by default: your number is visible
+            to your Signup team and organizers, and tagging in
+            thank-you posts is allowed. Turn a choice on to opt
+            out, then tap Save. Only you can change your choices.
             Children under 18 are kept private and have no choices
             here. No photo setting: when pics are uploaded, the
-            uploader confirms everyone pictured consented to sharing.
+            uploader confirms everyone pictured consented to
+            sharing. Pickup address is shared only for that Signup
+            with the delivery family, accepted cooking guests, and
+            organizers.
           </Text>
           {([
             ['hide_phone', 'Hide my number from other volunteers in my Signups',
@@ -1411,26 +1418,24 @@ export function FamilyProfileScreen() {
           ] as const).map(([key, label, description]) => (
             <ToggleRow key={key} label={label} description={description}
               value={consent[key]}
-              onChange={(v) => {
-                const next = { ...consent, [key]: v };
-                setConsent(next);
-                void (async () => {
-                  setBusy(true); setError(undefined); setNotice(undefined);
-                  setNoticeSection('privacy');
-                  try {
-                    await api.updateMemberConsents(consentMember.id!, next);
-                    setNotice('Privacy choices saved.');
-                  } catch (e) {
-                    setConsent(consent); // revert: not saved
-                    setError(errText(e,
-                      'That change did not save. It is back as it was.'));
-                  } finally { setBusy(false); }
-                })();
-              }} />
+              onChange={(v) => setConsent({ ...consent, [key]: v })} />
           ))}
-          {busy ? <Text style={typography.small}>Saving…</Text> : null}
+          <Button title="Save" loading={busy}
+            onPress={() => void act(async () => {
+              await api.updateMemberConsents(consentMember.id!, consent);
+              return 'Privacy choices saved.';
+            }, 'privacy')} />
           {sectionNotice('privacy')}
         </Card>
+        ) : (
+          <Card>
+            <Text style={typography.heading}>My privacy choices</Text>
+            <Text style={typography.small}>
+              Sign in with your own number to change your privacy
+              choices. Children under 18 are kept private.
+            </Text>
+          </Card>
+        )
       ) : null}
       {/* History / shelters / phone live in Profile sections. */}
     </Screen>
