@@ -14,8 +14,9 @@
     "test:permissions": "node scripts/test-permissions.mjs",
     "test:profile-character": "node scripts/test-profile-character.mjs",
     "test:release": "node scripts/test-release.mjs",
-    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release",
-    "test:e2e": "playwright test"
+    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility",
+    "test:e2e": "playwright test",
+    "test:accessibility": "node scripts/test-accessibility.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",

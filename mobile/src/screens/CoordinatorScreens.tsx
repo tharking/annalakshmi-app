@@ -1583,7 +1583,10 @@ export function RecognitionQueueScreen(
       {readyError ? <Notice message={readyError} tone="error" /> : null}
       <Modal visible={Boolean(zoomPhoto)} transparent
         onRequestClose={() => setZoomPhoto(undefined)}>
-        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
+        <Pressable accessibilityRole="button"
+          accessibilityLabel="Close enlarged photo"
+          accessibilityViewIsModal
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
           alignItems: 'center', justifyContent: 'center', padding: 16 }}
           onPress={() => setZoomPhoto(undefined)}>
           {zoomPhoto ? (

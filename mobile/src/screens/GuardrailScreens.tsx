@@ -13,7 +13,7 @@ import {
 } from '../components/guardrails';
 import {
   Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState,
-  Loading, Notice, Screen, TextField,
+  Loading, Notice, ResultCount, Screen, TextField,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -150,12 +150,12 @@ function CleanupSection({ slug, batch, members, onBatch }: {
       </Text>
       <TextField label="Filter volunteers by name" value={filter}
         onChangeText={setFilter} autoCapitalize="none" />
-      <Text style={typography.small}>
+      <ResultCount>
         Showing {visible.length} of {matching.length} matching
         {matching.length > CAP
           ? ` (first ${CAP}) — filter by name to find the rest` : ''}
         {selected.length ? ` · ${selected.length} selected` : ''}.
-      </Text>
+      </ResultCount>
       {visible.length === 0
         ? <Text style={typography.small}>No volunteers match.</Text>
         : visible.map((r) => (

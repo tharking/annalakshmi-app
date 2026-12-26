@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet,
+  AccessibilityInfo, ActivityIndicator, findNodeHandle, Image, Modal, Platform, Pressable, ScrollView, StyleSheet,
   Text, TextInput, useWindowDimensions, View, type TextInputProps,
 } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
@@ -120,18 +120,33 @@ export function FilterRow<T extends string>({ options, value, onChange }: {
   );
 }
 
-export function TextField({ label, hint, ...props }: { label?: string; hint?: string } & TextInputProps) {
+export function TextField({ label, hint, required, ...props }: {
+  label?: string; hint?: string; required?: boolean;
+} & TextInputProps) {
   const [focused, setFocused] = useState(false);
+  const shownLabel = label && required && !/\(required\)/i.test(label)
+    ? `${label} (required)` : label;
+  const webProps = Platform.OS === 'web' && required
+    ? ({ 'aria-required': true } as Record<string, unknown>) : {};
   return (
     <View style={styles.field}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
-      <TextInput {...props} accessibilityLabel={props.accessibilityLabel ?? label}
+      {shownLabel ? <Text style={styles.label}>{shownLabel}</Text> : null}
+      <TextInput {...props} {...webProps}
+        accessibilityLabel={props.accessibilityLabel ?? shownLabel}
         placeholderTextColor={colors.muted}
         onFocus={(e) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e) => { setFocused(false); props.onBlur?.(e); }}
         style={[styles.input, focused && styles.inputFocused]} />
       {hint ? <Text style={typography.small}>{hint}</Text> : null}
     </View>
+  );
+}
+
+/** Result count announced politely when filters change (#27). */
+export function ResultCount({ children }: { children: React.ReactNode }) {
+  return (
+    <Text style={typography.small} accessibilityLiveRegion="polite"
+      accessibilityRole="text">{children}</Text>
   );
 }
 
@@ -227,6 +242,9 @@ export function Chip({ label, selected, onPress, tone }: {
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{ selected: Boolean(selected) }} hitSlop={4}
       style={({ pressed }) => [styles.chip, selected && styles.chipSelected, pressed && styles.pressed]}>
+      {selected ? <Text style={styles.chipCheck}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants">✓</Text> : null}
       <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
     </Pressable>
   );
@@ -428,7 +446,7 @@ export function ToggleRow({ label, description, value, onChange, disabled }: {
         importantForAccessibility="no-hide-descendants"
         style={{ width: trackW, height: trackH,
           borderRadius: trackH / 2,
-          backgroundColor: value ? colors.success : '#B9B0C4',
+          backgroundColor: value ? colors.success : colors.switchOff,
           justifyContent: 'center' }}>
         <Text style={{ position: 'absolute',
           [value ? 'left' : 'right']: pad + 2,
@@ -584,6 +602,13 @@ function ConfirmHost() {
   const isActiveHost = confirmHosts[confirmHosts.length - 1] === hostId.current;
   if (!request || !isActiveHost) return null;
 
+  const titleRef = React.useRef<Text>(null);
+  React.useEffect(() => {
+    const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
+    if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    AccessibilityInfo.announceForAccessibility(
+      `${request.title}. ${request.message}`);
+  }, [request.id]);
   const cancel = () => settleConfirm(request, false);
   const confirm = () => settleConfirm(request, true);
   return (
@@ -594,7 +619,7 @@ function ConfirmHost() {
         <View style={styles.confirmCard} accessibilityViewIsModal
           importantForAccessibility="yes" accessibilityRole="alert"
           accessibilityLabel={`${request.title}. ${request.message}`}>
-          <Text style={styles.confirmTitle}>{request.title}</Text>
+          <Text ref={titleRef} style={styles.confirmTitle}>{request.title}</Text>
           <Text style={styles.confirmMessage}>{request.message}</Text>
           <View style={styles.confirmButtons}>
             <Pressable onPress={cancel} accessibilityRole="button"
@@ -679,7 +704,7 @@ const styles = StyleSheet.create({
   field: { gap: spacing.sm },
   label: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text },
   input: { backgroundColor: colors.inputFill, borderWidth: 1.5,
-    borderColor: 'transparent', borderRadius: radius.md,
+    borderColor: colors.muted, borderRadius: radius.md,
     paddingHorizontal: spacing.md, paddingVertical: 13,
     fontFamily: fonts.regular, fontSize: 16, color: colors.text, minHeight: 52 },
   inputFocused: { borderColor: colors.purple, backgroundColor: colors.surface },
@@ -705,13 +730,14 @@ const styles = StyleSheet.create({
   roleTileName: { flex: 1, fontFamily: fonts.semibold, fontSize: 14.5,
     lineHeight: 19, color: colors.text },
   roleTileNameOpen: { color: colors.warning },
-  chip: { backgroundColor: colors.surface, borderWidth: 1,
+  chip: { flexDirection: 'row', gap: 6, backgroundColor: colors.surface, borderWidth: 1,
     borderColor: colors.hairline, borderRadius: radius.pill,
     minHeight: 44, paddingHorizontal: 16, paddingVertical: 8,
     alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'center' },
-  chipSelected: { backgroundColor: colors.purple, borderColor: colors.purple },
+  chipSelected: { backgroundColor: colors.purple, borderColor: colors.purpleDeep, borderWidth: 2 },
+  chipCheck: { color: '#fff', fontFamily: fonts.bold, fontSize: 14 },
   chipText: { color: colors.text, fontFamily: fonts.semibold, fontSize: 14 },
-  chipTextSelected: { color: '#fff' },
+  chipTextSelected: { color: '#fff', fontFamily: fonts.bold },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 6,
     borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6,
     alignSelf: 'flex-start', minHeight: 32 },
@@ -727,8 +753,8 @@ const styles = StyleSheet.create({
   statusDot_partial: { backgroundColor: colors.purple },
   statusText_partial: { color: colors.purple },
   status_award: { backgroundColor: colors.goldTint },
-  statusDot_award: { backgroundColor: colors.gold },
-  statusText_award: { color: colors.gold },
+  statusDot_award: { backgroundColor: colors.goldText },
+  statusText_award: { color: colors.goldText },
   status_waiting: { backgroundColor: colors.dangerTint },
   statusDot_waiting: { backgroundColor: colors.danger },
   statusText_waiting: { color: colors.danger },

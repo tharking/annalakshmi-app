@@ -1038,7 +1038,7 @@ export function PhoneChangeScreen() {
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <TextField label="New mobile number (WhatsApp)" value={newPhone}
+      <TextField required label="New mobile number (WhatsApp)" value={newPhone}
         onChangeText={setNewPhone} keyboardType="phone-pad"
         placeholder="Mobile number" />
       <Button title={codeSent ? 'Resend code to new number' : 'Send code to new number'}
@@ -1046,7 +1046,7 @@ export function PhoneChangeScreen() {
         onPress={request} loading={busy} />
       {codeSent ? (
         <>
-          <TextField label="6-digit code" value={code}
+          <TextField required label="6-digit code" value={code}
             onChangeText={(v) => setCode(v.replace(/\D/g, '').slice(0, 6))}
             keyboardType="number-pad" autoComplete="one-time-code"
             placeholder="123456" maxLength={6} />
@@ -1177,7 +1177,7 @@ export function FamilyProfileScreen() {
         <FindYourFamilyCard onJoined={() => {
           void family.reload(); void refreshSession();
         }} />
-        <TextField label="Family name" value={form.name}
+        <TextField required label="Family name" value={form.name}
           onChangeText={(v) => setForm((f) => ({ ...f, name: v }))}
           placeholder="e.g. Sharma family" />
         {sectionNotice('register')}
@@ -1255,10 +1255,10 @@ export function FamilyProfileScreen() {
             <Notice tone="error"
               message="Add your real family name (for example Sharma family) so thank-you posts do not say My family." />
           ) : null}
-        <TextField label="Family name" value={form.name}
+        <TextField required label="Family name" value={form.name}
           placeholder="e.g. Sharma family"
           onChangeText={(v) => setForm((f) => ({ ...f, name: v }))} />
-        <TextField label="Your name" value={yourName}
+        <TextField required label="Your name" value={yourName}
           placeholder="e.g. Priya Sharma"
           onChangeText={setYourName} />
         <TextField label="City" value={form.city}
