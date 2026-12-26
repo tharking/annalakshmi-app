@@ -66,15 +66,23 @@
         },
         "beta": {
             "android": {
-                "buildType": "apk"
+                "buildType": "app-bundle"
             },
+            "autoIncrement": true,
             "channel": "beta",
-            "distribution": "internal",
+            "distribution": "store",
             "env": {
-                "EXPO_PUBLIC_API_BASE_URL": "https://beta-api.invalid/api/v1",
+                "EXPO_PUBLIC_API_BASE_URL": "https://backend-staging-62aabd55.up.railway.app/api/v1",
                 "EXPO_PUBLIC_APP_ENVIRONMENT": "beta",
-                "EXPO_PUBLIC_RELEASE_TRACK": "beta"
-            }
+                "EXPO_PUBLIC_RELEASE_TRACK": "beta",
+                "EXPO_OWNER": "tharkings-team",
+                "EXPO_SLUG": "annalakshmi-alpha",
+                "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
+            },
+            "ios": {
+                "image": "latest"
+            },
+            "environment": "preview"
         },
         "development": {
             "channel": "alpha",
@@ -106,9 +114,12 @@
     "submit": {
         "beta": {
             "android": {
-                "track": "internal"
+                "track": "alpha"
             },
-            "ios": {}
+            "ios": {
+                "ascAppId": "6852229426",
+                "appleTeamId": "C28PNB3KWY"
+            }
         },
         "production": {},
         "alpha-testflight": {
