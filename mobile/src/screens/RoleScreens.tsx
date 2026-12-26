@@ -384,8 +384,10 @@ export function ManageHubScreen() {
           : (<>
               {myShelters.filter((sh) => sh.is_active !== false).map(s => (
                 <ListRow tone="purple" icon="home" key={String(s.id)} title={s.name}
-                  subtitle={[s.city, s.area].filter(Boolean).join(' · ')
-                    + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')}
+                  subtitle={([s.city, s.area].filter(Boolean).join(' · ')
+                    + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')
+                    + ((s.address_missing ?? !s.address?.trim())
+                      ? ' · Address missing — Add address' : ''))}
                   onPress={() => navigation.navigate('ShelterManage',
                     { shelterId: s.id, shelterName: s.name })} />))}
               {myShelters.some((sh) => sh.is_active === false) ? (<>
@@ -497,6 +499,10 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const save = async () => {
     if (!form.name.trim()) { setError('Please enter the shelter name.'); return; }
+    if (form.is_active && !form.address.trim()) {
+      setError('Please add the shelter address. Volunteers need it before they sign up.');
+      return;
+    }
     const meals = form.meals_needed.trim() ? Number(form.meals_needed) : undefined;
     if (meals !== undefined && (!Number.isFinite(meals) || meals < 0)) {
       setError('Meals needed must be a number.'); return;
@@ -549,7 +555,8 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
         onChangeText={(v) => set({ name: v })} />
       <TextField label="City" value={form.city} onChangeText={(v) => set({ city: v })} />
       <TextField label="Area" value={form.area} onChangeText={(v) => set({ area: v })} />
-      <TextField label="Address" value={form.address}
+      <TextField label="Address (required)" value={form.address}
+        hint="Shown to signed-in volunteers before they sign up."
         onChangeText={(v) => set({ address: v })} />
       <TextField label="Meals needed each service" value={form.meals_needed}
         onChangeText={(v) => set({ meals_needed: v })} keyboardType="number-pad" />
@@ -565,7 +572,8 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
         onChangeText={(v) => set({ contact_name: v })} />
       <TextField label="Shelter contact phone" value={form.contact_phone}
         onChangeText={(v) => set({ contact_phone: v })} keyboardType="phone-pad" />
-      <TextField label="Notes (delivery window, instructions)" value={form.notes}
+      <TextField label="Notes for volunteers (optional)" value={form.notes}
+        hint="Entry, delivery window, packaging, parking, anything relevant. Leave empty if none."
         onChangeText={(v) => set({ notes: v })} multiline />
       <ToggleRow label="Active shelter" value={form.is_active}
         onChange={(v) => set({ is_active: v })}

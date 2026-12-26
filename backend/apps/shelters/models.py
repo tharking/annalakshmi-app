@@ -10,11 +10,16 @@ from apps.programs.models import default_program_id
 STARTING_SHELTERS = ["Porchlight", "Helen's Place", "Auburn Shelter",
                      "Friends of Youth", "Sophia's Way"]
 
-# Approximate coordinates for the five known shelters, from their
-# public addresses (PorchLight 13668 SE Eastgate Way, Bellevue;
-# Sophia's Way, Bellevue; Helen's Place, Kirkland; Friends of Youth
-# 13116 NE 132nd St, Kirkland; Auburn overnight shelter 2806 Auburn
-# Way N, Auburn). These are editable starting points for the
+# Approximate coordinates for the five known shelters. Authoritative
+# drop-off addresses are the ones organizers enter from the Sewa
+# Seattle WhatsApp group description (Kamal, Dec 26, 2026):
+# Porchlight 13668 SE Eastgate Way, Bellevue WA 98005; Sophia's Way
+# 3032 Bellevue Way NE, Bellevue 98004; Helen's Place 8045 120th
+# Ave NE, Kirkland 98033; Friends of Youth 12735 Willows Rd NE,
+# Kirkland WA 98034; Auburn Shelter 9 16th St NW, Auburn, WA 98001.
+# Earlier comments cited different Friends of Youth / Auburn
+# addresses from the initial bootstrap with no source; do not use
+# those. Coordinates below are editable starting points for the
 # 10-mile Signup grouping, not surveyed locations: an organizer can
 # correct latitude/longitude on the shelter edit screen / admin,
 # and backfill/seed never overwrite a value already set.

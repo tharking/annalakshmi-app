@@ -238,6 +238,7 @@ class GrantsShelterTests(Dec23Base):
         resp = self.client.post("/api/v1/shelters/", {
             "name": "New Shelter", "program_slug": self.program.slug,
             "city": "Kirkland", "area": "Kirkland",
+            "address": "1 Main St, Kirkland",
             "meals_needed": 30}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         granted = set(CoordinatorAssignment.objects.filter(

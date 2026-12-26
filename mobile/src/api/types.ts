@@ -72,6 +72,7 @@ export interface Shelter {
   id: Id; name: string; slug?: string; address?: string; city?: string; area?: string;
   latitude?: number | null; longitude?: number | null;
   meals_needed?: number; notes?: string; is_active?: boolean;
+  address_missing?: boolean;
   contact_name?: string; contact_phone?: string;
   program?: Id; program_slug?: string; program_name?: string;
 }
@@ -697,6 +698,7 @@ export type SignupStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
  * primary only. */
 export interface LinkedShift {
   shift_id: string; shelter_id: string; name: string;
+  address?: string; notes?: string;
   city?: string; area?: string; meals_needed: number;
   is_primary?: boolean;
   basis?: string; distance_miles?: number | null;
@@ -781,6 +783,7 @@ export interface DeliveryDetails {
     time?: string | null;
     host_contact?: { name: string; phone: string } | null };
   dropoffs: { shelter_id: string; name: string; address?: string;
+    notes?: string;
     city?: string; area?: string; contact_name?: string;
     contact_phone?: string; meals_needed: number }[];
   total_meals: number;

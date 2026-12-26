@@ -134,7 +134,8 @@ class RoleResolutionTests(RoleFixture):
         self.assertEqual(self.client.get(
             f"/api/v1/programs/{self.prog_a.slug}/channel-config/").status_code, 200)
         resp = self.client.post("/api/v1/shelters/", {
-            "name": "A Three", "program_slug": self.prog_a.slug}, format="json")
+            "name": "A Three", "program_slug": self.prog_a.slug,
+            "address": "1 Main St"}, format="json")
         self.assertEqual(resp.status_code, 201)
         # Not in volunteer lists or scheduling ranking.
         members = self.client.get(

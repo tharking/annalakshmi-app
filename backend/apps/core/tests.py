@@ -461,7 +461,8 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
         token, _ = Token.objects.get_or_create(user=coord)
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
         resp = self.client.post("/api/v1/shelters/",
-                                {"name": "New Shelter", "area": "Bothell"}, format="json")
+                                {"name": "New Shelter", "area": "Bothell",
+                                 "address": "1 Main St, Bothell"}, format="json")
         self.assertEqual(resp.status_code, 201)
 
     def test_shift_generate_and_filters(self):

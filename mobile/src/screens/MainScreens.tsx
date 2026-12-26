@@ -694,7 +694,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'host to choose'}
         </Text>
       ) : null}
-      {s.delivery_details && String(s.date) === localTodayISO()
+      {s.delivery_details && !isPast
         && (isDelivery || isHost || canManage) ? (
         <View style={{ gap: 2 }}>
           <Text style={typography.small}>
@@ -714,6 +714,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               {` · ${d.meals_needed} meals`}
               {d.contact_name ? ` · ${d.contact_name}` : ''}
               {d.contact_phone ? ` ${d.contact_phone}` : ''}
+              {d.notes?.trim() ? `\n${d.notes.trim()}` : ''}
             </Text>
           ))}
         </View>
@@ -792,12 +793,27 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         <TextLink title="Menu & supplies"
           onPress={() => navigation.navigate('MenuPartyCard',
             { shiftId: s.id })} />) : null}
-      {String(s.date) === localTodayISO() && stage === 'confirmed'
+      {!isPast && stage === 'confirmed'
         && (isDelivery || isHost || canManage) ? (
         <TextLink title="Delivery route"
           onPress={() => setDetailOpen(true)} />) : null}
       {detailOpen ? (
         <View style={{ gap: 4 }}>
+          {[{ name: s.shelter?.name, address: s.shelter?.address,
+              notes: s.shelter?.notes, city: s.shelter?.city,
+              area: s.shelter?.area },
+            ...linked.map((g) => ({ name: g.name, address: g.address,
+              notes: g.notes, city: g.city, area: g.area }))]
+            .filter((sh) => sh.address?.trim() || sh.notes?.trim())
+            .map((sh, i) => (
+              <Text key={`${sh.name ?? 'shelter'}-${i}`}
+                style={typography.small}>
+                {sh.name ? `${sh.name}: ` : ''}
+                {sh.address?.trim()
+                  || [sh.area, sh.city].filter(Boolean).join(', ')}
+                {sh.notes?.trim() ? `\n${sh.notes.trim()}` : ''}
+              </Text>
+            ))}
           {party ? (<>
             <Text style={typography.small}>
               Cook together with {displayName(party.host_family?.name, 'the host family')}
