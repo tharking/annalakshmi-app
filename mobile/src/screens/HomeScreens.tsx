@@ -138,10 +138,14 @@ function HeroAction({ layout, title, variant, onPress }: {
   variant: 'light' | 'outline' | 'primary' | 'secondary';
   onPress: () => void;
 }) {
+  // Outline sits on the purple/maroon hero: solid deep maroon fill
+  // with white text and gold border (Kamal, Dec 25: purple text on
+  // maroon was unreadable).
   const bg = variant === 'light' ? '#FFFFFF'
     : variant === 'primary' ? colors.purple
-    : variant === 'secondary' ? colors.surface : 'transparent';
-  const fg = variant === 'primary' ? '#FFFFFF' : colors.purple;
+    : variant === 'secondary' ? colors.surface : colors.maroon;
+  const fg = variant === 'light' || variant === 'secondary'
+    ? colors.purple : '#FFFFFF';
   return (
     <Pressable onPress={onPress} accessibilityRole="button"
       accessibilityLabel={title}
