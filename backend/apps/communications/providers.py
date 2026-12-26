@@ -111,12 +111,12 @@ class ConsoleProvider:
     def send(self, phone, template, body="", payload=None, user=None,
               reference_type="", reference_id="", program=None, config=None,
               template_kind=None):
-        from .models import NotificationLog
-
         # Never log phone/body/code (issue #4): masked number,
         # template name, and body length only. NotificationLog row
         # keeps the full record for authorized admin views.
         from apps.core.utils import mask_phone
+
+        from .models import NotificationLog
 
         logger.info("[whatsapp:console] to=%s template=%s body_len=%s",
                     mask_phone(phone), template, len(body or ""))
