@@ -148,7 +148,8 @@ export function NotificationsScreen() {
               ))}
             </View>
           ) : (
-            <TextLink title="Open"
+            <TextLink title={item.deep_link?.route === 'signups'
+              ? 'View Signup' : 'Open'}
               onPress={() => void open(item)} />
           )}
         </Card>

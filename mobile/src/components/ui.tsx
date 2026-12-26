@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
-  ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch,
-  Text, TextInput, View, type TextInputProps,
+  ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet,
+  Text, TextInput, useWindowDimensions, View, type TextInputProps,
 } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -396,22 +396,46 @@ export function ToggleRow({ label, description, value, onChange, disabled }: {
   label: string; description?: string; value: boolean;
   onChange: (v: boolean) => void; disabled?: boolean;
 }) {
+  // Custom switch (Kamal, Dec 25): the native Switch rendered as a
+  // bare grey dot on Android. Green/grey track, white thumb and an
+  // ON/OFF label make the state unmistakable. Sizes are relative to
+  // screen height with clamp guardrails only.
+  const { height } = useWindowDimensions();
+  const clamp = (v: number, lo: number, hi: number) =>
+    Math.min(hi, Math.max(lo, v));
+  const trackH = clamp(height * 0.038, 28, 36);
+  const trackW = trackH * 1.9;
+  const thumb = trackH * 0.78;
+  const pad = (trackH - thumb) / 2;
   return (
     <Pressable onPress={() => onChange(!value)} disabled={disabled}
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityHint={description}
       accessibilityState={{ checked: value }}
-      style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.toggleRow,
+        { minHeight: Math.max(44, trackH * 1.4) },
+        pressed && styles.pressed]}>
       <View style={styles.toggleText}>
         <Text style={typography.body}>{label}</Text>
         {description ? <Text style={typography.small}>{description}</Text> : null}
       </View>
       {/* Display only: the row handles the tap, so a tap on the switch
           itself cannot toggle twice. */}
-      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Switch value={value} onValueChange={onChange} accessible={false}
-          trackColor={{ true: colors.purple }} />
+      <View pointerEvents="none" accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={{ width: trackW, height: trackH,
+          borderRadius: trackH / 2,
+          backgroundColor: value ? colors.success : '#B9B0C4',
+          justifyContent: 'center' }}>
+        <Text style={{ position: 'absolute',
+          [value ? 'left' : 'right']: pad + 2,
+          fontFamily: fonts.bold, fontSize: trackH * 0.34,
+          color: '#FFFFFF' }}>{value ? 'ON' : 'OFF'}</Text>
+        <View style={{ width: thumb, height: thumb,
+          borderRadius: thumb / 2, backgroundColor: '#FFFFFF',
+          alignSelf: value ? 'flex-end' : 'flex-start',
+          marginHorizontal: pad }} />
       </View>
     </Pressable>
   );
