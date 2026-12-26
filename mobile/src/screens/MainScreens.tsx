@@ -964,6 +964,7 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May',
   'June', 'July', 'August', 'September', 'October', 'November',
   'December'];
+const MONTH_SHORT = MONTH_NAMES.map((m) => m.slice(0, 3));
 type NeedsKey = 'needs_host' | 'needs_delivery' | 'needs_menu'
   | 'pending_pics' | 'ready_to_post' | 'completed';
 type MineKey = 'mine' | 'my_hosting' | 'my_delivering';
@@ -1281,7 +1282,6 @@ export function ShiftsScreen({ route }: {
       remove: () => setCookTogether(false),
     }] : []),
   ];
-  const sortLabel = SORT_OPTIONS.find(([v]) => v === sortKey)?.[1];
   const circleButton = (label: string, glyph: string,
     onPress: () => void, badge?: number) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label}
@@ -1382,19 +1382,12 @@ export function ShiftsScreen({ route }: {
           <Text style={{ fontFamily: fonts.bold, color: colors.purple,
             fontSize: layout.month }}>‹</Text>
         </Pressable>
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Text style={{ fontFamily: fonts.bold, color: colors.text,
-            fontSize: layout.month }}>
-            {MONTH_NAMES[month.m]} {month.y}
-          </Text>
-          <Text style={{ fontFamily: fonts.regular,
-            color: colors.muted, fontSize: layout.small }}>
-            {isCurrentMonth ? 'This month'
-              : isPastMonth ? 'Past month' : 'Coming month'}
-          </Text>
-        </View>
-        <Chip label={`Sort: ${sortLabel} ${sortDir === 'asc' ? '↑' : '↓'}`}
-          onPress={() => setFilterOpen(true)} />
+        <Text numberOfLines={1} style={{ flex: 1, textAlign: 'center',
+          fontFamily: fonts.bold, color: colors.text,
+          fontSize: layout.month }}>
+          {MONTH_SHORT[month.m]} {month.y}
+        </Text>
+        {circleButton('Sort', '⇅', () => setFilterOpen(true))}
         {!isCurrentMonth ? (
           <Chip label="Today"
             onPress={() => setMonth({ y: curY, m: curM - 1 })} />
