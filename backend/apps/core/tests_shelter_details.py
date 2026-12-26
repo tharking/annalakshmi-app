@@ -24,10 +24,16 @@ class ShelterDetailsTests(Dec23Base):
             f"/api/v1/shelters/?program={self.program.slug}")
         row = [r for r in resp.data if r["id"] == str(blank.id)][0]
         self.assertTrue(row["address_missing"])
-        # Editing it without an address is blocked too.
+        # Unrelated patch is not blocked, flag stays; saving the
+        # edit form with a blank address is blocked.
         resp = self.client.patch(
             f"/api/v1/shelters/{blank.id}/",
             {"city": "Bellevue"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["address_missing"])
+        resp = self.client.patch(
+            f"/api/v1/shelters/{blank.id}/",
+            {"address": ""}, format="json")
         self.assertEqual(resp.status_code, 400, resp.data)
         resp = self.client.patch(
             f"/api/v1/shelters/{blank.id}/",

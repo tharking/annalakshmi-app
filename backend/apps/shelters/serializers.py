@@ -88,6 +88,13 @@ class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
         return bool(obj.is_active and not (obj.address or "").strip())
 
     def validate(self, attrs):
+        # Unrelated patches (e.g. coordinates) on a legacy shelter
+        # with no address yet are not blocked; the Manage flag
+        # stays until an organizer adds the address. Create, edit
+        # (address sent) and reopen (is_active sent) are blocked.
+        if self.instance and "address" not in attrs \
+                and "is_active" not in attrs:
+            return attrs
         is_active = attrs.get(
             "is_active",
             self.instance.is_active if self.instance else True)
