@@ -85,8 +85,9 @@ GET  imports/{id}/preview/   POST imports/{id}/approve/
 
 ## Privacy rules enforced in serializers
 
-- Other volunteers see only family name/city/area/member count — never DOB,
-  social IDs, home address, or phone.
+- Other volunteers see only family name/member count — never DOB,
+  social IDs, home address, or phone. Families carry no contact
+  email or city/area (shelter city/area and program city remain).
 - Cooking-party address: host family, accepted guests, coordinator only.
 - DOB is finish-later; birthday wishes month/day only and social tagging
   only with explicit consent (default off). Minors: no login/invite, and
@@ -97,8 +98,9 @@ GET  imports/{id}/preview/   POST imports/{id}/approve/
 
 `apps/shifts/services.rank_families` scores families (explainable reasons
 returned): services in rolling 12 months vs the 2–3/year target, days since
-last service, preferred shelter, same-area distance proxy, 30-day decline
-cooldown, already-booked penalty. Waitlisted families are offered first.
+last service, preferred shelter, 30-day decline
+cooldown, already-booked penalty. Assign-time fairness carries
+`prefers_this_shelter` and no distance/location signal. Waitlisted families are offered first.
 Declining returns 3 alternate Sundays. Reminders go out 1 month and 1 week
 before an accepted shift (`send_reminders`), with a replacement path.
 

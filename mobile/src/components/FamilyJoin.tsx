@@ -9,8 +9,8 @@ import { typography } from '../theme';
 import { Button, Card, Chip, confirmAction, Notice, TextField } from './ui';
 
 /** Find/request to join an existing family, and approve/decline
- * requests to join yours. Search shows family name, city, and
- * adult first names only -- never a phone number. Approval merges
+ * requests to join yours. Search shows family name and adult
+ * first names only -- never a phone number. Approval merges
  * the requester's past service into the family. */
 
 const RELATIONSHIPS: { value: string; label: string }[] = [
@@ -125,8 +125,7 @@ export function FindYourFamilyCard({ onJoined }: {
       <Card>
         <Text style={typography.heading}>Waiting for an answer</Text>
         <Text style={typography.body}>
-          You asked to join {pending.family.name}
-          {pending.family.city ? ` (${pending.family.city})` : ''}.
+          You asked to join {pending.family.name}.
           An adult in the family can approve on WhatsApp or in the
           app. Nothing changes until they answer.
         </Text>
@@ -173,7 +172,6 @@ export function FindYourFamilyCard({ onJoined }: {
         <View key={String(family.id)} style={{ gap: 4 }}>
           <Text style={typography.body}>
             {family.name}
-            {family.city ? ` · ${family.city}` : ''}
           </Text>
           {family.adult_first_names.length ? (
             <Text style={typography.small}>

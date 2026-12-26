@@ -400,10 +400,9 @@ class DuplicatePhoneReview(TimeStampedUUIDModel):
     reason = models.CharField(max_length=30, choices=Reason.choices)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
-    # The uploaded row, as supplied (name/email/shelter/basis/...).
+    # The uploaded row, as supplied (name/shelter/basis/...).
     incoming_name = models.CharField(max_length=120, blank=True)
     incoming_family_name = models.CharField(max_length=160, blank=True)
-    incoming_email = models.EmailField(blank=True)
     incoming_shelter = models.ForeignKey(
         "shelters.Shelter", null=True, blank=True,
         on_delete=models.SET_NULL, related_name="duplicate_phone_reviews")

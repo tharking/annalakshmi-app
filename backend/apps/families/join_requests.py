@@ -120,7 +120,7 @@ def _searchable_families(user):
 def search_families(user, query):
     """Privacy-safe family search by family or adult member name.
 
-    Returns dicts with id/name/city/adult first names only. A
+    Returns dicts with id/name/adult first names only. A
     phone-like query returns nothing: numbers are never searchable
     and never shown.
     """
@@ -158,7 +158,6 @@ def search_families(user, query):
         results.append({
             "id": str(family.id),
             "name": display_name(family.name),
-            "city": family.city or "",
             "adult_first_names": first_names[:4],
             "already_requested": family.id in pending_target_ids,
         })
@@ -432,15 +431,14 @@ def withdraw_join_request(join_request, user):
 
 
 def requester_payload(join_request):
-    """What the requester sees: status + family name/city. No
+    """What the requester sees: status + family name. No
     approver phone, ever."""
     target = join_request.target_family
     return {
         "id": str(join_request.id),
         "status": join_request.status,
         "family": {"id": str(target.id),
-                   "name": display_name(target.name),
-                   "city": target.city or ""},
+                   "name": display_name(target.name)},
         "relationship": join_request.relationship,
         "message": join_request.message,
         "created_at": join_request.created_at.isoformat(),

@@ -674,13 +674,13 @@ export function VolunteersScreen({ route }: {
   const mainShelterName = (m: (typeof allMembers)[number]) =>
     mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name;
   const matchesQuery = (m: (typeof allMembers)[number]) => {
-    // Every word must match somewhere (family, member, city,
-    // shelter, or phone digits), so "Sharma Priya" and
-    // "Priya Bellevue" find the family, not only exact phrases.
+    // Every word must match somewhere (family, member, shelter,
+    // or phone digits), so "Sharma Priya" finds the family, not
+    // only exact phrases.
     const tokens = query.trim().toLowerCase().split(/\s+/)
       .filter(Boolean);
     if (!tokens.length) return true;
-    const fields = [memberName(m), m.family?.city, m.family?.area,
+    const fields = [memberName(m),
       ...(m.member_names ?? []), mainShelterName(m)]
       .map((value) => (value ?? '').toLowerCase());
     const phones = (m.member_phones ?? [])
@@ -892,7 +892,7 @@ export function VolunteersScreen({ route }: {
       ) : null}
       <TextField label="Search volunteers" value={query}
         onChangeText={(value) => { setQuery(value); setShowAll(false); }}
-        placeholder="Name, member, phone, main shelter, city"
+        placeholder="Name, member, phone, main shelter"
         autoCapitalize="none" />
       {activeCount ? (
         <View style={{ gap: 6 }}>
@@ -1007,7 +1007,7 @@ export function VolunteerDetailScreen(
     () => (slug ? api.volunteerHistory(slug, familyId) : Promise.resolve(undefined)),
     [slug, familyId]);
   const [form, setForm] = useState({
-    name: '', city: '', area: '', contact_email: '',
+    name: '',
     primary_name: '', primary_phone: '',
   });
   const [busy, setBusy] = useState(false);
@@ -1041,8 +1041,7 @@ export function VolunteerDetailScreen(
     const d = detail.data;
     if (d) {
       setForm({
-        name: d.name ?? '', city: d.city ?? '', area: d.area ?? '',
-        contact_email: d.contact_email ?? '',
+        name: d.name ?? '',
         primary_name: d.primary_name ?? '', primary_phone: d.primary_phone ?? '',
       });
       const ov = d.auto_scheduling?.config_overrides ?? {};
@@ -1069,8 +1068,7 @@ export function VolunteerDetailScreen(
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       await api.updateProgramMember(slug, familyId, {
-        name: form.name.trim(), city: form.city.trim(), area: form.area.trim(),
-        contact_email: form.contact_email.trim(),
+        name: form.name.trim(),
       });
       setNotice('Saved.');
       await detail.reload();
@@ -1338,13 +1336,6 @@ export function VolunteerDetailScreen(
         <Text style={typography.heading}>Family details</Text>
         <TextField required label="Family name" value={form.name}
           onChangeText={(v) => set({ name: v })} />
-        <TextField label="Contact email" value={form.contact_email}
-          onChangeText={(v) => set({ contact_email: v })}
-          keyboardType="email-address" autoCapitalize="none" />
-        <TextField label="City" value={form.city}
-          onChangeText={(v) => set({ city: v })} />
-        <TextField label="Area" value={form.area}
-          onChangeText={(v) => set({ area: v })} />
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
         <Button title="Save" onPress={save}

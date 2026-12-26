@@ -28,8 +28,11 @@ from .serializers import (
 )
 from .views import _program_or_404
 
-EDITABLE_FIELDS = {"name", "city", "area", "contact_email",
-                   "preferred_shelter_id", "primary_name", "primary_phone"}
+EDITABLE_FIELDS = {"name", "preferred_shelter_id", "primary_name",
+                   "primary_phone"}
+# Removed family fields old clients may still send on PATCH:
+# accepted and ignored, never stored or echoed back.
+LEGACY_IGNORED_FIELDS = {"city", "area", "contact_email", "email"}
 
 
 def _rows_from_request(request):
@@ -75,7 +78,7 @@ class VolunteerImportView(APIView):
             return Response(
                 {"detail": "Upload a CSV as `file`, or send JSON "
                            "{rows: [...]} / {csv: \"...\"}. Columns: "
-                           "name, phone, email?, shelter?."}, status=400)
+                           "name, phone, shelter?."}, status=400)
         from apps.communications.optin import DEFAULT_ATTESTATION_BASIS
 
         default_basis = str(
@@ -116,7 +119,8 @@ class ProgramMemberDetailView(APIView):
 
     def patch(self, request, slug, family_id):
         program, family, _ = self._family(request, slug, family_id)
-        unknown = set(request.data) - EDITABLE_FIELDS
+        unknown = (set(request.data) - EDITABLE_FIELDS
+                   - LEGACY_IGNORED_FIELDS)
         if unknown:
             return Response(
                 {"detail": f"Fields not editable here: "
@@ -129,9 +133,8 @@ class ProgramMemberDetailView(APIView):
                 return Response(
                     {"detail": "Enter the family's real name, not "
                                "a placeholder."}, status=400)
-        for field in ("name", "city", "area", "contact_email"):
-            if field in request.data:
-                setattr(family, field, str(request.data[field]).strip())
+        if "name" in request.data:
+            family.name = str(request.data["name"]).strip()
         if "preferred_shelter_id" in request.data:
             shelter_id = request.data["preferred_shelter_id"]
             family.preferred_shelter = get_object_or_404(

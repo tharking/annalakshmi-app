@@ -264,8 +264,8 @@ export function FamilyCleanupScreen() {
   const [notice, setNotice] = useState<string | undefined>();
 
   // Rich, identifying rows: same-named (or unnamed) families must
-  // be tellable apart before anyone merges them — city/area,
-  // members, joined date, mapped shelters, service count.
+  // be tellable apart before anyone merges them — members,
+  // joined date, mapped shelters, service count.
   const allFamilies = [...new Map((members.data ?? []).flatMap((m) => {
     const id = m.family_id ?? m.family?.id;
     if (!id) return [];
@@ -273,7 +273,6 @@ export function FamilyCleanupScreen() {
     const mapped = (m.shelter_mappings ?? [])
       .filter((x) => x.is_active).map((x) => x.shelter_name);
     const detail = [
-      [m.family?.city, m.family?.area].filter(Boolean).join(', '),
       m.family?.member_count
         ? `${m.family.member_count} member${m.family.member_count === 1 ? '' : 's'}`
         : '',

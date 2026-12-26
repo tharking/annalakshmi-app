@@ -43,13 +43,15 @@ class UxBatchBase(AnnalakshmiAPITestCase):
         self.host_user = User.objects.create_user(
             phone="+14255550302", name="Host")
         self.host, _ = make_family(
-            "Host Family", area="Bellevue", phone=self.host_user.phone,
+            "Host Family", phone=self.host_user.phone,
             user=self.host_user)
+        self.host.preferred_shelter = self.shelter
+        self.host.save(update_fields=["preferred_shelter"])
         join_program(self.host, self.program)
         self.fresh_user = User.objects.create_user(
             phone="+14255550303", name="Fresh")
         self.fresh, _ = make_family(
-            "Fresh Family", area="Auburn", phone=self.fresh_user.phone,
+            "Fresh Family", phone=self.fresh_user.phone,
             user=self.fresh_user)
         join_program(self.fresh, self.program)
         # Host served twice in 12m (last 30d ago) + once long ago;
@@ -63,7 +65,7 @@ class UxBatchBase(AnnalakshmiAPITestCase):
 
 
 class FairnessAtAssignTests(UxBatchBase):
-    def test_members_pool_fairness_with_shelter_distance(self):
+    def test_members_pool_fairness_with_shelter_context(self):
         auth(self.client, self.organizer)
         resp = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/"
@@ -77,22 +79,22 @@ class FairnessAtAssignTests(UxBatchBase):
                          (self.today - timedelta(days=30)).isoformat())
         self.assertEqual(host["days_since_last_served"], 30)
         self.assertFalse(host["never_served"])
-        self.assertTrue(host["distance"]["same_area"])
-        self.assertEqual(host["distance"]["basis"], "area")
-        self.assertIsNone(host["distance"]["distance_km"])
+        self.assertNotIn("distance", host)
+        self.assertTrue(host["prefers_this_shelter"])
         fresh = rows["Fresh Family"]["fairness"]
         self.assertEqual(fresh["services_last_12m"], 0)
         self.assertIsNone(fresh["last_served"])
         self.assertTrue(fresh["never_served"])
-        self.assertFalse(fresh["distance"]["same_area"])
-        self.assertIn("Different area", fresh["distance"]["label"])
+        self.assertNotIn("distance", fresh)
+        self.assertFalse(fresh["prefers_this_shelter"])
 
-    def test_members_pool_without_shelter_distance_null_and_bad_shelter(self):
+    def test_members_pool_without_shelter_and_bad_shelter(self):
         auth(self.client, self.organizer)
         resp = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/")
         self.assertEqual(resp.status_code, 200)
-        self.assertIsNone(resp.data[0]["fairness"]["distance"])
+        self.assertNotIn("distance", resp.data[0]["fairness"])
+        self.assertFalse(resp.data[0]["fairness"]["prefers_this_shelter"])
         resp = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/?shelter=nope")
         self.assertEqual(resp.status_code, 400)
@@ -108,12 +110,15 @@ class FairnessAtAssignTests(UxBatchBase):
         self.assertEqual(resp.status_code, 200, resp.data)
         fairness = resp.data[0]["fairness"]
         self.assertTrue(fairness["never_served"])
-        self.assertFalse(fairness["distance"]["same_city"])
+        self.assertNotIn("distance", fairness)
+        self.assertFalse(fairness["prefers_this_shelter"])
         resp = self.client.get(
             f"/api/v1/shelters/{self.shelter.id}/volunteers/")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(resp.data[0]["fairness"]["services_last_12m"], 2)
-        self.assertTrue(resp.data[0]["fairness"]["distance"]["same_area"])
+        self.assertNotIn("distance", resp.data[0]["fairness"])
+        self.assertTrue(resp.data[0]["fairness"]["prefers_this_shelter"])
+        self.assertNotIn("family_area", resp.data[0])
 
 
 class HostSubmitPrefillTests(UxBatchBase):
@@ -357,8 +362,7 @@ class MaskedNameTests(UxBatchBase):
         self.assertTrue(is_placeholder_family_name("•••1234"))
         self.assertEqual(display_name("•••"), "Volunteer family")
         self.assertEqual(display_name("Sharma, •••"), "Sharma")
-        masked, _ = make_family("•••", area="Bellevue",
-                                phone="+14255550399")
+        masked, _ = make_family("•••", phone="+14255550399")
         shift = Shift.objects.create(
             shelter=self.shelter, date=self.today - timedelta(days=1),
             meals_needed=40, host_meal="Rajma and rice")

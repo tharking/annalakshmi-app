@@ -40,8 +40,8 @@ export interface PoolFamily {
   fairnessLabel: string;
   /** No real name yet: shown for context, never assignable. */
   placeholder: boolean;
-  /** City/area, members, joined date, mapped shelters — tells
-   * same-named (or unnamed) families apart without phone/email. */
+  /** Members, joined date, mapped shelters — tells same-named
+   * (or unnamed) families apart without phone/email. */
   distinguish?: string;
   memberNames?: string[];
   memberPhones?: string[];
@@ -50,14 +50,14 @@ export interface PoolFamily {
 }
 
 const fairnessLabelFor = (services?: number, lastServed?: string | null,
-  upcoming?: number, extra?: { target?: number; distanceLabel?: string;
+  upcoming?: number, extra?: { target?: number;
     prefers?: boolean }) => [
   services === undefined ? null
     : services === 0 ? 'not served in 12 mo'
     : `${services} served in 12 mo${extra?.target ? ` of ${extra.target}/yr` : ''}`,
   lastServed ? `last ${formatDate(lastServed)}` : 'never served',
   upcoming ? `${upcoming} upcoming` : null,
-  extra?.prefers ? 'prefers this shelter' : extra?.distanceLabel,
+  extra?.prefers ? 'prefers this shelter' : null,
 ].filter(Boolean).join(' · ');
 
 /**
@@ -141,7 +141,6 @@ export function useVolunteerPool(shelterId: Id) {
         ?? calc?.upcoming ?? 0;
       const rawName = m.family_name ?? m.family?.name ?? 'Family';
       const distinguish = [
-        [m.family?.city, m.family?.area].filter(Boolean).join(', '),
         m.family?.member_count
           ? `${m.family.member_count} member${m.family.member_count === 1 ? '' : 's'}` : '',
         m.created_at ? `joined ${formatDate(m.created_at.slice(0, 10))}` : '',
@@ -164,8 +163,7 @@ export function useVolunteerPool(shelterId: Id) {
           fairnessLabel: m.fairness_note
             ?? fairnessLabelFor(servicesLast12m, lastServed, upcomingAssignments, {
               target: m.fairness?.target_services_per_year,
-              distanceLabel: m.fairness?.distance?.label,
-              prefers: m.fairness?.distance?.prefers_this_shelter,
+              prefers: m.fairness?.prefers_this_shelter,
             }),
         } as PoolFamily,
       }];
@@ -413,8 +411,7 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
               application.fairness?.last_served ?? application.last_served,
               application.fairness?.has_upcoming_accepted_shift ? 1 : 0,
               { target: application.fairness?.target_services_per_year,
-                distanceLabel: application.fairness?.distance?.label,
-                prefers: application.fairness?.distance?.prefers_this_shelter })
+                prefers: application.fairness?.prefers_this_shelter })
             : 'service count not available yet')}
       </Text>
       {application.message
@@ -489,15 +486,13 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
     (m) => !(m.is_main_shelter || m.is_main));
   const matches = (m: (typeof rows)[number]) => {
     const q = query.trim().toLowerCase();
-    return !q || displayName(m.family_name).toLowerCase().includes(q)
-      || (m.family_area ?? '').toLowerCase().includes(q);
+    return !q || displayName(m.family_name).toLowerCase().includes(q);
   };
   const row = (m: (typeof rows)[number], main: boolean) => (
     <Card key={String(m.id)}>
       <Text style={typography.body}>{displayName(m.family_name)}</Text>
       <Text style={typography.small}>
         {main ? 'Main shelter here' : 'Joined this shelter'}
-        {m.family_area ? ` · ${m.family_area}` : ''}
       </Text>
       {m.fairness ? (
         <Text style={typography.small}>
@@ -505,7 +500,8 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
             m.fairness.services_last_12m ?? m.fairness.services_12m,
             m.fairness.last_served,
             m.fairness.has_upcoming_accepted_shift ? 1 : 0,
-            { target: m.fairness.target_services_per_year })}
+            { target: m.fairness.target_services_per_year,
+              prefers: m.fairness.prefers_this_shelter })}
         </Text>
       ) : null}
       <Button title={`Open ${displayName(m.family_name)}`}
@@ -527,7 +523,7 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
         disagree with it.
       </Text>
       <TextField label="Search families" value={query}
-        onChangeText={setQuery} placeholder="Type a name or area"
+        onChangeText={setQuery} placeholder="Type a name"
         autoCapitalize="none" />
       {mappings.loading ? <Loading />
         : mappings.error ? <ErrorState message={mappings.error} onRetry={mappings.reload} />

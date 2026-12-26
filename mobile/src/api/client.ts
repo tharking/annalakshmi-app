@@ -316,7 +316,7 @@ export const api = {
   programMember: (slug: string, familyId: Id) =>
     request<SupervisorFamily>(`programs/${enc(slug)}/members/${familyId}/`),
   updateProgramMember: (slug: string, familyId: Id, body: Partial<{
-    name: string; city: string; area: string; contact_email: string;
+    name: string;
     preferred_shelter_id: string | null; primary_name: string; primary_phone: string;
   }>) => request<SupervisorFamily>(
     `programs/${enc(slug)}/members/${familyId}/`, { method: 'PATCH', body }),

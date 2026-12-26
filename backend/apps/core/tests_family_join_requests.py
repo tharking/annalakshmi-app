@@ -31,9 +31,7 @@ class FamilyJoinRequestTests(AnnalakshmiAPITestCase):
         # Existing family: two adults (one with a login), one child.
         self.approver = make_user("+14255550101", "Ananya Sharma")
         self.target = Family.objects.create(
-            name="Sharma family", city="Bothell", area="Bothell",
-            home_address="9 Private Lane",
-            contact_email="sharma@example.invalid")
+            name="Sharma family", home_address="9 Private Lane")
         self.ananya = FamilyMember.objects.create(
             family=self.target, user=self.approver, name="Ananya Sharma",
             relationship="self", phone="+14255550101",
@@ -88,7 +86,8 @@ class FamilyJoinRequestTests(AnnalakshmiAPITestCase):
         result = [r for r in self.search("Sharma").data["results"]
                   if r["id"] == str(self.target.id)][0]
         self.assertEqual(result["name"], "Sharma family")
-        self.assertEqual(result["city"], "Bothell")
+        self.assertNotIn("city", result)
+        self.assertNotIn("area", result)
         self.assertEqual(result["adult_first_names"],
                          ["Ananya", "Rohan"])
         self.assertFalse(result["already_requested"])

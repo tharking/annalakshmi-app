@@ -497,7 +497,6 @@ function DuplicateCard({ slug, review, onResolved }: {
       <Text style={typography.small}>
         {review.existing_family_name
           ? `Existing family: ${review.existing_family_name}. ` : ''}
-        {review.incoming_email ? `Uploaded email: ${review.incoming_email}. ` : ''}
         {review.incoming_shelter_name
           ? `Shelter: ${review.incoming_shelter_name}. ` : ''}
         {review.uploaded_by_phone

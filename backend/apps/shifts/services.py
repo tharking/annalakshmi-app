@@ -2,7 +2,7 @@
 
 Fairness idea (family-as-unit, target 2-3 services/year): prefer families
 who have served least in the rolling last 12 months, whose last service was
-longest ago, who live in the shelter's area (distance proxy), and who are
+longest ago, who prefer this shelter, and who are
 not in a post-decline cooldown. The score is explainable: every component
 is returned so a coordinator can see *why* a family ranks where it does.
 """
@@ -409,9 +409,6 @@ def rank_families(shelter=None, today=None, families=None):
             if fam.preferred_shelter_id == shelter.id:
                 score += 25
                 reasons.append(f"prefers {shelter.name}")
-            if fam.area and shelter.area and fam.area.lower() == shelter.area.lower():
-                score += 20
-                reasons.append(f"same area as shelter ({shelter.area})")
         if fam.id in recent_declines:
             score -= 50
             reasons.append(f"declined within {DECLINE_COOLDOWN_DAYS} days (cooldown)")
@@ -1989,7 +1986,6 @@ def _sync_party(shift):
                        else f"Cooking for {primary.shelter.name}"),
                 date=primary.date, start_time=primary.start_time,
                 address=cook.home_address if grouped_flag else "",
-                city=cook.city, area=cook.area,
                 notes="Auto-created from the shift assignment; host can edit.")
         items = list(primary.menu_items.all())
         if not items:
@@ -2007,7 +2003,6 @@ def _sync_party(shift):
         # New host: never carry the old host's private address over.
         party.host_family = cook
         party.address = cook.home_address if grouped_flag else ""
-        party.city, party.area = cook.city, cook.area
         party.date = primary.date
         if party.status == CookingParty.Status.CANCELLED:
             party.status = CookingParty.Status.OPEN
@@ -2019,10 +2014,6 @@ def _sync_party(shift):
     if grouped_flag:
         if not party.address:
             party.address = cook.home_address
-        if not party.city:
-            party.city = cook.city
-        if not party.area:
-            party.area = cook.area
         if party.status == CookingParty.Status.CANCELLED:
             party.status = CookingParty.Status.OPEN
     party.save()

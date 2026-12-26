@@ -150,8 +150,8 @@ class PublicProgramSerializer(serializers.ModelSerializer):
 class ProgramMembershipSerializer(serializers.ModelSerializer):
     """Privacy-safe volunteer row for supervisor AND coordinator lists.
 
-    Family is the public view (id/name/city/area/member_count): never
-    phone, email, DOB, social IDs, or home address. Coordinators who
+    Family is the public view (id/name/member_count): never
+    phone, DOB, social IDs, or home address. Coordinators who
     need a phone for their own shelter get it from that shelter's
     volunteer-mapping endpoint, not this program-wide list.
     """
@@ -162,9 +162,9 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     program_slug = serializers.CharField(source="program.slug", read_only=True)
     membership_status = serializers.CharField(source="status", read_only=True)
     shelter_mappings = serializers.SerializerMethodField()
-    # Assign-time fairness: last served / services 12m / distance.
-    # Distance is vs ?shelter=<id> on the members list when given,
-    # else null (program-wide pool has no single shelter).
+    # Assign-time fairness: last served / services 12m /
+    # prefers_this_shelter vs ?shelter=<id> on the members list
+    # when given (false for the program-wide pool).
     fairness = serializers.SerializerMethodField()
     member_names = serializers.SerializerMethodField()
     past_cook_photos = serializers.SerializerMethodField()
@@ -468,7 +468,7 @@ class DuplicatePhoneReviewSerializer(serializers.ModelSerializer):
         model = DuplicatePhoneReview
         fields = ["id", "program", "program_slug", "phone", "reason",
                   "status", "incoming_name", "incoming_family_name",
-                  "incoming_email", "incoming_shelter",
+                  "incoming_shelter",
                   "incoming_shelter_name", "opt_in_basis",
                   "existing_family", "existing_family_name",
                   "existing_member", "uploaded_by_phone",

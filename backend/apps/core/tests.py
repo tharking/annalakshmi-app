@@ -54,8 +54,8 @@ def join_program(family, program=None):
         program=program or get_default_program(), family=family)
 
 
-def make_family(name, area="Bellevue", phone=None, user=None, address="1 Private Ln"):
-    fam = Family.objects.create(name=name, area=area, city=area, home_address=address)
+def make_family(name, phone=None, user=None, address="1 Private Ln"):
+    fam = Family.objects.create(name=name, home_address=address)
     member = FamilyMember.objects.create(
         family=fam, user=user, name=f"{name} Parent", relationship="self",
         phone=phone or "", is_primary=True, phone_verified=bool(user))
@@ -203,7 +203,7 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         # Parties/offers expose families only via PublicFamilySerializer.
         party = CookingParty.objects.create(
             host_family=self.family, title="Cook", date=timezone.localdate() + timedelta(7),
-            address="1 Private Ln", city="Bellevue")
+            address="1 Private Ln")
         self.auth(self.other)
         resp = self.client.get("/api/v1/parties/")
         self.assertEqual(resp.status_code, 200)
@@ -218,7 +218,7 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         join_program(self.other.family_member.family)
         party = CookingParty.objects.create(
             host_family=self.family, title="Cook", date=timezone.localdate() + timedelta(7),
-            address="1 Private Ln", city="Bellevue")
+            address="1 Private Ln")
         self.auth(self.other)
         resp = self.client.post(f"/api/v1/parties/{party.id}/join-requests/",
                                 {"guest_count": 2}, format="json")
@@ -253,9 +253,16 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
     def test_create_family_and_member_flow(self):
         solo = make_user("+14255550299", "Solo")
         self.auth(solo)
+        # Legacy city/area/contact_email from old clients are
+        # ignored, never stored or echoed back.
         resp = self.client.post("/api/v1/families/",
-                                {"name": "New Family", "area": "Bothell"}, format="json")
+                                {"name": "New Family", "area": "Bothell",
+                                 "city": "Bothell",
+                                 "contact_email": "new@example.org"},
+                                format="json")
         self.assertEqual(resp.status_code, 201)
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, resp.data)
         self.assertEqual(len(resp.data["members"]), 1)  # primary auto-created
         resp = self.client.post("/api/v1/families/me/members/",
                                 {"name": "Partner", "relationship": "spouse",
@@ -309,10 +316,10 @@ class SchedulingTests(AnnalakshmiAPITestCase):
             with self.assertRaises(CommandError):
                 call_command("fix_demo_shift_dates")
 
-    def test_ranking_prefers_least_served_and_same_area(self):
-        busy, _ = make_family("Busy Family", area="Seattle")
-        fresh, _ = make_family("Fresh Family", area="Seattle")
-        far, _ = make_family("Far Family", area="Auburn")
+    def test_ranking_prefers_least_served(self):
+        busy, _ = make_family("Busy Family")
+        fresh, _ = make_family("Fresh Family")
+        far, _ = make_family("Other Family")
         for fam in (busy, fresh, far):
             join_program(fam, self.shelter.program)
         for i in range(3):
@@ -322,13 +329,16 @@ class SchedulingTests(AnnalakshmiAPITestCase):
                 kind=ServiceRecord.Kind.COOK_DELIVERY)
         ranked = rank_families(shelter=self.shelter)
         names = [r["family"].name for r in ranked]
-        self.assertEqual(names[0], "Fresh Family")       # never served, same area
-        self.assertLess(names.index("Far Family"), names.index("Busy Family"))
+        self.assertEqual(names[0], "Fresh Family")       # never served
+        self.assertLess(names.index("Other Family"), names.index("Busy Family"))
         self.assertTrue(all(r["reasons"] for r in ranked))
+        # No family-location signal in ranking any more.
+        self.assertFalse(any("same area" in reason
+                             for r in ranked for reason in r["reasons"]))
 
     def test_decline_cooldown_penalizes(self):
-        fam, _ = make_family("Decliner", area="Seattle")
-        other, _ = make_family("Other", area="Seattle")
+        fam, _ = make_family("Decliner")
+        other, _ = make_family("Other")
         join_program(fam, self.shelter.program)
         join_program(other, self.shelter.program)
         shift = Shift.objects.create(shelter=self.shelter,
