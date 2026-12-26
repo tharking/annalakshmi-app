@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { storage } from '../utils/storage';
 import type {
   AccessSettings,
@@ -24,8 +25,24 @@ import type {
   WhatsAppSendBatch,
 } from './types';
 
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://localhost:8000/api/v1';
+// Alpha and beta run on the staging backend (Kamal, Dec 25, 2026);
+// production switches environment later via build/OTA config.
+// EXPO_PUBLIC_* values are inlined when a bundle is built, so an OTA
+// published without the env var used to fall back to localhost and
+// break sign-in on every phone (Dec 25). A non-dev build must never
+// talk to localhost: fall back to the config extra, then staging.
+const STAGING_API_BASE_URL =
+  'https://backend-staging-62aabd55.up.railway.app/api/v1';
+const isLocalUrl = (url?: string | null): boolean =>
+  !url || /localhost|127\.0\.0\.1/.test(url);
+const configuredApiBaseUrl =
+  process.env.EXPO_PUBLIC_API_BASE_URL
+  ?? (Constants.expoConfig?.extra?.apiBaseUrl as string | undefined);
+export const API_BASE_URL = __DEV__
+  ? (configuredApiBaseUrl ?? 'http://localhost:8000/api/v1')
+  : (isLocalUrl(configuredApiBaseUrl)
+    ? STAGING_API_BASE_URL
+    : configuredApiBaseUrl as string);
 
 /** Build environment. Staging web builds show demo accounts and the
  * staging demo code; production builds never do. Set at build time
