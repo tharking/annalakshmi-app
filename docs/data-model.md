@@ -249,6 +249,16 @@ The countable unit for fairness and awards. Created when a family
 completes a cook+delivery, joins a party, or an imported past meal is
 approved.
 
+One credit per family+shelter+date, whatever recorded it first
+(issue #13, Kamal Dec 25 2026): imported meals are authoritative,
+completing in-app links the existing imported record instead of
+creating a second one, and importing after in-app completion is a
+duplicate. History shows credited meals once; the Signup meal
+target is what the shelter asked for, not the family's credit.
+Program-wide totals sum per-family credit (cook and delivery both
+full credit), so they are "meals credited", not unique meals
+delivered. Thank-you level counts Signups served in 12 months.
+
 | Field | Notes |
 | --- | --- |
 | `family`, `shelter`, `date` | Who, where, when |

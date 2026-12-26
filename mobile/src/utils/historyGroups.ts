@@ -148,3 +148,84 @@ export function groupServiceRecords(
   }
   return order.map((key) => groups.get(key)!);
 }
+
+export interface HistoryRow {
+  key: string;
+  date?: string;
+  shelterNames: string[];
+  /** Plain source/role words, e.g. "Imported past service". */
+  label: string;
+  /** Credited meals, shown once. Undefined when no credit yet. */
+  mealsCredited?: number;
+  recordCount: number;
+}
+
+export const serviceKindLabel = (kind?: string): string => ({
+  imported: 'Imported past service',
+  cook_delivery: 'Cooked and delivered',
+  cooking_party_join: 'Joined a cooking party',
+  cooking_party_host: 'Hosted a cooking party',
+  cook: 'Cooked',
+  delivery: 'Delivered',
+  service: 'Served',
+}[(kind ?? '').trim()] ?? 'Served');
+
+const DECLINED_STATUSES = ['declined', 'cancelled', 'canceled', 'expired'];
+
+/**
+ * One Past list, one row per service event (issue #13). A past
+ * offer and its service record are the same Sunday: the row
+ * shows credited meals once (imported meals are authoritative)
+ * and never the Signup target. Declined/cancelled offers stay
+ * separate, with no meals.
+ */
+export function mergePastHistory(
+  pastOffers: Offer[], records: ServiceRecord[],
+): { served: HistoryRow[]; declined: OfferGroup[] } {
+  const declined = groupOffers(pastOffers.filter((offer) =>
+    DECLINED_STATUSES.includes((offer.status ?? '').toLowerCase())));
+  const servedOffers = groupOffers(pastOffers.filter((offer) =>
+    !DECLINED_STATUSES.includes((offer.status ?? '').toLowerCase())));
+  const rows: HistoryRow[] = groupServiceRecords(records).map((group) => ({
+    key: `record:${group.key}`,
+    date: group.date,
+    shelterNames: group.shelterNames,
+    label: serviceKindLabel(group.kind),
+    mealsCredited: group.mealsServed || undefined,
+    recordCount: group.recordCount,
+  }));
+  for (const offer of servedOffers) {
+    const match = rows.find((row) => row.date === offer.date
+      && (row.shelterNames.length === 0
+        || offer.shelterNames.some((name) =>
+          row.shelterNames.includes(name))));
+    if (match) {
+      for (const name of offer.shelterNames) {
+        if (!match.shelterNames.includes(name)) {
+          match.shelterNames.push(name);
+        }
+      }
+      continue;
+    }
+    rows.push({
+      key: `offer:${offer.key}`,
+      date: offer.date,
+      shelterNames: offer.shelterNames,
+      label: offer.statuses.length
+        ? offer.statuses.map((s) => s.charAt(0).toUpperCase()
+          + s.slice(1).replace(/_/g, ' ')).join(' · ')
+        : 'Past Signup',
+      recordCount: 0,
+    });
+  }
+  rows.sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
+  return { served: rows, declined };
+}
+
+export const HOW_SERVICE_IS_COUNTED =
+  'How service is counted: each Signup you serve is credited once, '
+  + 'with the meals recorded for that service. Imported past '
+  + 'service keeps the meals from the import. The meal target on '
+  + 'a Signup card is what the shelter asked for, not your credit. '
+  + 'Your thank-you level counts Signups served in the last '
+  + '12 months.';
