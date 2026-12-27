@@ -73,6 +73,7 @@ export async function registerForPushNotifications(
  * notification_id + deep_link from the backend. */
 export function configurePushPresentation() {
   if (Platform.OS === 'web') return;
+  try {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowAlert: true,
@@ -82,4 +83,5 @@ export function configurePushPresentation() {
       shouldShowList: true,
     }),
   });
+  } catch { /* push never blocks launch */ }
 }
