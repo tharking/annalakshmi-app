@@ -84,12 +84,26 @@ def _clean_identifier(value, max_length):
     return scrub_text(text)[:max_length]
 
 
+_SAFE_META = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+
+def _clean_meta(value, max_length):
+    """Version/build/OTA ids are structured identifiers: a UUID
+    OTA id contains digit runs the phone scrubber would mangle
+    (found in staging verification). Accept only a safe charset;
+    anything else falls back to scrubbed free text."""
+    text = str(value or "").strip()
+    if _SAFE_META.match(text):
+        return text[:max_length]
+    return _clean(text, max_length)
+
+
 def _client_meta(payload):
     platform = str(payload.get("platform") or "").lower()
     return {
-        "app_version": _clean(payload.get("app_version"), 40),
-        "build_number": _clean(payload.get("build_number"), 40),
-        "ota_update_id": _clean(payload.get("ota_update_id"), 120),
+        "app_version": _clean_meta(payload.get("app_version"), 40),
+        "build_number": _clean_meta(payload.get("build_number"), 40),
+        "ota_update_id": _clean_meta(payload.get("ota_update_id"), 120),
         "platform": platform if platform in PLATFORMS else "",
     }
 

@@ -43,13 +43,16 @@ class ClientErrorIngestTests(TelemetryFixture):
             "message": f"boom for {PHONE} token=abc123",
             "stack": f"at Home ({PHONE})",
             "screen": "Home", "app_version": "0.1.0",
-            "build_number": "6", "ota_update_id": "ota-xyz",
+            "build_number": "6",
+            "ota_update_id": "a61eaaba-4633-4cb8-9f09-af9052691533",
             "platform": "ios", "os_version": "26.0",
         }, format="json")
         self.assertEqual(resp.status_code, 202)
         row = ClientError.objects.get()
         self.assertEqual(row.build_number, "6")
-        self.assertEqual(row.ota_update_id, "ota-xyz")
+        self.assertEqual(
+            row.ota_update_id,
+            "a61eaaba-4633-4cb8-9f09-af9052691533")
         self.assertNotIn("425", row.message)
         self.assertNotIn("425", row.stack)
         self.assertNotIn("abc123", row.message)
