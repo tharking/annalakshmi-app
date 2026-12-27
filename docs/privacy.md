@@ -103,6 +103,12 @@ asking. Decline/withdraw change nothing.
 - Message content contains the minimum personal data: first names,
   shelter, date, menu. Never social IDs or another family's
   address/phone in a template.
+- Payment handles (Zelle/Venmo/PayPal, Phase 3) are visible only
+  to the Signup team (host, contributors, delivery) and
+  organizers, serializer-gated on the Signup payload. Everyone
+  else sees a contribute-supplies/pay call to action without
+  handles. Handles never appear in share cards, WhatsApp
+  messages, post captions, or public APIs.
 - See [whatsapp-setup.md](whatsapp-setup.md) for platform setup.
 
 ## Photos and recognition

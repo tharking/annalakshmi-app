@@ -665,6 +665,10 @@ export interface IncomingFamilyJoinRequest {
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
   home_address?: string;
+  /** Payment handles: own family + organizers here; on a Signup,
+   * team + organizers only. Never share/WhatsApp/public. */
+  zelle_handle?: string; venmo_handle?: string;
+  paypal_handle?: string; payment_display_name?: string;
   preferred_shelter?: Id | null; target_services_per_year?: number;
   main_shelter_id?: Id | null; main_shelter_name?: string | null;
   auto_scheduling?: AutoSchedulingInfo | null;
@@ -720,10 +724,25 @@ export interface ShiftGroup {
     address?: string | null;
   } | null;
 }
+export interface SupplyClaim {
+  id: string; line_key: string; family_id: string;
+  family_name: string; quantity: string;
+  status: 'claimed' | 'brought' | 'released'; created_at?: string | null;
+}
 export interface SupplyLine {
   key: string; menu_item: string;
   kind: 'ingredient' | 'supply' | 'packing';
   label: string; batches: number; total_meals: number; checked: boolean;
+  claims?: SupplyClaim[];
+}
+export type MenuMode = 'unset' | 'in_app' | 'outside_app';
+export interface PaymentHandles {
+  host_family: string; display_name?: string;
+  zelle?: string; venmo?: string; paypal?: string;
+}
+export interface ContributeCta {
+  can_contribute_supplies: boolean; can_pay_for_supplies: boolean;
+  message: string;
 }
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
@@ -737,7 +756,13 @@ export interface Shift {
   consented_photo_count?: number;
   post_caption?: string | null;
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
+  menu_mode?: MenuMode;
   supplies_checklist?: SupplyLine[];
+  supply_claims?: SupplyClaim[];
+  /** Team + organizers only; null for everyone else. */
+  payment_handles?: PaymentHandles | null;
+  contribute_cta?: ContributeCta | null;
+  is_team_member?: boolean;
   assigned_family?: PublicFamily | null;
   cook_family?: PublicFamily | null;
   delivery_family?: PublicFamily | null;

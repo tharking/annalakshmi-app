@@ -519,7 +519,7 @@ class PrimaryShiftMigrationTests(TransactionTestCase):
         finally:
             executor.loader.build_graph()
             executor.migrate(
-                [("shifts", "0013_supply_checks_default_recipes")])
+                [("shifts", "0017_shift_menu_mode_supplyclaim")])
         base = Shift.objects.get(shelter=shelters["Mig Base"], date=date)
         near = Shift.objects.get(shelter=shelters["Mig Near"], date=date)
         self.assertIsNone(base.primary_shift_id)
@@ -820,11 +820,10 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(near.host_attendees,
                          "Host Family (fictional)")
         self.assertEqual(near.host_meal, "Rajma and rice")
-        # Default menu was auto-assigned at cook confirmation; the
-        # fictional item added on top inherits with it.
+        # Phase 3: no auto-default menu; only the host-chosen
+        # fictional item inherits with the promoted primary.
         self.assertEqual({m.name for m in near.menu_items.all()},
-                         {"Rajma (fictional)", "Rajma Masala",
-                          "Jeera Rice", "Mixed Vegetable Sabzi"})
+                         {"Rajma (fictional)"})
         self.assertEqual(near.photos.count(), 1)
         party.refresh_from_db()
         self.assertEqual(party.shift_id, near.id)

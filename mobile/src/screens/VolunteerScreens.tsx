@@ -1074,7 +1074,8 @@ export function FamilyProfileScreen() {
   const [whatsappEnabled, setWhatsappEnabled] =
     useState<boolean | undefined>();
   const [form, setForm] = useState({
-    name: '', home_address: '',
+    name: '', home_address: '', zelle_handle: '', venmo_handle: '',
+    paypal_handle: '', payment_display_name: '',
   });
   const [yourName, setYourName] = useState('');
   // One number per person: their mobile is their WhatsApp. There is
@@ -1096,6 +1097,10 @@ export function FamilyProfileScreen() {
         // Never prefill the placeholder: prompt for the real name.
         name: isPlaceholderFamilyName(f.name) ? '' : (f.name ?? ''),
         home_address: f.home_address ?? '',
+        zelle_handle: f.zelle_handle ?? '',
+        venmo_handle: f.venmo_handle ?? '',
+        paypal_handle: f.paypal_handle ?? '',
+        payment_display_name: f.payment_display_name ?? '',
       });
       setYourName(isPlaceholderPersonName(user?.name)
         ? '' : (user?.name ?? ''));
@@ -1259,6 +1264,22 @@ export function FamilyProfileScreen() {
         <TextField label="Home address (for hosting; shared only after you accept a family who asked to join)"
           value={form.home_address}
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
+        <Text style={typography.small}>
+          Payment details for supply contributions. Shown only to
+          your Signup team and organizers, never publicly or on
+          WhatsApp.
+        </Text>
+        <TextField label="Zelle (email or phone, optional)"
+          value={form.zelle_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, zelle_handle: v }))} />
+        <TextField label="Venmo (optional)" value={form.venmo_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, venmo_handle: v }))} />
+        <TextField label="PayPal (optional)" value={form.paypal_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, paypal_handle: v }))} />
+        <TextField label="Name on payment account (optional)"
+          value={form.payment_display_name}
+          onChangeText={(v) => setForm(
+            (f) => ({ ...f, payment_display_name: v }))} />
         <Button title="Save" loading={busy}
           onPress={() => void act(async () => {
             if (isPlaceholderFamilyName(form.name)) {
@@ -1276,6 +1297,10 @@ export function FamilyProfileScreen() {
             await api.updateMyFamily({
               name: form.name.trim(),
               home_address: form.home_address.trim(),
+              zelle_handle: form.zelle_handle.trim(),
+              venmo_handle: form.venmo_handle.trim(),
+              paypal_handle: form.paypal_handle.trim(),
+              payment_display_name: form.payment_display_name.trim(),
             });
             return 'Saved. Names updated everywhere.';
           }, 'family')} />

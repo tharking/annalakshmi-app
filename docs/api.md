@@ -373,7 +373,7 @@ volunteer, capability matrix, documented behaviors).
 | `POST /shelters/<id>/join/` , `/leave/` | volunteer member | Self-service shelter join/leave |
 | `GET/POST /shelters/<id>/menus/` | member read; coordinator/supervisor add | Shelter menu selection from global library (`serves_override`, order, notes) |
 | `PATCH/DELETE /shelters/<id>/menus/<selection_id>/` | coordinator/supervisor | Edit/deactivate selection |
-| `POST /shifts/create/` | coordinator/supervisor | Single shift; inherits shelter menu; duplicate shelter/date `409` |
+| `POST /shifts/create/` | coordinator/supervisor | Single shift; no auto-default menu (host decides `menu_mode`); duplicate shelter/date `409` |
 | `GET /shifts/<id>/` | program member | Cook/delivery families, party id; coordinator sees pending counts. List + detail also carry `contributors` (adult host/delivery/accepted-joiner people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 uploaded photo URLs, empty when none uploaded) for the Signups card people/photo strip |
 | `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
@@ -391,7 +391,11 @@ volunteer, capability matrix, documented behaviors).
 | `GET /replacements/?program=&status=open` | program member | Open swap candidates in my programs |
 | `POST /replacements/<id>/claim/` | volunteer member | First claim wins |
 | `POST /replacements/<id>/confirm/` / `decline-claim/` / `cancel/` | original family or coordinator/supervisor | Confirm moves assignment |
-| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities, host, spots; address only host/accepted/coordinator |
+| `POST /shifts/<id>/menu/` `{menu_mode}` or `{menu_item_ids[]}` | host family or organizer | Phase 3: host sets `menu_mode` `unset`/`in_app`/`outside_app`; no default menu until `in_app` (then shelter selection or Rajma/Jeera Rice/Sabzi). Choosing menu items implies `in_app`. `outside_app` hides menu/supplies |
+| `POST /shifts/<id>/supplies/claims/` `{line_key, quantity}` | Signup team or organizer | Claim part/all of a supplies line, first-come, partial quantities allowed; non-team 403 + `contribute_cta` (no payment handles) |
+| `POST /shifts/<id>/supplies/claims/<claim_id>/` `{action: release\|brought\|claimed}` | claiming family, host, or organizer | Release frees the claim; brought marks it done |
+| Shift payload | program member | `menu_mode`, `supply_claims` (first-come), `is_team_member`; `payment_handles` (host Zelle/Venmo/PayPal) for Signup team + organizers only, else null + `contribute_cta` to join as contributor to claim supplies or pay. Handles never in share cards, WhatsApp, captions, or public payloads |
+| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities (only when `menu_mode=in_app`), host, spots; address only host/accepted/coordinator; never payment handles |
 | `GET /parties/<id>/join-requests/list/` | host/coordinator | Join requests (POST join + accept/decline as before, host-only) |
 | `POST /photos/` (multipart) , `GET /photos/?party=&shift=&delivery_run=` | member/coordinator | Consent required; program-scoped list |
 | `GET /recognition/queue/?shelter=&status=` | coordinator (own shelter) / supervisor | Approval queue |

@@ -230,6 +230,25 @@ class FamilySerializer(serializers.ModelSerializer):
     def get_auto_scheduling(self, obj) -> dict | None:
         return self._auto_payload(obj)
 
+    def validate(self, attrs):
+        payment_fields = {"zelle_handle", "venmo_handle",
+                          "paypal_handle", "payment_display_name"}
+        if payment_fields & set(attrs):
+            request = self.context.get("request")
+            user = getattr(request, "user", None)
+            own = get_user_family(user)
+            allowed = bool(user and (
+                is_coordinator(user)
+                or self.instance is None
+                or (own and own.id == self.instance.id)))
+            if not allowed:
+                raise serializers.ValidationError(
+                    "Only your own family can set payment details.")
+            for field in payment_fields & set(attrs):
+                attrs[field] = " ".join(
+                    str(attrs[field] or "").split())[:160]
+        return attrs
+
     def validate_name(self, value):
         from apps.core.utils import is_placeholder_family_name
 
@@ -244,6 +263,8 @@ class FamilySerializer(serializers.ModelSerializer):
     class Meta:
         model = Family
         fields = ["id", "name", "needs_family_name", "home_address",
+                  "zelle_handle", "venmo_handle", "paypal_handle",
+                  "payment_display_name",
                   "preferred_shelter", "main_shelter_id",
                   "main_shelter_name", "auto_scheduling",
                   "target_services_per_year", "is_demo", "is_active", "members",
@@ -263,6 +284,11 @@ class FamilySerializer(serializers.ModelSerializer):
         user = getattr(request, "user", None)
         own = get_user_family(user)
         if not (user and (is_coordinator(user) or (own and own.id == instance.id))):
+            # Payment handles: own family + organizers only here;
+            # on a Signup, team+organizers via ShiftSerializer.
+            for field in ("zelle_handle", "venmo_handle",
+                          "paypal_handle", "payment_display_name"):
+                data.pop(field, None)
             data.pop("home_address", None)
             data.pop("auto_scheduling", None)
             data["members"] = []
