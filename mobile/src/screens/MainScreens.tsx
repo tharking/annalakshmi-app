@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { VolunteerHoursCard } from './VolunteerHoursScreen';
 import {
   Image, Modal, PixelRatio, Pressable, ScrollView, Text, View,
   useWindowDimensions,
@@ -2211,6 +2212,7 @@ export function ProfilePrivacyScreen() {
               { screen: 'Shifts', params: { filter: 'mine' } })} />
         </Card>
       ) : null}
+      <VolunteerHoursCard />
       <TextLink title="Change phone number (WhatsApp verified)"
         onPress={() => navigation.navigate('PhoneChange')} />
       {(isSupervisor || isCoordinator) ? (

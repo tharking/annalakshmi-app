@@ -36,6 +36,7 @@ export type MainStackParamList = {
   AddMembers: undefined;
   FamilyProfile: { section?: 'privacy' | 'whatsapp' | 'family'
     | 'members' } | undefined;
+  VolunteerHours: undefined;
   MyHistory: undefined;
   PhoneChange: undefined;
   JoinProgram: undefined;

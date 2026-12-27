@@ -1,0 +1,126 @@
+import React, { useState } from 'react';
+import { Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { api } from '../api/client';
+import type { Id, VolunteerHoursEntry } from '../api/types';
+import {
+  Button, Card, Chip, ErrorState, Loading, Notice, Screen, TextField,
+} from '../components/ui';
+import { useAsync } from '../hooks/useAsync';
+import { typography } from '../theme';
+import { formatDate, localTodayISO } from '../utils/format';
+
+const approvedTotals = (rows: VolunteerHoursEntry[]) => {
+  const totals: Record<string, { name: string; hours: number }> = {};
+  rows.filter((r) => r.status === 'approved').forEach((r) => {
+    const t = totals[r.member] ?? { name: r.member_name, hours: 0 };
+    t.hours += Number(r.hours);
+    totals[r.member] = t;
+  });
+  return Object.entries(totals);
+};
+
+/** Shown on the Profile tab: approved hours for each person. */
+export function VolunteerHoursCard() {
+  const navigation = useNavigation<any>();
+  const mine = useAsync(() => api.volunteerHours(), [], { pollMs: 30000 });
+  const totals = approvedTotals(mine.data ?? []);
+  return (
+    <Card>
+      <Text style={typography.heading}>Volunteer hours</Text>
+      {mine.loading ? <Loading />
+        : mine.error ? <Text style={typography.small}>{mine.error}</Text>
+        : totals.length === 0
+          ? <Text style={typography.small}>No approved hours yet.</Text>
+          : totals.map(([id, t]) => (
+            <Text key={id} style={typography.body}>{t.name}: {t.hours} hours</Text>
+          ))}
+      <Button title="Add or review hours"
+        onPress={() => navigation.navigate('VolunteerHours')} />
+    </Card>
+  );
+}
+
+export function VolunteerHoursScreen() {
+  const family = useAsync(() => api.myFamily());
+  const mine = useAsync(() => api.volunteerHours());
+  const pending = useAsync(() => api.pendingVolunteerHours());
+  const [member, setMember] = useState<Id>();
+  const [date, setDate] = useState(localTodayISO());
+  const [hours, setHours] = useState('');
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true); setError(undefined);
+    try {
+      await action();
+      mine.reload(); pending.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Something went wrong.');
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Screen>
+      <Text style={typography.title}>Volunteer hours</Text>
+      {error ? <Notice tone="error" message={error} /> : null}
+      <Card>
+        <Text style={typography.heading}>Add hours</Text>
+        {family.loading ? <Loading />
+          : !family.data?.members?.length
+            ? <Text style={typography.small}>Set up your family first.</Text>
+            : (
+              <>
+                <Text style={typography.small}>Who volunteered?</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {family.data.members.map((m) => (
+                    <Chip key={m.id} label={m.name} selected={member === m.id}
+                      onPress={() => setMember(m.id)} />
+                  ))}
+                </View>
+                <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} />
+                <TextField label="Hours" value={hours} onChangeText={setHours}
+                  keyboardType="decimal-pad" />
+                <TextField label="What did you do?" value={description}
+                  onChangeText={setDescription} maxLength={200} />
+                <Button title="Send for approval" loading={busy}
+                  disabled={!member || !hours || !description.trim()}
+                  onPress={() => run(async () => {
+                    await api.addVolunteerHours({
+                      member: member!, date, hours, description: description.trim(),
+                    });
+                    setHours(''); setDescription('');
+                  })} />
+              </>
+            )}
+      </Card>
+      {pending.data?.length ? (
+        <>
+          <Text style={typography.heading}>Waiting for your approval</Text>
+          {pending.data.map((r) => (
+            <Card key={r.id}>
+              <Text style={typography.body}>{r.member_name} · {r.hours} hours</Text>
+              <Text style={typography.small}>{formatDate(r.date)} · {r.description}</Text>
+              <Button title="Approve" disabled={busy}
+                onPress={() => run(() => api.reviewVolunteerHours(r.id, 'approve'))} />
+              <Button title="Reject" variant="secondary" disabled={busy}
+                onPress={() => run(() => api.reviewVolunteerHours(r.id, 'reject'))} />
+            </Card>
+          ))}
+        </>
+      ) : null}
+      <Text style={typography.heading}>Your family&apos;s entries</Text>
+      {mine.loading ? <Loading />
+        : mine.error ? <ErrorState message={mine.error} onRetry={mine.reload} />
+        : !mine.data?.length ? <Text style={typography.small}>Nothing yet.</Text>
+        : mine.data.map((r) => (
+          <Card key={r.id}>
+            <Text style={typography.body}>{r.member_name} · {r.hours} hours · {r.status}</Text>
+            <Text style={typography.small}>{formatDate(r.date)} · {r.description}</Text>
+          </Card>
+        ))}
+    </Screen>
+  );
+}

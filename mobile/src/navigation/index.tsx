@@ -37,6 +37,7 @@ import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
+import { VolunteerHoursScreen } from '../screens/VolunteerHoursScreen';
 import { NotificationsScreen } from '../screens/NotificationScreens';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
 import { registerForPushNotifications } from '../utils/push';
@@ -324,6 +325,7 @@ export function RootNavigator() {
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>
           <MainStack.Screen name="FamilyProfile" component={FamilyProfileScreen} options={{ title: 'Family profile' }} />
+          <MainStack.Screen name="VolunteerHours" component={VolunteerHoursScreen} options={{ title: 'Volunteer hours' }} />
           <MainStack.Screen name="MyHistory" component={MyHistoryScreen} options={{ title: 'My service history' }} />
           <MainStack.Screen name="PhoneChange" component={PhoneChangeScreen} options={{ title: 'Change phone number' }} />
           <MainStack.Screen name="JoinProgram" component={JoinProgramScreen} options={{ title: 'Join Annalakshmi' }} />

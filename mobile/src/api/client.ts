@@ -26,6 +26,7 @@ import type {
   ShiftInvitesPayload,
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, HealthUsage,
+  VolunteerHoursEntry,
 } from './types';
 
 export {
@@ -235,6 +236,14 @@ export const api = {
       `families/join-requests/${enc(String(requestId))}/`
       + `${approve ? 'approve' : 'decline'}/`,
       { method: 'POST', body: {} }),
+  volunteerHours: () => request<VolunteerHoursEntry[]>('volunteer-hours/'),
+  pendingVolunteerHours: () =>
+    request<VolunteerHoursEntry[]>('volunteer-hours/pending/'),
+  addVolunteerHours: (body: {
+    member: Id; date: string; hours: string; description: string;
+  }) => request<VolunteerHoursEntry>('volunteer-hours/', { method: 'POST', body }),
+  reviewVolunteerHours: (id: Id, action: 'approve' | 'reject') =>
+    request<VolunteerHoursEntry>(`volunteer-hours/${id}/${action}/`, { method: 'POST' }),
   myFamily: () => request<Family>('families/me/'),
   updateMyFamily: (body: Partial<Family>) => request<Family>('families/me/', { method: 'PATCH', body }),
   addMember: (body: FamilyMember) => request<FamilyMember>('families/me/members/', { method: 'POST', body }),

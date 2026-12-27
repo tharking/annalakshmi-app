@@ -662,6 +662,10 @@ export interface IncomingFamilyJoinRequest {
   created_at?: string; decided_at?: string | null;
   decided_via?: string; merged?: boolean;
 }
+export interface VolunteerHoursEntry {
+  id: Id; member: Id; member_name: string; date: string; hours: string;
+  description: string; status: 'pending' | 'approved' | 'rejected';
+}
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
   home_address?: string;
