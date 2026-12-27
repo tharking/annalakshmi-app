@@ -42,6 +42,7 @@ import {
   type PermissionKind,
 } from '../utils/permissions';
 import { GuestAskForm } from './MainScreens';
+import { setDiagnosticsOptedOut } from '../utils/telemetry';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -1115,7 +1116,7 @@ export function FamilyProfileScreen() {
     name: string; phone: string; is_minor: boolean;
   }>>({});
   const [consent, setConsent] = useState({
-    hide_phone: false, no_tagging: false,
+    hide_phone: false, no_tagging: false, diagnostics_off: false,
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -1158,11 +1159,15 @@ export function FamilyProfileScreen() {
 
   useEffect(() => {
     if (consentMember) {
-      const next = { hide_phone: false, no_tagging: false };
+      const next = {
+        hide_phone: false, no_tagging: false, diagnostics_off: false,
+      };
       for (const c of consentMember.consents ?? []) {
         if (c.kind in next) next[c.kind as keyof typeof next] = c.granted;
       }
       setConsent(next);
+      // Device gate matches the saved choice immediately.
+      setDiagnosticsOptedOut(next.diagnostics_off);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consentMember?.id, family.data]);
@@ -1442,7 +1447,7 @@ export function FamilyProfileScreen() {
         <Card>
           <Text style={typography.heading}>My privacy choices</Text>
           <Text style={typography.small}>
-            Both choices are off by default: your number is visible
+            All choices are off by default: your number is visible
             to your Signup team and organizers, and tagging in
             thank-you posts is allowed. Turn a choice on to opt
             out, then tap Save. Only you can change your choices.
@@ -1458,6 +1463,8 @@ export function FamilyProfileScreen() {
               'Off: the Signup team can see the number. Organizers can always see it to coordinate.'],
             ['no_tagging', 'Do not tag me in thank-you posts',
               'Off: tagging is allowed. Facebook / Instagram usernames are never collected.'],
+            ['diagnostics_off', 'Do not send app diagnostics',
+              'Off: the app sends crash reports and simple usage totals (screens opened, Signups, invites) so organizers can fix problems. Never your number, name, address, messages, or payment details. On: nothing is sent.'],
           ] as const).map(([key, label, description]) => (
             <ToggleRow key={key} label={label} description={description}
               value={consent[key]}
@@ -1466,6 +1473,7 @@ export function FamilyProfileScreen() {
           <Button title="Save" loading={busy}
             onPress={() => void act(async () => {
               await api.updateMemberConsents(consentMember.id!, consent);
+              setDiagnosticsOptedOut(consent.diagnostics_off);
               return 'Privacy choices saved.';
             }, 'privacy')} />
           {sectionNotice('privacy')}
