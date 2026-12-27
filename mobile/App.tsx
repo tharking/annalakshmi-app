@@ -7,6 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from './src/context/AuthContext';
 import { RootNavigator } from './src/navigation';
 import { configurePushPresentation } from './src/utils/push';
+import { reportClientError, trackAppOpen } from './src/utils/telemetry';
 
 try { configurePushPresentation(); } catch { /* push never blocks launch */ }
 
@@ -15,13 +16,19 @@ class CrashBoundary extends React.Component<
 > {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) {
+    // Telemetry Phase A: report to our own backend (scrubbed
+    // server-side, opt-out respected). Fire-and-forget.
+    reportClientError(error);
+  }
   render() {
     if (!this.state.error) return this.props.children;
     return (
       <View style={styles.crash}>
         <Text style={styles.crashTitle}>Annalakshmi hit a problem</Text>
         <Text style={styles.crashBody}>
-          Please screenshot this screen and send it to the organizers.
+          The problem was reported to the organizers automatically.
+          A screenshot still helps if it keeps happening.
         </Text>
         <Text selectable style={styles.crashDetail}>
           {this.state.error.message}
@@ -48,6 +55,7 @@ const styles = StyleSheet.create({
 });
 
 export default function App() {
+  React.useEffect(() => { trackAppOpen(); }, []);
   // Inter bundled with the app (no runtime web-font request) and the
   // Ionicons font loaded on every platform, web included. System
   // font shows only while these load.

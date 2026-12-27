@@ -333,6 +333,9 @@ export function ManageHubScreen() {
             + (att?.recognition_drafts ?? 0)
             + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow tone="green" icon="pulse" title="Health & usage"
+          subtitle="Crashes, invites, Signup fill, delivery"
+          onPress={() => navigation.navigate('HealthUsage')} />
         <ListRow tone="green" icon="settings" title="Setup"
           subtitle="Uploads, imports, program settings"
           badgeCount={(att?.duplicate_reviews_open ?? 0)
@@ -359,6 +362,9 @@ export function ManageHubScreen() {
             + (att?.recognition_drafts ?? 0)
             + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow tone="green" icon="pulse" title="Health & usage"
+          subtitle="Crashes, invites, Signup fill, delivery"
+          onPress={() => navigation.navigate('HealthUsage')} />
       </>) : null}
       <Text style={typography.heading}>
         {isSupervisor ? 'Shelters' : 'Your shelters'}

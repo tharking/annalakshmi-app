@@ -66,6 +66,8 @@ export type MainStackParamList = {
   ChannelSettings: undefined;
   SetupHub: undefined;
   SimulationLinks: undefined;
+  /** Organizer Health & usage dashboard (telemetry Phase A). */
+  HealthUsage: undefined;
 };
 export type TabParamList = {
   Home: undefined;

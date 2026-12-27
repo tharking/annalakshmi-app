@@ -38,7 +38,9 @@ import {
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import { NotificationsScreen } from '../screens/NotificationScreens';
+import { HealthUsageScreen } from '../screens/HealthUsageScreen';
 import { registerForPushNotifications } from '../utils/push';
+import { flushTelemetry, trackScreenView } from '../utils/telemetry';
 import { colors, fonts } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 import {
@@ -245,7 +247,11 @@ export function RootNavigator() {
   React.useEffect(() => {
     // Never prompt on sign-in: only re-register an already-granted
     // device. The prompt lives behind the Push toggle.
-    if (user) void registerForPushNotifications({ prompt: false });
+    if (user) {
+      void registerForPushNotifications({ prompt: false });
+      // Flush pre-sign-in telemetry queue (app_open / OTP events).
+      void flushTelemetry();
+    }
   }, [user]);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
@@ -269,7 +275,14 @@ export function RootNavigator() {
   // it with no token right after sign-in (PR136 e2e smoke).
   return (
     <NavigationContainer ref={navigationRef}
-      linking={user ? undefined : linking}>
+      linking={user ? undefined : linking}
+      onReady={() => {
+        trackScreenView(navigationRef.getCurrentRoute()?.name ?? '');
+        void flushTelemetry();
+      }}
+      onStateChange={() => {
+        trackScreenView(navigationRef.getCurrentRoute()?.name ?? '');
+      }}>
       {!user ? (
         <AuthStack.Navigator screenOptions={headerOptions} initialRouteName="PublicSignup">
           <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi', headerShown: false }} />
@@ -332,6 +345,7 @@ export function RootNavigator() {
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
           <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp preview' }} />
+          <MainStack.Screen name="HealthUsage" component={HealthUsageScreen} options={{ title: 'Health & usage' }} />
         </MainStack.Navigator>
       )}
     </NavigationContainer>

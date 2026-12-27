@@ -1231,3 +1231,75 @@ export interface InviteLinkRedeemResult {
   already_team: boolean; joined_program: boolean;
   link_status: InviteLinkStatus; uses: number; max_uses: number;
 }
+
+/** Organizer Health & usage dashboard (telemetry Phase A).
+ * Aggregates only; mirrors dashboard_payload in
+ * backend/apps/core/telemetry.py. Rates are 0..1 or null. */
+export interface HealthUsageFunnelRow {
+  sent: number; accepted: number; declined: number;
+  skipped: number; expired: number;
+  accept_rate: number | null;
+  median_time_to_accept_hours: number | null;
+}
+export interface HealthUsage {
+  range_days: number;
+  shelter_id: string | null;
+  cards: {
+    crash_free_pct: number | null;
+    js_error_count: number;
+    app_open_count: number;
+    api_p50_ms: number | null;
+    api_p95_ms: number | null;
+    api_5xx_rate: number | null;
+    api_request_count: number;
+    invite_accept_rate: number | null;
+    median_time_to_accept_hours: number | null;
+    signup_fill_rate: number | null;
+    host_fill_rate: number | null;
+    delivery_fill_rate: number | null;
+  };
+  invite_funnel_by_source: Record<string, HealthUsageFunnelRow>;
+  signup_fill_by_shelter: {
+    shelter_id: string; shelter_name: string; signups: number;
+    host_filled: number; delivery_filled: number;
+    contributors: number;
+    host_fill_rate: number | null;
+    delivery_fill_rate: number | null;
+  }[];
+  signup_count: number;
+  alternate_date: {
+    offers_alternate_taken: number; telemetry_picked: number;
+  };
+  generic_link: {
+    redemption_attempts: number; accepted: number;
+    redemption_rate: number | null;
+  };
+  health: {
+    healthz: string;
+    cron_jobs: Record<string, string>;
+    whatsapp_by_template: Record<string, {
+      sent: number; failed: number; blocked: number;
+      queued: number; dev: number;
+    }>;
+    otp: {
+      requested: number; verified: number;
+      success_rate: number | null;
+    };
+  };
+  adoption: {
+    active_families_per_week: {
+      week_start: string; active_families: number;
+    }[];
+    build_ota_distribution: {
+      app_version: string; build_number: string;
+      ota_update_id: string; count: number; families: number;
+    }[];
+    stale_version_families: number;
+  };
+  top_js_errors: {
+    error_type: string; screen: string; build_number: string;
+    ota_update_id: string; count: number;
+    first_seen: string; last_seen: string;
+  }[];
+  retention_days: number;
+}
