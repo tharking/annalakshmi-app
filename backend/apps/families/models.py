@@ -113,6 +113,9 @@ class Consent(TimeStampedUUIDModel):
     class Kind(models.TextChoices):
         HIDE_PHONE = "hide_phone", "Hide my number from other volunteers in my Signups"
         NO_TAGGING = "no_tagging", "Do not tag me in thank-you posts"
+        # Telemetry Phase A: granted=True means diagnostics OFF.
+        # Server drops client errors/events for this member's family.
+        DIAGNOSTICS_OFF = "diagnostics_off", "Do not send app diagnostics"
 
     member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE, related_name="consents")
     kind = models.CharField(max_length=30, choices=Kind.choices)
