@@ -38,6 +38,11 @@ from apps.core.telemetry_views import (
     OrganizerHealthUsageView,
     TelemetryEventIngestView,
 )
+from apps.families.hours import (
+    PendingVolunteerHoursView,
+    ReviewVolunteerHoursView,
+    VolunteerHoursView,
+)
 from apps.families.join_views import (
     FamilyJoinRequestActionView,
     FamilyJoinRequestCreateView,
@@ -46,11 +51,6 @@ from apps.families.join_views import (
     MyFamilyJoinRequestsView,
 )
 from apps.families.organizer_views import FamilyMergeView, OrphanCleanupView
-from apps.families.hours import (
-    PendingVolunteerHoursView,
-    ReviewVolunteerHoursView,
-    VolunteerHoursView,
-)
 from apps.families.views import (
     FamilyCreateView,
     FamilyMemberDetailView,
