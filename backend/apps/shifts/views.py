@@ -420,7 +420,7 @@ class OfferActionView(APIView):
                 return Response({"detail": "This offer is no longer open."}, status=400)
             try:
                 services.accept_offer(
-                    offer,
+                    offer, role=request.data.get("role"),
                     group_nearby=services.parse_group_nearby(request.data))
             except ValueError as exc:
                 return Response({"detail": str(exc),
@@ -430,7 +430,9 @@ class OfferActionView(APIView):
         if self.action == "decline":
             if offer.status != ShiftOffer.Status.OFFERED:
                 return Response({"detail": "This offer is no longer open."}, status=400)
-            alternates = services.decline_offer(offer, request.data.get("reason", ""))
+            alternates = services.decline_offer(
+                offer, request.data.get("reason", "")
+                or ("skip" if request.data.get("skip") else ""))
             return Response({
                 "offer": ShiftOfferSerializer(offer, context={"request": request}).data,
                 "alternates": ShiftSerializer(alternates, many=True,
@@ -442,30 +444,47 @@ class OfferActionView(APIView):
             shift_id = request.data.get("shift_id")
             if not shift_id:
                 return Response({"detail": "shift_id is required."}, status=400)
+            if offer.status not in (ShiftOffer.Status.OFFERED,
+                                    ShiftOffer.Status.DECLINED):
+                return Response({"detail": "This invite is no longer open."},
+                                status=400)
             shift = get_object_or_404(
                 Shift, pk=shift_id,
                 shelter__program=offer.shift.shelter.program)
             if shift.date < timezone.localdate():
                 return Response(
                     {"detail": "That Signup has passed."}, status=409)
-            if shift.status != Shift.Status.OPEN:
-                return Response({"detail": "That Signup is no longer open."}, status=400)
-            new_offer, _ = ShiftOffer.objects.get_or_create(
-                shift=shift, family=fam,
-                defaults={"status": ShiftOffer.Status.OFFERED})
-            if new_offer.status != ShiftOffer.Status.OFFERED:
-                new_offer.status = ShiftOffer.Status.OFFERED
-                new_offer.save(update_fields=["status", "updated_at"])
+            if services.has_terminal_invite(fam, shift):
+                return Response(
+                    {"detail": "You already declined that Signup, so "
+                               "it cannot be offered again."}, status=409)
+            role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
+            if role not in ShiftOffer.Role.values:
+                return Response({"detail": "Unknown role."}, status=400)
+            if not services.slot_open(shift, role):
+                # Fall back to contributor if open, never waitlist.
+                if services.slot_open(shift, ShiftOffer.Role.CONTRIBUTOR):
+                    role = ShiftOffer.Role.CONTRIBUTOR
+                else:
+                    return Response(
+                        {"detail": "That Signup is full."}, status=409)
             try:
-                services.accept_offer(
-                    new_offer,
-                    group_nearby=services.parse_group_nearby(request.data))
+                services.confirm_self_signup(
+                    shift, fam, role, actor=request.user)
             except ValueError as exc:
                 return Response({"detail": str(exc),
                                  "code": getattr(exc, "code", "cannot_accept")},
-                                status=403)
-            return Response(ShiftOfferSerializer(new_offer,
-                                                 context={"request": request}).data)
+                                status=409)
+            offer.status = ShiftOffer.Status.CANCELLED
+            offer.terminal_reason = ShiftOffer.TerminalReason.ALTERNATE_TAKEN
+            offer.responded_at = timezone.now()
+            offer.save(update_fields=["status", "terminal_reason",
+                                      "responded_at", "updated_at"])
+            new_offer = ShiftOffer.objects.filter(
+                shift=services.primary_of(shift), family=fam,
+                status=ShiftOffer.Status.ACCEPTED).first()
+            return Response(ShiftOfferSerializer(
+                new_offer, context={"request": request}).data)
         if self.action == "replacement":
             if offer.status != ShiftOffer.Status.ACCEPTED:
                 return Response({"detail": "Only an accepted shift needs a replacement."},

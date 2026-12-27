@@ -296,9 +296,8 @@ class ShiftApplyView(APIView):
         if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
             return Response({"detail": "This shift is no longer open."},
                             status=409)
-        if services.slot_family(shift, "cook") is not None and \
-                services.slot_family(shift, "cook").id == family.id:
-            return Response({"detail": "Your family already holds this shift."},
+        if family.id in {f.id for f in services.team_families(shift)}:
+            return Response({"detail": "Your family is already on this Signup team."},
                             status=409)
         if not services.slot_open(shift, role):
             return Response(

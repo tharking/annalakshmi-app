@@ -235,9 +235,24 @@ class ShiftOffer(TimeStampedUUIDModel):
         CANCELLED = "cancelled", "Cancelled"
 
     class Role(models.TextChoices):
-        COOK = "cook", "Cook / host"
+        COOK = "cook", "Host"
+        CONTRIBUTOR = "contributor", "Contributor"
         DELIVERY = "delivery", "Delivery"
-        COOK_DELIVERY = "cook_delivery", "Cook + delivery"
+        COOK_DELIVERY = "cook_delivery", "Host + delivery"
+
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Manual signup"
+        ORGANIZER = "organizer", "Organizer invite"
+        AUTO = "auto", "Auto-scheduling invite"
+        LINK = "link", "Invite link"
+        UNKNOWN = "unknown", "Unknown (before invite engine)"
+
+    class TerminalReason(models.TextChoices):
+        DECLINED = "declined", "Declined"
+        SKIPPED = "skipped", "Skipped"
+        EXPIRED = "expired", "Expired"
+        CANCELLED = "cancelled", "Cancelled"
+        ALTERNATE_TAKEN = "alternate_taken", "Alternate date taken"
 
     shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="offers")
     family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
@@ -249,6 +264,19 @@ class ShiftOffer(TimeStampedUUIDModel):
     # row lock; the DB guarantees one accepted family per exact role.
     role = models.CharField(max_length=30, choices=Role.choices,
                             default=Role.COOK_DELIVERY)
+    # Invite-engine record (Phase 1): who invited, how, when it
+    # expires, reminders sent, why it ended, role actually taken.
+    source = models.CharField(max_length=20, choices=Source.choices,
+                              default=Source.UNKNOWN, db_index=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="shift_invites_sent")
+    expires_at = models.DateTimeField(null=True, blank=True)
+    reminders_sent = models.PositiveIntegerField(default=0)
+    terminal_reason = models.CharField(
+        max_length=30, choices=TerminalReason.choices, blank=True)
+    accepted_role = models.CharField(
+        max_length=30, choices=Role.choices, blank=True)
     offered_at = models.DateTimeField(auto_now_add=True)
     responded_at = models.DateTimeField(null=True, blank=True)
     decline_reason = models.CharField(max_length=255, blank=True)
@@ -263,9 +291,13 @@ class ShiftOffer(TimeStampedUUIDModel):
             models.UniqueConstraint(fields=["shift", "family", "role"],
                                     condition=models.Q(status__in=["offered", "accepted"]),
                                     name="uniq_live_offer_per_shift_family_role"),
-            models.UniqueConstraint(fields=["shift", "role"],
-                                    condition=models.Q(status="accepted"),
-                                    name="uniq_one_accepted_family_per_shift_role"),
+            # One accepted host / delivery per Signup; contributors
+            # are many (cap 8 enforced in services under lock).
+            models.UniqueConstraint(
+                fields=["shift", "role"],
+                condition=models.Q(status="accepted")
+                & ~models.Q(role="contributor"),
+                name="uniq_one_accepted_family_per_shift_role"),
         ]
         indexes = [models.Index(fields=["family", "status"])]
 

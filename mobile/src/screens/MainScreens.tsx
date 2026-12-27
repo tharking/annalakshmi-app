@@ -302,6 +302,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const openRoles: ShiftRole[] = [];
   if (!s.cook_family && !s.delivery_family) openRoles.push('cook_delivery');
   if (!s.cook_family) openRoles.push('cook');
+  openRoles.push('contributor');
   if (!s.delivery_family) openRoles.push('delivery');
   // Default ask is Cook, never cook+delivery by surprise.
   const chosenAskRole = askRole && openRoles.includes(askRole)
@@ -316,7 +317,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       preview = detail.nearby_group_preview ?? preview;
     } catch { /* fall back to card data */ }
     setBusy(false);
-    const groupedRole = role === 'cook_delivery';
+    const groupedRole = true; // first join clubs nearby shelters
     const shelters = groupedRole && preview?.shelters?.length
       ? preview.shelters
       : [{ name: s.shelter?.name ?? 'Shelter',
@@ -343,8 +344,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         ? 'Nearby shelters are grouped into one cooking party. '
           + 'You can unlink a shelter later from this card if it is '
           + 'too much, including the main shelter.'
-        : 'Nearby shelters are grouped only when one family cooks '
-          + 'and delivers. You can unlink a shelter later if grouped.',
+        : 'Nearby shelters within 10 miles are grouped into one '
+          + 'Signup when the first family joins. The host can unlink '
+          + 'a shelter later.',
     ];
     const ok = await confirmAction(
       action === 'accept' ? 'Confirm this Signup?' : 'Confirm this Signup?',
@@ -352,7 +354,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       action === 'accept' ? 'Yes, we can serve' : 'Sign up');
     if (!ok) return;
     if (action === 'accept' && offer) {
-      await act(() => api.acceptOffer(offer.id),
+      await act(() => api.acceptOffer(offer.id, role),
         `Confirmed. Thank you for serving. Total ${bundleTotal} meals `
         + `across ${shelters.length} ${plural(shelters.length, 'shelter', 'shelters')}.`);
     } else {
@@ -364,7 +366,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const canAsk = isVolunteer && !isHost && !isDelivery && !isPast
     && stage !== 'completed' && stage !== 'cancelled'
     && openRoles.length > 0 && application?.status !== 'pending'
-    && offer?.status !== 'offered';
+    && offer?.status !== 'offered' && offer?.status !== 'accepted';
   const spotsLeft = party?.capacity_guests !== undefined
     ? Math.max(0, party.capacity_guests - (party.accepted_guest_count ?? 0))
     : party?.invite_card?.spots_left;
@@ -388,9 +390,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   // The one gold action, by urgency.
   let primary: React.ReactNode = null;
   if (offer?.status === 'offered' && actions.ask) {
-    primary = <Button title="Yes, we can serve" loading={busy}
-      onPress={() => void confirmServe(
-        (offer.role as ShiftRole) ?? 'cook_delivery', 'accept')} />;
+    primary = <Button title="Accept invite" loading={busy}
+      onPress={() => void confirmServe(chosenAskRole, 'accept')} />;
   } else if (hostSubmit && !(s.consented_photo_count ?? s.photo_count ?? 0)) {
     primary = <Button loading={busy} title="Add pics first"
       onPress={() => navigation.navigate('PhotoUpload',
@@ -773,23 +774,24 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             onChangeText={(v) => { edited.current.meals = true; setMeals(v); }} keyboardType="numeric" />
         </>) : null}
       </>) : null}
-      {canAsk && !canManage && openRoles.length > 1 ? (
+      {((canAsk && !canManage) || offer?.status === 'offered') && openRoles.length > 1 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {openRoles.map((role) => (
             <Chip key={role} selected={chosenAskRole === role}
-              label={role === 'cook_delivery' ? 'Host (cook + deliver)'
-                : role === 'cook' ? 'Cook' : 'Deliver'}
+              label={role === 'cook_delivery' ? 'Host + deliver'
+                : role === 'cook' ? 'Host'
+                : role === 'contributor' ? 'Contributor' : 'Deliver'}
               onPress={() => setAskRole(role)} />
           ))}
         </View>
       ) : null}
       {primary}
       {offer?.status === 'offered' && actions.ask ? (
-        <TextLink danger title="We can't this Signup" disabled={busy}
-          onPress={() => void confirmThen("We can't this Signup?",
-            'We will offer this Signup to another family and show you other Signups to choose from.',
-            "We can't", () => api.declineOffer(offer.id),
-            'No problem. We will offer this Signup to another family.')} />
+        <TextLink danger title="Skip this invite" disabled={busy}
+          onPress={() => void confirmThen("Skip this invite?",
+            'You will not be invited to this Signup again. Other dates are shown after skipping.',
+            "Skip", () => api.declineOffer(offer.id),
+            'Skipped. Choose another date below if you like.')} />
       ) : null}
       {alternates.length && offer && actions.ask ? (
         <View style={{ gap: 4 }}>
@@ -921,7 +923,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               </View>
             ) : null}
             <TextLink disabled={busy}
-              title={chosenAskRole === 'cook_delivery' ? 'Host this signup' : chosenAskRole === 'cook' ? 'Sign up to cook' : 'Sign up to deliver'}
+              title={chosenAskRole === 'cook_delivery' ? 'Host this signup' : chosenAskRole === 'cook' ? 'Sign up as host' : chosenAskRole === 'contributor' ? 'Sign up as contributor' : 'Sign up to deliver'}
               onPress={() => void confirmServe(chosenAskRole, 'ask')} />
           </>) : null}
           {canManage ? (

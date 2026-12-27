@@ -238,10 +238,13 @@ class ShiftSerializer(serializers.ModelSerializer):
         from .services import slot_family
         cook = slot_family(primary, "cook")
         delivery = slot_family(primary, "delivery")
+        from .services import contributor_families
         allowed = bool(
             is_coordinator(user, program=primary.shelter.program)
             or (fam and cook and fam.id == cook.id)
-            or (fam and delivery and fam.id == delivery.id))
+            or (fam and delivery and fam.id == delivery.id)
+            or (fam and fam.id in {f.id for f in
+                                   contributor_families(primary)}))
         if not allowed or (cook is None and delivery is None):
             return None
         party = self._group_party(obj)
@@ -350,6 +353,9 @@ class ShiftSerializer(serializers.ModelSerializer):
             fam = slot_family(primary, role)
             if fam is not None:
                 families.append((fam, role))
+        from .services import contributor_families
+        for fam in contributor_families(primary):
+            families.append((fam, "contributor"))
         party = self._group_party(obj)
         if party is not None:
             for join in party.join_requests.all():
@@ -465,7 +471,9 @@ class ShiftOfferSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ShiftOffer
-        fields = ["id", "shift", "family", "status", "role", "offered_at",
+        fields = ["id", "shift", "family", "status", "role", "source",
+                  "invited_by", "accepted_role", "terminal_reason",
+                  "reminders_sent", "offered_at",
                   "expires_at",
                   "responded_at", "decline_reason", "created_at", "updated_at"]
         read_only_fields = fields

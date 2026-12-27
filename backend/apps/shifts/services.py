@@ -577,7 +577,13 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
                                      status__in=["offered", "accepted"]).exists():
             skip(cand, "already_offered", "already offered this Signup")
             continue
-        offer = ShiftOffer.objects.create(shift=shift, family=fam)
+        if has_terminal_invite(fam, shift):
+            skip(cand, "terminal_invite",
+                 "already declined or let an invite lapse for this Signup")
+            continue
+        offer = ShiftOffer.objects.create(
+            shift=shift, family=fam, source=ShiftOffer.Source.AUTO,
+            expires_at=invite_expires_at(shift))
         shift.status = Shift.Status.OFFERED
         shift.save(update_fields=["status", "updated_at"])
         _notify_family(fam, settings.WHATSAPP_OFFER_TEMPLATE,
@@ -751,7 +757,9 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
 
     offer = ShiftOffer.objects.create(
         shift=shift, family=family,
-        role=ShiftOffer.Role.COOK_DELIVERY)
+        role=ShiftOffer.Role.COOK_DELIVERY,
+        source=ShiftOffer.Source.AUTO, invited_by=actor,
+        expires_at=invite_expires_at(shift))
     shift.status = Shift.Status.OFFERED
     shift.save(update_fields=["status", "updated_at"])
     _notify_family(
@@ -774,18 +782,32 @@ def alternate_shifts(offer, limit=3):
                                 primary_shift__isnull=True,
                                 shelter__program=offer.shift.shelter.program) \
         .exclude(pk=offer.shift_id).select_related("shelter").order_by("date")
+    terminal_ids = [s.pk for s in base if has_terminal_invite(offer.family, s)]
+    base = base.exclude(pk__in=terminal_ids)
     same = list(base.filter(shelter=offer.shift.shelter)[:limit])
     if len(same) < limit:
         same += list(base.exclude(shelter=offer.shift.shelter)[:limit - len(same)])
     return same[:limit]
 
 
-def accept_offer(offer, group_nearby=True):
-    """Family accepts an offer: assign its role slot (cook/delivery/both).
-
-    A cook+delivery host also takes nearby unassigned shelters the
-    same Signup by default (group_nearby=False opts out)."""
-    assign_family(offer.shift, offer.family, offer.role, notify=False,
+def accept_offer(offer, group_nearby=True, role=None):
+    """Family accepts an invite and picks a role: host (cook),
+    host+delivery, contributor, or delivery. First host wins;
+    other invitees may still accept contributor/delivery.
+    Nearby shelters club on first team join (group_nearby=False
+    opts out)."""
+    chosen = role or offer.role
+    if chosen not in ShiftOffer.Role.values:
+        raise ValueError(f"role must be one of {ShiftOffer.Role.values}")
+    primary = primary_of(offer.shift)
+    if not slot_open(primary, chosen):
+        raise ValueError(
+            "That role is already filled. Contributor or another "
+            "date may still be open.")
+    if chosen != offer.role:
+        offer.role = chosen
+        offer.save(update_fields=["role", "updated_at"])
+    assign_family(offer.shift, offer.family, chosen, notify=False,
                   group_nearby=group_nearby)
     offer.refresh_from_db()
     shift = offer.shift
@@ -803,7 +825,11 @@ def decline_offer(offer, reason=""):
     offer.status = ShiftOffer.Status.DECLINED
     offer.responded_at = timezone.now()
     offer.decline_reason = reason or ""
-    offer.save(update_fields=["status", "responded_at", "decline_reason", "updated_at"])
+    offer.terminal_reason = (
+        ShiftOffer.TerminalReason.SKIPPED if reason == "skip"
+        else ShiftOffer.TerminalReason.DECLINED)
+    offer.save(update_fields=["status", "responded_at", "decline_reason",
+                              "terminal_reason", "updated_at"])
     if (offer.shift.status in (Shift.Status.OPEN, Shift.Status.OFFERED,
                                Shift.Status.ASSIGNED)
             and not offer.shift.offers.filter(
@@ -1143,10 +1169,92 @@ def slot_family(shift, slot):
     return None
 
 
+CONTRIBUTOR_CAP = 8
+TERMINAL_INVITE_REASONS = (
+    ShiftOffer.TerminalReason.DECLINED,
+    ShiftOffer.TerminalReason.SKIPPED,
+    ShiftOffer.TerminalReason.EXPIRED,
+    ShiftOffer.TerminalReason.CANCELLED,
+    ShiftOffer.TerminalReason.ALTERNATE_TAKEN,
+)
+
+
+def contributor_families(shift):
+    """Accepted contributor families on the primary Signup."""
+    primary = primary_of(shift)
+    return [o.family for o in accepted_offers(primary)
+            if o.role == ShiftOffer.Role.CONTRIBUTOR]
+
+
+def contributor_count(shift):
+    return len(contributor_families(shift))
+
+
+def team_families(shift):
+    """Host, contributors, delivery on the primary (unique)."""
+    primary = primary_of(shift)
+    seen, out = set(), []
+    for offer in accepted_offers(primary):
+        if offer.family_id not in seen:
+            seen.add(offer.family_id)
+            out.append(offer.family)
+    return out
+
+
 def slot_open(shift, role):
-    """True if every slot `role` covers is unfilled."""
+    """True if `role` can still be taken. Contributor is capped
+    at 8 families; host/delivery are single slots."""
+    if role == ShiftOffer.Role.CONTRIBUTOR:
+        return contributor_count(shift) < CONTRIBUTOR_CAP
     return all(slot_family(shift, slot) is None
                for slot in SLOTS if role_covers(role, slot))
+
+
+def has_terminal_invite(family, shift):
+    """Never re-invite: family declined/skipped/expired/cancelled/
+    took an alternate for this Signup (primary or any linked
+    shelter in its group). Manual self-signup is the family's own
+    choice and is not blocked by this check."""
+    primary = primary_of(shift)
+    grouped_ids = [g.pk for g in grouped_shifts(primary)]
+    return ShiftOffer.objects.filter(
+        family=family, shift_id__in=grouped_ids,
+        status__in=[ShiftOffer.Status.DECLINED,
+                    ShiftOffer.Status.EXPIRED,
+                    ShiftOffer.Status.CANCELLED],
+    ).filter(
+        Q(terminal_reason__in=TERMINAL_INVITE_REASONS)
+        | Q(status__in=[ShiftOffer.Status.DECLINED,
+                        ShiftOffer.Status.EXPIRED])
+    ).exists()
+
+
+def invite_expires_at(shift, offered_at=None):
+    """3 days, or the Signup date if sooner (end of that day)."""
+    offered_at = offered_at or timezone.now()
+    from datetime import datetime
+    from datetime import time as dt_time
+    signup_end = timezone.make_aware(
+        datetime.combine(shift.date, dt_time.max))
+    return min(offered_at + timedelta(days=3), signup_end)
+
+
+def create_invite(shift, family, role=ShiftOffer.Role.COOK_DELIVERY,
+                  source=ShiftOffer.Source.AUTO, invited_by=None):
+    """Create a pending invite, enforcing never-re-invite and one
+    live invite per family + Signup. Returns None if blocked."""
+    primary = primary_of(shift)
+    if has_terminal_invite(family, primary):
+        return None
+    if ShiftOffer.objects.filter(
+            shift__in=grouped_shifts(primary), family=family,
+            status__in=[ShiftOffer.Status.OFFERED,
+                        ShiftOffer.Status.ACCEPTED]).exists():
+        return None
+    return ShiftOffer.objects.create(
+        shift=primary, family=family, role=role, source=source,
+        invited_by=invited_by,
+        expires_at=invite_expires_at(primary))
 
 
 def _sync_shift_status(shift):
@@ -1800,25 +1908,27 @@ def nearby_group_preview(shift):
 
 @transaction.atomic
 def group_nearby_shifts(primary, family, actor=None, notify=True):
-    """Link same-date, same-program, unassigned nearby shifts to the
-    host's primary Signup. Returns the newly linked shifts."""
+    """Link same-date nearby unassigned shelters to the primary
+    Signup when the first team member joins (any role). Pending
+    invites on linked shelters migrate to the primary and stay
+    live; host/delivery assignments mirror onto linked shifts for
+    per-shelter service records. Returns newly linked shifts."""
     primary = primary_of(Shift.objects.select_related(
         "shelter", "shelter__program").get(pk=primary.pk))
     nearby = _nearby_group_candidates(
         primary, family=family, for_update=True)
     if not nearby:
         return []
-    # One party + one delivery run on the primary, created before
-    # linking so linked shifts join them instead of making their own.
     _sync_party(primary)
     _sync_delivery_run(primary)
+    cook = slot_family(primary, "cook")
+    delivery = slot_family(primary, "delivery")
     linked = []
     for candidate, basis, _miles in nearby:
         candidate.primary_shift = primary
         candidate.group_basis = basis
         _clear_host_details(candidate)
         candidate.save()
-        # Menu/pics/party/delivery live on the primary only.
         candidate.menu_items.clear()
         candidate.photos.update(shift=primary)
         for party in candidate.parties.exclude(
@@ -1830,30 +1940,50 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
             party.save(update_fields=["status", "updated_at"])
         DeliveryRun.objects.filter(
             shift=candidate, status=DeliveryRun.Status.PLANNED).delete()
-        # Pending offers to other families close out: the Signup is
-        # now confirmed with the group host, never stolen later by a
-        # stale accept.
-        for offer in candidate.offers.filter(
-                status=ShiftOffer.Status.OFFERED).exclude(family=family):
-            offer.status = ShiftOffer.Status.CANCELLED
-            offer.responded_at = timezone.now()
-            offer.save(update_fields=["status", "responded_at",
-                                      "updated_at"])
-            if notify:
+        # Pending invites survive clubbing: move to primary unless
+        # that family already has a live invite/team place there
+        # (duplicate closes without terminal reason, so it never
+        # counts as a decline) or already ended an invite for the
+        # primary Signup (never re-invite).
+        for offer in list(candidate.offers.filter(
+                status=ShiftOffer.Status.OFFERED)):
+            live_primary = ShiftOffer.objects.filter(
+                shift=primary, family=offer.family,
+                status__in=[ShiftOffer.Status.OFFERED,
+                            ShiftOffer.Status.ACCEPTED]).exists()
+            if live_primary or has_terminal_invite(offer.family, primary):
+                offer.status = ShiftOffer.Status.CANCELLED
+                offer.responded_at = timezone.now()
+                offer.save(update_fields=["status", "responded_at",
+                                          "updated_at"])
+                continue
+            offer.shift = primary
+            offer.expires_at = offer.expires_at or invite_expires_at(primary)
+            offer.save(update_fields=["shift", "expires_at", "updated_at"])
+            if notify and offer.family_id != family.id:
                 _notify_family(
                     offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
                     f"Update: {candidate.shelter.name} on "
-                    f"{candidate.date:%b %d} is now covered by a nearby "
-                    f"shelter's host family. Thank you for being willing "
-                    f"to serve.",
+                    f"{candidate.date:%b %d} is now grouped with "
+                    f"{primary.shelter.name}. Your invite is still "
+                    "open; you can accept a role or skip.",
                     reference_id=offer.id,
                     program=primary.shelter.program,
                     template_kind="confirmed", shift=primary)
-        # Same host offer on the linked shift: per-shelter service
-        # records/meals are preserved, everything else is primary.
-        _assign_family(candidate, family,
-                       ShiftOffer.Role.COOK_DELIVERY,
-                       actor=actor, notify=False)
+        if cook is not None:
+            cook_role = (ShiftOffer.Role.COOK_DELIVERY
+                         if delivery is not None and delivery.id == cook.id
+                         else ShiftOffer.Role.COOK)
+            _assign_family(candidate, cook, cook_role,
+                           actor=actor, notify=False)
+            if delivery is not None and delivery.id != cook.id:
+                _assign_family(candidate, delivery,
+                               ShiftOffer.Role.DELIVERY,
+                               actor=actor, notify=False)
+        elif delivery is not None:
+            _assign_family(candidate, delivery,
+                           ShiftOffer.Role.DELIVERY,
+                           actor=actor, notify=False)
         linked.append(candidate)
     _refresh_group(primary)
     _propagate_status(primary)
@@ -2023,7 +2153,8 @@ def _sync_party(shift):
 
 
 @transaction.atomic
-def _assign_family(shift, family, role, actor=None, notify=True):
+def _assign_family(shift, family, role, actor=None, notify=True,
+                   source=None):
     """Assign/reassign a slot to a family. Returns the accepted offer.
 
     Overlapping accepted offers of other families are cancelled (and
@@ -2038,6 +2169,13 @@ def _assign_family(shift, family, role, actor=None, notify=True):
                         Shift.Status.WAITING_FOR_PICS,
                         Shift.Status.READY_FOR_POST):
         raise ValueError("This Signup is already past the confirmed stage.")
+    if role == ShiftOffer.Role.CONTRIBUTOR:
+        existing_team = [o for o in accepted_offers(primary_of(shift))
+                         if o.family_id == family.id]
+        if existing_team:
+            return existing_team[0]
+        if contributor_count(shift) >= CONTRIBUTOR_CAP:
+            raise ValueError("Contributor spots are full for this Signup.")
     displaced = []
     for offer in accepted_offers(shift):
         if offer.status == ShiftOffer.Status.COMPLETED:
@@ -2054,7 +2192,8 @@ def _assign_family(shift, family, role, actor=None, notify=True):
                 return offer  # already holds both slots
             # Merge: widen this offer to cover both slots.
             offer.role = ShiftOffer.Role.COOK_DELIVERY
-            offer.save(update_fields=["role", "updated_at"])
+            offer.accepted_role = ShiftOffer.Role.COOK_DELIVERY
+            offer.save(update_fields=["role", "accepted_role", "updated_at"])
             _sync_delivery_run(shift)
             _sync_party(shift)
             _sync_shift_status(shift)
@@ -2084,9 +2223,28 @@ def _assign_family(shift, family, role, actor=None, notify=True):
     offer = ShiftOffer.objects.filter(
         shift=shift, family=family, role=role,
         status__in=[ShiftOffer.Status.OFFERED,
-                    ShiftOffer.Status.ACCEPTED]).first() \
-        or ShiftOffer(shift=shift, family=family, role=role)
+                    ShiftOffer.Status.ACCEPTED]).first()
+    if offer is None:
+        # A contributor stepping up to host/delivery widens their
+        # existing team row instead of holding two roles.
+        offer = ShiftOffer.objects.filter(
+            shift=shift, family=family,
+            role=ShiftOffer.Role.CONTRIBUTOR,
+            status=ShiftOffer.Status.ACCEPTED).first()
+    if offer is None:
+        # Pending invite with a different invited role: accept
+        # into the chosen role on the same invite record.
+        offer = ShiftOffer.objects.filter(
+            shift=shift, family=family,
+            status=ShiftOffer.Status.OFFERED).first()
+    offer = offer or ShiftOffer(shift=shift, family=family, role=role)
+    offer.role = role
     offer.status = ShiftOffer.Status.ACCEPTED
+    offer.accepted_role = role
+    if source:
+        offer.source = source
+    if actor is not None and offer.invited_by_id is None:
+        offer.invited_by = actor
     offer.responded_at = timezone.now()
     offer.replacement_requested_at = None
     offer.save()
@@ -2106,9 +2264,9 @@ def _assign_family(shift, family, role, actor=None, notify=True):
 
 @transaction.atomic
 def assign_family(shift, family, role, actor=None, notify=True,
-                  group_nearby=True):
-    """Assign a slot, then (host = cook+delivery, by default) link
-    nearby unassigned shelters to this primary Signup. One funnel
+                  group_nearby=True, source=None):
+    """Assign a role, then link nearby unassigned shelters when
+    this is the first team member to join (any role). One funnel
     for organizer assign, application approval, offer accept and
     replacement confirmation; group_nearby=False opts out.
 
@@ -2123,6 +2281,10 @@ def assign_family(shift, family, role, actor=None, notify=True,
     from apps.programs.access import ensure_family_not_blocked
 
     ensure_family_not_blocked(current.shelter.program, family)
+    primary_before = primary_of(current)
+    first_team_join = not accepted_offers(primary_before)
+    if role == ShiftOffer.Role.CONTRIBUTOR and current.is_linked:
+        current = primary_of(current)
     if role == ShiftOffer.Role.DELIVERY and is_grouped(current):
         primary = primary_of(current)
         offer = None
@@ -2140,8 +2302,9 @@ def assign_family(shift, family, role, actor=None, notify=True,
         elif current.is_linked:
             current = primary_of(current)
     offer = _assign_family(current, family, role, actor=actor,
-                           notify=notify)
-    if group_nearby and role == ShiftOffer.Role.COOK_DELIVERY:
+                           notify=notify, source=source)
+    if group_nearby and (first_team_join
+                         or role == ShiftOffer.Role.COOK_DELIVERY):
         group_nearby_shifts(current, family, actor=actor, notify=notify)
     return offer
 
@@ -2172,7 +2335,8 @@ def confirm_self_signup(shift, family, role, actor=None, message=""):
     if not slot_open(locked, role):
         raise ValueError("That slot is already filled. Watch the "
                          "replacement list for openings.")
-    assign_family(locked, family, role, actor=actor)
+    assign_family(locked, family, role, actor=actor,
+                  source=ShiftOffer.Source.MANUAL)
     application, _created = ShiftApplication.objects.update_or_create(
         shift=locked, family=family, role=role,
         status=ShiftApplication.Status.PENDING,
@@ -2927,6 +3091,8 @@ OFFER_EXPIRY_DAYS = 3
 
 
 def offer_expires_at(offer):
+    if offer.expires_at:
+        return offer.expires_at
     from datetime import timedelta
     wait = auto_scheduling_config(
         offer.shift.shelter.program, offer.family
@@ -2939,8 +3105,10 @@ def withdraw_offer(offer):
     if offer.status != ShiftOffer.Status.OFFERED:
         raise ValueError("Only a waiting offer can be withdrawn.")
     offer.status = ShiftOffer.Status.CANCELLED
+    offer.terminal_reason = ShiftOffer.TerminalReason.CANCELLED
     offer.responded_at = timezone.now()
-    offer.save(update_fields=["status", "responded_at", "updated_at"])
+    offer.save(update_fields=["status", "terminal_reason",
+                              "responded_at", "updated_at"])
     shift = offer.shift
     if not shift.offers.filter(status=ShiftOffer.Status.ACCEPTED).exists():
         shift.status = Shift.Status.OPEN
@@ -3058,8 +3226,10 @@ def expire_stale_offers(now=None, today=None):
              if o.shift.date < today or offer_expires_at(o) <= now]
     for offer in stale:
         offer.status = ShiftOffer.Status.EXPIRED
+        offer.terminal_reason = ShiftOffer.TerminalReason.EXPIRED
         offer.responded_at = now
-        offer.save(update_fields=["status", "responded_at", "updated_at"])
+        offer.save(update_fields=["status", "terminal_reason",
+                                  "responded_at", "updated_at"])
         shift = offer.shift
         if shift.status == Shift.Status.OFFERED and not shift.offers.filter(
                 status__in=[ShiftOffer.Status.OFFERED,
@@ -3096,7 +3266,9 @@ def remind_waiting_offers(today=None):
         except Exception:
             continue
         offer.last_offer_reminder_at = now
-        offer.save(update_fields=["last_offer_reminder_at", "updated_at"])
+        offer.reminders_sent = (offer.reminders_sent or 0) + 1
+        offer.save(update_fields=["last_offer_reminder_at",
+                                  "reminders_sent", "updated_at"])
         sent += 1
     return sent
 

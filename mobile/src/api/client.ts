@@ -644,9 +644,9 @@ export const api = {
     request<ShiftApplication>(`applications/${id}/withdraw/`,
       { method: 'POST', body: {} }),
   myOffers: () => list<Offer>('offers/mine/'),
-  acceptOffer: (id: Id) => request<Offer>(`offers/${id}/accept/`, { method: 'POST', body: {} }),
+  acceptOffer: (id: Id, role?: string) => request<Offer>(`offers/${id}/accept/`, { method: 'POST', body: role ? { role } : {} }),
   declineOffer: (id: Id) =>
-    request<{ offer: Offer; alternates: Shift[]; detail: string }>(`offers/${id}/decline/`, { method: 'POST', body: {} }),
+    request<{ offer: Offer; alternates: Shift[]; detail: string }>(`offers/${id}/decline/`, { method: 'POST', body: { skip: true } }),
   chooseAlternate: (id: Id, shiftId: Id) =>
     request<Offer>(`offers/${id}/choose-alternate/`, { method: 'POST', body: { shift_id: shiftId } }),
   requestReplacement: (offerId: Id, note?: string) =>

@@ -155,6 +155,17 @@ One Signup cook-and-delivery slot at one shelter.
 
 ### ShiftOffer
 
+Invite + assignment record. Roles: `cook` (host), `contributor`
+(cap 8 families per Signup), `delivery`, `cook_delivery`
+(host+delivery). Invite fields: `source`
+(manual/organizer/auto/link/unknown), `invited_by`, `expires_at`
+(3 days or Signup date), `reminders_sent`, `terminal_reason`
+(declined/skipped/expired/cancelled/alternate_taken),
+`accepted_role`. A family with a terminal invite for a Signup is
+never invited to it again; manual self-signup stays allowed.
+Pending invites migrate to the primary when shelters club.
+
+
 An offer of a shift (plus alternates) to a family. The fairness record.
 
 | Field | Notes |

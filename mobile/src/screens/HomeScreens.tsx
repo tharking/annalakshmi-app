@@ -310,7 +310,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           </Text>
           {vol.pending_offers.map((o) => (
             <Text key={o.shift_id} style={typography.body}>
-              {formatDate(o.date)} · {o.shelter.name} · {roleLabel(o.role)}
+              {formatDate(o.date)} · {o.shelter.name} · {o.total_meals ?? o.meals_needed} meals{o.expires_at ? ` · reply by ${formatDate(o.expires_at.slice(0, 10))}` : ''}
             </Text>
           ))}
           <Button title="Reply in Signups"
