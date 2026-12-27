@@ -426,3 +426,23 @@ stateDiagram-v2
 - Fairness target: offers trend each family toward 2–3 services/year;
     have never served, unless coordinators override with a recorded
   reason.
+
+
+## Telemetry Phase A tables (core)
+
+- `ClientError` — scrubbed JS crash report: hashed family id
+  (HMAC, never phone/name), error type/message/stack, screen,
+  app version/build/OTA id, platform/OS. 90-day retention.
+- `TelemetryEvent` — allowlisted usage event (`app_open`,
+  `screen_view`, `signup_started/completed`, `invite_accepted/
+  declined/skipped`, `alternate_date_picked`, `menu_set`,
+  `supply_claimed`, `photo_uploaded`, `otp_requested/verified`,
+  `ota_applied`, `api_error`) with allowlisted properties only,
+  hashed family id, app version/build/OTA, platform, clamped
+  client `occurred_at`. 90-day retention.
+- `RequestStat` — aggregated API stats, one row per hour bucket +
+  route pattern + method + status, with count/total/max ms and a
+  duration histogram for approximate p50/p95. No ids, query
+  strings, or bodies. 90-day retention.
+- `Consent.kind = diagnostics_off` — diagnostics opt-out;
+  `granted=True` means off, enforced at ingest server-side.

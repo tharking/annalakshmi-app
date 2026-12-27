@@ -33,6 +33,11 @@ from apps.core.admin_views import (
     MergeDuplicatesView,
     NotificationLogsView,
 )
+from apps.core.telemetry_views import (
+    ClientErrorIngestView,
+    OrganizerHealthUsageView,
+    TelemetryEventIngestView,
+)
 from apps.families.join_views import (
     FamilyJoinRequestActionView,
     FamilyJoinRequestCreateView,
@@ -310,6 +315,14 @@ api = [
     # redirects here, we redirect on to the app deep link.
     path("meta/connect/callback/", MetaConnectCallbackView.as_view(),
          name="meta-connect-callback"),
+    # Telemetry Phase A ($0): scrubbed crash/event ingest (signed in,
+    # hashed family id, opt-out respected) + organizer dashboard.
+    path("telemetry/errors/", ClientErrorIngestView.as_view(),
+         name="telemetry-errors"),
+    path("telemetry/events/", TelemetryEventIngestView.as_view(),
+         name="telemetry-events"),
+    path("organizer/health-usage/", OrganizerHealthUsageView.as_view(),
+         name="organizer-health-usage"),
     path("auth/otp/request/", OTPRequestView.as_view(), name="otp-request"),
     path("auth/otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("auth/me/", MeView.as_view(), name="auth-me"),

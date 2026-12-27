@@ -511,3 +511,36 @@ open conflict instead of spamming new ones.
 - `POST /api/v1/me/profile-picture/` (multipart `picture`,
   JPEG/PNG/WebP, max 5 MB) and `DELETE` same path: own optional
   profile picture, Profile page only. Minors: `403`.
+
+
+## Telemetry Phase A (diagnostics, usage, organizer dashboard)
+
+- `POST /api/v1/telemetry/errors/` (signed in) — one JS crash
+  report `{error_type, message?, stack?, screen?, app_version?,
+  build_number?, ota_update_id?, platform?, os_version?}`. Stored
+  scrubbed (`log_scrub`) with a server-computed hashed family id;
+  phone-shaped structured fields rejected `400`; rate-limited per
+  family (`TELEMETRY_ERROR_RATE_LIMIT_PER_HOUR`, default 60).
+  Diagnostics opt-out: `202 {accepted: 0, opted_out: true}`, nothing
+  stored. Success: `202 {accepted: 1}`.
+- `POST /api/v1/telemetry/events/` (signed in) — batch
+  `{events: [{event, screen?, properties?, occurred_at?}], app_version?,
+  build_number?, ota_update_id?, platform?}`, max 100. Event names
+  and property keys (`screen|endpoint|status|source|role`) are
+  allowlists; non-allowlisted events/properties are rejected/dropped
+  and counted. Returns `202 {accepted, rejected}` (plus
+  `opted_out: true` when diagnostics are off). Rate limit default
+  600/hour/family (`TELEMETRY_EVENT_RATE_LIMIT_PER_HOUR`).
+- `GET /api/v1/organizer/health-usage/?days=7|30&shelter_id=<uuid>`
+  (organizer/coordinator only) — aggregates only: crash-free %,
+  JS error count, API p50/p95 + 5xx rate (from aggregated
+  `RequestStat` route-pattern rows), invite funnel by source with
+  accept rate and median time to accept, Signup host/contributor/
+  delivery fill by shelter, alternate-date and generic-link
+  conversion, WhatsApp sent/failed by template, OTP
+  requested/verified rate, active families per week, build/OTA
+  distribution, stale-version families, top JS errors. Cron
+  last-run is reported as `not_tracked` until job-run recording
+  exists; `/healthz/` stays the live health probe.
+- Retention: `python manage.py cleanup_telemetry` deletes
+  telemetry older than 90 days; run daily from cron.

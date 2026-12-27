@@ -113,7 +113,13 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    # Telemetry Phase A: aggregated route/status/duration only.
+    "apps.core.telemetry.RequestStatsMiddleware",
 ]
+TELEMETRY_ERROR_RATE_LIMIT_PER_HOUR = int(
+    os.environ.get("TELEMETRY_ERROR_RATE_LIMIT_PER_HOUR", "60"))
+TELEMETRY_EVENT_RATE_LIMIT_PER_HOUR = int(
+    os.environ.get("TELEMETRY_EVENT_RATE_LIMIT_PER_HOUR", "600"))
 
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
