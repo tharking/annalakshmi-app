@@ -48,7 +48,7 @@ const useNav = () => useNavigation<Nav>();
 const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
 const ROLE_LABEL: Record<ShiftRole, string> = {
-  cook: 'Cook', delivery: 'Deliver', cook_delivery: 'Cook and deliver',
+  cook: 'Host', contributor: 'Contributor', delivery: 'Deliver', cook_delivery: 'Host and deliver',
 };
 const roleLabel = (role?: string | null) => (
   role && role in ROLE_LABEL ? ROLE_LABEL[role as ShiftRole] : '');

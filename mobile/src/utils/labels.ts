@@ -145,9 +145,10 @@ const STATUS_LABELS: Record<string, string> = {
   enabled: 'Turned on',
   link_revoked: 'Link turned off',
   // Jobs on a Signup
-  cook: 'Cooking',
-  delivery: 'Delivering',
-  cook_delivery: 'Cooking and delivering',
+  cook: 'Host',
+  contributor: 'Contributor',
+  delivery: 'Delivery',
+  cook_delivery: 'Host and delivery',
   // Misc outcomes
   expired: 'Expired',
   failed: 'Did not go through',
@@ -204,9 +205,10 @@ const ROLE_LABELS: Record<string, string> = {
   global_admin: terms.organizer,
   host: terms.hostFamily,
   guest: terms.guestFamily,
-  cook: 'Cooking',
-  delivery: 'Delivering',
-  cook_delivery: 'Cooking and delivering',
+  cook: 'Host',
+  contributor: 'Contributor',
+  delivery: 'Delivery',
+  cook_delivery: 'Host and delivery',
 };
 
 /** Human role name: supervisor/coordinator/admin all present as

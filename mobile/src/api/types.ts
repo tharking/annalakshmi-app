@@ -10,7 +10,7 @@ export type Id = number | string;
  * DisplayRole); label UI from display_role_label, never from Role. */
 export type Role = 'admin' | 'supervisor' | 'coordinator' | 'volunteer';
 export type DisplayRole = 'organizer' | 'volunteer';
-export type ShiftRole = 'cook' | 'delivery' | 'cook_delivery';
+export type ShiftRole = 'cook' | 'contributor' | 'delivery' | 'cook_delivery';
 
 export interface Program {
   id: Id; name: string; slug: string; description?: string; city?: string;
@@ -968,6 +968,8 @@ export interface HomeShiftRef {
   menu?: string[]; party_id?: string | null; party_title?: string | null;
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
   needs_menu?: boolean; host_family_name?: string | null;
+  contributor_open?: boolean; contributor_count?: number;
+  source?: string; expires_at?: string | null;
 }
 export interface HomePartyPending {
   join_requests_pending: number; parties_needing_menu: number;
