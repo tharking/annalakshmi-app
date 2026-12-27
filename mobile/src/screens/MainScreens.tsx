@@ -813,7 +813,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             { shiftId: s.id, partyId: s.party_id ?? undefined })} />
       ) : null}
       {/* State secondary actions */}
-      {stage === 'confirmed' && !isPast && (isHost || canManage) ? (
+      {stage === 'confirmed' && !isPast
+        && (isHost || canManage || s.is_team_member
+          || s.contribute_cta) ? (
         <TextLink title="Menu & supplies"
           onPress={() => navigation.navigate('MenuPartyCard',
             { shiftId: s.id })} />) : null}
@@ -1623,6 +1625,9 @@ export function MenuPartyCardScreen(
   const [newSupplies, setNewSupplies] = useState('');
   const [newPrepSteps, setNewPrepSteps] = useState('');
   const [adding, setAdding] = useState(false);
+  const [claimQty, setClaimQty] = useState<Record<string, string>>({});
+  const myFamily = useAsync(
+    () => api.myFamily().catch(() => undefined), []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -1721,6 +1726,106 @@ export function MenuPartyCardScreen(
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {shift.data && shiftId ? (
+        <Card>
+          <Text style={typography.heading}>Menu and supplies</Text>
+          <Text style={typography.small}>
+            {shift.data.menu_mode === 'in_app'
+              ? 'Menu and supplies are set in the app. Contributors can claim supplies below.'
+              : shift.data.menu_mode === 'outside_app'
+                ? 'The host is handling menu and supplies outside the app.'
+                : 'The host has not decided yet. No menu is set automatically.'}
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Chip label="Set menu in the app"
+              selected={shift.data.menu_mode === 'in_app'}
+              onPress={() => void api.setSignupMenu(shiftId,
+                { menu_mode: 'in_app' })
+                .then(() => shift.reload())
+                .catch((e) => setError(e instanceof Error
+                  ? e.message : 'Only the host can decide this.'))} />
+            <Chip label="Handle outside the app"
+              selected={shift.data.menu_mode === 'outside_app'}
+              onPress={() => void api.setSignupMenu(shiftId,
+                { menu_mode: 'outside_app' })
+                .then(() => shift.reload())
+                .catch((e) => setError(e instanceof Error
+                  ? e.message : 'Only the host can decide this.'))} />
+          </View>
+          {shift.data.payment_handles ? (
+            <Text style={typography.body}>
+              {`Pay ${shift.data.payment_handles.host_family} for supplies`
+                + (shift.data.payment_handles.display_name
+                  ? ` (${shift.data.payment_handles.display_name})` : '')
+                + [shift.data.payment_handles.zelle
+                    ? `\nZelle: ${shift.data.payment_handles.zelle}` : '',
+                   shift.data.payment_handles.venmo
+                    ? `\nVenmo: ${shift.data.payment_handles.venmo}` : '',
+                   shift.data.payment_handles.paypal
+                    ? `\nPayPal: ${shift.data.payment_handles.paypal}` : '',
+                  ].join('')}
+            </Text>
+          ) : shift.data.contribute_cta ? (
+            <Text style={typography.small}>
+              {shift.data.contribute_cta.message}
+            </Text>
+          ) : null}
+        </Card>
+      ) : null}
+      {shift.data?.menu_mode === 'in_app'
+        && shift.data.supplies_checklist?.length && shiftId ? (
+        <Card>
+          <Text style={typography.heading}>Claim supplies</Text>
+          <Text style={typography.small}>
+            Claim part or all of a line. First come, first listed.
+          </Text>
+          {shift.data.supplies_checklist.map((line) => (
+            <View key={line.key} style={{ gap: 4 }}>
+              <Text style={typography.body}>{line.label}</Text>
+              {(line.claims ?? []).map((c) => (
+                <View key={c.id}
+                  style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Text style={typography.small}>
+                    {`${c.family_name}${c.quantity ? ` · ${c.quantity}` : ''}`
+                      + (c.status === 'brought' ? ' · brought' : '')}
+                  </Text>
+                  {String(c.family_id) === String(myFamily.data?.id) ? (<>
+                    {c.status !== 'brought' ? (
+                      <TextLink title="Brought" onPress={() => void api
+                        .supplyClaimAction(shiftId, c.id, 'brought')
+                        .then(() => shift.reload())
+                        .catch((e) => setError(e instanceof Error
+                          ? e.message : 'Could not update claim.'))} />
+                    ) : null}
+                    <TextLink title="Release" onPress={() => void api
+                      .supplyClaimAction(shiftId, c.id, 'release')
+                      .then(() => shift.reload())
+                      .catch((e) => setError(e instanceof Error
+                        ? e.message : 'Could not release claim.'))} />
+                  </>) : null}
+                </View>
+              ))}
+              {shift.data?.is_team_member ? (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <TextField label="Quantity you will bring"
+                      value={claimQty[line.key] ?? ''}
+                      placeholder="e.g. 2 kg, half, 10 trays"
+                      onChangeText={(v) => setClaimQty(
+                        (q) => ({ ...q, [line.key]: v }))} />
+                  </View>
+                  <Button title="Claim" variant="secondary"
+                    onPress={() => void api.claimSupply(
+                      shiftId, line.key, claimQty[line.key] ?? '')
+                      .then(() => shift.reload())
+                      .catch((e) => setError(e instanceof Error
+                        ? e.message : 'Could not claim supplies.'))} />
+                </View>
+              ) : null}
+            </View>
+          ))}
+        </Card>
+      ) : null}
       {shift.data?.supplies_checklist?.length && shiftId ? (
         <SuppliesChecklist lines={shift.data.supplies_checklist}
           onToggle={(key, checked) => {

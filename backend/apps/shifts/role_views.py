@@ -111,11 +111,11 @@ class ShiftCreateView(APIView):
             notes=request.data.get("notes", ""))
         menu_ids = request.data.get("menu_item_ids") or []
         if menu_ids:
+            # Explicit menu = in_app. No auto-default menu from the
+            # shelter selection until the host chooses in_app.
+            shift.menu_mode = "in_app"
+            shift.save(update_fields=["menu_mode", "updated_at"])
             shift.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
-        elif shelter.menu_selections.filter(is_active=True).exists():
-            shift.menu_items.set(
-                [s.menu_item for s in shelter.menu_selections.filter(
-                    is_active=True).select_related("menu_item")])
         return Response(ShiftSerializer(shift, context={"request": request}).data,
                         status=201)
 
@@ -690,7 +690,10 @@ class PartyDetailView(APIView):
             party.shift.meals_needed if party.shift_id else None)
         menu = []
         party_menu = list(party.menu_items.all())
-        if not party_menu and party.shift_id:
+        if party.shift_id and services.primary_of(
+                party.shift).menu_mode != "in_app":
+            party_menu = []
+        elif not party_menu and party.shift_id:
             party_menu = list(party.shift.menu_items.all())
         for item in party_menu:
             entry = MenuItemSerializer(item).data

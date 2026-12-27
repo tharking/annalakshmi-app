@@ -106,6 +106,16 @@ class Shift(TimeStampedUUIDModel):
     posted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="sunday_posts_confirmed")
+    class MenuMode(models.TextChoices):
+        UNSET = "unset", "Not decided yet"
+        IN_APP = "in_app", "Menu and supplies in the app"
+        OUTSIDE_APP = "outside_app", "Menu and supplies handled outside the app"
+
+    # Host decides (Phase 3): no default menu is assigned until the
+    # host picks in_app. outside_app hides menu/supplies in the app.
+    menu_mode = models.CharField(
+        max_length=20, choices=MenuMode.choices, default=MenuMode.UNSET,
+        db_index=True)
     menu_items = models.ManyToManyField(MenuItem, blank=True, related_name="shifts")
     # Supplies checklist checkoff, keyed by checklist line key.
     # Host/organizer ticks persist across devices; menu changes keep
@@ -303,6 +313,45 @@ class ShiftOffer(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.family.name} -> {self.shift} ({self.status})"
+
+
+class SupplyClaim(TimeStampedUUIDModel):
+    """A team family claims part (or all) of one supplies line.
+
+    First-come order is created_at order. Partial quantities are
+    allowed: several families may claim the same line, each with
+    its own quantity_text (e.g. "2 kg", "half", "10 trays").
+    Release frees the claim; brought marks it done.
+    """
+
+    class Status(models.TextChoices):
+        CLAIMED = "claimed", "Claimed"
+        BROUGHT = "brought", "Brought"
+        RELEASED = "released", "Released"
+
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE,
+                              related_name="supply_claims")
+    line_key = models.CharField(max_length=500)
+    family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
+                               related_name="supply_claims")
+    quantity_text = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices,
+                              default=Status.CLAIMED, db_index=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    brought_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shift", "line_key", "family"],
+                condition=models.Q(status__in=["claimed", "brought"]),
+                name="uniq_live_supply_claim_per_family_line"),
+        ]
+        indexes = [models.Index(fields=["shift", "status"])]
+
+    def __str__(self):
+        return f"{self.family.name} {self.line_key} ({self.status})"
 
 
 class WaitlistEntry(TimeStampedUUIDModel):

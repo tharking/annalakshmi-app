@@ -1020,6 +1020,82 @@ def team_families(shift):
     return out
 
 
+def is_team_member(user, shift):
+    """Accepted host/contributor/delivery family on the primary."""
+    from apps.core.permissions import get_user_family
+
+    fam = get_user_family(user)
+    if fam is None:
+        return False
+    return fam.id in {f.id for f in team_families(shift)}
+
+
+def can_see_payment_handles(user, shift):
+    """Signup team + organizers only (Phase 3). Nobody else, ever:
+    not other volunteers, not public/share/WhatsApp payloads."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    from apps.core.permissions import is_coordinator
+
+    primary = primary_of(shift)
+    return bool(is_team_member(user, primary)
+                or is_coordinator(user, program=primary.shelter.program))
+
+
+def payment_handles_payload(user, shift):
+    """Host family's Zelle/Venmo/PayPal for team+organizers, else
+    None. Empty handles are omitted; all empty -> None."""
+    if not can_see_payment_handles(user, shift):
+        return None
+    host = slot_family(primary_of(shift), "cook")
+    if host is None:
+        return None
+    handles = {
+        "host_family": host.name,
+        "display_name": host.payment_display_name or "",
+        "zelle": host.zelle_handle or "",
+        "venmo": host.venmo_handle or "",
+        "paypal": host.paypal_handle or "",
+    }
+    if not (handles["zelle"] or handles["venmo"] or handles["paypal"]):
+        return None
+    return handles
+
+
+def contribute_cta_payload(user, shift):
+    """For non-team volunteers: invite to contribute supplies or
+    pay for supplies, WITHOUT any payment handles. Handles appear
+    only after joining the team. None for team/organizers (they
+    already see the real thing) and when there is no host yet."""
+    primary = primary_of(shift)
+    if slot_family(primary, "cook") is None:
+        return None
+    if can_see_payment_handles(user, primary):
+        return None
+    return {
+        "can_contribute_supplies": primary.menu_mode == "in_app",
+        "can_pay_for_supplies": True,
+        "message": ("Join this Signup as a contributor to claim "
+                    "supplies or pay the host for supplies. Payment "
+                    "details are shared with the Signup team only."),
+    }
+
+
+def supply_claim_rows(primary):
+    """Live claims (claimed/brought), first-come order."""
+    from apps.core.utils import display_name
+
+    return [{
+        "id": str(c.id), "line_key": c.line_key,
+        "family_id": str(c.family_id),
+        "family_name": display_name(c.family.name),
+        "quantity": c.quantity_text, "status": c.status,
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+    } for c in primary.supply_claims.filter(
+        status__in=["claimed", "brought"])
+        .select_related("family").order_by("created_at")]
+
+
 def slot_open(shift, role):
     """True if `role` can still be taken. Contributor is capped
     at 8 families; host/delivery are single slots."""
@@ -1586,6 +1662,7 @@ def detach_shift(shift):
         primary = primary_of(shift)
         shift.primary_shift = None
         shift.group_basis = ""
+        shift.menu_mode = "unset"
         _clear_host_details(shift)
         shift.save()
         shift.menu_items.clear()
@@ -1610,7 +1687,10 @@ def detach_shift(shift):
     promoted.posted_at = shift.posted_at
     promoted.posted_by = shift.posted_by
     promoted.status = shift.status
+    promoted.menu_mode = shift.menu_mode
+    promoted.supply_checks = shift.supply_checks
     promoted.save()
+    shift.supply_claims.update(shift=promoted)
     for other in rest:
         other.primary_shift = promoted
         other.save(update_fields=["primary_shift", "updated_at"])
@@ -1624,6 +1704,8 @@ def detach_shift(shift):
         run.shift = promoted
         run.save(update_fields=["shift", "updated_at"])
     _clear_host_details(shift)
+    shift.menu_mode = "unset"
+    shift.supply_checks = {}
     shift.save()
     shift.menu_items.clear()
     _refresh_group(promoted)
@@ -1639,6 +1721,7 @@ def _dissolve_group(primary):
     for other in linked:
         other.primary_shift = None
         other.group_basis = ""
+        other.menu_mode = "unset"
         _clear_host_details(other)
         other.save()
         other.menu_items.clear()
@@ -2057,6 +2140,7 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
     for candidate, basis, _miles in nearby:
         candidate.primary_shift = primary
         candidate.group_basis = basis
+        candidate.menu_mode = "unset"
         _clear_host_details(candidate)
         candidate.save()
         candidate.menu_items.clear()
@@ -2136,7 +2220,12 @@ def ensure_default_menu(primary):
     shelter's own selection first, else Rajma + Jeera Rice + Mixed
     Vegetable Sabzi from the shared library. Never overwrites a
     menu the host/organizer already chose; host can change it any
-    time before the Signup."""
+    time before the Signup.
+
+    Phase 3: only after the host chooses menu_mode=in_app. While
+    unset or outside_app, no menu is auto-assigned."""
+    if primary.menu_mode != "in_app":
+        return list(primary.menu_items.all())
     if primary.menu_items.exists():
         return list(primary.menu_items.all())
     from .models import MenuItem, ShelterMenuSelection
@@ -2168,8 +2257,16 @@ def _scaled_line(line, batches):
 
 def supplies_checklist(primary):
     """Scaled ingredients + supplies for the grouped total meals,
-    one checkable line each, with persisted checkoff state."""
+    one checkable line each, with persisted checkoff state.
+    Empty unless the host chose menu_mode=in_app (Phase 3). Each
+    line carries its live supply claims, first-come order."""
     import math
+
+    if primary.menu_mode != "in_app":
+        return []
+    claims_by_key = {}
+    for row in supply_claim_rows(primary):
+        claims_by_key.setdefault(row["line_key"], []).append(row)
 
     grouped = grouped_shifts(primary)
     total_meals = sum(g.meals_needed for g in grouped)
@@ -2189,6 +2286,7 @@ def supplies_checklist(primary):
                     "label": _scaled_line(raw, batches),
                     "batches": batches, "total_meals": total_meals,
                     "checked": bool(checks.get(key)),
+                    "claims": claims_by_key.get(key, []),
                 })
     # Packing for delivery, scaled to grouped meals + shelter count.
     shelters = len(grouped)
@@ -2212,6 +2310,7 @@ def supplies_checklist(primary):
             "label": label, "batches": trays,
             "total_meals": total_meals,
             "checked": bool(checks.get(key)),
+            "claims": claims_by_key.get(key, []),
         })
     return lines
 

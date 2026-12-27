@@ -702,9 +702,17 @@ export const api = {
     prep_steps?: string; prep_time_minutes?: number;
   }) => request<Menu>('menus/', { method: 'POST', body }),
   setSignupMenu: (id: Id, body: {
-    menu_item_ids: Id[]; custom_menu?: string; custom_serves?: number;
+    menu_item_ids?: Id[]; custom_menu?: string; custom_serves?: number;
+    menu_mode?: 'unset' | 'in_app' | 'outside_app';
   }) =>
     request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body }),
+  claimSupply: (id: Id, lineKey: string, quantity: string) =>
+    request<Shift>(`shifts/${id}/supplies/claims/`,
+      { method: 'POST', body: { line_key: lineKey, quantity } }),
+  supplyClaimAction: (id: Id, claimId: string,
+    action: 'release' | 'brought' | 'claimed') =>
+    request<Shift>(`shifts/${id}/supplies/claims/${claimId}/`,
+      { method: 'POST', body: { action } }),
   setSupplyCheck: (id: Id, key: string, checked: boolean) =>
     request<Shift>(`shifts/${id}/supplies/`,
       { method: 'POST', body: { key, checked } }),

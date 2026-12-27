@@ -162,6 +162,8 @@ from apps.shifts.views import (
     SignupMenuView,
     SignupPostView,
     SignupSuppliesView,
+    SignupSupplyClaimActionView,
+    SignupSupplyClaimsView,
     WaitlistGoneView,
 )
 
@@ -400,6 +402,11 @@ api = [
          SignupMenuView.as_view(), name="sunday-menu"),
     path("shifts/<uuid:shift_id>/supplies/",
          SignupSuppliesView.as_view(), name="sunday-supplies"),
+    path("shifts/<uuid:shift_id>/supplies/claims/",
+         SignupSupplyClaimsView.as_view(), name="signup-supply-claims"),
+    path("shifts/<uuid:shift_id>/supplies/claims/<uuid:claim_id>/",
+         SignupSupplyClaimActionView.as_view(),
+         name="signup-supply-claim-action"),
     path("shifts/<uuid:shift_id>/nudge/",
          WaitingForPicsNudgeView.as_view(), name="shift-nudge"),
     path("shifts/<uuid:shift_id>/exception/",

@@ -19,6 +19,13 @@ class Family(TimeStampedUUIDModel):
     is_demo = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True, db_index=True)
     notes = models.TextField(blank=True)
+    # Payment handles for supply contributions (Phase 3). Private:
+    # shown only to the Signup team + organizers (serializer-gated),
+    # never in share cards, WhatsApp, or public payloads.
+    zelle_handle = models.CharField(max_length=160, blank=True)
+    venmo_handle = models.CharField(max_length=160, blank=True)
+    paypal_handle = models.CharField(max_length=160, blank=True)
+    payment_display_name = models.CharField(max_length=160, blank=True)
 
     class Meta:
         ordering = ["name"]

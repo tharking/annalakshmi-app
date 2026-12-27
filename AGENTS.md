@@ -98,6 +98,13 @@ Monorepo:
   notify, never re-invite terminal family+Signup. No
   gap/cap/cooldown/ranking boosts; only the program kill switch.
   Signup, login, and joining a shelter never enable it.
+- **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
+  unset/in_app/outside_app; no auto-default menu until in_app.
+  Team families claim supplies first-come with partial
+  quantities, release/brought. Host Zelle/Venmo/PayPal handles
+  are serializer-gated to the Signup team + organizers only;
+  others get a contribute CTA without handles. Never put
+  handles in share cards, WhatsApp, captions, or public APIs.
 - **Terminology is Signups** (Kamal, Dec 24 2026): people host a
   signup, join an existing signup, or sign up to deliver. Do not
   call the entity a "Sunday" in UI/messages/docs; Sunday remains

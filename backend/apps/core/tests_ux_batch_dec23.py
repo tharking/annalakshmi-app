@@ -443,6 +443,7 @@ class SundayStageDateTests(Dec23Base):
 
 class DefaultMenuSuppliesTests(Dec23Base):
     def test_cook_confirmed_gets_default_menu_and_checklist(self):
+        # Phase 3: default menu only after host picks in_app.
         from apps.shifts.models import MenuItem
         for name, cat in (("Rajma Masala", "main"),
                           ("Jeera Rice", "bread"),
@@ -456,6 +457,14 @@ class DefaultMenuSuppliesTests(Dec23Base):
         shift.meals_needed = 120
         shift.save(update_fields=["meals_needed"])
         assign_family(shift, self.host, "cook_delivery", notify=False)
+        shift.refresh_from_db()
+        self.assertEqual(shift.menu_mode, "unset")
+        self.assertFalse(shift.menu_items.exists())
+        auth(self.client, self.host_user)
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/menu/",
+            {"menu_mode": "in_app"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
         shift.refresh_from_db()
         self.assertEqual(
             {m.name for m in shift.menu_items.all()},
