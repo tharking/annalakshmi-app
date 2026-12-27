@@ -420,7 +420,7 @@ class OfferActionView(APIView):
                 return Response({"detail": "This offer is no longer open."}, status=400)
             try:
                 services.accept_offer(
-                    offer,
+                    offer, role=request.data.get("role"),
                     group_nearby=services.parse_group_nearby(request.data))
             except ValueError as exc:
                 return Response({"detail": str(exc),
@@ -430,7 +430,9 @@ class OfferActionView(APIView):
         if self.action == "decline":
             if offer.status != ShiftOffer.Status.OFFERED:
                 return Response({"detail": "This offer is no longer open."}, status=400)
-            alternates = services.decline_offer(offer, request.data.get("reason", ""))
+            alternates = services.decline_offer(
+                offer, request.data.get("reason", "")
+                or ("skip" if request.data.get("skip") else ""))
             return Response({
                 "offer": ShiftOfferSerializer(offer, context={"request": request}).data,
                 "alternates": ShiftSerializer(alternates, many=True,
@@ -442,30 +444,47 @@ class OfferActionView(APIView):
             shift_id = request.data.get("shift_id")
             if not shift_id:
                 return Response({"detail": "shift_id is required."}, status=400)
+            if offer.status not in (ShiftOffer.Status.OFFERED,
+                                    ShiftOffer.Status.DECLINED):
+                return Response({"detail": "This invite is no longer open."},
+                                status=400)
             shift = get_object_or_404(
                 Shift, pk=shift_id,
                 shelter__program=offer.shift.shelter.program)
             if shift.date < timezone.localdate():
                 return Response(
                     {"detail": "That Signup has passed."}, status=409)
-            if shift.status != Shift.Status.OPEN:
-                return Response({"detail": "That Signup is no longer open."}, status=400)
-            new_offer, _ = ShiftOffer.objects.get_or_create(
-                shift=shift, family=fam,
-                defaults={"status": ShiftOffer.Status.OFFERED})
-            if new_offer.status != ShiftOffer.Status.OFFERED:
-                new_offer.status = ShiftOffer.Status.OFFERED
-                new_offer.save(update_fields=["status", "updated_at"])
+            if services.has_terminal_invite(fam, shift):
+                return Response(
+                    {"detail": "You already declined that Signup, so "
+                               "it cannot be offered again."}, status=409)
+            role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
+            if role not in ShiftOffer.Role.values:
+                return Response({"detail": "Unknown role."}, status=400)
+            if not services.slot_open(shift, role):
+                # Fall back to contributor if open, never waitlist.
+                if services.slot_open(shift, ShiftOffer.Role.CONTRIBUTOR):
+                    role = ShiftOffer.Role.CONTRIBUTOR
+                else:
+                    return Response(
+                        {"detail": "That Signup is full."}, status=409)
             try:
-                services.accept_offer(
-                    new_offer,
-                    group_nearby=services.parse_group_nearby(request.data))
+                services.confirm_self_signup(
+                    shift, fam, role, actor=request.user)
             except ValueError as exc:
                 return Response({"detail": str(exc),
                                  "code": getattr(exc, "code", "cannot_accept")},
-                                status=403)
-            return Response(ShiftOfferSerializer(new_offer,
-                                                 context={"request": request}).data)
+                                status=409)
+            offer.status = ShiftOffer.Status.CANCELLED
+            offer.terminal_reason = ShiftOffer.TerminalReason.ALTERNATE_TAKEN
+            offer.responded_at = timezone.now()
+            offer.save(update_fields=["status", "terminal_reason",
+                                      "responded_at", "updated_at"])
+            new_offer = ShiftOffer.objects.filter(
+                shift=services.primary_of(shift), family=fam,
+                status=ShiftOffer.Status.ACCEPTED).first()
+            return Response(ShiftOfferSerializer(
+                new_offer, context={"request": request}).data)
         if self.action == "replacement":
             if offer.status != ShiftOffer.Status.ACCEPTED:
                 return Response({"detail": "Only an accepted shift needs a replacement."},
@@ -1069,6 +1088,33 @@ class SignupMenuView(APIView):
                 {"detail": "That Signup has passed; confirm the meal "
                            "prepared instead of choosing a menu."},
                 status=409)
+        menu_mode = request.data.get("menu_mode")
+        if menu_mode is not None:
+            if menu_mode not in ("unset", "in_app", "outside_app"):
+                return Response(
+                    {"detail": "menu_mode must be unset, in_app, or "
+                               "outside_app."}, status=400)
+            if menu_mode != "in_app" and not (
+                    request.data.get("menu_item_ids")
+                    or request.data.get("custom_menu")):
+                # Host decision only: outside the app, or back to
+                # undecided. Stored menu items are kept but hidden.
+                shift.menu_mode = menu_mode
+                shift.save(update_fields=["menu_mode", "updated_at"])
+                services._sync_party(shift)
+                return Response(ShiftSerializer(
+                    shift, context={"request": request}).data)
+            if menu_mode == "in_app" and not (
+                    request.data.get("menu_item_ids")
+                    or request.data.get("custom_menu")):
+                # Host chose in-app: now (and only now) a default
+                # menu is assigned if none was chosen yet.
+                shift.menu_mode = "in_app"
+                shift.save(update_fields=["menu_mode", "updated_at"])
+                services.ensure_default_menu(shift)
+                services._sync_party(shift)
+                return Response(ShiftSerializer(
+                    shift, context={"request": request}).data)
         ids = request.data.get("menu_item_ids") or []
         if not isinstance(ids, list):
             return Response({"detail": "menu_item_ids must be a list."},
@@ -1109,7 +1155,124 @@ class SignupMenuView(APIView):
                 {"detail": "Pick at least one menu item, or write your own menu."},
                 status=400)
         shift.menu_items.set(items)
+        shift.menu_mode = "in_app"
+        shift.save(update_fields=["menu_mode", "updated_at"])
         services._sync_party(shift)
+        return Response(ShiftSerializer(
+            shift, context={"request": request}).data)
+
+
+
+class SignupSupplyClaimsView(APIView):
+    """POST shifts/<id>/supplies/claims/ {line_key, quantity}
+    Team family (host/contributor/delivery) or organizer claims
+    part or all of a supplies line, first-come. Partial quantities
+    allowed; re-claiming updates your quantity. Non-team gets the
+    contribute CTA (no payment handles)."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        from django.db import transaction
+
+        from .models import SupplyClaim
+
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program"), pk=shift_id)
+        shift = services.primary_of(shift)
+        fam = get_user_family(request.user)
+        is_org = can_coordinate_program(
+            request.user, shift.shelter.program)
+        if fam is None or not (is_org or services.is_team_member(
+                request.user, shift)):
+            return Response(
+                {"detail": "Join this Signup as a contributor to "
+                           "claim supplies.",
+                 "contribute_cta": services.contribute_cta_payload(
+                     request.user, shift)},
+                status=403)
+        if shift.menu_mode != "in_app":
+            return Response(
+                {"detail": "The host has not set a menu and supplies "
+                           "list in the app for this Signup."},
+                status=409)
+        if shift.date < timezone.localdate():
+            return Response({"detail": "That Signup has passed."},
+                            status=409)
+        line_key = str(request.data.get("line_key")
+                       or request.data.get("key") or "")
+        valid = {line["key"] for line in services.supplies_checklist(shift)}
+        if line_key not in valid:
+            return Response(
+                {"detail": "That supplies line is not on this "
+                           "Signup's list."}, status=400)
+        quantity = " ".join(str(
+            request.data.get("quantity")
+            or request.data.get("quantity_text") or "").split())[:120]
+        with transaction.atomic():
+            claim = (SupplyClaim.objects.select_for_update()
+                     .filter(shift=shift, line_key=line_key, family=fam,
+                             status__in=["claimed", "brought"]).first())
+            if claim is None:
+                claim = SupplyClaim.objects.create(
+                    shift=shift, line_key=line_key, family=fam,
+                    quantity_text=quantity)
+            else:
+                claim.quantity_text = quantity
+                claim.save(update_fields=["quantity_text", "updated_at"])
+        return Response(ShiftSerializer(
+            shift, context={"request": request}).data, status=201)
+
+
+class SignupSupplyClaimActionView(APIView):
+    """POST shifts/<id>/supplies/claims/<claim_id>/ {action}
+    action=release frees your claim; action=brought marks it
+    brought; action=claimed undoes brought. Claim owner family,
+    host, or organizer only."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id, claim_id):
+        from .models import SupplyClaim
+
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program"), pk=shift_id)
+        shift = services.primary_of(shift)
+        claim = get_object_or_404(
+            SupplyClaim, pk=claim_id, shift=shift)
+        fam = get_user_family(request.user)
+        cook = services.slot_family(shift, "cook")
+        allowed = bool(
+            can_coordinate_program(request.user, shift.shelter.program)
+            or (fam and fam.id == claim.family_id)
+            or (fam and cook and fam.id == cook.id))
+        if not allowed:
+            return Response(
+                {"detail": "Only the claiming family, the host, or "
+                           "an organizer can change this claim."},
+                status=403)
+        action = str(request.data.get("action") or "")
+        if action == "release":
+            claim.status = SupplyClaim.Status.RELEASED
+            claim.released_at = timezone.now()
+            claim.save(update_fields=["status", "released_at",
+                                      "updated_at"])
+        elif action == "brought":
+            claim.status = SupplyClaim.Status.BROUGHT
+            claim.brought_at = timezone.now()
+            claim.released_at = None
+            claim.save(update_fields=["status", "brought_at",
+                                      "released_at", "updated_at"])
+        elif action == "claimed":
+            claim.status = SupplyClaim.Status.CLAIMED
+            claim.brought_at = None
+            claim.released_at = None
+            claim.save(update_fields=["status", "brought_at",
+                                      "released_at", "updated_at"])
+        else:
+            return Response(
+                {"detail": "action must be release, brought, or claimed."},
+                status=400)
         return Response(ShiftSerializer(
             shift, context={"request": request}).data)
 
@@ -1139,6 +1302,11 @@ class SignupSuppliesView(APIView):
         if shift.date < timezone.localdate():
             return Response(
                 {"detail": "That Signup has passed."}, status=409)
+        if shift.menu_mode != "in_app":
+            return Response(
+                {"detail": "The host has not set a menu and supplies "
+                           "list in the app for this Signup."},
+                status=409)
         key = str(request.data.get("key") or "")
         valid = {line["key"] for line in services.supplies_checklist(shift)}
         if key not in valid:

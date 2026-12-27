@@ -106,6 +106,16 @@ class Shift(TimeStampedUUIDModel):
     posted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="sunday_posts_confirmed")
+    class MenuMode(models.TextChoices):
+        UNSET = "unset", "Not decided yet"
+        IN_APP = "in_app", "Menu and supplies in the app"
+        OUTSIDE_APP = "outside_app", "Menu and supplies handled outside the app"
+
+    # Host decides (Phase 3): no default menu is assigned until the
+    # host picks in_app. outside_app hides menu/supplies in the app.
+    menu_mode = models.CharField(
+        max_length=20, choices=MenuMode.choices, default=MenuMode.UNSET,
+        db_index=True)
     menu_items = models.ManyToManyField(MenuItem, blank=True, related_name="shifts")
     # Supplies checklist checkoff, keyed by checklist line key.
     # Host/organizer ticks persist across devices; menu changes keep
@@ -235,9 +245,24 @@ class ShiftOffer(TimeStampedUUIDModel):
         CANCELLED = "cancelled", "Cancelled"
 
     class Role(models.TextChoices):
-        COOK = "cook", "Cook / host"
+        COOK = "cook", "Host"
+        CONTRIBUTOR = "contributor", "Contributor"
         DELIVERY = "delivery", "Delivery"
-        COOK_DELIVERY = "cook_delivery", "Cook + delivery"
+        COOK_DELIVERY = "cook_delivery", "Host + delivery"
+
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Manual signup"
+        ORGANIZER = "organizer", "Organizer invite"
+        AUTO = "auto", "Auto-scheduling invite"
+        LINK = "link", "Invite link"
+        UNKNOWN = "unknown", "Unknown (before invite engine)"
+
+    class TerminalReason(models.TextChoices):
+        DECLINED = "declined", "Declined"
+        SKIPPED = "skipped", "Skipped"
+        EXPIRED = "expired", "Expired"
+        CANCELLED = "cancelled", "Cancelled"
+        ALTERNATE_TAKEN = "alternate_taken", "Alternate date taken"
 
     shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="offers")
     family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
@@ -249,6 +274,19 @@ class ShiftOffer(TimeStampedUUIDModel):
     # row lock; the DB guarantees one accepted family per exact role.
     role = models.CharField(max_length=30, choices=Role.choices,
                             default=Role.COOK_DELIVERY)
+    # Invite-engine record (Phase 1): who invited, how, when it
+    # expires, reminders sent, why it ended, role actually taken.
+    source = models.CharField(max_length=20, choices=Source.choices,
+                              default=Source.UNKNOWN, db_index=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="shift_invites_sent")
+    expires_at = models.DateTimeField(null=True, blank=True)
+    reminders_sent = models.PositiveIntegerField(default=0)
+    terminal_reason = models.CharField(
+        max_length=30, choices=TerminalReason.choices, blank=True)
+    accepted_role = models.CharField(
+        max_length=30, choices=Role.choices, blank=True)
     offered_at = models.DateTimeField(auto_now_add=True)
     responded_at = models.DateTimeField(null=True, blank=True)
     decline_reason = models.CharField(max_length=255, blank=True)
@@ -263,14 +301,57 @@ class ShiftOffer(TimeStampedUUIDModel):
             models.UniqueConstraint(fields=["shift", "family", "role"],
                                     condition=models.Q(status__in=["offered", "accepted"]),
                                     name="uniq_live_offer_per_shift_family_role"),
-            models.UniqueConstraint(fields=["shift", "role"],
-                                    condition=models.Q(status="accepted"),
-                                    name="uniq_one_accepted_family_per_shift_role"),
+            # One accepted host / delivery per Signup; contributors
+            # are many (cap 8 enforced in services under lock).
+            models.UniqueConstraint(
+                fields=["shift", "role"],
+                condition=models.Q(status="accepted")
+                & ~models.Q(role="contributor"),
+                name="uniq_one_accepted_family_per_shift_role"),
         ]
         indexes = [models.Index(fields=["family", "status"])]
 
     def __str__(self):
         return f"{self.family.name} -> {self.shift} ({self.status})"
+
+
+class SupplyClaim(TimeStampedUUIDModel):
+    """A team family claims part (or all) of one supplies line.
+
+    First-come order is created_at order. Partial quantities are
+    allowed: several families may claim the same line, each with
+    its own quantity_text (e.g. "2 kg", "half", "10 trays").
+    Release frees the claim; brought marks it done.
+    """
+
+    class Status(models.TextChoices):
+        CLAIMED = "claimed", "Claimed"
+        BROUGHT = "brought", "Brought"
+        RELEASED = "released", "Released"
+
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE,
+                              related_name="supply_claims")
+    line_key = models.CharField(max_length=500)
+    family = models.ForeignKey("families.Family", on_delete=models.CASCADE,
+                               related_name="supply_claims")
+    quantity_text = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices,
+                              default=Status.CLAIMED, db_index=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    brought_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shift", "line_key", "family"],
+                condition=models.Q(status__in=["claimed", "brought"]),
+                name="uniq_live_supply_claim_per_family_line"),
+        ]
+        indexes = [models.Index(fields=["shift", "status"])]
+
+    def __str__(self):
+        return f"{self.family.name} {self.line_key} ({self.status})"
 
 
 class WaitlistEntry(TimeStampedUUIDModel):
@@ -691,3 +772,122 @@ class VolunteerActionToken(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"Action link {self.family.name} exp {self.expires_at:%Y-%m-%d}"
+
+
+class SignupInviteLink(TimeStampedUUIDModel):
+    """Generic organizer share link for one Signup (Phase 4).
+
+    Anyone holding the link may view the public landing (date,
+    shelters, total meals, open roles, host family name only --
+    never an address, phone, or payment handle) and, after
+    WhatsApp-code sign-in, accept an open role into the team.
+    The raw token is shown once at create/rotate; only its
+    SHA-256 hash is stored (same pattern as VolunteerActionToken).
+    Defaults (Kamal, Dec 26 2026): expires in 7 days or at the
+    end of the Signup date, whichever first; max 10 uses.
+    Revocable and rotatable by a coordinator of the shelter.
+    """
+
+    class RoleIntent(models.TextChoices):
+        ANY = "any", "Any open role"
+        HOST = "host", "Host"
+        CONTRIBUTOR = "contributor", "Contributor"
+        DELIVERY = "delivery", "Delivery"
+
+    DEFAULT_EXPIRY_DAYS = 7
+    DEFAULT_MAX_USES = 10
+
+    # Primary Signup this link invites to (linked shifts resolve
+    # to their primary at create time).
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE,
+                              related_name="invite_links")
+    program = models.ForeignKey("programs.Program", on_delete=models.CASCADE,
+                                related_name="signup_invite_links")
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    role_intent = models.CharField(
+        max_length=20, choices=RoleIntent.choices,
+        default=RoleIntent.ANY, db_index=True)
+    label = models.CharField(max_length=160, blank=True)
+    expires_at = models.DateTimeField(db_index=True)
+    max_uses = models.PositiveIntegerField(default=DEFAULT_MAX_USES)
+    uses = models.PositiveIntegerField(default=0)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="signup_invite_links_created")
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["shift", "revoked_at"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(max_uses__gte=1),
+                name="invite_link_max_uses_at_least_one"),
+            models.CheckConstraint(
+                condition=models.Q(uses__lte=models.F("max_uses")),
+                name="invite_link_uses_within_max"),
+        ]
+
+    @property
+    def status(self):
+        """active | revoked | expired | exhausted (derived, in
+        that precedence so a revoked link never reads expired)."""
+        if self.revoked_at is not None:
+            return "revoked"
+        if timezone.now() >= self.expires_at:
+            return "expired"
+        if self.uses >= self.max_uses:
+            return "exhausted"
+        return "active"
+
+    @property
+    def is_active(self):
+        return self.status == "active"
+
+    def __str__(self):
+        return (f"Invite link {self.label or self.role_intent} "
+                f"-> {self.shift} ({self.status}, "
+                f"{self.uses}/{self.max_uses})")
+
+
+class SignupInviteLinkRedemption(TimeStampedUUIDModel):
+    """Audit row for every invite-link redemption attempt that
+    reached a signed-in family (Phase 4). Organizers see who
+    joined through a link, in what role, and whether the family
+    was new to the program. Blocked/filled attempts are recorded
+    too; anonymous landing views are not (no family to audit).
+    Never stores the raw token, a phone, or an address.
+    """
+
+    class Outcome(models.TextChoices):
+        ACCEPTED = "accepted", "Accepted into the team"
+        ALREADY_TEAM = "already_team", "Already on the team"
+        BLOCKED = "blocked", "Blocked number"
+        ROLE_FILLED = "role_filled", "Role already filled"
+        LINK_INACTIVE = "link_inactive", "Link expired/revoked/exhausted"
+
+    link = models.ForeignKey(SignupInviteLink, on_delete=models.CASCADE,
+                             related_name="redemptions")
+    family = models.ForeignKey("families.Family", null=True, blank=True,
+                               on_delete=models.SET_NULL,
+                               related_name="invite_link_redemptions")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                             on_delete=models.SET_NULL,
+                             related_name="invite_link_redemptions")
+    # ShiftOffer.Role value actually taken (blank when not accepted).
+    role = models.CharField(max_length=30, blank=True)
+    outcome = models.CharField(max_length=20, choices=Outcome.choices,
+                               db_index=True)
+    joined_program = models.BooleanField(
+        default=False,
+        help_text="Redemption created/reactivated program membership.")
+    offer = models.ForeignKey(ShiftOffer, null=True, blank=True,
+                              on_delete=models.SET_NULL,
+                              related_name="invite_link_redemptions")
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["link", "-created_at"])]
+
+    def __str__(self):
+        return f"{self.link_id} {self.outcome} {self.role}".strip()

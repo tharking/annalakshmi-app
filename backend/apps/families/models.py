@@ -14,12 +14,23 @@ class Family(TimeStampedUUIDModel):
                                    on_delete=models.SET_NULL, related_name="created_families")
     home_address = models.CharField(max_length=255, blank=True,
                                     help_text="Private: coordinator + same-shift helpers only.")
+    # Coarse home ZIP only (Phase 5): closest-shelter matching when
+    # no shelters picked. Never geocode home_address, never expose
+    # ZIP to other volunteers.
+    home_zip = models.CharField(max_length=5, blank=True)
     preferred_shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
                                           on_delete=models.SET_NULL, related_name="preferred_by")
     target_services_per_year = models.PositiveSmallIntegerField(default=3)
     is_demo = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True, db_index=True)
     notes = models.TextField(blank=True)
+    # Payment handles for supply contributions (Phase 3). Private:
+    # shown only to the Signup team + organizers (serializer-gated),
+    # never in share cards, WhatsApp, or public payloads.
+    zelle_handle = models.CharField(max_length=160, blank=True)
+    venmo_handle = models.CharField(max_length=160, blank=True)
+    paypal_handle = models.CharField(max_length=160, blank=True)
+    payment_display_name = models.CharField(max_length=160, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -103,6 +114,9 @@ class Consent(TimeStampedUUIDModel):
     class Kind(models.TextChoices):
         HIDE_PHONE = "hide_phone", "Hide my number from other volunteers in my Signups"
         NO_TAGGING = "no_tagging", "Do not tag me in thank-you posts"
+        # Telemetry Phase A: granted=True means diagnostics OFF.
+        # Server drops client errors/events for this member's family.
+        DIAGNOSTICS_OFF = "diagnostics_off", "Do not send app diagnostics"
 
     member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE, related_name="consents")
     kind = models.CharField(max_length=30, choices=Kind.choices)

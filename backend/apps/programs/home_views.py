@@ -93,6 +93,14 @@ def _shift_ref(shift, role=None, offer_id=None):
         "party_id": str(party.id) if party else None,
         "party_title": party.title if party else None,
         "open_roles": _open_roles(shift),
+        "contributor_open": sum(
+            1 for o in shift.offers.all()
+            if o.status == ShiftOffer.Status.ACCEPTED
+            and o.role == ShiftOffer.Role.CONTRIBUTOR) < 8,
+        "contributor_count": sum(
+            1 for o in shift.offers.all()
+            if o.status == ShiftOffer.Status.ACCEPTED
+            and o.role == ShiftOffer.Role.CONTRIBUTOR),
         "needs_menu": bool(shift.parties.all()) and not shift.menu_items.all(),
         "host_family_name": (party.host_family.name if party else None),
     }
@@ -384,14 +392,18 @@ def _volunteer_section(program, family, today):
         "family_name": family.name,
         "waiting_for_pics_items": waiting_items,
         # Read-only for the volunteer: mode + main shelter are set
-        # by an organizer; eligibility is one week after the last
+        # by an organizer; no eligibility wait after the last
         # successful cooking party.
         "auto_scheduling": auto_scheduling_payload(
             program, family, today=today),
         "next_shift": next_shift,
         "pending_offers_count": len(pending),
-        "pending_offers": [_shift_ref(o.shift, role=o.role, offer_id=o.id)
-                           for o in pending[:3]],
+        "pending_offers": [
+            {**_shift_ref(o.shift, role=o.role, offer_id=o.id),
+             "source": o.source,
+             "expires_at": (o.expires_at.isoformat()
+                            if o.expires_at else None)}
+            for o in pending[:3]],
         "history": {
             "total_services": (agg["total"] or 0) + len(pending_shifts),
             "services_last_12m": last12 + sum(

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
-TEMPLATE_KINDS = ("otp", "offer", "confirmed", "reminder_1month",
+TEMPLATE_KINDS = ("otp", "offer", "signup_invite", "confirmed", "reminder_1month",
                   "reminder_1week", "recognition", "family_invite",
                   "family_join_request",
                   "intro", "service_completed", "replacement",
@@ -28,6 +28,7 @@ TEMPLATE_KINDS = ("otp", "offer", "confirmed", "reminder_1month",
 _ENV_TEMPLATE = {
     "otp": "WHATSAPP_OTP_TEMPLATE",
     "offer": "WHATSAPP_OFFER_TEMPLATE",
+    "signup_invite": "WHATSAPP_SIGNUP_INVITE_TEMPLATE",
     "confirmed": "WHATSAPP_CONFIRMED_TEMPLATE",
     "reminder_1month": "WHATSAPP_REMINDER_1MONTH_TEMPLATE",
     "reminder_1week": "WHATSAPP_REMINDER_1WEEK_TEMPLATE",

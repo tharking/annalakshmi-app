@@ -27,7 +27,7 @@ Services in each environment:
 | `Postgres` | Railway Postgres plugin | Provides `DATABASE_URL` reference variable |
 | `Redis` | Railway Redis plugin | Provides `REDIS_URL`; shared cache for rate limits |
 | `cron-reminders` | Same repo/image, cron schedule | Daily `send_reminders`; see Cron below |
-| `cron-auto-scheduling` | Same repo/image, cron schedule | Daily `run_auto_scheduling` (offer expiry + eligible-family scan); see Cron below |
+| `cron-auto-scheduling` | Same repo/image, cron schedule | Daily `run_auto_scheduling` (offer expiry + eligible-family scan); see Cron below. Telemetry retention: add a daily cron (or extend an existing one) running `python manage.py cleanup_telemetry` to delete diagnostics older than 90 days |
 | `web` | GitHub repo, Root Directory `mobile`, `Dockerfile.web` | Expo web export + same-origin `/api` proxy to backend; see Step 4b |
 
 Staging first. Production is a copy of staging with its own database,

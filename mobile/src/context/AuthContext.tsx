@@ -42,6 +42,17 @@ interface StoredOnboarding extends OnboardingResume { dismissed?: boolean }
 const onboardingKey = (phone?: string) =>
   `annalakshmi.onboardingResume.${phone ?? 'unknown'}`;
 const PENDING_SIGNUP_KEY = 'annalakshmi.pendingSignup';
+/** Generic invite link (Phase 4) waiting to be redeemed. Kept
+ * apart from pendingSignup so finishing onboarding (which
+ * clears the signup target) never drops the invite: the token
+ * is preserved through sign-in and family registration, then
+ * redeemed into the Signup team. Cleared on redeem/dismiss. */
+export interface PendingInvite {
+  token: string;
+  /** Role picked on the landing screen, if any. */
+  role?: string;
+}
+const PENDING_INVITE_KEY = 'annalakshmi.pendingInvite';
 export function rolesOf(program: Program | null | undefined): Role[] {
   return program?.roles ?? (program?.my_role ? [program.my_role] : []);
 }
@@ -71,6 +82,8 @@ interface AuthState {
   setCurrentProgram: (program: Program) => void;
   pendingSignup: PendingSignup; // from a signup link: which program to join
   setPendingSignup: (pending: PendingSignup) => void;
+  pendingInvite: PendingInvite | null;
+  setPendingInvite: (pending: PendingInvite | null) => void;
   refreshPrograms: () => Promise<void>;
   refreshSession: () => Promise<void>;
   signInWithOtp: (phone: string, code: string) => Promise<void>;
@@ -156,6 +169,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentProgram, setCurrentProgramState] = useState<Program | null>(null);
   const [programChosen, setProgramChosen] = useState(false);
   const [pendingSignup, setPendingSignupState] = useState<PendingSignup>({});
+  const [pendingInvite, setPendingInviteState] =
+    useState<PendingInvite | null>(null);
   const [onboardingResume, setOnboardingResume] =
     useState<OnboardingResume | null>(null);
   const [onboardingResumeRequested, setOnboardingResumeRequested] =
@@ -172,6 +187,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       void storage.setItemAsync(PENDING_SIGNUP_KEY, JSON.stringify(pending));
     } else {
       void storage.deleteItemAsync(PENDING_SIGNUP_KEY);
+    }
+  }, []);
+
+  const setPendingInvite = useCallback((
+    pending: PendingInvite | null) => {
+    setPendingInviteState(pending);
+    if (pending?.token) {
+      void storage.setItemAsync(
+        PENDING_INVITE_KEY, JSON.stringify(pending));
+    } else {
+      void storage.deleteItemAsync(PENDING_INVITE_KEY);
     }
   }, []);
 
@@ -283,6 +309,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const rawPending = await storage.getItemAsync(PENDING_SIGNUP_KEY);
         if (rawPending) {
           try { setPendingSignupState(JSON.parse(rawPending)); } catch { /* ignore */ }
+        }
+        const rawInvite = await storage.getItemAsync(PENDING_INVITE_KEY);
+        if (rawInvite) {
+          try {
+            const parsed = JSON.parse(rawInvite) as PendingInvite;
+            if (parsed?.token) setPendingInviteState(parsed);
+          } catch { /* ignore */ }
         }
         if (await tokenStore.get()) await loadSession();
       } catch (error) {
@@ -406,7 +439,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const volunteerView = actualIsOrganizer && viewMode === 'volunteer';
     return {
       user, restoring, programs, rolePrograms, currentProgram, programChosen,
-      setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
+      setCurrentProgram, pendingSignup, setPendingSignup,
+      pendingInvite, setPendingInvite, refreshPrograms,
       refreshSession, signInWithOtp, finishOnboarding, markJoinedOptimistic,
       signOut,
       onboardingResume, onboardingIncomplete: onboardingResume !== null,
@@ -429,7 +463,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hasFamily: Boolean(user?.has_family ?? user?.family_id),
     };
   }, [user, restoring, programs, rolePrograms, currentProgram, programChosen,
-    setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
+    setCurrentProgram, pendingSignup, setPendingSignup,
+    pendingInvite, setPendingInvite, refreshPrograms,
     refreshSession, signInWithOtp, finishOnboarding, markJoinedOptimistic,
     signOut, onboardingResume, recordOnboardingProgress, resumeOnboarding,
     onboardingResumeRequested, dismissOnboardingResume,

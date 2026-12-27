@@ -475,9 +475,14 @@ class CoordinatorShiftTests(RoleFixture):
                          {"family_id": str(self.fam3.id), "eligible": False},
                          format="json")
         ranked = rank_families(shelter=self.shelter_a1)
-        self.assertEqual(ranked[0]["family"], self.fam2)
-        self.assertIn("preferred volunteer", " ".join(ranked[0]["reasons"]))
-        self.assertNotIn(self.fam3.id, {r["family"].id for r in ranked})
+        # Phase 2: no mapped/preferred ranking boost; stale-first
+        # only. Ineligible mapping still excluded.
+        by_id = {r["family"].id: r for r in ranked}
+        self.assertTrue(by_id[self.fam2.id]["mapped_here"])
+        self.assertTrue(by_id[self.fam2.id]["preferred_here"])
+        self.assertNotIn("preferred volunteer",
+                         " ".join(by_id[self.fam2.id]["reasons"]))
+        self.assertNotIn(self.fam3.id, by_id)
         # Volunteer self join/leave own mapping.
         self.as_user(self.vol1)
         resp = self.client.post(f"/api/v1/shelters/{self.shelter_a2.id}/join/",
@@ -506,14 +511,16 @@ class CoordinatorShiftTests(RoleFixture):
         self.assertEqual(self.client.patch(
             f"/api/v1/shelters/{self.shelter_a1.id}/menus/{selection_id}/",
             {"notes": "no"}, format="json").status_code, 403)
-        # Single shift create inherits shelter menu; duplicate 409.
+        # Phase 3: single shift create gets NO auto-default menu
+        # until the host picks in_app; duplicate 409.
         self.as_user(self.coord_a1)
         resp = self.client.post("/api/v1/shifts/create/", {
             "shelter_id": str(self.shelter_a1.id),
             "date": str(self.today + timedelta(days=28))}, format="json")
         self.assertEqual(resp.status_code, 201)
         new_shift_id = resp.data["id"]
-        self.assertEqual([str(i) for i in resp.data["menu_items"]], [str(item.id)])
+        self.assertEqual(resp.data["menu_mode"], "unset")
+        self.assertEqual(resp.data["menu_items"], [])
         self.assertEqual(self.client.post("/api/v1/shifts/create/", {
             "shelter_id": str(self.shelter_a1.id),
             "date": str(self.today + timedelta(days=28))},
@@ -641,6 +648,9 @@ class VolunteerFlowTests(RoleFixture):
         party.address = "9 Host Home Ln"
         party.menu_items.set([MenuItem.objects.create(name="Rice", serves=25)])
         party.save()
+        # Invite-card menu shows only when host chose in_app.
+        self.shift_a1.menu_mode = "in_app"
+        self.shift_a1.save(update_fields=["menu_mode"])
         # Other volunteer: invite card without address.
         self.as_user(self.vol2)
         data = self.client.get(f"/api/v1/parties/{party.id}/").data

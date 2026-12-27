@@ -155,6 +155,40 @@ One Signup cook-and-delivery slot at one shelter.
 
 ### ShiftOffer
 
+Invite + assignment record. Roles: `cook` (host), `contributor`
+(cap 8 families per Signup), `delivery`, `cook_delivery`
+(host+delivery). Invite fields: `source`
+(manual/organizer/auto/link/unknown), `invited_by`, `expires_at`
+(3 days or Signup date), `reminders_sent`, `terminal_reason`
+(declined/skipped/expired/cancelled/alternate_taken),
+`accepted_role`. A family with a terminal invite for a Signup is
+never invited to it again; manual self-signup stays allowed.
+Pending invites migrate to the primary when shelters club.
+Phase 2: auto top-up target 3 pending per no-host Signup, expiry
+3 days, reminders day 1/day 2 (`reminders_sent` capped at 2).
+Program/family auto knobs (gap, quarter cap, wait, cadence) were
+removed; only `Program.auto_scheduling_enabled` (kill switch)
+remains. `ProgramChannelConfig.whatsapp_signup_invite_template`
+holds the approved invite template name once Meta approves it.
+
+### SignupInviteLink / SignupInviteLinkRedemption (Phase 4)
+
+Generic organizer share link for one primary Signup:
+`token_hash` (SHA-256 only; raw token shown once at
+create/rotate), `shift` (primary), `program`, `role_intent`
+(any/host/contributor/delivery), `label`, `expires_at`
+(default min(7 days, Signup date end)), `max_uses` (default
+10), `uses`, `revoked_at`, `created_by`. Status
+(active/expired/revoked/exhausted) is derived. Redemption
+claims a use with a conditional update inside the team-join
+transaction, so max uses cannot be overshot and a filled role
+burns no use. Every signed-in attempt writes a
+`SignupInviteLinkRedemption` audit row (family, role, outcome
+accepted/already_team/blocked/role_filled/link_inactive,
+`joined_program`, offer); a non-member family joins the
+program on redemption (`joined_via=invite_link`).
+
+
 An offer of a shift (plus alternates) to a family. The fairness record.
 
 | Field | Notes |
@@ -392,3 +426,23 @@ stateDiagram-v2
 - Fairness target: offers trend each family toward 2–3 services/year;
     have never served, unless coordinators override with a recorded
   reason.
+
+
+## Telemetry Phase A tables (core)
+
+- `ClientError` — scrubbed JS crash report: hashed family id
+  (HMAC, never phone/name), error type/message/stack, screen,
+  app version/build/OTA id, platform/OS. 90-day retention.
+- `TelemetryEvent` — allowlisted usage event (`app_open`,
+  `screen_view`, `signup_started/completed`, `invite_accepted/
+  declined/skipped`, `alternate_date_picked`, `menu_set`,
+  `supply_claimed`, `photo_uploaded`, `otp_requested/verified`,
+  `ota_applied`, `api_error`) with allowlisted properties only,
+  hashed family id, app version/build/OTA, platform, clamped
+  client `occurred_at`. 90-day retention.
+- `RequestStat` — aggregated API stats, one row per hour bucket +
+  route pattern + method + status, with count/total/max ms and a
+  duration histogram for approximate p50/p95. No ids, query
+  strings, or bodies. 90-day retention.
+- `Consent.kind = diagnostics_off` — diagnostics opt-out;
+  `granted=True` means off, enforced at ingest server-side.

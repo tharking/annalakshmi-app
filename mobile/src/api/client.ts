@@ -1,5 +1,5 @@
-import Constants from 'expo-constants';
-import { storage } from '../utils/storage';
+import { API_BASE_URL, tokenStore } from './base';
+import { trackApiError, trackEvent } from '../utils/telemetry';
 import type {
   AccessSettings,
   ActionLink, Award, ChannelConfig, ChannelTestResult, ClaimEvent,
@@ -23,44 +23,15 @@ import type {
   SupervisorFamily, SupervisorFamilyMember, UnlinkShiftResult, User, VolunteerHistory,
   WhatsAppOptIn,
   WhatsAppSendBatch,
+  ShiftInvitesPayload,
+  InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
+  InviteLinkRoleIntent, HealthUsage,
 } from './types';
 
-// Alpha and beta run on the staging backend (Kamal, Dec 25, 2026);
-// production switches environment later via build/OTA config.
-// EXPO_PUBLIC_* values are inlined when a bundle is built, so an OTA
-// published without the env var used to fall back to localhost and
-// break sign-in on every phone (Dec 25). A non-dev build must never
-// talk to localhost: fall back to the config extra, then staging.
-const STAGING_API_BASE_URL =
-  'https://backend-staging-62aabd55.up.railway.app/api/v1';
-const isLocalUrl = (url?: string | null): boolean =>
-  !url || /localhost|127\.0\.0\.1/.test(url);
-const configuredApiBaseUrl =
-  process.env.EXPO_PUBLIC_API_BASE_URL
-  ?? (Constants.expoConfig?.extra?.apiBaseUrl as string | undefined);
-export const API_BASE_URL = __DEV__
-  ? (configuredApiBaseUrl ?? 'http://localhost:8000/api/v1')
-  : (isLocalUrl(configuredApiBaseUrl)
-    ? STAGING_API_BASE_URL
-    : configuredApiBaseUrl as string);
-
-/** Build environment. Staging web builds show demo accounts and the
- * staging demo code; production builds never do. Set at build time
- * (EXPO_PUBLIC_APP_ENVIRONMENT=staging) by the Railway web service. */
-export const APP_ENVIRONMENT =
-  process.env.EXPO_PUBLIC_APP_ENVIRONMENT ?? 'production';
-export const IS_STAGING = APP_ENVIRONMENT === 'staging';
-/** WhatsApp simulation links exist only on staging/local backends;
- * production builds never show the entry (backend refuses too). */
-export const IS_SIMULATION_ENV = IS_STAGING
-  || APP_ENVIRONMENT === 'local' || __DEV__;
-
-const TOKEN_KEY = 'annalakshmi.authToken';
-export const tokenStore = {
-  get: () => storage.getItemAsync(TOKEN_KEY),
-  set: (token: string) => storage.setItemAsync(TOKEN_KEY, token),
-  clear: () => storage.deleteItemAsync(TOKEN_KEY),
-};
+export {
+  API_BASE_URL, APP_ENVIRONMENT, IS_STAGING, IS_SIMULATION_ENV,
+  tokenStore,
+} from './base';
 
 /** Error with a message safe to show to the user. Never fake success.
  * `code` is the API's stable error code when sent (e.g.
@@ -129,6 +100,7 @@ async function request<T>(path: string, options: {
   let data: unknown = undefined;
   try { data = text ? JSON.parse(text) : undefined; } catch { /* non-JSON body */ }
   if (!response.ok) {
+    trackApiError(path, response.status);
     const code = data && typeof data === 'object'
       && typeof (data as Record<string, unknown>).code === 'string'
       ? (data as Record<string, unknown>).code as string : undefined;
@@ -147,21 +119,37 @@ const list = async <T>(path: string): Promise<T[]> =>
   asList(await request<T[] | { results?: T[] }>(path));
 const enc = encodeURIComponent;
 
+/** Telemetry Phase A: run the call, then queue allowlisted
+ * funnel events on success only. Never alters the result. */
+async function tracked<T>(
+  events: Parameters<typeof trackEvent>[0][]
+    | ((result: T) => Parameters<typeof trackEvent>[0][]),
+  call: () => Promise<T>,
+  properties?: Parameters<typeof trackEvent>[1],
+): Promise<T> {
+  const result = await call();
+  const names = typeof events === 'function' ? events(result) : events;
+  for (const name of names) trackEvent(name, properties);
+  return result;
+}
+
 // One function per contract endpoint (docs/api.md + docs/roles.md).
 export const api = {
   // --- Auth: phone + WhatsApp OTP only. Signing in creates a user and
   // nothing else (no family/volunteer profile is forced).
   requestOtp: (phone: string, programSlug?: string) =>
-    request<{ detail?: string; dev_code?: string; staging_demo_code?: string; test_code?: string; is_test_number?: boolean }>('auth/otp/request/', {
-      method: 'POST', auth: false,
-      body: { phone, ...(programSlug ? { program_slug: programSlug } : {}) },
-    }),
+    tracked(['otp_requested'], () =>
+      request<{ detail?: string; dev_code?: string; staging_demo_code?: string; test_code?: string; is_test_number?: boolean }>('auth/otp/request/', {
+        method: 'POST', auth: false,
+        body: { phone, ...(programSlug ? { program_slug: programSlug } : {}) },
+      })),
   verifyOtp: (phone: string, code: string, programSlug?: string) =>
-    request<OtpVerifyResponse>('auth/otp/verify/', {
-      method: 'POST', auth: false,
-      body: { phone, code,
-        ...(programSlug ? { program_slug: programSlug } : {}) },
-    }),
+    tracked(['otp_verified'], () =>
+      request<OtpVerifyResponse>('auth/otp/verify/', {
+        method: 'POST', auth: false,
+        body: { phone, code,
+          ...(programSlug ? { program_slug: programSlug } : {}) },
+      })),
   me: () => request<User>('auth/me/'),
   // --- In-app notifications mirroring WhatsApp (same actions)
   myNotifications: () =>
@@ -401,16 +389,6 @@ export const api = {
       { method: 'POST', body: { status, basis,
         ...(mainShelterId !== undefined && mainShelterId !== null
           ? { main_shelter_id: mainShelterId } : {}) } }),
-  /** Family overrides of program auto-scheduling defaults.
-   * Null clears back to the program default. */
-  setFamilyAutoConfig: (slug: string, familyId: Id, body: {
-    gap_days?: number | null;
-    max_cooks_per_quarter?: number | null;
-    confirmation_wait_days?: number | null;
-    reminder_cadence_days?: number | null;
-  }) => request<{ auto_scheduling?: AutoSchedulingInfo }>(
-    `programs/${enc(slug)}/members/${familyId}/whatsapp-opt-in/`,
-    { method: 'POST', body: { status: 'config', ...body } }),
   duplicateReviews: (slug: string, status: 'open' | 'all' = 'open') =>
     list<DuplicatePhoneReview>(
       `programs/${enc(slug)}/duplicate-reviews/${qs({ status })}`),
@@ -628,9 +606,47 @@ export const api = {
   unlinkLinkedShift: (linkedShiftId: Id) =>
     request<UnlinkShiftResult>(`shifts/${linkedShiftId}/unlink/`,
       { method: 'POST', body: {} }),
-  applyForShift: (id: Id, role: ShiftRole, message?: string) =>
-    request<ShiftApplication>(`shifts/${id}/apply/`,
-      { method: 'POST', body: { role, ...(message ? { message } : {}) } }),
+  applyForShift: (id: Id, role: ShiftRole, message?: string) => {
+    trackEvent('signup_started', { role });
+    return tracked(['signup_completed'], () =>
+      request<ShiftApplication>(`shifts/${id}/apply/`,
+        { method: 'POST', body: { role, ...(message ? { message } : {}) } }),
+      { role });
+  },
+  /** Organizer invite dashboard: status list + stale suggestions. */
+  shiftInvites: (id: Id) =>
+    request<ShiftInvitesPayload>(`shifts/${id}/invites/`),
+  /** Invite several families to one Signup at once. */
+  inviteFamilies: (id: Id, familyIds: Id[]) =>
+    request<ShiftInvitesPayload>(`shifts/${id}/invites/`,
+      { method: 'POST', body: { family_ids: familyIds } }),
+  /** Generic invite links for one Signup (organizer only).
+   * Create/rotate return the one-time token + share URLs. */
+  shiftInviteLinks: (id: Id) =>
+    request<{ shift_id: Id; links: InviteLink[] }>(
+      `shifts/${id}/invite-links/`),
+  createInviteLink: (id: Id, body: {
+    role_intent?: InviteLinkRoleIntent; label?: string;
+    max_uses?: number;
+  }) => request<InviteLink>(`shifts/${id}/invite-links/`,
+    { method: 'POST', body }),
+  revokeInviteLink: (linkId: Id) =>
+    request<InviteLink>(`invite-links/${linkId}/revoke/`,
+      { method: 'POST', body: {} }),
+  rotateInviteLink: (linkId: Id) =>
+    request<InviteLink>(`invite-links/${linkId}/rotate/`,
+      { method: 'POST', body: {} }),
+  /** Public landing: no login, safe fields only. */
+  inviteLinkLanding: (token: string) =>
+    request<InviteLinkLanding>(
+      `invite-links/${encodeURIComponent(token)}/`,
+      { auth: false }),
+  redeemInviteLink: (token: string, role?: string) =>
+    tracked(['invite_accepted', 'signup_completed'], () =>
+      request<InviteLinkRedeemResult>(
+        `invite-links/${encodeURIComponent(token)}/redeem/`,
+        { method: 'POST', body: role ? { role } : {} }),
+      { source: 'link', ...(role ? { role } : {}) }),
   shiftApplications: (id: Id, status?: string) =>
     list<ShiftApplication>(`shifts/${id}/applications/${qs({ status })}`),
   myApplications: () => list<ShiftApplication>('applications/mine/'),
@@ -644,11 +660,18 @@ export const api = {
     request<ShiftApplication>(`applications/${id}/withdraw/`,
       { method: 'POST', body: {} }),
   myOffers: () => list<Offer>('offers/mine/'),
-  acceptOffer: (id: Id) => request<Offer>(`offers/${id}/accept/`, { method: 'POST', body: {} }),
+  acceptOffer: (id: Id, role?: string) =>
+    tracked(['invite_accepted', 'signup_completed'], () =>
+      request<Offer>(`offers/${id}/accept/`,
+        { method: 'POST', body: role ? { role } : {} }),
+      role ? { role } : undefined),
   declineOffer: (id: Id) =>
-    request<{ offer: Offer; alternates: Shift[]; detail: string }>(`offers/${id}/decline/`, { method: 'POST', body: {} }),
+    tracked(['invite_skipped'], () =>
+      request<{ offer: Offer; alternates: Shift[]; detail: string }>(`offers/${id}/decline/`, { method: 'POST', body: { skip: true } })),
   chooseAlternate: (id: Id, shiftId: Id) =>
-    request<Offer>(`offers/${id}/choose-alternate/`, { method: 'POST', body: { shift_id: shiftId } }),
+    tracked(['alternate_date_picked', 'signup_completed'], () =>
+      request<Offer>(`offers/${id}/choose-alternate/`,
+        { method: 'POST', body: { shift_id: shiftId } })),
   requestReplacement: (offerId: Id, note?: string) =>
     request<{ detail: string }>(`offers/${offerId}/request-replacement/`,
       { method: 'POST', body: note ? { note } : {} }),
@@ -704,9 +727,19 @@ export const api = {
     prep_steps?: string; prep_time_minutes?: number;
   }) => request<Menu>('menus/', { method: 'POST', body }),
   setSignupMenu: (id: Id, body: {
-    menu_item_ids: Id[]; custom_menu?: string; custom_serves?: number;
+    menu_item_ids?: Id[]; custom_menu?: string; custom_serves?: number;
+    menu_mode?: 'unset' | 'in_app' | 'outside_app';
   }) =>
-    request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body }),
+    tracked(['menu_set'], () =>
+      request<Shift>(`shifts/${id}/menu/`, { method: 'POST', body })),
+  claimSupply: (id: Id, lineKey: string, quantity: string) =>
+    tracked(['supply_claimed'], () =>
+      request<Shift>(`shifts/${id}/supplies/claims/`,
+        { method: 'POST', body: { line_key: lineKey, quantity } })),
+  supplyClaimAction: (id: Id, claimId: string,
+    action: 'release' | 'brought' | 'claimed') =>
+    request<Shift>(`shifts/${id}/supplies/claims/${claimId}/`,
+      { method: 'POST', body: { action } }),
   setSupplyCheck: (id: Id, key: string, checked: boolean) =>
     request<Shift>(`shifts/${id}/supplies/`,
       { method: 'POST', body: { key, checked } }),
@@ -716,7 +749,8 @@ export const api = {
   photos: (query?: { party?: Id; shift?: Id; delivery_run?: Id }) =>
     list<Photo>(`photos/${qs(query)}`),
   uploadPhoto: (formData: FormData) =>
-    request<Photo>('photos/', { method: 'POST', formData }),
+    tracked(['photo_uploaded'], () =>
+      request<Photo>('photos/', { method: 'POST', formData })),
   deletePhoto: (id: Id) =>
     request<unknown>(`photos/${id}/`, { method: 'DELETE' }),
   withdrawJoinRequest: (id: Id) =>
@@ -797,4 +831,9 @@ export const api = {
     request<OrphanCleanupResult>(
       `programs/${slug}/families/orphan-cleanup/`,
       { method: 'POST', body: { mode } }),
+
+  // --- Telemetry Phase A organizer dashboard (aggregates only)
+  healthUsage: (days: 7 | 30 = 7, shelterId?: Id) =>
+    request<HealthUsage>(
+      `organizer/health-usage/${qs({ days, shelter_id: shelterId })}`),
 };

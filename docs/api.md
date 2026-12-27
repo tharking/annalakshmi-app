@@ -373,20 +373,34 @@ volunteer, capability matrix, documented behaviors).
 | `POST /shelters/<id>/join/` , `/leave/` | volunteer member | Self-service shelter join/leave |
 | `GET/POST /shelters/<id>/menus/` | member read; coordinator/supervisor add | Shelter menu selection from global library (`serves_override`, order, notes) |
 | `PATCH/DELETE /shelters/<id>/menus/<selection_id>/` | coordinator/supervisor | Edit/deactivate selection |
-| `POST /shifts/create/` | coordinator/supervisor | Single shift; inherits shelter menu; duplicate shelter/date `409` |
+| `POST /shifts/create/` | coordinator/supervisor | Single shift; no auto-default menu (host decides `menu_mode`); duplicate shelter/date `409` |
 | `GET /shifts/<id>/` | program member | Cook/delivery families, party id; coordinator sees pending counts. List + detail also carry `contributors` (adult host/delivery/accepted-joiner people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 uploaded photo URLs, empty when none uploaded) for the Signups card people/photo strip |
 | `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
 | `POST /shifts/<id>/unassign/` `{role}` | coordinator/supervisor | Frees slot(s) |
 | `POST /shifts/<id>/unlink/` `{note?}` | host family or organizer (coordinator of removed/primary/promoted shelter, supervisor, admin) | Removes one shelter from a grouped Signup (host cannot cook that much): a linked shelter, or the primary itself — then the first linked Signup is promoted to primary and inherits party/delivery run/menu/pics/host details, remaining linked shelters unchanged. Removed Signup returns to Needs a family with host offer cancelled, organizers notified (host too when an organizer removed), party total + delivery/service records adjusted; returns `was_primary`, `promoted_shift_id`/`promoted_shelter_name`, `meals_removed`, `previous_total_meals`, `new_total_meals`, new primary `shift` + `unlinked_shift`. Solo or already-delivered Signups `409`, other families `403`, other program `404` |
-| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Pending application; **no auto-assign**, coordinator approves |
+| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Instant confirmation for open role: `cook` (host), `contributor` (cap 8 families), `delivery`, `cook_delivery` (host+delivery). First team join clubs shelters within 10 miles. Blocked family 403, filled/full 409 |
+| `GET /shifts/<id>/invites/` | coordinator/supervisor | Invite dashboard: every invited family + status (pending/accepted+role/declined/cancelled/expired), stale-first suggestions excluding terminal/blocked/ineligible/same-date/team, pending count vs target 3 |
+| `POST /shifts/<id>/invites/` `{family_ids[], role?}` | coordinator/supervisor | Invite multiple families at once (source=organizer); beyond 3 pending allowed with `warning`; ineligible families returned in `skipped` with reasons |
+| `GET /shifts/<id>/invite-links/` | coordinator/supervisor | Phase 4 generic share links for the Signup: status (active/expired/revoked/exhausted), uses/max, redemptions audit. Never carries a token |
+| `POST /shifts/<id>/invite-links/` `{role_intent?, label?, max_uses?}` | coordinator/supervisor | Create share link (defaults: any open role, expires 7 days or Signup date end, max 10 uses). Returns one-time `token`/`url`/`deep_link` for the share sheet; only the hash is stored |
+| `POST /invite-links/<id>/revoke/` , `POST /invite-links/<id>/rotate/` | coordinator/supervisor | Revoke, or rotate to a fresh token (old token dies immediately; rotate returns the new one-time token/URLs) |
+| `GET /invite-links/<token>/` | public, no login | Landing: date, shelters + meals, total meals, open roles, host family name, role intent, link status. Never address/phone/payment handles. Unknown token 404 |
+| `POST /invite-links/<token>/redeem/` `{role?}` | signed-in family | Accept host/contributor/delivery into the team via instant confirmation (`source=link`); a non-member family joins the program on redeem. Blocked 403, filled 409 `role_filled` + contributor/alternate options (no waitlist), expired/revoked/exhausted 410 |
+| `POST /offers/<id>/accept/` `{role?}` | invited family | Accept invite picking host/contributor/delivery/host+delivery; first host wins, others may still take contributor/delivery |
+| `POST /offers/<id>/decline/` `{skip?}` | invited family | Skip/decline is terminal for that Signup (never re-invited), returns alternate dates |
+| `POST /offers/<id>/choose-alternate/` `{shift_id, role?}` | invited family | Instant signup on alternate date; original invite closes `alternate_taken` |
 | `GET /shifts/<id>/applications/` , `GET /applications/mine/` | coordinator / volunteer | Application lists |
 | `POST /applications/<id>/approve/` / `reject/` | coordinator/supervisor | Approve assigns + auto-rejects filled-slot others |
 | `POST /offers/<id>/request-replacement/` | assigned family | Opens replacement; original stays assigned until confirmed |
 | `GET /replacements/?program=&status=open` | program member | Open swap candidates in my programs |
 | `POST /replacements/<id>/claim/` | volunteer member | First claim wins |
 | `POST /replacements/<id>/confirm/` / `decline-claim/` / `cancel/` | original family or coordinator/supervisor | Confirm moves assignment |
-| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities, host, spots; address only host/accepted/coordinator |
+| `POST /shifts/<id>/menu/` `{menu_mode}` or `{menu_item_ids[]}` | host family or organizer | Phase 3: host sets `menu_mode` `unset`/`in_app`/`outside_app`; no default menu until `in_app` (then shelter selection or Rajma/Jeera Rice/Sabzi). Choosing menu items implies `in_app`. `outside_app` hides menu/supplies |
+| `POST /shifts/<id>/supplies/claims/` `{line_key, quantity}` | Signup team or organizer | Claim part/all of a supplies line, first-come, partial quantities allowed; non-team 403 + `contribute_cta` (no payment handles) |
+| `POST /shifts/<id>/supplies/claims/<claim_id>/` `{action: release\|brought\|claimed}` | claiming family, host, or organizer | Release frees the claim; brought marks it done |
+| Shift payload | program member | `menu_mode`, `supply_claims` (first-come), `is_team_member`; `payment_handles` (host Zelle/Venmo/PayPal) for Signup team + organizers only, else null + `contribute_cta` to join as contributor to claim supplies or pay. Handles never in share cards, WhatsApp, captions, or public payloads |
+| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities (only when `menu_mode=in_app`), host, spots; address only host/accepted/coordinator; never payment handles |
 | `GET /parties/<id>/join-requests/list/` | host/coordinator | Join requests (POST join + accept/decline as before, host-only) |
 | `POST /photos/` (multipart) , `GET /photos/?party=&shift=&delivery_run=` | member/coordinator | Consent required; program-scoped list |
 | `GET /recognition/queue/?shelter=&status=` | coordinator (own shelter) / supervisor | Approval queue |
@@ -497,3 +511,36 @@ open conflict instead of spamming new ones.
 - `POST /api/v1/me/profile-picture/` (multipart `picture`,
   JPEG/PNG/WebP, max 5 MB) and `DELETE` same path: own optional
   profile picture, Profile page only. Minors: `403`.
+
+
+## Telemetry Phase A (diagnostics, usage, organizer dashboard)
+
+- `POST /api/v1/telemetry/errors/` (signed in) — one JS crash
+  report `{error_type, message?, stack?, screen?, app_version?,
+  build_number?, ota_update_id?, platform?, os_version?}`. Stored
+  scrubbed (`log_scrub`) with a server-computed hashed family id;
+  phone-shaped structured fields rejected `400`; rate-limited per
+  family (`TELEMETRY_ERROR_RATE_LIMIT_PER_HOUR`, default 60).
+  Diagnostics opt-out: `202 {accepted: 0, opted_out: true}`, nothing
+  stored. Success: `202 {accepted: 1}`.
+- `POST /api/v1/telemetry/events/` (signed in) — batch
+  `{events: [{event, screen?, properties?, occurred_at?}], app_version?,
+  build_number?, ota_update_id?, platform?}`, max 100. Event names
+  and property keys (`screen|endpoint|status|source|role`) are
+  allowlists; non-allowlisted events/properties are rejected/dropped
+  and counted. Returns `202 {accepted, rejected}` (plus
+  `opted_out: true` when diagnostics are off). Rate limit default
+  600/hour/family (`TELEMETRY_EVENT_RATE_LIMIT_PER_HOUR`).
+- `GET /api/v1/organizer/health-usage/?days=7|30&shelter_id=<uuid>`
+  (organizer/coordinator only) — aggregates only: crash-free %,
+  JS error count, API p50/p95 + 5xx rate (from aggregated
+  `RequestStat` route-pattern rows), invite funnel by source with
+  accept rate and median time to accept, Signup host/contributor/
+  delivery fill by shelter, alternate-date and generic-link
+  conversion, WhatsApp sent/failed by template, OTP
+  requested/verified rate, active families per week, build/OTA
+  distribution, stale-version families, top JS errors. Cron
+  last-run is reported as `not_tracked` until job-run recording
+  exists; `/healthz/` stays the live health probe.
+- Retention: `python manage.py cleanup_telemetry` deletes
+  telemetry older than 90 days; run daily from cron.

@@ -39,6 +39,8 @@ NEVER_MIRROR_REFERENCES = {"otp", "channel_test"}
 TITLES = {
     "intro": "Welcome to Annalakshmi",
     "offer": "A Signup is available for your family",
+    "signup_invite": "A Signup is available for your family",
+    "invite_expired": "Signup invite expired",
     "confirmed": "Signup update",
     "reminder_1month": "Signup reminder",
     "reminder_1week": "Signup reminder this week",
@@ -59,6 +61,9 @@ ACTION_LABELS = {
     ("intro", "leave"): "Leave program",
     ("offer", "accept"): "Yes, we can serve",
     ("offer", "decline"): "Not available",
+    ("signup_invite", "accept"): "Yes, we can serve",
+    ("signup_invite", "other_date"): "Other date",
+    ("signup_invite", "skip"): "Skip",
     ("reminder_1month", "confirm"): "Confirm",
     ("reminder_1month", "substitute"): "Need substitute",
     ("reminder_1week", "confirm"): "Confirm",
@@ -107,7 +112,8 @@ def _actions_from_payload(payload):
 
 
 def _deep_link(kind, reference_type, reference_id):
-    if kind in ("offer", "reminder_1month", "reminder_1week",
+    if kind in ("offer", "signup_invite", "invite_expired",
+                "reminder_1month", "reminder_1week",
                 "replacement"):
         return {"route": "signups", "params": {"filter": "needs"}}
     if kind in ("confirmed", "service_completed", "signup_confirmed"):
@@ -216,7 +222,8 @@ def visible_notifications(user):
         # Family rows addressed to a family member's login are
         # still family business; organizer-only kinds are not.
         query |= Q(family_id=family_id,
-                   kind__in=["offer", "confirmed", "reminder_1month",
+                   kind__in=["offer", "signup_invite", "confirmed",
+                      "reminder_1month",
                              "reminder_1week", "replacement",
                              "party_join", "service_completed",
                              "intro", "family_invite", "family_join",

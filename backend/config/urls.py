@@ -33,6 +33,11 @@ from apps.core.admin_views import (
     MergeDuplicatesView,
     NotificationLogsView,
 )
+from apps.core.telemetry_views import (
+    ClientErrorIngestView,
+    OrganizerHealthUsageView,
+    TelemetryEventIngestView,
+)
 from apps.families.join_views import (
     FamilyJoinRequestActionView,
     FamilyJoinRequestCreateView,
@@ -127,6 +132,12 @@ from apps.shifts.exception_views import (
     ShiftExceptionView,
     WaitingForPicsNudgeView,
 )
+from apps.shifts.invite_link_views import (
+    InviteLinkActionView,
+    InviteLinkLandingView,
+    InviteLinkRedeemView,
+    ShiftInviteLinksView,
+)
 from apps.shifts.role_views import (
     ApplicationActionView,
     ApplicationWithdrawView,
@@ -139,6 +150,7 @@ from apps.shifts.role_views import (
     ShiftAssignView,
     ShiftCreateView,
     ShiftDetailView,
+    ShiftInvitesView,
 )
 from apps.shifts.simulation_views import (
     SimulationLinkRevokeView,
@@ -166,6 +178,8 @@ from apps.shifts.views import (
     SignupMenuView,
     SignupPostView,
     SignupSuppliesView,
+    SignupSupplyClaimActionView,
+    SignupSupplyClaimsView,
     WaitlistGoneView,
 )
 
@@ -306,6 +320,14 @@ api = [
     # redirects here, we redirect on to the app deep link.
     path("meta/connect/callback/", MetaConnectCallbackView.as_view(),
          name="meta-connect-callback"),
+    # Telemetry Phase A ($0): scrubbed crash/event ingest (signed in,
+    # hashed family id, opt-out respected) + organizer dashboard.
+    path("telemetry/errors/", ClientErrorIngestView.as_view(),
+         name="telemetry-errors"),
+    path("telemetry/events/", TelemetryEventIngestView.as_view(),
+         name="telemetry-events"),
+    path("organizer/health-usage/", OrganizerHealthUsageView.as_view(),
+         name="organizer-health-usage"),
     path("auth/otp/request/", OTPRequestView.as_view(), name="otp-request"),
     path("auth/otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
@@ -396,6 +418,22 @@ api = [
     path("shifts/generate/", ShiftGenerateView.as_view(), name="shift-generate"),
     path("shifts/create/", ShiftCreateView.as_view(), name="shift-create"),
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),
+    path("shifts/<uuid:shift_id>/invites/",
+         ShiftInvitesView.as_view(), name="shift-invites"),
+    # Generic organizer invite links (Phase 4): coordinator CRUD
+    # per Signup, public landing, signed-in redemption.
+    path("shifts/<uuid:shift_id>/invite-links/",
+         ShiftInviteLinksView.as_view(), name="shift-invite-links"),
+    path("invite-links/<uuid:link_id>/revoke/",
+         InviteLinkActionView.as_view(action="revoke"),
+         name="invite-link-revoke"),
+    path("invite-links/<uuid:link_id>/rotate/",
+         InviteLinkActionView.as_view(action="rotate"),
+         name="invite-link-rotate"),
+    path("invite-links/<str:raw_token>/",
+         InviteLinkLandingView.as_view(), name="invite-link-landing"),
+    path("invite-links/<str:raw_token>/redeem/",
+         InviteLinkRedeemView.as_view(), name="invite-link-redeem"),
     path("shifts/<uuid:shift_id>/assign/",
          ShiftAssignView.as_view(action="assign"), name="shift-assign"),
     path("shifts/<uuid:shift_id>/unassign/",
@@ -408,6 +446,11 @@ api = [
          SignupMenuView.as_view(), name="sunday-menu"),
     path("shifts/<uuid:shift_id>/supplies/",
          SignupSuppliesView.as_view(), name="sunday-supplies"),
+    path("shifts/<uuid:shift_id>/supplies/claims/",
+         SignupSupplyClaimsView.as_view(), name="signup-supply-claims"),
+    path("shifts/<uuid:shift_id>/supplies/claims/<uuid:claim_id>/",
+         SignupSupplyClaimActionView.as_view(),
+         name="signup-supply-claim-action"),
     path("shifts/<uuid:shift_id>/nudge/",
          WaitingForPicsNudgeView.as_view(), name="shift-nudge"),
     path("shifts/<uuid:shift_id>/exception/",

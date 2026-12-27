@@ -37,10 +37,7 @@ class ProgramSerializer(serializers.ModelSerializer):
         model = Program
         fields = ["id", "name", "slug", "description", "city", "region",
                   "brand_name", "tagline", "logo_url", "is_active",
-                  "auto_scheduling_enabled", "auto_gap_days",
-                  "auto_max_cooks_per_quarter",
-                  "auto_confirmation_wait_days",
-                  "auto_reminder_cadence_days", "test_phone_numbers",
+                  "auto_scheduling_enabled", "test_phone_numbers",
                   "is_default", "signup_url", "shelter_count",
                   "member_family_count", "volunteer_count",
                   "volunteer_count_visible", "my_role", "roles",
@@ -171,7 +168,7 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     whatsapp_opt_in_status = serializers.SerializerMethodField()
     whatsapp_scheduling_mode = serializers.SerializerMethodField()
     # Auto-scheduling: organizer-set mode + main shelter, the Signup
-    # currently offered, and the one-week eligibility date. Visible
+    # currently offered, and the last-service date (no eligibility wait). Visible
     # to organizers on the members list and to the volunteer on
     # their own join response.
     auto_scheduling = serializers.SerializerMethodField()
@@ -411,6 +408,7 @@ class ChannelConfigSerializer(serializers.ModelSerializer):
             "whatsapp_business_account_id", "whatsapp_display_number",
             "whatsapp_api_version", "whatsapp_template_language",
             "whatsapp_otp_template", "whatsapp_offer_template",
+            "whatsapp_signup_invite_template",
             "whatsapp_confirmed_template", "whatsapp_reminder_1month_template",
             "whatsapp_reminder_1week_template", "whatsapp_recognition_template",
             "whatsapp_family_invite_template",

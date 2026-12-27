@@ -55,22 +55,10 @@ class Program(TimeStampedUUIDModel):
     is_active = models.BooleanField(default=True, db_index=True)
     is_default = models.BooleanField(
         default=False, help_text="Fallback program for legacy links/rows.")
-    # Organizer auto-scheduling defaults. Family overrides live on
-    # WhatsAppOptIn (null = use these). Program off pauses all
-    # auto-offers; families stay enabled for when it resumes.
+    # Program auto-scheduling kill switch (Phase 2: the only auto
+    # knob left; gap/cap/wait/cadence deleted). Off pauses all
+    # auto invites; organizer invites and manual signup still work.
     auto_scheduling_enabled = models.BooleanField(default=True)
-    auto_gap_days = models.PositiveSmallIntegerField(
-        default=7, help_text="Days after a cooking party before the "
-        "next auto-offer.")
-    auto_max_cooks_per_quarter = models.PositiveSmallIntegerField(
-        default=0, help_text="Max auto-scheduled cooks per family "
-        "per calendar quarter (0 = no limit).")
-    auto_confirmation_wait_days = models.PositiveSmallIntegerField(
-        default=3, help_text="Days an offer waits for a reply before "
-        "expiring.")
-    auto_reminder_cadence_days = models.PositiveSmallIntegerField(
-        default=1, help_text="Remind about a waiting offer every N "
-        "days (0 = no reminders).")
     # Organizer-controlled test numbers: prefilled sign-in code, no
     # WhatsApp sent. In production ONLY numbers on this explicit
     # list get that treatment; staging/local also accept the
@@ -262,6 +250,10 @@ class ProgramChannelConfig(TimeStampedUUIDModel):
     # Template names are per WhatsApp account; blank = env/default name.
     whatsapp_otp_template = models.CharField(max_length=120, blank=True)
     whatsapp_offer_template = models.CharField(max_length=120, blank=True)
+    # signup_invite Utility template name, set only once Meta
+    # approves it; blank = fall back to the offer template.
+    whatsapp_signup_invite_template = models.CharField(
+        max_length=120, blank=True)
     whatsapp_confirmed_template = models.CharField(max_length=120, blank=True)
     whatsapp_reminder_1month_template = models.CharField(max_length=120, blank=True)
     whatsapp_reminder_1week_template = models.CharField(max_length=120, blank=True)

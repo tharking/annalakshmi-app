@@ -42,13 +42,14 @@ import {
   type PermissionKind,
 } from '../utils/permissions';
 import { GuestAskForm } from './MainScreens';
+import { setDiagnosticsOptedOut } from '../utils/telemetry';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
 const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
 const ROLE_LABEL: Record<ShiftRole, string> = {
-  cook: 'Cook', delivery: 'Deliver', cook_delivery: 'Cook and deliver',
+  cook: 'Host', contributor: 'Contributor', delivery: 'Deliver', cook_delivery: 'Host and deliver',
 };
 const roleLabel = (role?: string | null) => (
   role && role in ROLE_LABEL ? ROLE_LABEL[role as ShiftRole] : '');
@@ -84,6 +85,8 @@ export function MySheltersScreen() {
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
   const [busyId, setBusyId] = useState<string | undefined>();
+  const [zip, setZip] = useState<string | undefined>();
+  const [zipBusy, setZipBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
@@ -126,6 +129,35 @@ export function MySheltersScreen() {
         family picks its main shelter and turns
         auto-scheduling on or off below, no approval needed.
       </Text>
+      {isVolunteer ? (
+        <Card>
+          <Text style={typography.heading}>Shelters we can serve</Text>
+          <Text style={typography.body}>
+            Pick one or more shelters below. Invites only come for
+            shelters you picked. Pick none and add your home ZIP,
+            and invites come for the shelter closest to you. Your
+            ZIP is never shown to other volunteers.
+          </Text>
+          <TextField label="Home ZIP code (optional)"
+            value={zip ?? family.data?.home_zip ?? ''}
+            onChangeText={(v) => setZip(v.replace(/[^0-9]/g, '').slice(0, 5))}
+            keyboardType="number-pad" maxLength={5}
+            placeholder="98012" />
+          <Button title="Save ZIP" variant="secondary" loading={zipBusy}
+            onPress={async () => {
+              setZipBusy(true); setError(undefined);
+              try {
+                await api.updateMyFamily({
+                  home_zip: (zip ?? family.data?.home_zip ?? '').trim(),
+                });
+                await family.reload();
+                setNotice('ZIP saved. Closest shelter is used only '
+                  + 'when you have picked no shelters.');
+              } catch (e) { setError(errText(e, 'ZIP did not save.')); }
+              finally { setZipBusy(false); }
+            }} />
+        </Card>
+      ) : null}
       {isVolunteer && !mappings.loading ? (
         <AutoSchedulingStatusCard
           info={family.data?.auto_scheduling}
@@ -1074,7 +1106,8 @@ export function FamilyProfileScreen() {
   const [whatsappEnabled, setWhatsappEnabled] =
     useState<boolean | undefined>();
   const [form, setForm] = useState({
-    name: '', home_address: '',
+    name: '', home_address: '', zelle_handle: '', venmo_handle: '',
+    paypal_handle: '', payment_display_name: '',
   });
   const [yourName, setYourName] = useState('');
   // One number per person: their mobile is their WhatsApp. There is
@@ -1083,7 +1116,7 @@ export function FamilyProfileScreen() {
     name: string; phone: string; is_minor: boolean;
   }>>({});
   const [consent, setConsent] = useState({
-    hide_phone: false, no_tagging: false,
+    hide_phone: false, no_tagging: false, diagnostics_off: false,
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -1096,6 +1129,10 @@ export function FamilyProfileScreen() {
         // Never prefill the placeholder: prompt for the real name.
         name: isPlaceholderFamilyName(f.name) ? '' : (f.name ?? ''),
         home_address: f.home_address ?? '',
+        zelle_handle: f.zelle_handle ?? '',
+        venmo_handle: f.venmo_handle ?? '',
+        paypal_handle: f.paypal_handle ?? '',
+        payment_display_name: f.payment_display_name ?? '',
       });
       setYourName(isPlaceholderPersonName(user?.name)
         ? '' : (user?.name ?? ''));
@@ -1122,11 +1159,15 @@ export function FamilyProfileScreen() {
 
   useEffect(() => {
     if (consentMember) {
-      const next = { hide_phone: false, no_tagging: false };
+      const next = {
+        hide_phone: false, no_tagging: false, diagnostics_off: false,
+      };
       for (const c of consentMember.consents ?? []) {
         if (c.kind in next) next[c.kind as keyof typeof next] = c.granted;
       }
       setConsent(next);
+      // Device gate matches the saved choice immediately.
+      setDiagnosticsOptedOut(next.diagnostics_off);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consentMember?.id, family.data]);
@@ -1259,6 +1300,22 @@ export function FamilyProfileScreen() {
         <TextField label="Home address (for hosting; shared only after you accept a family who asked to join)"
           value={form.home_address}
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
+        <Text style={typography.small}>
+          Payment details for supply contributions. Shown only to
+          your Signup team and organizers, never publicly or on
+          WhatsApp.
+        </Text>
+        <TextField label="Zelle (email or phone, optional)"
+          value={form.zelle_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, zelle_handle: v }))} />
+        <TextField label="Venmo (optional)" value={form.venmo_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, venmo_handle: v }))} />
+        <TextField label="PayPal (optional)" value={form.paypal_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, paypal_handle: v }))} />
+        <TextField label="Name on payment account (optional)"
+          value={form.payment_display_name}
+          onChangeText={(v) => setForm(
+            (f) => ({ ...f, payment_display_name: v }))} />
         <Button title="Save" loading={busy}
           onPress={() => void act(async () => {
             if (isPlaceholderFamilyName(form.name)) {
@@ -1276,6 +1333,10 @@ export function FamilyProfileScreen() {
             await api.updateMyFamily({
               name: form.name.trim(),
               home_address: form.home_address.trim(),
+              zelle_handle: form.zelle_handle.trim(),
+              venmo_handle: form.venmo_handle.trim(),
+              paypal_handle: form.paypal_handle.trim(),
+              payment_display_name: form.payment_display_name.trim(),
             });
             return 'Saved. Names updated everywhere.';
           }, 'family')} />
@@ -1386,7 +1447,7 @@ export function FamilyProfileScreen() {
         <Card>
           <Text style={typography.heading}>My privacy choices</Text>
           <Text style={typography.small}>
-            Both choices are off by default: your number is visible
+            All choices are off by default: your number is visible
             to your Signup team and organizers, and tagging in
             thank-you posts is allowed. Turn a choice on to opt
             out, then tap Save. Only you can change your choices.
@@ -1402,6 +1463,8 @@ export function FamilyProfileScreen() {
               'Off: the Signup team can see the number. Organizers can always see it to coordinate.'],
             ['no_tagging', 'Do not tag me in thank-you posts',
               'Off: tagging is allowed. Facebook / Instagram usernames are never collected.'],
+            ['diagnostics_off', 'Do not send app diagnostics',
+              'Off: the app sends crash reports and simple usage totals (screens opened, Signups, invites) so organizers can fix problems. Never your number, name, address, messages, or payment details. On: nothing is sent.'],
           ] as const).map(([key, label, description]) => (
             <ToggleRow key={key} label={label} description={description}
               value={consent[key]}
@@ -1410,6 +1473,7 @@ export function FamilyProfileScreen() {
           <Button title="Save" loading={busy}
             onPress={() => void act(async () => {
               await api.updateMemberConsents(consentMember.id!, consent);
+              setDiagnosticsOptedOut(consent.diagnostics_off);
               return 'Privacy choices saved.';
             }, 'privacy')} />
           {sectionNotice('privacy')}
