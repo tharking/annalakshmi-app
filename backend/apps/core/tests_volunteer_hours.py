@@ -1,0 +1,47 @@
+from django.contrib.auth import get_user_model
+from rest_framework.test import APITestCase
+
+from apps.families.models import FamilyMember, VolunteerHours
+
+from .tests import join_program, make_family
+
+
+class VolunteerHoursTests(APITestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(phone="+14255550101")
+        self.family, self.me = make_family("Maple", phone="+14255550101", user=self.user)
+        join_program(self.family)
+        self.child = FamilyMember.objects.create(
+            family=self.family, name="Kid", is_minor_override=True)
+        self.staff = User.objects.create_user(
+            phone="+14255550102", is_staff=True)
+        other = User.objects.create_user(phone="+14255550103")
+        make_family("Cedar", phone="+14255550103", user=other)
+        self.other = other
+
+    def submit(self, user, member):
+        self.client.force_authenticate(user)
+        return self.client.post("/api/v1/volunteer-hours/", {
+            "member": str(member.pk), "date": "2026-01-04",
+            "hours": "2.0", "description": "Cooking"})
+
+    def review(self, user, entry_id):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            f"/api/v1/volunteer-hours/{entry_id}/approve/")
+
+    def test_submit_for_self_and_own_child(self):
+        self.assertEqual(self.submit(self.user, self.me).status_code, 201)
+        self.assertEqual(self.submit(self.user, self.child).status_code, 201)
+
+    def test_cannot_submit_for_another_family(self):
+        self.assertEqual(self.submit(self.other, self.me).status_code, 403)
+
+    def test_only_coordinator_approves_once(self):
+        entry = self.submit(self.user, self.me).data["id"]
+        self.assertEqual(self.review(self.user, entry).status_code, 403)
+        self.assertEqual(self.review(self.other, entry).status_code, 403)
+        self.assertEqual(self.review(self.staff, entry).status_code, 200)
+        self.assertEqual(self.review(self.staff, entry).status_code, 400)
+        self.assertEqual(VolunteerHours.objects.get().status, "approved")

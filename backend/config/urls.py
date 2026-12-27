@@ -41,6 +41,11 @@ from apps.families.join_views import (
     MyFamilyJoinRequestsView,
 )
 from apps.families.organizer_views import FamilyMergeView, OrphanCleanupView
+from apps.families.hours import (
+    PendingVolunteerHoursView,
+    ReviewVolunteerHoursView,
+    VolunteerHoursView,
+)
 from apps.families.views import (
     FamilyCreateView,
     FamilyMemberDetailView,
@@ -351,6 +356,12 @@ api = [
     path("families/me/join-requests/",
          FamilyJoinRequestsForMeView.as_view(),
          name="family-join-requests-for-me"),
+             path("volunteer-hours/", VolunteerHoursView.as_view()),
+    path("volunteer-hours/pending/", PendingVolunteerHoursView.as_view()),
+    path("volunteer-hours/<uuid:entry_id>/approve/",
+         ReviewVolunteerHoursView.as_view(decision="approved")),
+    path("volunteer-hours/<uuid:entry_id>/reject/",
+         ReviewVolunteerHoursView.as_view(decision="rejected")),
     path("families/me/", MyFamilyView.as_view(), name="family-me"),
     path("families/me/members/", FamilyMemberListCreateView.as_view(), name="member-create"),
     path("families/me/members/<uuid:member_id>/", FamilyMemberDetailView.as_view(),
