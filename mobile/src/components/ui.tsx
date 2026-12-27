@@ -613,15 +613,20 @@ function ConfirmHost() {
 
   const request = confirmQueue[0];
   const isActiveHost = confirmHosts[confirmHosts.length - 1] === hostId.current;
-  if (!request || !isActiveHost) return null;
-
+  // Hooks must run on every render, before the early return below:
+  // returning first and calling hooks only once a request arrives
+  // changes the hook count and crashes ("Rendered more hooks than
+  // during the previous render") the moment any confirm opens,
+  // e.g. Sign out on Profile.
   const titleRef = React.useRef<Text>(null);
   React.useEffect(() => {
+    if (!request || !isActiveHost) return;
     const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
     if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
     AccessibilityInfo.announceForAccessibility(
       `${request.title}. ${request.message}`);
-  }, [request.id]);
+  }, [request?.id, isActiveHost]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!request || !isActiveHost) return null;
   const cancel = () => settleConfirm(request, false);
   const confirm = () => settleConfirm(request, true);
   return (
