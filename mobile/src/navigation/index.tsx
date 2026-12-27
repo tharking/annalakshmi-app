@@ -260,13 +260,20 @@ export function RootNavigator() {
   //  family goes straight to their capabilities, no registration wall)
   const needsProgramSelection = Boolean(user) && hasAnyRole
     && rolePrograms.length > 1 && !programChosen;
+  // Each stack's initial screen stays FIRST in its stack. The
+  // conditional stacks share one NativeStackNavigator component,
+  // so the router/state carry across the sign-in transition and
+  // a later stack's initialRouteName is not re-read; when no
+  // route survives the switch, React Navigation falls back to
+  // the first route name. InviteLanding first therefore mounted
+  // it with no token right after sign-in (PR136 e2e smoke).
   return (
     <NavigationContainer ref={navigationRef}
       linking={user ? undefined : linking}>
       {!user ? (
         <AuthStack.Navigator screenOptions={headerOptions} initialRouteName="PublicSignup">
-          <AuthStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup', headerShown: false }} />
           <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi', headerShown: false }} />
+          <AuthStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup', headerShown: false }} />
           <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Continue', headerShown: false }} />
           <AuthStack.Screen name="OtpVerify" component={OtpVerifyScreen} options={{ title: 'WhatsApp code', headerShown: false }} />
         </AuthStack.Navigator>
@@ -277,10 +284,10 @@ export function RootNavigator() {
         </MainStack.Navigator>
       ) : !hasAnyRole ? (
         <OnboardingStack.Navigator screenOptions={headerOptions} initialRouteName="JoinProgram">
-          <OnboardingStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
             {() => <JoinProgramScreen onFinish={finishOnboarding} />}
           </OnboardingStack.Screen>
+          <OnboardingStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <OnboardingStack.Screen name="FamilyRegistration" options={{ title: 'Your family' }}>
             {({ navigation }) => (
               <FamilyRegistrationScreen navigation={navigation}
@@ -294,8 +301,8 @@ export function RootNavigator() {
         </OnboardingStack.Navigator>
       ) : (
         <MainStack.Navigator screenOptions={headerOptions} initialRouteName="Tabs">
-          <MainStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
+          <MainStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
