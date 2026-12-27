@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.families.models import FamilyMember, VolunteerHours
@@ -6,6 +7,7 @@ from apps.families.models import FamilyMember, VolunteerHours
 from .tests import join_program, make_family
 
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class VolunteerHoursTests(APITestCase):
     def setUp(self):
         User = get_user_model()
