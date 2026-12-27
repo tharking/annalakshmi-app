@@ -109,6 +109,14 @@ asking. Decline/withdraw change nothing.
   else sees a contribute-supplies/pay call to action without
   handles. Handles never appear in share cards, WhatsApp
   messages, post captions, or public APIs.
+- Generic invite links (Phase 4) are bearer links with a
+  hashed token, 7-day/Signup-date expiry, max uses, and
+  revoke/rotate. The public landing shows only date, shelter
+  names + meals, total meals, open roles, and host family
+  name: never a home or shelter address, phone, contact, or
+  payment handle. Blocked numbers are refused on redeem, and
+  every signed-in redemption attempt is audited for
+  organizers.
 - See [whatsapp-setup.md](whatsapp-setup.md) for platform setup.
 
 ## Photos and recognition

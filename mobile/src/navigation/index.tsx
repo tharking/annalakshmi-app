@@ -1,8 +1,11 @@
 import React from 'react';
-import { ActivityIndicator, Platform, View } from 'react-native';
+import {
+  ActivityIndicator, Linking, Platform, View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  NavigationContainer, getPathFromState, type LinkingOptions,
+  NavigationContainer, createNavigationContainerRef,
+  getPathFromState, type LinkingOptions, type ParamListBase,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -26,6 +29,7 @@ import {
   ClaimEventsScreen, DuplicateReviewsScreen, WhatsAppTrialBatchesScreen,
 } from '../screens/GuardrailScreens';
 import { SimulationLinksScreen } from '../screens/SimulationScreens';
+import { InviteLandingScreen } from '../screens/InviteLinkScreens';
 import {
   FamilyCleanupScreen, HistoryImportScreen,
 } from '../screens/OrganizerToolsScreens';
@@ -37,6 +41,9 @@ import { NotificationsScreen } from '../screens/NotificationScreens';
 import { registerForPushNotifications } from '../utils/push';
 import { colors, fonts } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
+import {
+  inviteTokenFromWebUrl, parseInviteToken,
+} from '../utils/inviteLink';
 import {
   replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
 } from '../utils/safeUrl';
@@ -74,10 +81,11 @@ const headerOptions = {
 const webOrigin = Platform.OS === 'web'
   ? (globalThis as { location?: { origin: string } }).location?.origin
   : undefined;
-const linking: LinkingOptions<AuthStackParamList> = {
+const linking: LinkingOptions<ParamListBase> = {
   prefixes: ['annalakshmi://', ...(webOrigin ? [webOrigin] : [])],
   config: {
     screens: {
+      InviteLanding: 'invite/:token',
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
       SignIn: 'signin', OtpVerify: 'verify',
     },
@@ -158,11 +166,19 @@ function MainTabs() {
   );
 }
 
+// Signed-in invite links cannot use the auth-only linking
+// config, so the token is captured (web URL / native deep link)
+// into pendingInvite and routed here once the main app mounts.
+const navigationRef = createNavigationContainerRef<ParamListBase>();
+
 export function RootNavigator() {
   const {
     user, restoring, hasAnyRole, rolePrograms, programChosen,
     finishOnboarding, setPendingSignup, pendingSignup,
+    pendingInvite, setPendingInvite,
   } = useAuth();
+  const routedInviteToken = React.useRef<string | undefined>(
+    undefined);
   // A signed-in user opening a signup link keeps the pending join:
   // parse the web pathname once and surface it on Home to join or
   // clear, instead of dropping it because linking is auth-only.
@@ -176,6 +192,12 @@ export function RootNavigator() {
       && fromUrl.programSlug !== pendingSignup.programSlug) {
       setPendingSignup(fromUrl);
     }
+    // Generic invite link (Phase 4): keep the token through
+    // sign-in/onboarding until it is redeemed or dismissed.
+    const inviteToken = inviteTokenFromWebUrl();
+    if (inviteToken && inviteToken !== pendingInvite?.token) {
+      setPendingInvite({ token: inviteToken });
+    }
     // Once on mount only: the URL does not change under us.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -186,7 +208,7 @@ export function RootNavigator() {
     if (Platform.OS !== 'web' || !user) return;
     const path = (globalThis as { location?: { pathname: string } })
       .location?.pathname ?? '';
-    if (/^\/(verify|signin|signup)(\/|$)/.test(path)) replaceWebUrl('/');
+    if (/^\/(verify|signin|signup|invite)(\/|$)/.test(path)) replaceWebUrl('/');
     else stripSensitiveWebUrl();
   }, [user]);
   // Linking rewrites the URL from state after mount; strip again
@@ -194,6 +216,32 @@ export function RootNavigator() {
   React.useEffect(() => {
     if (Platform.OS === 'web' && !user) stripSensitiveWebUrl();
   });
+  React.useEffect(() => {
+    const capture = (url?: string | null) => {
+      const token = parseInviteToken(url);
+      if (token) setPendingInvite({ token });
+    };
+    void Linking.getInitialURL().then(capture).catch(() => {});
+    const sub = Linking.addEventListener('url',
+      (event) => capture(event.url));
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // A pending invite routes to its landing once the signed-in
+  // main app is up (existing volunteer one-tap, or a new
+  // volunteer right after onboarding finishes). During
+  // onboarding it simply waits in pendingInvite.
+  React.useEffect(() => {
+    if (!user || !hasAnyRole || !pendingInvite?.token) return;
+    if (routedInviteToken.current === pendingInvite.token) return;
+    if (!navigationRef.isReady()) return;
+    routedInviteToken.current = pendingInvite.token;
+    navigationRef.navigate('InviteLanding',
+      { token: pendingInvite.token });
+  }, [user, hasAnyRole, pendingInvite]);
+  React.useEffect(() => {
+    if (!pendingInvite) routedInviteToken.current = undefined;
+  }, [pendingInvite]);
   React.useEffect(() => {
     // Never prompt on sign-in: only re-register an already-granted
     // device. The prompt lives behind the Push toggle.
@@ -212,11 +260,20 @@ export function RootNavigator() {
   //  family goes straight to their capabilities, no registration wall)
   const needsProgramSelection = Boolean(user) && hasAnyRole
     && rolePrograms.length > 1 && !programChosen;
+  // Each stack's initial screen stays FIRST in its stack. The
+  // conditional stacks share one NativeStackNavigator component,
+  // so the router/state carry across the sign-in transition and
+  // a later stack's initialRouteName is not re-read; when no
+  // route survives the switch, React Navigation falls back to
+  // the first route name. InviteLanding first therefore mounted
+  // it with no token right after sign-in (PR136 e2e smoke).
   return (
-    <NavigationContainer linking={user ? undefined : linking}>
+    <NavigationContainer ref={navigationRef}
+      linking={user ? undefined : linking}>
       {!user ? (
-        <AuthStack.Navigator screenOptions={headerOptions}>
+        <AuthStack.Navigator screenOptions={headerOptions} initialRouteName="PublicSignup">
           <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi', headerShown: false }} />
+          <AuthStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup', headerShown: false }} />
           <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Continue', headerShown: false }} />
           <AuthStack.Screen name="OtpVerify" component={OtpVerifyScreen} options={{ title: 'WhatsApp code', headerShown: false }} />
         </AuthStack.Navigator>
@@ -226,10 +283,11 @@ export function RootNavigator() {
             options={{ title: 'Choose where you serve' }} />
         </MainStack.Navigator>
       ) : !hasAnyRole ? (
-        <OnboardingStack.Navigator screenOptions={headerOptions}>
+        <OnboardingStack.Navigator screenOptions={headerOptions} initialRouteName="JoinProgram">
           <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
             {() => <JoinProgramScreen onFinish={finishOnboarding} />}
           </OnboardingStack.Screen>
+          <OnboardingStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <OnboardingStack.Screen name="FamilyRegistration" options={{ title: 'Your family' }}>
             {({ navigation }) => (
               <FamilyRegistrationScreen navigation={navigation}
@@ -242,8 +300,9 @@ export function RootNavigator() {
           </OnboardingStack.Screen>
         </OnboardingStack.Navigator>
       ) : (
-        <MainStack.Navigator screenOptions={headerOptions}>
+        <MainStack.Navigator screenOptions={headerOptions} initialRouteName="Tabs">
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
+          <MainStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />

@@ -171,6 +171,23 @@ removed; only `Program.auto_scheduling_enabled` (kill switch)
 remains. `ProgramChannelConfig.whatsapp_signup_invite_template`
 holds the approved invite template name once Meta approves it.
 
+### SignupInviteLink / SignupInviteLinkRedemption (Phase 4)
+
+Generic organizer share link for one primary Signup:
+`token_hash` (SHA-256 only; raw token shown once at
+create/rotate), `shift` (primary), `program`, `role_intent`
+(any/host/contributor/delivery), `label`, `expires_at`
+(default min(7 days, Signup date end)), `max_uses` (default
+10), `uses`, `revoked_at`, `created_by`. Status
+(active/expired/revoked/exhausted) is derived. Redemption
+claims a use with a conditional update inside the team-join
+transaction, so max uses cannot be overshot and a filled role
+burns no use. Every signed-in attempt writes a
+`SignupInviteLinkRedemption` audit row (family, role, outcome
+accepted/already_team/blocked/role_filled/link_inactive,
+`joined_program`, offer); a non-member family joins the
+program on redemption (`joined_via=invite_link`).
+
 
 An offer of a shift (plus alternates) to a family. The fairness record.
 

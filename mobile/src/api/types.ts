@@ -1193,3 +1193,39 @@ export interface ShiftInvitesPayload {
   skipped?: { family_id: Id; family_name?: string; reason: string }[];
   warning?: string;
 }
+
+/** Generic organizer invite link (Phase 4). */
+export type InviteLinkRoleIntent =
+  'any' | 'host' | 'contributor' | 'delivery';
+export type InviteLinkStatus =
+  'active' | 'expired' | 'revoked' | 'exhausted';
+export interface InviteLinkRedemption {
+  id: Id; family_id?: Id | null; family_name?: string | null;
+  role?: string | null; outcome: string;
+  joined_program?: boolean; created_at: string;
+}
+export interface InviteLink {
+  id: Id; shift_id: Id;
+  role_intent: InviteLinkRoleIntent; label?: string;
+  status: InviteLinkStatus; expires_at: string;
+  max_uses: number; uses: number; remaining_uses: number;
+  revoked_at?: string | null; created_by?: string | null;
+  created_at: string; redemptions: InviteLinkRedemption[];
+  /** One-time only, in the create/rotate response. */
+  token?: string; url?: string; deep_link?: string;
+}
+export interface InviteLinkLanding {
+  date: string;
+  shelters: { name: string; meals_needed: number }[];
+  total_meals: number;
+  open_roles: string[];
+  host_family_name?: string | null;
+  role_intent: InviteLinkRoleIntent;
+  label?: string; status: InviteLinkStatus; expires_at: string;
+}
+export interface InviteLinkRedeemResult {
+  detail: string; shift_id: Id; date: string; shelter_name: string;
+  role?: string | null; offer_id?: Id | null;
+  already_team: boolean; joined_program: boolean;
+  link_status: InviteLinkStatus; uses: number; max_uses: number;
+}

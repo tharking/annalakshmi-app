@@ -105,6 +105,15 @@ Monorepo:
   are serializer-gated to the Signup team + organizers only;
   others get a contribute CTA without handles. Never put
   handles in share cards, WhatsApp, captions, or public APIs.
+- **Generic invite link (Phase 4):** organizer share link per
+  Signup, role intent any/host/contributor/delivery, defaults
+  7-day expiry (or Signup date) and 10 uses, hashed token,
+  revoke/rotate, redemption audit. Public landing shows date,
+  shelters, total meals, open roles, host family name only:
+  never address/phone/payment. Redeem joins the team via
+  instant confirmation (source=link); a non-member family
+  joins the program on redeem; blocked refused; filled role
+  offers contributor/alternate, never a waitlist.
 - **Terminology is Signups** (Kamal, Dec 24 2026): people host a
   signup, join an existing signup, or sign up to deliver. Do not
   call the entity a "Sunday" in UI/messages/docs; Sunday remains
