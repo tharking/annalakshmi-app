@@ -1017,8 +1017,6 @@ export function VolunteerDetailScreen(
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [autoBusy, setAutoBusy] = useState(false);
-  const [autoCfg, setAutoCfg] = useState({ gap: '', maxQuarter: '',
-    wait: '', cadence: '' });
   const [autoNotice, setAutoNotice] = useState<string | undefined>();
   const [autoError, setAutoError] = useState<string | undefined>();
   // Family members section: one member form at a time
@@ -1047,12 +1045,6 @@ export function VolunteerDetailScreen(
         name: d.name ?? '',
         primary_name: d.primary_name ?? '', primary_phone: d.primary_phone ?? '',
       });
-      const ov = d.auto_scheduling?.config_overrides ?? {};
-      const show = (v?: number | null) => (v == null ? '' : String(v));
-      setAutoCfg({ gap: show(ov.gap_days),
-        maxQuarter: show(ov.max_cooks_per_quarter),
-        wait: show(ov.confirmation_wait_days),
-        cadence: show(ov.reminder_cadence_days) });
     }
   }, [detail.data]);
 
@@ -1173,31 +1165,6 @@ export function VolunteerDetailScreen(
         'Family member was not removed. Nothing was changed.'));
     } finally { setMemberBusy(false); }
   };
-  const saveAutoConfig = async () => {
-    if (!slug) return;
-    const parse = (v: string) => {
-      if (!v.trim()) return null;
-      const n = Number(v);
-      if (!Number.isInteger(n) || n < 0 || n > 365) {
-        throw new Error('Numbers must be whole, 0 to 365, or blank.');
-      }
-      return n;
-    };
-    setAutoBusy(true); setAutoError(undefined); setAutoNotice(undefined);
-    try {
-      await api.setFamilyAutoConfig(slug, familyId, {
-        gap_days: parse(autoCfg.gap),
-        max_cooks_per_quarter: parse(autoCfg.maxQuarter),
-        confirmation_wait_days: parse(autoCfg.wait),
-        reminder_cadence_days: parse(autoCfg.cadence),
-      });
-      setAutoNotice('Family numbers saved.');
-      await detail.reload();
-    } catch (e) {
-      setAutoError(errText(e, 'Family numbers were not saved.'));
-    } finally { setAutoBusy(false); }
-  };
-
   /** Explicit organizer switch for auto-scheduling (off by
    * default). Turning on requires picking the main shelter first
    * and confirming a summary; turning off keeps manual picking. */
@@ -1215,18 +1182,6 @@ export function VolunteerDetailScreen(
         + 'are the ones offered automatically.');
       return;
     }
-    const lastParty = lastSuccessfulCookingPartyDate({
-      serviceRecords: history.data?.service_records,
-      pastOffers: history.data?.past_shifts,
-      fallback: detail.data?.last_successful_cooking_party_date
-        ?? detail.data?.whatsapp_opt_in
-          ?.last_successful_cooking_party_date,
-    });
-    const eligibleFrom = autoSchedulingEligibleFrom({
-      info: detail.data?.auto_scheduling
-        ?? detail.data?.whatsapp_opt_in,
-      lastCookingPartyDate: lastParty,
-    });
     const ok = await confirmAction(
       turnOn ? 'Turn on auto-scheduling?' : 'Turn off auto-scheduling?',
       turnOn
@@ -1237,12 +1192,8 @@ export function VolunteerDetailScreen(
           + 'next open Signup. Nearby shelters that still need a '
           + 'family that Signup are grouped into the same cooking '
           + 'party when they accept.\n'
-          + (eligibleFrom
-            && eligibleFrom > new Date().toISOString().slice(0, 10)
-            ? `No offer before ${formatDate(eligibleFrom)} — one `
-              + 'week after their last successful cooking party.\n'
-            : 'No offer goes out before one week after their '
-              + 'last successful cooking party.\n')
+          + 'Families who have not served in the longest time '
+          + 'are invited first. Invites expire in 3 days.\n'
           + 'Nothing is booked without their reply. You can turn '
           + 'this off any time.'
         : `Family: ${familyName}\n`
@@ -1271,8 +1222,7 @@ export function VolunteerDetailScreen(
         no_open_sunday: 'There is no open Signup at the main '
           + 'shelter to offer yet.',
         no_open_sunday_on_or_after_eligibility_date:
-          'Open Signups fall inside the one-week wait, so none '
-          + 'was offered yet.',
+          'No open Signup could be offered yet.',
         unknown: 'WhatsApp agreement is still unknown, so no '
           + 'Signup message can be sent yet.',
         opted_out: 'They have opted out of WhatsApp messages, so '
@@ -1552,21 +1502,11 @@ export function VolunteerDetailScreen(
               onPress={() => void toggleAutoScheduling(true)} />
           </>
         )}
-        <Text style={typography.body}>This family only (blank = program default)</Text>
-        <TextField label="Gap after a cook (days)" value={autoCfg.gap}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAutoCfg((a) => ({ ...a, gap: v }))} />
-        <TextField label="Max cooks per quarter (0 = no limit)"
-          value={autoCfg.maxQuarter} keyboardType="number-pad"
-          onChangeText={(v) => setAutoCfg((a) => ({ ...a, maxQuarter: v }))} />
-        <TextField label="Wait for reply (days)" value={autoCfg.wait}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAutoCfg((a) => ({ ...a, wait: v }))} />
-        <TextField label="Remind every (days, 0 = never)"
-          value={autoCfg.cadence} keyboardType="number-pad"
-          onChangeText={(v) => setAutoCfg((a) => ({ ...a, cadence: v }))} />
-        <Button title="Save" variant="secondary" loading={autoBusy}
-          onPress={() => void saveAutoConfig()} />
+        <Text style={typography.small}>
+          Invites expire in 3 days with reminders on day 1 and
+          day 2. Families who have not served in the longest
+          time are invited first.
+        </Text>
       </Card>
       <Text style={typography.heading}>Signup history</Text>
       {history.loading ? <Loading />

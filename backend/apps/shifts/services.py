@@ -1,10 +1,13 @@
-"""Fair scheduling, shift generation, offers/alternates, reminders.
+"""Invite engine, shift generation, offers/alternates, reminders.
 
-Fairness idea (family-as-unit, target 2-3 services/year): prefer families
-who have served least in the rolling last 12 months, whose last service was
-longest ago, who prefer this shelter, and who are
-not in a post-decline cooldown. The score is explainable: every component
-is returned so a coordinator can see *why* a family ranks where it does.
+Phase 2 (Kamal, Dec 26 2026): one invite engine, three triggers
+(manual, organizer, shelter-driven daily auto). Auto tops future
+no-host Signups up to 3 pending invites from auto-ON families sorted
+by days since last Signup, longest (never served) first. No knobs,
+no decline cooldown, no ranking boosts: the only switch is the
+program auto-scheduling kill switch. Invites expire in 3 days with
+reminders on day 1 and day 2; decline/skip/expiry/cancel is terminal
+for that family + Signup (never re-invited).
 """
 import logging
 import math
@@ -35,48 +38,19 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
-DECLINE_COOLDOWN_DAYS = 30
-TARGET_MIN, TARGET_MAX = 2, 3
-# A family is eligible for an auto-scheduling offer for a Signup on
-# or after one week after its last successful cooking party.
-AUTO_SCHEDULING_ELIGIBILITY_DAYS = 7
+# Invite engine constants (fixed by spec, not organizer knobs).
+AUTO_PENDING_TARGET = 3
+INVITE_EXPIRY_DAYS = 3
+INVITE_REMINDER_DAYS = (1, 2)
 
 
 def auto_scheduling_config(program, family=None):
-    """Resolved auto-scheduling settings: family override (on the
-    WhatsAppOptIn record) wins over the organizer's program
-    defaults. Defaults preserve the original behaviour: gap 7 days,
-    no quarterly cap, 3-day confirmation wait, daily reminder."""
-    config = {
-        "program_enabled": True,
-        "gap_days": AUTO_SCHEDULING_ELIGIBILITY_DAYS,
-        "max_cooks_per_quarter": 0,
-        "confirmation_wait_days": 3,
-        "reminder_cadence_days": 1,
-    }
-    if program is not None:
-        config.update(
-            program_enabled=bool(program.auto_scheduling_enabled),
-            gap_days=program.auto_gap_days,
-            max_cooks_per_quarter=program.auto_max_cooks_per_quarter,
-            confirmation_wait_days=program.auto_confirmation_wait_days,
-            reminder_cadence_days=program.auto_reminder_cadence_days)
-    if program is not None and family is not None:
-        from apps.communications.optin import get_opt_in
-        record = get_opt_in(program, family)
-        if record is not None:
-            for key, field in (
-                    ("gap_days", "auto_gap_days"),
-                    ("max_cooks_per_quarter",
-                     "auto_max_cooks_per_quarter"),
-                    ("confirmation_wait_days",
-                     "auto_confirmation_wait_days"),
-                    ("reminder_cadence_days",
-                     "auto_reminder_cadence_days")):
-                value = getattr(record, field)
-                if value is not None:
-                    config[key] = value
-    return config
+    """The only remaining auto setting: the program kill switch.
+    Gap/cap/wait/cadence knobs and family overrides were deleted in
+    Phase 2; expiry is fixed at 3 days, reminders day 1 and day 2."""
+    return {"program_enabled": bool(
+        program is None or program.auto_scheduling_enabled)}
+
 
 _UNSET = object()
 
@@ -91,7 +65,7 @@ def last_successful_cooking_party_dates(program, family_ids, today=None):
     completed cooking party the family hosted or was accepted into,
     or a past Signup the family cooked for that reached the
     confirmed/waiting-for-pics/ready/completed stage. Delivery-only
-    service does not start the one-week wait. Future-dated records
+    service is not a cooking party. Future-dated records
     (a party-join record is written when the join is accepted,
     before the party) never count until their date arrives.
     """
@@ -176,40 +150,31 @@ def last_successful_cooking_party_date(program, family, today=None):
 
 def auto_scheduling_eligible_from_date(last_cooking_party_date,
                                        gap_days=None):
-    if last_cooking_party_date is None:
-        return None
-    return last_cooking_party_date + timedelta(
-        days=AUTO_SCHEDULING_ELIGIBILITY_DAYS if gap_days is None
-        else gap_days)
+    """No gap rule in Phase 2: recent families sort last naturally
+    by days since last Signup. Kept returning None so old clients
+    reading eligible_from see no wait."""
+    return None
 
 
 def auto_scheduling_eligibility(program, family, today=None,
                                 last_date=_UNSET):
-    """Eligibility fields (ISO dates) for organizer/volunteer APIs.
-
-    ``auto_scheduling_eligible_from`` is the earliest Signup date an
-    auto-scheduling offer may be for: last successful cooking party
-    + 7 days, or null when the family has not cooked yet (no wait).
-    ``is_eligible`` says whether that date has arrived as of today.
-    """
+    """Last-service dates for organizer/volunteer APIs. There is no
+    eligibility wait any more: is_eligible is always True and
+    eligible_from always null (fields kept for old OTA clients)."""
     today = today or timezone.localdate()
     if last_date is _UNSET:
         last_date = last_successful_cooking_party_date(
             program, family, today=today)
-    gap = auto_scheduling_config(program, family)["gap_days"]
-    eligible_from = auto_scheduling_eligible_from_date(last_date, gap)
     last_iso = last_date.isoformat() if last_date else None
-    eligible_iso = eligible_from.isoformat() if eligible_from else None
-    is_eligible = eligible_from is None or today >= eligible_from
     return {
         "last_successful_cooking_party_date": last_iso,
         "last_cooking_party_date": last_iso,
         "last_successful_service_date": last_iso,
-        "auto_scheduling_eligible_from": eligible_iso,
-        "eligible_from": eligible_iso,
-        "eligibility_date": eligible_iso,
-        "is_eligible": is_eligible,
-        "auto_scheduling_is_eligible": is_eligible,
+        "auto_scheduling_eligible_from": None,
+        "eligible_from": None,
+        "eligibility_date": None,
+        "is_eligible": True,
+        "auto_scheduling_is_eligible": True,
     }
 
 
@@ -270,7 +235,7 @@ def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
                             offered_offer=_UNSET, main_shelter=_UNSET):
     """One auto-scheduling shape for organizer and volunteer APIs:
     mode, main shelter, currently offered Signup, pending family
-    request, and the one-week eligibility date. The family or an
+    request, and the last-service date (no eligibility wait). The family or an
     organizer changes the mode; only an organizer sets the main
     shelter."""
     today = today or timezone.localdate()
@@ -309,29 +274,6 @@ def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
     config = auto_scheduling_config(program, family)
     payload["config"] = config
     payload["program_auto_scheduling_enabled"] = config["program_enabled"]
-    overrides = {}
-    if program is not None and family is not None:
-        from apps.communications.optin import get_opt_in
-        record = get_opt_in(program, family)
-        if record is not None:
-            overrides = {
-                "gap_days": record.auto_gap_days,
-                "max_cooks_per_quarter":
-                    record.auto_max_cooks_per_quarter,
-                "confirmation_wait_days":
-                    record.auto_confirmation_wait_days,
-                "reminder_cadence_days":
-                    record.auto_reminder_cadence_days,
-            }
-    payload["config_overrides"] = overrides
-    if program is not None:
-        payload["program_config"] = {
-            "gap_days": program.auto_gap_days,
-            "max_cooks_per_quarter": program.auto_max_cooks_per_quarter,
-            "confirmation_wait_days":
-                program.auto_confirmation_wait_days,
-            "reminder_cadence_days": program.auto_reminder_cadence_days,
-        }
     return payload
 
 
@@ -345,15 +287,17 @@ def _family_stats(family_ids, today):
 
 
 def rank_families(shelter=None, today=None, families=None):
-    """Return [{family, score, reasons, services_last_12m, last_served}] best-first."""
+    """Stale-first family order: days since last Signup descending,
+    never served first; tie-break fewer services in 12 months, then
+    name. No score boosts (mapped/preferred), no decline cooldown,
+    no upcoming penalty (Phase 2). Mapped-ineligible families for
+    this shelter are excluded. Returns [{family, score, reasons,
+    services_last_12m, last_served, days_since_last_signup,
+    manual_only, mapped_here, preferred_here}] best-first; score is
+    days since last Signup (9999 when never) for legacy callers."""
     today = today or timezone.localdate()
     qs = families if families is not None else Family.objects.filter(is_active=True)
     if shelter is not None and families is None:
-        # Volunteer is an explicit per-program membership, not inherent
-        # to having a login/family: only active member families of this
-        # shelter's program are ever ranked/offered its shifts. A
-        # supervisor/coordinator who is not a volunteer here (even with
-        # a family profile) never appears.
         from apps.programs.models import ProgramMembership
 
         here = set(ProgramMembership.objects.filter(
@@ -367,80 +311,48 @@ def rank_families(shelter=None, today=None, families=None):
 
         mappings = {m.family_id: m for m in ShelterVolunteer.objects.filter(
             shelter=shelter, is_active=True)}
-        # Mapped ineligible for this shelter: never offered its shifts.
         families = [f for f in families
                     if not (f.id in mappings and not mappings[f.id].eligible)]
     stats = _family_stats([f.id for f in families], today)
     last_cooking = (last_successful_cooking_party_dates(
         shelter.program, [f.id for f in families], today=today)
         if shelter is not None else {})
-    cooldown_since = timezone.now() - timedelta(days=DECLINE_COOLDOWN_DAYS)
-    recent_declines = set(ShiftOffer.objects.filter(
-        family_id__in=[f.id for f in families], status=ShiftOffer.Status.DECLINED,
-        responded_at__gte=cooldown_since).values_list("family_id", flat=True))
-    upcoming = set(ShiftOffer.objects.filter(
-        family_id__in=[f.id for f in families], status=ShiftOffer.Status.ACCEPTED,
-        shift__date__gte=today).exclude(
-        shift__status__in=[Shift.Status.CANCELLED,
-                           Shift.Status.COMPLETED]).values_list("family_id", flat=True))
-
     ranked = []
     for fam in families:
-        s = stats.get(fam.id, {})
-        services = s.get("services_12m") or 0
-        last = s.get("last_served")
-        days_since = (today - last).days if last else 999
-        score, reasons = 0.0, []
-        # Least-served first; below target gets a boost, above target a penalty.
-        score += (TARGET_MAX - services) * 40
-        reasons.append(f"{services} service(s) in last 12 months (target {TARGET_MIN}-{TARGET_MAX}/yr)")
-        score += min(days_since, 365) / 10.0
-        reasons.append("never served" if not last else f"last served {days_since} day(s) ago")
-        if shelter is not None:
-            mapping = mappings.get(fam.id)
-            if mapping is not None:
-                # Coordinator/volunteer shelter mapping outranks the
-                # generic fairness signals; preferred maps rank first.
-                score += 60
-                reasons.append(f"mapped volunteer for {shelter.name}")
-                if mapping.preferred:
-                    score += 40
-                    reasons.append(f"preferred volunteer for {shelter.name}")
-            if fam.preferred_shelter_id == shelter.id:
-                score += 25
-                reasons.append(f"prefers {shelter.name}")
-        if fam.id in recent_declines:
-            score -= 50
-            reasons.append(f"declined within {DECLINE_COOLDOWN_DAYS} days (cooldown)")
-        if fam.id in upcoming:
-            score -= 60
-            reasons.append("already has an upcoming accepted shift")
+        st = stats.get(fam.id, {})
+        services = st.get("services_12m") or 0
+        last = st.get("last_served")
+        days_since = (today - last).days if last else None
+        reasons = ["never served" if not last
+                   else f"last served {days_since} day(s) ago",
+                   f"{services} service(s) in last 12 months"]
         manual_only = False
         if shelter is not None:
             from apps.communications.optin import is_manual_only
 
             manual_only = is_manual_only(shelter.program, fam)
             if manual_only:
-                reasons.append(
-                    "auto-scheduling off (not enabled by an "
-                    "organizer, or opted out): never auto-offered, "
-                    "can manually pick shifts")
+                reasons.append("auto-scheduling off: organizer invite "
+                               "or manual signup only")
         mapping = mappings.get(fam.id) if shelter is not None else None
-        last_party = last_cooking.get(fam.id)
-        eligible_from = auto_scheduling_eligible_from_date(last_party)
-        if eligible_from is not None and eligible_from > today:
-            reasons.append(
-                "auto-scheduling eligible from "
-                f"{eligible_from.isoformat()} (one week after the "
-                "last successful cooking party)")
-        ranked.append({"family": fam, "score": round(score, 2), "reasons": reasons,
-                       "services_last_12m": services, "last_served": last,
-                       "manual_only": manual_only,
-                       "last_successful_cooking_party_date": last_party,
-                       "auto_scheduling_eligible_from": eligible_from,
-                       "mapped_here": bool(mapping and mapping.eligible),
-                       "preferred_here": bool(mapping and mapping.preferred)})
-    return sorted(ranked, key=lambda r: (-r["score"], r["family"].name))
+        ranked.append({
+            "family": fam,
+            "score": days_since if days_since is not None else 9999,
+            "reasons": reasons,
+            "services_last_12m": services,
+            "last_served": last,
+            "days_since_last_signup": days_since,
+            "never_served": last is None,
+            "manual_only": manual_only,
+            "last_successful_cooking_party_date": last_cooking.get(fam.id),
+            "auto_scheduling_eligible_from": None,
+            "mapped_here": bool(mapping and mapping.eligible),
+            "preferred_here": bool(mapping and mapping.preferred),
+        })
+    return sorted(ranked, key=lambda r: (
+        0 if r["never_served"] else 1,
+        -(r["days_since_last_signup"] or 0),
+        r["services_last_12m"], r["family"].name))
 
 
 def next_sundays(start, count):
@@ -508,158 +420,84 @@ def offer_shift_to_next_family(shift, exclude_family_ids=()):
 
 
 def offer_shift_with_report(shift, exclude_family_ids=()):
-    """Offer an open shift, preferring this shelter's mapped
-    families, and report who was offered / who was skipped and why.
-
-    Order: mapped-here families first (then fairness score), then
-    everyone else. Blocked families and families who cannot receive
-    a WhatsApp offer are skipped, never silently offered an
-    unreachable signup.
-    """
-    from apps.communications.optin import can_send_business_message
+    """Auto-invite the stalest eligible auto-ON family to this
+    Signup (one of the top-up-to-3 pending invites) and report who
+    was invited / skipped and why. Kept for the generate-signups
+    organizer action; the daily cron tops up to 3."""
     from apps.core.utils import display_name
 
-    ranked = [r for r in rank_families(shelter=shift.shelter)
-              if r["family"].id not in exclude_family_ids]
-    ranked.sort(key=lambda r: (
-        0 if r.get("mapped_here") else 1,
-        -r["score"], r["family"].name))
+    primary = primary_of(shift)
     report = {
-        "shelter_name": shift.shelter.name,
-        "date": shift.date.isoformat(),
+        "shelter_name": primary.shelter.name,
+        "date": primary.date.isoformat(),
         "offered": None,
         "skipped": [],
         "skipped_counts": {},
     }
+    if slot_family(primary, "cook") is not None:
+        report["skipped_counts"]["host_filled"] = 1
+        return None, report
+    if pending_invite_count(primary) >= AUTO_PENDING_TARGET:
+        report["skipped_counts"]["pending_cap_reached"] = 1
+        return None, report
+    candidates = [c for c in invite_candidates(primary, auto=True)
+                  if c["family"].id not in exclude_family_ids]
+    if candidates:
+        # Name mapped families passed over for the stalest invitee.
+        chosen_id = candidates[0]["family"].id
+        for row in rank_families(shelter=primary.shelter):
+            fam = row["family"]
+            if fam.id == chosen_id or fam.id in exclude_family_ids:
+                continue
+            reason = invite_ineligibility_reason(primary, fam, auto=True)
+            if reason:
+                report["skipped_counts"][reason] = \
+                    report["skipped_counts"].get(reason, 0) + 1
+                if row.get("mapped_here"):
+                    report["skipped"].append({
+                        "family_name": display_name(fam.name),
+                        "reason": reason, "reason_label": reason,
+                        "mapped_here": True})
+    if not candidates:
+        # Name why the stalest families were passed over.
+        for row in rank_families(shelter=primary.shelter)[:20]:
+            fam = row["family"]
+            if fam.id in exclude_family_ids:
+                continue
+            reason = invite_ineligibility_reason(primary, fam, auto=True)
+            if reason:
+                report["skipped_counts"][reason] = \
+                    report["skipped_counts"].get(reason, 0) + 1
+                if row.get("mapped_here"):
+                    report["skipped"].append({
+                        "family_name": display_name(fam.name),
+                        "reason": reason, "reason_label": reason,
+                        "mapped_here": True})
+        return None, report
+    created, _skipped = invite_families(
+        primary, [candidates[0]["family"]],
+        source=ShiftOffer.Source.AUTO)
+    if not created:
+        return None, report
+    from apps.shelters.models import ShelterVolunteer
 
-    def skip(cand, reason, label):
-        report["skipped_counts"][reason] = \
-            report["skipped_counts"].get(reason, 0) + 1
-        # Name the regulars the organizer expects to hear about;
-        # count the rest so the notice stays readable at 400 families.
-        if cand.get("mapped_here"):
-            report["skipped"].append({
-                "family_name": display_name(cand["family"].name),
-                "reason": reason, "reason_label": label,
-                "mapped_here": bool(cand.get("mapped_here")),
-            })
-
-    from apps.programs.access import family_blocked
-
-    for cand in ranked:
-        fam = cand["family"]
-        if family_blocked(shift.shelter.program, fam):
-            skip(cand, "number_blocked", "number is blocked from signups")
-            continue
-        if cand.get("manual_only"):
-            skip(cand, "manual_only",
-                 "auto-scheduling off or no main shelter set yet")
-            continue
-        eligible_from = cand.get("auto_scheduling_eligible_from")
-        if eligible_from is not None and shift.date < eligible_from:
-            # No auto-scheduling offer for a Signup before one week
-            # after the family's last successful cooking party.
-            skip(cand, "recent_cooking_party",
-                 "cooked recently; auto-scheduling eligible from "
-                 f"{eligible_from.isoformat()}")
-            continue
-        allowed, reason, _record = can_send_business_message(
-            shift.shelter.program, fam)
-        if not allowed:
-            skip(cand, reason, {
-                "opt_in_unknown": "auto-scheduling not turned on for them yet",
-                "opted_out": "turned off WhatsApp messages",
-                "opt_in_confirmation_required":
-                    "auto-scheduling not turned on for them yet",
-            }.get(reason, reason))
-            continue
-        if ShiftOffer.objects.filter(shift=shift, family=fam,
-                                     status__in=["offered", "accepted"]).exists():
-            skip(cand, "already_offered", "already offered this Signup")
-            continue
-        if has_terminal_invite(fam, shift):
-            skip(cand, "terminal_invite",
-                 "already declined or let an invite lapse for this Signup")
-            continue
-        offer = ShiftOffer.objects.create(
-            shift=shift, family=fam, source=ShiftOffer.Source.AUTO,
-            expires_at=invite_expires_at(shift))
-        shift.status = Shift.Status.OFFERED
-        shift.save(update_fields=["status", "updated_at"])
-        _notify_family(fam, settings.WHATSAPP_OFFER_TEMPLATE,
-                       f"Namaste {fam.name}! Would your family like to cook + deliver "
-                       f"for {shift.shelter.name} on Sunday {shift.date:%b %d}? "
-                       f"Reply YES to accept or NO and we will suggest 3 other Signups.",
-                       reference_id=offer.id, program=shift.shelter.program,
-                       template_kind="offer", shift=shift)
-        report["offered"] = {
-            "family_name": display_name(fam.name),
-            "mapped_here": bool(cand.get("mapped_here")),
-        }
-        return offer, report
-    return None, report
-
-
-def cooks_this_quarter(program, family, today=None):
-    """Successful + already-accepted cooks in today's calendar
-    quarter, for the max-cooks-per-quarter cap."""
-    today = today or timezone.localdate()
-    quarter_start = today.replace(
-        month=((today.month - 1) // 3) * 3 + 1, day=1)
-    quarter_end = (quarter_start.replace(year=quarter_start.year + 1)
-                   if quarter_start.month == 10 else
-                   quarter_start.replace(month=quarter_start.month + 3))
-    dates = set()
-    for when in ServiceRecord.objects.filter(
-            family=family, verified=True,
-            service_date__gte=quarter_start,
-            service_date__lt=quarter_end,
-            kind__in=[ServiceRecord.Kind.COOK_DELIVERY,
-                      ServiceRecord.Kind.COOKING_PARTY_HOST,
-                      ServiceRecord.Kind.COOKING_PARTY_JOIN,
-                      ServiceRecord.Kind.IMPORTED],
-            ).values_list("service_date", flat=True):
-        dates.add(when)
-    for when in ShiftOffer.objects.filter(
-            family=family,
-            status__in=[ShiftOffer.Status.ACCEPTED,
-                        ShiftOffer.Status.COMPLETED],
-            role__in=[ShiftOffer.Role.COOK,
-                      ShiftOffer.Role.COOK_DELIVERY],
-            shift__shelter__program=program,
-            shift__date__gte=quarter_start,
-            shift__date__lt=quarter_end,
-            ).values_list("shift__date", flat=True):
-        dates.add(when)
-    return len(dates)
+    report["offered"] = {
+        "family_name": display_name(created[0].family.name),
+        "mapped_here": ShelterVolunteer.objects.filter(
+            shelter=primary.shelter, family=created[0].family,
+            is_active=True, eligible=True).exists(),
+    }
+    return created[0], report
 
 
 @transaction.atomic
 def offer_next_open_sunday_to_family(program, family, main_shelter,
                                      actor=None, today=None):
-    """Offer this family the next open Signup at its main shelter.
-
-    Used when an organizer switches a family to auto-scheduling:
-    the earliest future Signup at the main shelter that still needs
-    a family, is not before the family's one-week eligibility date
-    (last successful cooking party + 7 days), and does not clash
-    with a Signup the family already holds or declined. WhatsApp
-    opt-in policy is checked first: unknown/opted-out families,
-    and families an organizer has not enabled auto-scheduling
-    for, are never offered an unreachable Signup. Accepting the
-    offer groups nearby unassigned shelters that Signup through the
-    existing accept path (accept_offer -> assign_family).
-
-    Returns {offer, created, reason, eligibility...}; ``offer`` is
-    the live pending offer when one exists or was created.
+    """When auto-scheduling is switched on for a family, invite it
+    to the earliest future no-host Signup at its main shelter that
+    still has pending-invite room (top-up-to-3). No gap, no cap,
+    no cooldown. Returns {offer, created, reason, eligibility...}.
     """
-    from apps.communications.optin import (
-        adult_contact,
-        can_send_business_message,
-        is_manual_only,
-    )
-    from apps.programs.models import ProgramMembership
-
     today = today or timezone.localdate()
     eligibility = auto_scheduling_eligibility(program, family, today=today)
     result = {"offer": None, "created": False, "reason": "",
@@ -669,7 +507,19 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         result.update(reason=reason, offer=offer, created=created)
         return result
 
+    if main_shelter is None:
+        return done("no_main_shelter")
+    if not program.auto_scheduling_enabled:
+        return done("program_auto_scheduling_off")
+    # Family-level reasons first, so the organizer hears
+    # blocked/opted-out/unknown even when no Signup is open.
+    from apps.communications.optin import (
+        adult_contact,
+        can_send_business_message,
+        is_auto_scheduling_enabled,
+    )
     from apps.programs.access import family_blocked
+    from apps.programs.models import ProgramMembership
 
     if family_blocked(program, family):
         return done("number_blocked")
@@ -677,102 +527,55 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
             program=program, family=family,
             status=ProgramMembership.Status.ACTIVE).exists():
         return done("membership_not_active")
-    if is_manual_only(program, family):
-        return done("manual_only")
+    if not is_auto_scheduling_enabled(program, family):
+        return done("auto_scheduling_off")
     member, minor_only = adult_contact(family)
     if member is None:
         return done("minor_no_adult_contact" if minor_only
                     else "no_adult_contact")
-    allowed, reason, _record = can_send_business_message(
+    allowed, wa_reason, _record = can_send_business_message(
         program, family, phone=member.phone)
-    if not allowed:
-        # Organizer UI wording for the unknown-opt-in case.
-        return done("unknown" if reason == "opt_in_unknown" else reason)
-
+    if not allowed and not family.members.filter(
+            user__isnull=False).exists():
+        return done({"opt_in_unknown": "unknown",
+                     "opted_out": "opted_out"}.get(
+                         wa_reason, wa_reason))
     existing = (ShiftOffer.objects.filter(
-        family=family, shift__shelter=main_shelter,
-        shift__date__gte=today,
-        status__in=[ShiftOffer.Status.OFFERED,
-                    ShiftOffer.Status.ACCEPTED])
+        family=family, source=ShiftOffer.Source.AUTO,
+        status=ShiftOffer.Status.OFFERED, shift__date__gte=today)
         .select_related("shift", "shift__shelter")
         .order_by("shift__date").first())
     if existing is not None:
-        if existing.status == ShiftOffer.Status.OFFERED:
-            return done("already_offered", offer=existing)
-        return done("already_accepted")
-
-    config = auto_scheduling_config(program, family)
-    if not config["program_enabled"]:
-        return done("program_auto_scheduling_off")
-    if cooks_this_quarter(program, family, today) >= \
-            config["max_cooks_per_quarter"] > 0:
-        return done("max_cooks_per_quarter")
-    eligible_from = auto_scheduling_eligible_from_date(
-        last_successful_cooking_party_date(program, family, today=today),
-        config["gap_days"])
-    earliest = max(today, eligible_from) if eligible_from else today
-    # Dates the family already holds (any shelter) or declined at
-    # the main shelter are never re-offered.
-    held_dates = set(ShiftOffer.objects.filter(
-        family=family, shift__date__gte=today,
-        status__in=[ShiftOffer.Status.OFFERED,
-                    ShiftOffer.Status.ACCEPTED],
-    ).values_list("shift__date", flat=True))
-    declined_shift_ids = set(ShiftOffer.objects.filter(
-        family=family, shift__shelter=main_shelter,
-        status__in=[ShiftOffer.Status.DECLINED,
-                    ShiftOffer.Status.EXPIRED],
-    ).values_list("shift_id", flat=True))
-
-    candidates = (Shift.objects.select_for_update(of=("self",))
-                  .select_related("shelter", "shelter__program")
-                  .filter(shelter=main_shelter,
-                          status=Shift.Status.OPEN,
-                          primary_shift__isnull=True,
-                          date__gte=earliest, date__week_day=1)
-                  .exclude(pk__in=declined_shift_ids)
-                  .exclude(offers__status__in=[
-                      ShiftOffer.Status.ACCEPTED,
-                      ShiftOffer.Status.COMPLETED])
-                  .order_by("date"))
-    shift = None
-    seen = set()
-    for candidate in candidates:
-        if candidate.pk in seen or candidate.date in held_dates:
+        return done("already_offered", offer=existing)
+    # Existing open Signups only (generation is the organizer
+    # generate action); the daily cron tops up offered ones too.
+    candidates = (Shift.objects.filter(
+        shelter=main_shelter, primary_shift__isnull=True,
+        date__gte=today, status=Shift.Status.OPEN)
+        .select_related("shelter", "shelter__program")
+        .order_by("date"))
+    for shift in candidates:
+        if slot_family(shift, "cook") is not None:
             continue
-        seen.add(candidate.pk)
-        shift = candidate
-        break
-    if shift is None:
-        # Say plainly when Signups exist but all sit inside the
-        # one-week wait, so the organizer is not left guessing.
-        if eligible_from is not None and eligible_from > today and \
-                Shift.objects.filter(
-                    shelter=main_shelter, status=Shift.Status.OPEN,
-                    primary_shift__isnull=True, date__gte=today,
-                    date__lt=eligible_from, date__week_day=1).exists():
-            return done(
-                "no_open_sunday_on_or_after_eligibility_date")
-        return done("no_open_sunday")
-
-    offer = ShiftOffer.objects.create(
-        shift=shift, family=family,
-        role=ShiftOffer.Role.COOK_DELIVERY,
-        source=ShiftOffer.Source.AUTO, invited_by=actor,
-        expires_at=invite_expires_at(shift))
-    shift.status = Shift.Status.OFFERED
-    shift.save(update_fields=["status", "updated_at"])
-    _notify_family(
-        family, settings.WHATSAPP_OFFER_TEMPLATE,
-        f"Namaste {family.name}! Would your family like to cook + "
-        f"deliver for {main_shelter.name} on Sunday "
-        f"{shift.date:%b %d}? Nearby shelters that still need a "
-        f"family that Signup will be grouped with it when you "
-        f"accept, so you cook for them in one go. Reply YES to "
-        f"accept or NO and we will suggest 3 other Signups.",
-        reference_id=offer.id, program=program,
-        template_kind="offer", shift=shift)
-    return done("offered", offer=offer, created=True)
+        if pending_invite_count(shift) >= AUTO_PENDING_TARGET:
+            continue
+        reason = invite_ineligibility_reason(
+            shift, family, auto=True, today=today)
+        if reason:
+            if reason in ("number_blocked", "membership_not_active",
+                          "auto_scheduling_off",
+                          "already_pending_auto_invite",
+                          "unknown", "opted_out",
+                          "no_adult_contact",
+                          "minor_no_adult_contact"):
+                return done(reason)
+            continue
+        created, _skipped = invite_families(
+            shift, [family], source=ShiftOffer.Source.AUTO,
+            invited_by=actor, today=today)
+        if created:
+            return done("offered", offer=created[0], created=True)
+    return done("no_open_sunday")
 
 
 def alternate_shifts(offer, limit=3):
@@ -1112,7 +915,22 @@ def _notify_family(family, template, body, reference_id="", program=None,
     # Sends from the shift program's own WhatsApp account when
     # configured; env account is the fallback (resolution.py).
     payload = {}
-    if template_kind in ("offer", "confirmed", "reminder_1month",
+    if template_kind == "signup_invite" and shift is not None:
+        # signup_invite template params: name, shelters, date, meals.
+        # Fallback offer template takes the first three; extra params
+        # are trimmed by template name below.
+        places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
+        if template == getattr(settings, "WHATSAPP_SIGNUP_INVITE_TEMPLATE", "") \
+                and template:
+            payload["template_params"] = [
+                first_name(member.name), places,
+                f"Sunday, {shift.date:%B %d}",
+                str(group_total_meals(shift))]
+        else:
+            payload["template_params"] = [
+                first_name(member.name), places,
+                f"Sunday, {shift.date:%B %d}"]
+    elif template_kind in ("offer", "confirmed", "reminder_1month",
                          "reminder_1week", "replacement",
                          "service_completed") and shift is not None:
         places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
@@ -1128,6 +946,7 @@ def _notify_family(family, template, body, reference_id="", program=None,
             party.shift.shelter.name if party.shift else "the cooking group"]
     actions = {
         "offer": ("accept", "decline"),
+        "signup_invite": ("accept", "other_date", "skip"),
         "reminder_1month": ("confirm", "substitute"),
         "reminder_1week": ("confirm", "substitute"),
         "replacement": ("cover", "decline"),
@@ -1255,6 +1074,317 @@ def create_invite(shift, family, role=ShiftOffer.Role.COOK_DELIVERY,
         shift=primary, family=family, role=role, source=source,
         invited_by=invited_by,
         expires_at=invite_expires_at(primary))
+
+# --- Invite engine Phase 2: eligibility, candidates, sending -------
+
+def invite_ineligibility_reason(shift, family, auto=False, today=None):
+    """Why `family` cannot be invited to this Signup, or "" if it can.
+
+    Shared by organizer invites, auto top-up and organizer
+    suggestions so terminal invites are excluded everywhere.
+    WhatsApp opt-out is NOT ineligibility: the invite still lands
+    via push/Home/inbox, only the WhatsApp channel is skipped.
+    """
+    from apps.programs.access import family_blocked
+    from apps.programs.models import ProgramMembership
+    from apps.shelters.models import ShelterVolunteer
+
+    primary = primary_of(shift)
+    program = primary.shelter.program
+    today = today or timezone.localdate()
+    if primary.date < today:
+        return "signup_passed"
+    if not family.is_active or not ProgramMembership.objects.filter(
+            program=program, family=family,
+            status=ProgramMembership.Status.ACTIVE).exists():
+        return "membership_not_active"
+    if family_blocked(program, family):
+        return "number_blocked"
+    grouped = grouped_shifts(primary)
+    shelter_ids = [g.shelter_id for g in grouped]
+    if ShelterVolunteer.objects.filter(
+            family=family, shelter_id__in=shelter_ids,
+            is_active=True, eligible=False).exists():
+        return "ineligible_shelter"
+    if auto:
+        from apps.communications.optin import is_auto_scheduling_enabled
+
+        if not program.auto_scheduling_enabled:
+            return "program_auto_scheduling_off"
+        if not is_auto_scheduling_enabled(program, family):
+            return "auto_scheduling_off"
+        # Shelter match: picked/main shelter in this Signup's group,
+        # an eligible mapping to a grouped shelter, or no picks at
+        # all yet (closest-shelter assignment is Phase 5; until then
+        # a family with no picks matches any Signup).
+        main = main_shelter_for_family(program, family)
+        picks = set(ShelterVolunteer.objects.filter(
+            family=family, is_active=True, eligible=True,
+            shelter__program=program).values_list("shelter_id", flat=True))
+        if main is not None:
+            picks.add(main.id)
+        if picks and not picks.intersection(shelter_ids):
+            return "shelter_mismatch"
+        # One pending auto invite per family at a time (spam guard).
+        if ShiftOffer.objects.filter(
+                family=family, source=ShiftOffer.Source.AUTO,
+                status=ShiftOffer.Status.OFFERED,
+                shift__date__gte=today).exists():
+            return "already_pending_auto_invite"
+    # Reachable channel: WhatsApp allowed, or a login for
+    # push/Home/inbox when WhatsApp is opted out/unknown. A
+    # phone-only family WhatsApp cannot reach is never invited
+    # into a pending slot nobody can answer.
+    from apps.communications.optin import (
+        adult_contact,
+        can_send_business_message,
+    )
+
+    member, minor_only = adult_contact(family)
+    if member is None:
+        return ("minor_no_adult_contact" if minor_only
+                else "no_adult_contact")
+    allowed, wa_reason, _record = can_send_business_message(
+        program, family, phone=member.phone)
+    if not allowed and not family.members.filter(
+            user__isnull=False).exists():
+        return {"opt_in_unknown": "unknown",
+                "opted_out": "opted_out"}.get(wa_reason, wa_reason)
+    if has_terminal_invite(family, primary):
+        return "terminal_invite"
+    if ShiftOffer.objects.filter(
+            shift__in=grouped, family=family,
+            status__in=[ShiftOffer.Status.OFFERED,
+                        ShiftOffer.Status.ACCEPTED]).exists():
+        return "already_invited_or_team"
+    # No accepted Signup the same date (any shelter/program).
+    if ShiftOffer.objects.filter(
+            family=family, shift__date=primary.date,
+            status__in=[ShiftOffer.Status.ACCEPTED,
+                        ShiftOffer.Status.COMPLETED]).exclude(
+            shift__status__in=[Shift.Status.CANCELLED]).exists():
+        return "accepted_same_date"
+    return ""
+
+
+def invite_candidates(shift, auto=False, today=None):
+    """Eligible families for this Signup, stale-first (never served
+    first, then days since last Signup descending). Each row:
+    {family, days_since_last_signup, never_served,
+    services_last_12m, last_served, auto_on}."""
+    from apps.communications.optin import is_auto_scheduling_enabled
+
+    primary = primary_of(shift)
+    ranked = rank_families(shelter=primary.shelter, today=today)
+    out = []
+    for row in ranked:
+        fam = row["family"]
+        if invite_ineligibility_reason(primary, fam, auto=auto,
+                                       today=today):
+            continue
+        out.append({
+            "family": fam,
+            "days_since_last_signup": row["days_since_last_signup"],
+            "never_served": row["never_served"],
+            "services_last_12m": row["services_last_12m"],
+            "last_served": row["last_served"],
+            "auto_on": is_auto_scheduling_enabled(
+                primary.shelter.program, fam),
+        })
+    return out
+
+
+def _inbox_invite(offer, body):
+    """Push + in-app inbox copy of an invite when WhatsApp cannot
+    carry it (template not approved yet is handled by the fallback
+    template; this covers WhatsApp opt-out/unknown). Home pending
+    invites already surface the same invite. Never raises."""
+    try:
+        from apps.communications.app_notifications import send_push
+        from apps.communications.models import AppNotification
+        from apps.communications.optin import adult_contact
+        from apps.communications.providers import button_payload
+
+        member, _minor = adult_contact(offer.family)
+        if member is None:
+            return None
+        notification = AppNotification.objects.create(
+            recipient_user=member.user,
+            recipient_phone=member.phone or "",
+            family=offer.family,
+            program=offer.shift.shelter.program,
+            kind="signup_invite",
+            title="A Signup is available for your family",
+            body=body,
+            actions=[
+                {"kind": "signup_invite", "action": action,
+                 "label": label,
+                 "payload": button_payload(
+                     "signup_invite", action, offer.id)}
+                for action, label in (
+                    ("accept", "Yes, we can serve"),
+                    ("other_date", "Other date"),
+                    ("skip", "Skip"))],
+            deep_link={"route": "signups",
+                       "params": {"filter": "needs"}},
+            reference_type="shift_offer",
+            reference_id=str(offer.id))
+        send_push(notification)
+        return notification
+    except Exception:
+        logger.exception("inbox invite fallback failed")
+        return None
+
+
+def send_invite_notification(offer, reminder=False):
+    """WhatsApp + push + Home for one pending invite.
+
+    Uses the `signup_invite` Utility template (date, shelters,
+    meals; Accept / Other date / Skip) only when it is configured
+    (WHATSAPP_SIGNUP_INVITE_TEMPLATE / per-program template name,
+    set once Meta approves it). Until then falls back to the
+    existing approved offer template + inbox mirror, and to an
+    inbox+push copy when WhatsApp itself is blocked (opted out /
+    unknown). Never sends to a blocked/minor-only family: invites
+    are not created for them in the first place.
+    """
+    from apps.communications.resolution import resolve_template
+
+    shift = primary_of(offer.shift)
+    program = shift.shelter.program
+    places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
+    meals = group_total_meals(shift)
+    lead = "A gentle reminder: would" if reminder else "Would"
+    body = (
+        f"Namaste {offer.family.name}! {lead} your family like to "
+        f"serve for {places} on Sunday {shift.date:%b %d} "
+        f"({meals} meals)? Open the app to pick host, contributor "
+        f"or delivery, choose another date, or skip. "
+        f"This invite expires in 3 days.")
+    template = resolve_template(program, "signup_invite", fallback="")
+    if not template:
+        template = resolve_template(
+            program, "offer",
+            fallback=settings.WHATSAPP_OFFER_TEMPLATE)
+    from apps.communications.optin import is_manual_only
+
+    if offer.source == ShiftOffer.Source.AUTO and \
+            is_manual_only(program, offer.family):
+        # Auto turned off after the invite: no WhatsApp auto
+        # message; inbox/Home copy only.
+        _inbox_invite(offer, body)
+        return None
+    log = _notify_family(
+        offer.family, template, body, reference_id=offer.id,
+        program=program, template_kind="signup_invite", shift=shift)
+    if log is None or getattr(log, "status", "") == "blocked":
+        _inbox_invite(offer, body)
+    return log
+
+
+def invite_families(shift, families, source, invited_by=None,
+                    role=ShiftOffer.Role.COOK_DELIVERY, today=None):
+    """Create + send invites for eligible families only.
+    Returns (created_offers, skipped[{family_id, reason}])."""
+    primary = primary_of(shift)
+    created, skipped = [], []
+    for family in families:
+        reason = invite_ineligibility_reason(
+            primary, family,
+            auto=(source == ShiftOffer.Source.AUTO), today=today)
+        offer = None
+        if not reason:
+            offer = create_invite(primary, family, role=role,
+                                  source=source, invited_by=invited_by)
+            if offer is None:
+                reason = "already_invited_or_team"
+        if offer is None:
+            skipped.append({"family_id": str(family.id),
+                            "family_name": family.name,
+                            "reason": reason})
+            continue
+        created.append(offer)
+        send_invite_notification(offer)
+    if created and primary.status == Shift.Status.OPEN:
+        primary.status = Shift.Status.OFFERED
+        primary.save(update_fields=["status", "updated_at"])
+    return created, skipped
+
+
+def pending_invite_count(shift):
+    primary = primary_of(shift)
+    return ShiftOffer.objects.filter(
+        shift__in=grouped_shifts(primary),
+        status=ShiftOffer.Status.OFFERED).count()
+
+
+def top_up_auto_invites(shift, today=None, dry_run=False):
+    """Shelter-driven auto: top pending invites up to 3 on a future
+    no-host Signup from auto-ON stale-first families. Returns
+    (created_offers, skipped_reasons_counter_dict)."""
+    primary = primary_of(shift)
+    today = today or timezone.localdate()
+    skipped = {}
+    if primary.date < today or slot_family(primary, "cook") is not None:
+        return [], skipped
+    if not primary.shelter.program.auto_scheduling_enabled:
+        return [], {"program_auto_scheduling_off": 1}
+    need = AUTO_PENDING_TARGET - pending_invite_count(primary)
+    if need <= 0:
+        return [], skipped
+    candidates = invite_candidates(primary, auto=True, today=today)
+    if dry_run:
+        return [], {"would_offer": min(need, len(candidates))}
+    created, skipped_rows = invite_families(
+        primary, [c["family"] for c in candidates[:need]],
+        source=ShiftOffer.Source.AUTO, today=today)
+    for row in skipped_rows:
+        skipped[row["reason"]] = skipped.get(row["reason"], 0) + 1
+    return created, skipped
+
+
+def invite_status_rows(shift):
+    """Per-Signup invite dashboard rows (organizer): every invite
+    for the grouped Signup, newest first, with display status:
+    pending | accepted (+role) | declined | cancelled | expired."""
+    primary = primary_of(shift)
+    offers = (ShiftOffer.objects.filter(shift__in=grouped_shifts(primary))
+              .select_related("family", "invited_by")
+              .order_by("-offered_at"))
+    rows = []
+    for offer in offers:
+        if offer.status == ShiftOffer.Status.OFFERED:
+            display = "pending"
+        elif offer.status in (ShiftOffer.Status.ACCEPTED,
+                              ShiftOffer.Status.COMPLETED):
+            display = "accepted"
+        elif offer.status == ShiftOffer.Status.DECLINED:
+            display = "declined"
+        elif offer.status == ShiftOffer.Status.EXPIRED:
+            display = "expired"
+        else:
+            display = "cancelled"
+        rows.append({
+            "id": str(offer.id),
+            "family_id": str(offer.family_id),
+            "family_name": offer.family.name,
+            "status": display,
+            "raw_status": offer.status,
+            "role": offer.accepted_role or offer.role,
+            "invited_role": offer.role,
+            "accepted_role": offer.accepted_role or None,
+            "source": offer.source,
+            "invited_by": (offer.invited_by.name
+                           if offer.invited_by_id else None),
+            "offered_at": offer.offered_at.isoformat(),
+            "expires_at": (offer.expires_at.isoformat()
+                           if offer.expires_at else None),
+            "reminders_sent": offer.reminders_sent,
+            "terminal_reason": offer.terminal_reason or None,
+            "responded_at": (offer.responded_at.isoformat()
+                             if offer.responded_at else None),
+        })
+    return rows
 
 
 def _sync_shift_status(shift):
@@ -3093,11 +3223,7 @@ OFFER_EXPIRY_DAYS = 3
 def offer_expires_at(offer):
     if offer.expires_at:
         return offer.expires_at
-    from datetime import timedelta
-    wait = auto_scheduling_config(
-        offer.shift.shelter.program, offer.family
-    )["confirmation_wait_days"]
-    return offer.offered_at + timedelta(days=wait)
+    return invite_expires_at(offer.shift, offered_at=offer.offered_at)
 
 
 def withdraw_offer(offer):
@@ -3127,19 +3253,11 @@ def withdraw_offer(offer):
 
 
 def nudge_offer(offer):
-    """Remind the offered family. Policy-checked like every send;
-    on staging/local this is a console/simulation log only."""
+    """Remind the invited family (organizer nudge). Same channels
+    and template fallback as the invite itself."""
     if offer.status != ShiftOffer.Status.OFFERED:
         raise ValueError("Only a waiting offer can be nudged.")
-    shift = offer.shift
-    return _notify_family(
-        offer.family, settings.WHATSAPP_OFFER_TEMPLATE,
-        f"Namaste {offer.family.name}! A gentle reminder: would your "
-        f"family like to serve at {shift.shelter.name} on Sunday "
-        f"{shift.date:%b %d}? Reply YES to accept or NO and we will "
-        "suggest other Signups.",
-        reference_id=offer.id, program=shift.shelter.program,
-        template_kind="offer", shift=shift)
+    return send_invite_notification(offer, reminder=True)
 
 
 def withdraw_join_request(join):
@@ -3208,15 +3326,55 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
     return shift
 
 
-# --- Daily auto-scheduling cron: expire stale offers, then scan
-# enabled families whose one-week wait has passed and offer the next
-# open Signup. Run by `python manage.py run_auto_scheduling` daily.
-# Sends go through the normal policy-checked notify path; in
-# console mode (local/tests) nothing real is sent. ---
+# --- Daily invite-engine cron: expire day-3 invites, remind
+# day 1/day 2, top up to 3 pending per future no-host Signup.
+# Run by `python manage.py run_auto_scheduling` daily. ---
+
+def _notify_organizers_invite_expired(offer):
+    """Inbox + push to organizers when an invite expires (spec:
+    cancelled, organizer notified, next family invited same run)."""
+    try:
+        from apps.communications.app_notifications import send_push
+        from apps.communications.models import AppNotification
+        from apps.programs.models import ProgramSupervisor
+        from apps.shelters.models import CoordinatorAssignment
+
+        shift = primary_of(offer.shift)
+        users = {}
+        for row in ProgramSupervisor.objects.filter(
+                program=shift.shelter.program, is_active=True
+        ).select_related("user"):
+            users[row.user_id] = row.user
+        for row in CoordinatorAssignment.objects.filter(
+                shelter=shift.shelter).select_related("user"):
+            users[row.user_id] = row.user
+        body = (f"{offer.family.name} did not reply to the invite "
+                f"for {shift.shelter.name} on {shift.date:%b %d} "
+                f"within 3 days, so it was cancelled. The next "
+                f"family is invited automatically if auto-scheduling "
+                f"is on.")
+        for user in users.values():
+            notification = AppNotification.objects.create(
+                recipient_user=user,
+                recipient_phone=getattr(user, "phone", "") or "",
+                program=shift.shelter.program,
+                kind="invite_expired",
+                title="Signup invite expired",
+                body=body,
+                deep_link={"route": "signups",
+                           "params": {"filter": "needs"}},
+                reference_type="shift_offer",
+                reference_id=str(offer.id))
+            send_push(notification)
+    except Exception:
+        logger.exception("organizer invite-expired alert failed")
+
 
 def expire_stale_offers(now=None, today=None):
-    """Expire pending offers older than OFFER_EXPIRY_DAYS or whose
-    Signup has passed; reopen their Signups. Returns count."""
+    """Expire pending invites at day 3 (or Signup date if sooner);
+    notify organizers; reopen Signups with no live invite/team.
+    Returns count. The daily run then tops up the next family in
+    the same pass."""
     now = now or timezone.now()
     today = today or timezone.localdate()
     candidates = (ShiftOffer.objects.filter(
@@ -3230,7 +3388,8 @@ def expire_stale_offers(now=None, today=None):
         offer.responded_at = now
         offer.save(update_fields=["status", "terminal_reason",
                                   "responded_at", "updated_at"])
-        shift = offer.shift
+        _notify_organizers_invite_expired(offer)
+        shift = primary_of(offer.shift)
         if shift.status == Shift.Status.OFFERED and not shift.offers.filter(
                 status__in=[ShiftOffer.Status.OFFERED,
                             ShiftOffer.Status.ACCEPTED]).exists():
@@ -3239,30 +3398,27 @@ def expire_stale_offers(now=None, today=None):
     return len(stale)
 
 
-def remind_waiting_offers(today=None):
-    """Nudge families whose offer is still waiting, at the
-    configured cadence (family override wins). One reminder per
-    cadence window; cadence 0 means never. Returns count sent
-    (console mode logs only)."""
+def remind_waiting_offers(today=None, now=None):
+    """Day-1 and day-2 invite reminders, deduped by reminders_sent
+    (max 2). Returns count sent (console mode logs only)."""
     today = today or timezone.localdate()
-    now = timezone.now()
+    now = now or timezone.now()
     sent = 0
     waiting = (ShiftOffer.objects.filter(
-        status=ShiftOffer.Status.OFFERED, shift__date__gte=today)
+        status=ShiftOffer.Status.OFFERED, shift__date__gte=today,
+        reminders_sent__lt=len(INVITE_REMINDER_DAYS))
         .select_related("shift", "shift__shelter", "family"))
     for offer in waiting:
-        program = offer.shift.shelter.program
-        config = auto_scheduling_config(program, offer.family)
-        cadence = config["reminder_cadence_days"]
-        if not config["program_enabled"] or cadence <= 0:
-            continue
-        last = offer.last_offer_reminder_at or offer.offered_at
-        if now - last < timedelta(days=cadence):
+        due_day = INVITE_REMINDER_DAYS[offer.reminders_sent or 0]
+        if now < offer.offered_at + timedelta(days=due_day):
             continue
         if offer_expires_at(offer) <= now:
             continue
+        if offer.last_offer_reminder_at and \
+                offer.last_offer_reminder_at.date() == now.date():
+            continue
         try:
-            nudge_offer(offer)
+            send_invite_notification(offer, reminder=True)
         except Exception:
             continue
         offer.last_offer_reminder_at = now
@@ -3274,79 +3430,50 @@ def remind_waiting_offers(today=None):
 
 
 def run_daily_auto_scheduling(today=None, dry_run=False):
-    """One cron pass. Returns a counts/reasons report (no names or
-    phone numbers, safe to log).
+    """One daily cron pass, shelter-driven (Phase 2).
 
-    Order matters: expire first so a family whose offer went stale
-    can be offered a later Signup in the same pass (the expired
-    Signup itself is never re-offered to them). A family is scanned
-    only when auto-scheduling is explicitly enabled, a main shelter
-    is set, the one-week-after-last-party date has arrived, they
-    hold no live offer/assignment, and they have not declined in
-    the last DECLINE_COOLDOWN_DAYS. Signups are generated 12 weeks
-    ahead at each enabled family's main shelter so a newly eligible
-    family is not blocked by missing shift rows.
+    1. Expire day-3 invites (+ organizer notify).
+    2. Send day-1/day-2 reminders.
+    3. For every future no-host Signup in a program whose kill
+       switch is on, top pending invites up to 3 from auto-ON
+       families sorted by days since last Signup (never first),
+       one pending auto invite per family, never re-inviting a
+       family to a Signup it declined/skipped/expired on.
+    Returns a counts/reasons report (no names/phones, safe to log).
     """
-    from apps.communications.models import WhatsAppOptIn
-    from apps.programs.models import ProgramMembership
-
     today = today or timezone.localdate()
-    report = {"expired": 0, "scanned": 0, "offered": 0,
-              "skipped": {}, "dry_run": dry_run}
+    report = {"expired": 0, "reminded": 0, "scanned": 0,
+              "offered": 0, "skipped": {}, "dry_run": dry_run}
 
-    def skip(reason):
-        report["skipped"][reason] = report["skipped"].get(reason, 0) + 1
+    def skip(reason, count=1):
+        report["skipped"][reason] = \
+            report["skipped"].get(reason, 0) + count
 
-    report["reminded"] = 0
     if not dry_run:
         report["expired"] = expire_stale_offers(today=today)
         report["reminded"] = remind_waiting_offers(today=today)
+        # Invite to future Signups that exist; Signup generation
+        # stays with the organizer generate action / shelter setup.
 
-    records = (WhatsAppOptIn.objects.filter(
-        auto_scheduling_enabled=True, auto_scheduling_opted_out=False)
-        .exclude(status=WhatsAppOptIn.Status.OPTED_OUT)
-        .select_related("program", "family")
-        .order_by("program_id", "family_id"))
-    for record in records:
-        program, family = record.program, record.family
+    signups = (Shift.objects.filter(
+        primary_shift__isnull=True, date__gte=today,
+        status__in=[Shift.Status.OPEN, Shift.Status.OFFERED],
+        shelter__is_active=True,
+        shelter__program__auto_scheduling_enabled=True,
+        shelter__program__is_active=True)
+        .select_related("shelter", "shelter__program")
+        .order_by("date", "shelter__name"))
+    for shift in signups:
+        if slot_family(shift, "cook") is not None:
+            continue
+        if pending_invite_count(shift) >= AUTO_PENDING_TARGET:
+            continue
         report["scanned"] += 1
-        if not ProgramMembership.objects.filter(
-                program=program, family=family,
-                status=ProgramMembership.Status.ACTIVE).exists():
-            skip("membership_not_active")
-            continue
-        main_shelter = main_shelter_for_family(program, family)
-        if main_shelter is None or not main_shelter.is_active:
-            skip("no_main_shelter")
-            continue
-        if not program.auto_scheduling_enabled:
-            skip("program_auto_scheduling_off")
-            continue
-        eligibility = auto_scheduling_eligibility(
-            program, family, today=today)
-        if not eligibility["is_eligible"]:
-            skip("waiting_one_week_after_party")
-            continue
-        if ShiftOffer.objects.filter(
-                family=family, shift__date__gte=today,
-                status__in=[ShiftOffer.Status.OFFERED,
-                            ShiftOffer.Status.ACCEPTED]).exists():
-            skip("already_offered_or_accepted")
-            continue
-        cooldown_start = today - timedelta(days=DECLINE_COOLDOWN_DAYS)
-        if ShiftOffer.objects.filter(
-                family=family, status=ShiftOffer.Status.DECLINED,
-                responded_at__date__gte=cooldown_start).exists():
-            skip("decline_cooldown")
-            continue
-        if dry_run:
-            skip("would_offer")
-            continue
-        generate_shifts(main_shelter, weeks=12, start=today)
-        result = offer_next_open_sunday_to_family(
-            program, family, main_shelter, today=today)
-        if result["created"]:
-            report["offered"] += 1
-        else:
-            skip(result["reason"] or "not_offered")
+        created, skipped = top_up_auto_invites(
+            shift, today=today, dry_run=dry_run)
+        report["offered"] += len(created)
+        for reason, count in skipped.items():
+            skip(reason, count)
+        if dry_run and skipped.get("would_offer"):
+            report["offered"] += 0  # would_offer counted in skipped
     return report

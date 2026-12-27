@@ -475,9 +475,14 @@ class CoordinatorShiftTests(RoleFixture):
                          {"family_id": str(self.fam3.id), "eligible": False},
                          format="json")
         ranked = rank_families(shelter=self.shelter_a1)
-        self.assertEqual(ranked[0]["family"], self.fam2)
-        self.assertIn("preferred volunteer", " ".join(ranked[0]["reasons"]))
-        self.assertNotIn(self.fam3.id, {r["family"].id for r in ranked})
+        # Phase 2: no mapped/preferred ranking boost; stale-first
+        # only. Ineligible mapping still excluded.
+        by_id = {r["family"].id: r for r in ranked}
+        self.assertTrue(by_id[self.fam2.id]["mapped_here"])
+        self.assertTrue(by_id[self.fam2.id]["preferred_here"])
+        self.assertNotIn("preferred volunteer",
+                         " ".join(by_id[self.fam2.id]["reasons"]))
+        self.assertNotIn(self.fam3.id, by_id)
         # Volunteer self join/leave own mapping.
         self.as_user(self.vol1)
         resp = self.client.post(f"/api/v1/shelters/{self.shelter_a2.id}/join/",

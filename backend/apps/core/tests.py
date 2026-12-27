@@ -336,7 +336,9 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         self.assertFalse(any("same area" in reason
                              for r in ranked for reason in r["reasons"]))
 
-    def test_decline_cooldown_penalizes(self):
+    def test_decline_no_cooldown_penalty(self):
+        # Phase 2 deleted the decline cooldown / ranking penalty:
+        # decline is terminal for that Signup only.
         fam, _ = make_family("Decliner")
         other, _ = make_family("Other")
         join_program(fam, self.shelter.program)
@@ -346,7 +348,8 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         offer = ShiftOffer.objects.create(shift=shift, family=fam)
         decline_offer(offer, "away")
         ranked = {r["family"].name: r for r in rank_families(shelter=self.shelter)}
-        self.assertLess(ranked["Decliner"]["score"], ranked["Other"]["score"])
+        self.assertEqual(ranked["Decliner"]["score"],
+                         ranked["Other"]["score"])
 
     def test_decline_returns_three_alternates_via_api(self):
         user = make_user("+14255550300")

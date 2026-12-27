@@ -164,6 +164,12 @@ Invite + assignment record. Roles: `cook` (host), `contributor`
 `accepted_role`. A family with a terminal invite for a Signup is
 never invited to it again; manual self-signup stays allowed.
 Pending invites migrate to the primary when shelters club.
+Phase 2: auto top-up target 3 pending per no-host Signup, expiry
+3 days, reminders day 1/day 2 (`reminders_sent` capped at 2).
+Program/family auto knobs (gap, quarter cap, wait, cadence) were
+removed; only `Program.auto_scheduling_enabled` (kill switch)
+remains. `ProgramChannelConfig.whatsapp_signup_invite_template`
+holds the approved invite template name once Meta approves it.
 
 
 An offer of a shift (plus alternates) to a family. The fairness record.

@@ -685,7 +685,7 @@ class MemberWhatsAppOptInView(APIView):
     mandatory basis and audit event. manual_only/auto record the
     auto-scheduling level. Choosing auto requires main_shelter_id:
     it becomes the family's preferred/main shelter mapping, and the
-    next open Signup at that shelter (never before one week after
+    next open Signup at that shelter (no gap after
     the last successful cooking party, WhatsApp opt-in checked) is
     offered to the family; accepting it groups nearby unassigned
     shelters that Signup through the existing accept path.
@@ -726,40 +726,14 @@ class MemberWhatsAppOptInView(APIView):
         offer_result = None
         try:
             if status_value == "config":
-                # Family overrides of program auto-scheduling
-                # defaults. Null clears back to the program default.
-                from apps.communications.models import WhatsAppOptIn
-                record, _ = WhatsAppOptIn.objects.get_or_create(
-                    program=program, family=family)
-                fields = {
-                    "gap_days": "auto_gap_days",
-                    "max_cooks_per_quarter":
-                        "auto_max_cooks_per_quarter",
-                    "confirmation_wait_days":
-                        "auto_confirmation_wait_days",
-                    "reminder_cadence_days":
-                        "auto_reminder_cadence_days",
-                }
-                changed = []
-                for key, field in fields.items():
-                    if key not in request.data:
-                        continue
-                    value = request.data.get(key)
-                    if value is not None:
-                        try:
-                            value = int(value)
-                        except (TypeError, ValueError):
-                            raise OptInError(
-                                f"{key} must be a whole number or null.",
-                                code="invalid_config") from None
-                        if value < 0 or value > 365:
-                            raise OptInError(
-                                f"{key} must be between 0 and 365.",
-                                code="invalid_config")
-                    setattr(record, field, value)
-                    changed.append(field)
-                if changed:
-                    record.save(update_fields=changed + ["updated_at"])
+                # Phase 2 deleted gap/cap/wait/cadence knobs and
+                # family overrides; only the program kill switch
+                # remains. Old clients get a plain error.
+                raise OptInError(
+                    "Auto-scheduling settings were removed. Invites "
+                    "expire in 3 days with reminders on day 1 and "
+                    "day 2; only the program on/off switch remains.",
+                    code="config_removed")
             elif status_value in ("manual_only", "auto"):
                 if not basis.strip():
                     raise OptInError("A basis is required.",
@@ -876,7 +850,7 @@ class MyAutoSchedulingView(APIView):
     main shelter yet: the family picks one in the same flow via
     main_shelter_id. Blocked families get no offers and cannot
     turn it on. Turning on offers the next open Signup at the
-    main shelter, subject to gap/config and WhatsApp opt-in
+    main shelter (invite engine top-up; no gap/cap/cooldown)
     rules. A WhatsApp program opt-out cannot be overridden here.
     """
 

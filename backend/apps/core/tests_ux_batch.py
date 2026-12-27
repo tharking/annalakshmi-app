@@ -403,11 +403,11 @@ class GenerateOfferReportTests(UxBatchBase):
         skipped = {s["family_name"]: s for s in report["skipped"]}
         self.assertIn("Regular Family", skipped)
         self.assertEqual(skipped["Regular Family"]["reason"],
-                         "opt_in_unknown")
+                         "unknown")
 
-    def test_mapped_family_preferred_over_unmapped(self):
-        # Host is mapped here but served twice; fresh is unmapped and
-        # never served. Mapped tier still wins the offer.
+    def test_mapped_family_no_ranking_boost(self):
+        # Phase 2 deleted mapped/preferred boosts: host mapped but
+        # served twice; fresh unmapped never served wins stale-first.
         ShelterVolunteer.objects.create(
             shelter=self.shelter, family=self.host, eligible=True)
         from apps.communications.models import WhatsAppOptIn
@@ -421,8 +421,8 @@ class GenerateOfferReportTests(UxBatchBase):
         from apps.shifts.services import offer_shift_with_report
 
         offer, report = offer_shift_with_report(shift)
-        self.assertEqual(offer.family, self.host)
-        self.assertTrue(report["offered"]["mapped_here"])
+        self.assertEqual(offer.family, self.fresh)
+        self.assertFalse(report["offered"]["mapped_here"])
 
 
 class UpcomingExcludesCancelledTests(UxBatchBase):

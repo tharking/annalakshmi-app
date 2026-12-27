@@ -640,6 +640,152 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
   );
 }
 
+
+const inviteRoleLabel = (role?: string | null) => ({
+  cook: 'Host', contributor: 'Contributor', delivery: 'Delivery',
+  cook_delivery: 'Host + delivery',
+}[role ?? ''] ?? role ?? '');
+
+/** Organizer invite dashboard for one Signup (Phase 2): every
+ * invited family with status, plus stale-first multi-select
+ * invite. Families who declined/skipped/expired for this Signup
+ * are never suggested again. Inviting beyond 3 pending warns. */
+function InviteFamiliesCard({ shiftId, future }: {
+  shiftId: Id; future: boolean;
+}) {
+  const invites = useAsync(() => api.shiftInvites(shiftId), [shiftId]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const data = invites.data;
+  const toggle = (familyId: Id) => setSelected((prev) => {
+    const next = new Set(prev);
+    const key = String(familyId);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const send = async () => {
+    if (!selected.size) return;
+    const over = (data?.pending_count ?? 0) + selected.size
+      > (data?.pending_target ?? 3);
+    const ok = await confirmAction(
+      `Invite ${selected.size} ${selected.size === 1 ? 'family' : 'families'}?`,
+      'Each family gets a WhatsApp invite (or an in-app invite '
+      + 'if WhatsApp is off for them) to pick host, contributor '
+      + 'or delivery, another date, or skip. Invites expire in '
+      + '3 days with reminders on day 1 and day 2.'
+      + (over
+        ? `\n\nThis takes pending invites past `
+          + `${data?.pending_target ?? 3} for this Signup.`
+        : ''),
+      'Send invites');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.inviteFamilies(
+        shiftId, [...selected]);
+      setSelected(new Set());
+      setNotice(
+        `${result.created_count ?? 0} invite(s) sent.`
+        + (result.warning ? ` ${result.warning}` : '')
+        + (result.skipped?.length
+          ? ` Skipped ${result.skipped.length} (already invited, `
+            + 'declined before, blocked, or serving that date).'
+          : ''));
+      await invites.reload();
+    } catch (e) {
+      setError(errText(e, 'Invites were not sent.'));
+    } finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <Text style={typography.heading}>Invites</Text>
+      {invites.loading ? <Loading />
+        : invites.error
+          ? <ErrorState message={invites.error}
+              onRetry={invites.reload} />
+          : data ? (<>
+            <Text style={typography.small}>
+              {data.pending_count} pending
+              {' '}(auto invites top up to {data.pending_target})
+              {data.over_pending_target
+                ? ' — past the auto target' : ''}
+            </Text>
+            {data.invites.length === 0
+              ? <Text style={typography.body}>
+                  No families invited yet.
+                </Text>
+              : data.invites.map((row) => (
+                <View key={String(row.id)} style={{ gap: 2 }}>
+                  <Text style={typography.body}>
+                    {displayName(row.family_name, 'A family')}
+                    {' · '}
+                    {row.status === 'accepted'
+                      ? `accepted (${inviteRoleLabel(
+                          row.accepted_role ?? row.role)})`
+                      : row.status}
+                    {row.source ? ` · ${row.source}` : ''}
+                  </Text>
+                  <Text style={typography.small}>
+                    {row.status === 'pending' && row.expires_at
+                      ? `Expires ${formatDate(row.expires_at.slice(0, 10))}`
+                        + (row.reminders_sent
+                          ? ` · ${row.reminders_sent} reminder(s) sent`
+                          : '')
+                      : row.terminal_reason
+                        ? row.terminal_reason.replace(/_/g, ' ')
+                        : ''}
+                  </Text>
+                </View>))}
+            {future ? (<>
+              <Text style={typography.heading}>Invite families</Text>
+              <Text style={typography.small}>
+                Longest since last Signup first. Families who
+                declined, skipped or let an invite expire for this
+                Signup are not shown again.
+              </Text>
+              {data.suggestions.length === 0
+                ? <Text style={typography.body}>
+                    No eligible families to suggest.
+                  </Text>
+                : data.suggestions.slice(0, 30).map((row) => {
+                  const isSelected = selected.has(String(row.family_id));
+                  return (
+                    <Pressable key={String(row.family_id)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: isSelected }}
+                      onPress={() => toggle(row.family_id)}
+                      style={{ gap: 2, paddingVertical: 6 }}>
+                      <Text style={typography.body}>
+                        {isSelected ? '☑ ' : '☐ '}
+                        {displayName(row.family_name, 'A family')}
+                      </Text>
+                      <Text style={typography.small}>
+                        {row.never_served
+                          ? 'never served'
+                          : `last served ${row.days_since_last_signup ?? '?'} days ago`}
+                        {` · ${row.services_last_12m ?? 0} in 12 mo`}
+                        {row.auto_scheduling_on
+                          ? ' · auto-scheduling on' : ''}
+                      </Text>
+                    </Pressable>);
+                })}
+              <Button
+                title={selected.size
+                  ? `Invite ${selected.size} selected`
+                  : 'Select families to invite'}
+                disabled={!selected.size || busy}
+                loading={busy}
+                onPress={() => void send()} />
+            </>) : null}
+          </>) : null}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+    </Card>
+  );
+}
+
 /** Assign/reassign/unassign cook & delivery; review applications. */
 export function ShiftManageScreen(
   { route }: { route: { params: { shiftId: Id } } },
@@ -918,6 +1064,8 @@ export function ShiftManageScreen(
           ))}
         </Card>
       ) : null}
+      <InviteFamiliesCard shiftId={shiftId}
+        future={String(s.date) >= localTodayISO()} />
       <Card>
         <Text style={typography.heading}>Current assignment</Text>
         <Text style={typography.body}>Cook: {s.cook_family ? displayName(s.cook_family.name, 'host family') : 'open'}</Text>

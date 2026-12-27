@@ -266,6 +266,12 @@ WHATSAPP_TEMPLATE_LANGUAGE = os.environ.get("WHATSAPP_TEMPLATE_LANGUAGE", "en_US
 # Defaults preserve the names the code has always sent.
 WHATSAPP_OTP_TEMPLATE = os.environ.get("WHATSAPP_OTP_TEMPLATE", "annalakshmi_otp")
 WHATSAPP_OFFER_TEMPLATE = os.environ.get("WHATSAPP_OFFER_TEMPLATE", "sunday_cooking_slot")
+# Invite-engine Utility template (date, shelters, meals; Accept /
+# Other date / Skip). Empty until Meta approves `signup_invite`:
+# invites then fall back to WHATSAPP_OFFER_TEMPLATE + inbox/push.
+# Set WHATSAPP_SIGNUP_INVITE_TEMPLATE=signup_invite once approved.
+WHATSAPP_SIGNUP_INVITE_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_INVITE_TEMPLATE", "")
 WHATSAPP_CONFIRMED_TEMPLATE = os.environ.get(
     "WHATSAPP_CONFIRMED_TEMPLATE", "sunday_confirmed")
 WHATSAPP_REMINDER_1MONTH_TEMPLATE = os.environ.get(

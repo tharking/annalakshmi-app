@@ -156,6 +156,7 @@ class ShiftDetailView(APIView):
                 shift.offers.filter(status="offered")
                 .select_related("family").order_by("offered_at"),
                 many=True, context={"request": request}).data
+            data["invites"] = services.invite_status_rows(shift)
         return Response(data)
 
     def delete(self, request, shift_id):
@@ -199,6 +200,102 @@ class ShiftDetailView(APIView):
             party.save(update_fields=["status", "shift", "updated_at"])
         shift.delete()  # cascades offers/applications/runs/replacements
         return Response(status=204)
+
+
+class ShiftInvitesView(APIView):
+    """Organizer invite dashboard for one Signup (Phase 2).
+
+    GET shifts/{id}/invites/ -> {invites: status rows for every
+    invited family (pending/accepted+role/declined/cancelled/
+    expired), suggestions: stale-first eligible families (terminal
+    invites, blocked, ineligible, same-date accepted and team
+    members excluded), pending_count, pending_target: 3,
+    over_pending_target: bool}
+    POST shifts/{id}/invites/ {family_ids: [...], role?} invites
+    multiple families at once. Organizer may invite beyond 3
+    pending; the response warns via over_pending_target.
+    Coordinator of this shelter / supervisor only.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _payload(self, shift):
+        primary = services.primary_of(shift)
+        pending = services.pending_invite_count(primary)
+        suggestions = []
+        for cand in services.invite_candidates(primary, auto=False):
+            fam = cand["family"]
+            suggestions.append({
+                "family_id": str(fam.id),
+                "family_name": fam.name,
+                "days_since_last_signup":
+                    cand["days_since_last_signup"],
+                "never_served": cand["never_served"],
+                "services_last_12m": cand["services_last_12m"],
+                "last_served": (cand["last_served"].isoformat()
+                                if cand["last_served"] else None),
+                "auto_scheduling_on": cand["auto_on"],
+            })
+        return {
+            "shift_id": str(primary.id),
+            "date": primary.date.isoformat(),
+            "shelter_name": primary.shelter.name,
+            "invites": services.invite_status_rows(primary),
+            "suggestions": suggestions,
+            "pending_count": pending,
+            "pending_target": services.AUTO_PENDING_TARGET,
+            "over_pending_target":
+                pending > services.AUTO_PENDING_TARGET,
+        }
+
+    def get(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        return Response(self._payload(shift))
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        primary = services.primary_of(shift)
+        if primary.date < timezone.localdate():
+            return Response(
+                {"detail": "That Signup has passed, so families "
+                           "can no longer be invited."}, status=409)
+        family_ids = request.data.get("family_ids") or []
+        if not isinstance(family_ids, list) or not family_ids:
+            return Response(
+                {"detail": "family_ids must be a non-empty list."},
+                status=400)
+        role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
+        if role not in ShiftOffer.Role.values:
+            return Response(
+                {"detail": f"role must be one of "
+                           f"{ShiftOffer.Role.values}."}, status=400)
+        families, skipped = [], []
+        for family_id in family_ids:
+            family = _program_family(family_id, primary.shelter.program)
+            if family is None:
+                skipped.append({"family_id": str(family_id),
+                                "reason": "membership_not_active"})
+            else:
+                families.append(family)
+        created, invite_skipped = services.invite_families(
+            primary, families, source=ShiftOffer.Source.ORGANIZER,
+            invited_by=request.user, role=role)
+        payload = self._payload(primary)
+        payload["created"] = [str(o.id) for o in created]
+        payload["created_count"] = len(created)
+        payload["skipped"] = skipped + invite_skipped
+        if payload["over_pending_target"]:
+            payload["warning"] = (
+                f"{payload['pending_count']} families now have a "
+                f"pending invite for this Signup (auto target is "
+                f"{services.AUTO_PENDING_TARGET}).")
+        return Response(payload, status=201 if created else 200)
 
 
 class ShiftAssignView(APIView):

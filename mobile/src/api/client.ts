@@ -23,6 +23,7 @@ import type {
   SupervisorFamily, SupervisorFamilyMember, UnlinkShiftResult, User, VolunteerHistory,
   WhatsAppOptIn,
   WhatsAppSendBatch,
+  ShiftInvitesPayload,
 } from './types';
 
 // Alpha and beta run on the staging backend (Kamal, Dec 25, 2026);
@@ -401,16 +402,6 @@ export const api = {
       { method: 'POST', body: { status, basis,
         ...(mainShelterId !== undefined && mainShelterId !== null
           ? { main_shelter_id: mainShelterId } : {}) } }),
-  /** Family overrides of program auto-scheduling defaults.
-   * Null clears back to the program default. */
-  setFamilyAutoConfig: (slug: string, familyId: Id, body: {
-    gap_days?: number | null;
-    max_cooks_per_quarter?: number | null;
-    confirmation_wait_days?: number | null;
-    reminder_cadence_days?: number | null;
-  }) => request<{ auto_scheduling?: AutoSchedulingInfo }>(
-    `programs/${enc(slug)}/members/${familyId}/whatsapp-opt-in/`,
-    { method: 'POST', body: { status: 'config', ...body } }),
   duplicateReviews: (slug: string, status: 'open' | 'all' = 'open') =>
     list<DuplicatePhoneReview>(
       `programs/${enc(slug)}/duplicate-reviews/${qs({ status })}`),
@@ -631,6 +622,13 @@ export const api = {
   applyForShift: (id: Id, role: ShiftRole, message?: string) =>
     request<ShiftApplication>(`shifts/${id}/apply/`,
       { method: 'POST', body: { role, ...(message ? { message } : {}) } }),
+  /** Organizer invite dashboard: status list + stale suggestions. */
+  shiftInvites: (id: Id) =>
+    request<ShiftInvitesPayload>(`shifts/${id}/invites/`),
+  /** Invite several families to one Signup at once. */
+  inviteFamilies: (id: Id, familyIds: Id[]) =>
+    request<ShiftInvitesPayload>(`shifts/${id}/invites/`,
+      { method: 'POST', body: { family_ids: familyIds } }),
   shiftApplications: (id: Id, status?: string) =>
     list<ShiftApplication>(`shifts/${id}/applications/${qs({ status })}`),
   myApplications: () => list<ShiftApplication>('applications/mine/'),
