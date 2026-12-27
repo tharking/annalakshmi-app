@@ -84,6 +84,8 @@ export function MySheltersScreen() {
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
   const [busyId, setBusyId] = useState<string | undefined>();
+  const [zip, setZip] = useState<string | undefined>();
+  const [zipBusy, setZipBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
@@ -126,6 +128,35 @@ export function MySheltersScreen() {
         family picks its main shelter and turns
         auto-scheduling on or off below, no approval needed.
       </Text>
+      {isVolunteer ? (
+        <Card>
+          <Text style={typography.heading}>Shelters we can serve</Text>
+          <Text style={typography.body}>
+            Pick one or more shelters below. Invites only come for
+            shelters you picked. Pick none and add your home ZIP,
+            and invites come for the shelter closest to you. Your
+            ZIP is never shown to other volunteers.
+          </Text>
+          <TextField label="Home ZIP code (optional)"
+            value={zip ?? family.data?.home_zip ?? ''}
+            onChangeText={(v) => setZip(v.replace(/[^0-9]/g, '').slice(0, 5))}
+            keyboardType="number-pad" maxLength={5}
+            placeholder="98012" />
+          <Button title="Save ZIP" variant="secondary" loading={zipBusy}
+            onPress={async () => {
+              setZipBusy(true); setError(undefined);
+              try {
+                await api.updateMyFamily({
+                  home_zip: (zip ?? family.data?.home_zip ?? '').trim(),
+                });
+                await family.reload();
+                setNotice('ZIP saved. Closest shelter is used only '
+                  + 'when you have picked no shelters.');
+              } catch (e) { setError(errText(e, 'ZIP did not save.')); }
+              finally { setZipBusy(false); }
+            }} />
+        </Card>
+      ) : null}
       {isVolunteer && !mappings.loading ? (
         <AutoSchedulingStatusCard
           info={family.data?.auto_scheduling}

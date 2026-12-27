@@ -13,6 +13,10 @@ class Family(TimeStampedUUIDModel):
                                    on_delete=models.SET_NULL, related_name="created_families")
     home_address = models.CharField(max_length=255, blank=True,
                                     help_text="Private: coordinator + same-shift helpers only.")
+    # Coarse home ZIP only (Phase 5): closest-shelter matching when
+    # no shelters picked. Never geocode home_address, never expose
+    # ZIP to other volunteers.
+    home_zip = models.CharField(max_length=5, blank=True)
     preferred_shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
                                           on_delete=models.SET_NULL, related_name="preferred_by")
     target_services_per_year = models.PositiveSmallIntegerField(default=3)

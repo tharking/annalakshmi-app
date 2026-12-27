@@ -247,6 +247,13 @@ class FamilySerializer(serializers.ModelSerializer):
             for field in payment_fields & set(attrs):
                 attrs[field] = " ".join(
                     str(attrs[field] or "").split())[:160]
+        if "home_zip" in attrs:
+            z = "".join(c for c in str(attrs["home_zip"] or "")
+                        if c.isdigit())
+            if z and len(z) != 5:
+                raise serializers.ValidationError(
+                    {"home_zip": "Enter a 5-digit ZIP code."})
+            attrs["home_zip"] = z
         return attrs
 
     def validate_name(self, value):
@@ -265,7 +272,7 @@ class FamilySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "needs_family_name", "home_address",
                   "zelle_handle", "venmo_handle", "paypal_handle",
                   "payment_display_name",
-                  "preferred_shelter", "main_shelter_id",
+                  "home_zip", "preferred_shelter", "main_shelter_id",
                   "main_shelter_name", "auto_scheduling",
                   "target_services_per_year", "is_demo", "is_active", "members",
                   "created_at", "updated_at"]
@@ -290,6 +297,7 @@ class FamilySerializer(serializers.ModelSerializer):
                           "paypal_handle", "payment_display_name"):
                 data.pop(field, None)
             data.pop("home_address", None)
+            data.pop("home_zip", None)
             data.pop("auto_scheduling", None)
             data["members"] = []
         return data

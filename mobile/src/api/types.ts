@@ -665,6 +665,8 @@ export interface IncomingFamilyJoinRequest {
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
   home_address?: string;
+  /** Coarse home ZIP for closest-shelter matching. Own family only. */
+  home_zip?: string;
   /** Payment handles: own family + organizers here; on a Signup,
    * team + organizers only. Never share/WhatsApp/public. */
   zelle_handle?: string; venmo_handle?: string;

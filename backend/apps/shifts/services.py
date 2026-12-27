@@ -1182,6 +1182,15 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None):
             family=family, shelter_id__in=shelter_ids,
             is_active=True, eligible=False).exists():
         return "ineligible_shelter"
+    # Shelter match (Phase 5, auto + organizer): picks win, else
+    # closest shelter by coarse home ZIP, else legacy main, else
+    # unrestricted. Grouped Signup matches if any grouped shelter
+    # is in the serve set.
+    from apps.shelters.closest import serve_shelter_ids
+
+    serve_ids = serve_shelter_ids(program, family)
+    if serve_ids is not None and not serve_ids.intersection(shelter_ids):
+        return "shelter_mismatch"
     if auto:
         from apps.communications.optin import is_auto_scheduling_enabled
 
@@ -1189,18 +1198,6 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None):
             return "program_auto_scheduling_off"
         if not is_auto_scheduling_enabled(program, family):
             return "auto_scheduling_off"
-        # Shelter match: picked/main shelter in this Signup's group,
-        # an eligible mapping to a grouped shelter, or no picks at
-        # all yet (closest-shelter assignment is Phase 5; until then
-        # a family with no picks matches any Signup).
-        main = main_shelter_for_family(program, family)
-        picks = set(ShelterVolunteer.objects.filter(
-            family=family, is_active=True, eligible=True,
-            shelter__program=program).values_list("shelter_id", flat=True))
-        if main is not None:
-            picks.add(main.id)
-        if picks and not picks.intersection(shelter_ids):
-            return "shelter_mismatch"
         # One pending auto invite per family at a time (spam guard).
         if ShiftOffer.objects.filter(
                 family=family, source=ShiftOffer.Source.AUTO,
