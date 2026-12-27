@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.db import models
 
+from django.core.validators import MaxValueValidator, MinValueValidator
 from apps.core.models import TimeStampedUUIDModel
 
 
@@ -190,3 +191,24 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
     def __str__(self):
         return (f"{self.requester_name or self.requester_user_id} -> "
                 f"{self.target_family.name} ({self.status})")
+
+
+class VolunteerHours(TimeStampedUUIDModel):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE,
+                               related_name="volunteer_hours")
+    date = models.DateField()
+    hours = models.DecimalField(
+        max_digits=3, decimal_places=1,
+        validators=[MinValueValidator(0.5), MaxValueValidator(24)])
+    description = models.CharField(max_length=200)
+    status = models.CharField(max_length=10, choices=Status.choices,
+                              default=Status.PENDING)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
