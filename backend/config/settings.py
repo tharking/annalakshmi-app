@@ -72,6 +72,10 @@ PUBLIC_BASE_URL = os.environ.get(
     else "http://localhost:8000").rstrip("/")
 PUBLIC_SIGNUP_URL = os.environ.get(
     "PUBLIC_SIGNUP_URL", f"{PUBLIC_BASE_URL}/signup")
+# Generic invite links (Phase 4): point at the web app origin
+# serving /invite/<token> when it differs from the API origin.
+PUBLIC_INVITE_URL = os.environ.get(
+    "PUBLIC_INVITE_URL", f"{PUBLIC_BASE_URL}/invite")
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 if not CSRF_TRUSTED_ORIGINS and PUBLIC_BASE_URL.startswith("https://"):
     CSRF_TRUSTED_ORIGINS = [PUBLIC_BASE_URL]

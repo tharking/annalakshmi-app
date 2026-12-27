@@ -24,6 +24,8 @@ import type {
   WhatsAppOptIn,
   WhatsAppSendBatch,
   ShiftInvitesPayload,
+  InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
+  InviteLinkRoleIntent,
 } from './types';
 
 // Alpha and beta run on the staging backend (Kamal, Dec 25, 2026);
@@ -629,6 +631,31 @@ export const api = {
   inviteFamilies: (id: Id, familyIds: Id[]) =>
     request<ShiftInvitesPayload>(`shifts/${id}/invites/`,
       { method: 'POST', body: { family_ids: familyIds } }),
+  /** Generic invite links for one Signup (organizer only).
+   * Create/rotate return the one-time token + share URLs. */
+  shiftInviteLinks: (id: Id) =>
+    request<{ shift_id: Id; links: InviteLink[] }>(
+      `shifts/${id}/invite-links/`),
+  createInviteLink: (id: Id, body: {
+    role_intent?: InviteLinkRoleIntent; label?: string;
+    max_uses?: number;
+  }) => request<InviteLink>(`shifts/${id}/invite-links/`,
+    { method: 'POST', body }),
+  revokeInviteLink: (linkId: Id) =>
+    request<InviteLink>(`invite-links/${linkId}/revoke/`,
+      { method: 'POST', body: {} }),
+  rotateInviteLink: (linkId: Id) =>
+    request<InviteLink>(`invite-links/${linkId}/rotate/`,
+      { method: 'POST', body: {} }),
+  /** Public landing: no login, safe fields only. */
+  inviteLinkLanding: (token: string) =>
+    request<InviteLinkLanding>(
+      `invite-links/${encodeURIComponent(token)}/`,
+      { auth: false }),
+  redeemInviteLink: (token: string, role?: string) =>
+    request<InviteLinkRedeemResult>(
+      `invite-links/${encodeURIComponent(token)}/redeem/`,
+      { method: 'POST', body: role ? { role } : {} }),
   shiftApplications: (id: Id, status?: string) =>
     list<ShiftApplication>(`shifts/${id}/applications/${qs({ status })}`),
   myApplications: () => list<ShiftApplication>('applications/mine/'),

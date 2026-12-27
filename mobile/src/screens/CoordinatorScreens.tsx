@@ -14,6 +14,7 @@ import {
   Loading, Notice, Screen, TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
+import { InviteLinksCard } from './InviteLinkScreens';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -1065,6 +1066,8 @@ export function ShiftManageScreen(
         </Card>
       ) : null}
       <InviteFamiliesCard shiftId={shiftId}
+        future={String(s.date) >= localTodayISO()} />
+      <InviteLinksCard shiftId={shiftId}
         future={String(s.date) >= localTodayISO()} />
       <Card>
         <Text style={typography.heading}>Current assignment</Text>

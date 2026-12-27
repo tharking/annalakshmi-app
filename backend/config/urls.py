@@ -122,6 +122,12 @@ from apps.shifts.exception_views import (
     ShiftExceptionView,
     WaitingForPicsNudgeView,
 )
+from apps.shifts.invite_link_views import (
+    InviteLinkActionView,
+    InviteLinkLandingView,
+    InviteLinkRedeemView,
+    ShiftInviteLinksView,
+)
 from apps.shifts.role_views import (
     ApplicationActionView,
     ApplicationWithdrawView,
@@ -390,6 +396,20 @@ api = [
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),
     path("shifts/<uuid:shift_id>/invites/",
          ShiftInvitesView.as_view(), name="shift-invites"),
+    # Generic organizer invite links (Phase 4): coordinator CRUD
+    # per Signup, public landing, signed-in redemption.
+    path("shifts/<uuid:shift_id>/invite-links/",
+         ShiftInviteLinksView.as_view(), name="shift-invite-links"),
+    path("invite-links/<uuid:link_id>/revoke/",
+         InviteLinkActionView.as_view(action="revoke"),
+         name="invite-link-revoke"),
+    path("invite-links/<uuid:link_id>/rotate/",
+         InviteLinkActionView.as_view(action="rotate"),
+         name="invite-link-rotate"),
+    path("invite-links/<str:raw_token>/",
+         InviteLinkLandingView.as_view(), name="invite-link-landing"),
+    path("invite-links/<str:raw_token>/redeem/",
+         InviteLinkRedeemView.as_view(), name="invite-link-redeem"),
     path("shifts/<uuid:shift_id>/assign/",
          ShiftAssignView.as_view(action="assign"), name="shift-assign"),
     path("shifts/<uuid:shift_id>/unassign/",

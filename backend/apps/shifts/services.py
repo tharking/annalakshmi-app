@@ -2519,7 +2519,8 @@ def assign_family(shift, family, role, actor=None, notify=True,
         offer = None
         for grouped in grouped_shifts(primary):
             offer = _assign_family(grouped, family, role, actor=actor,
-                                   notify=notify and grouped.pk == primary.pk)
+                                   notify=notify and grouped.pk == primary.pk,
+                                   source=source)
         _sync_delivery_run(primary)
         _refresh_group(primary)
         return offer
@@ -2539,7 +2540,8 @@ def assign_family(shift, family, role, actor=None, notify=True,
 
 
 @transaction.atomic
-def confirm_self_signup(shift, family, role, actor=None, message=""):
+def confirm_self_signup(shift, family, role, actor=None, message="",
+                        source=ShiftOffer.Source.MANUAL):
     """Instant confirmation for an open slot (issue #87, Kamal
     Dec 25 2026): first family in gets it, no pending ask.
 
@@ -2564,8 +2566,7 @@ def confirm_self_signup(shift, family, role, actor=None, message=""):
     if not slot_open(locked, role):
         raise ValueError("That slot is already filled. Watch the "
                          "replacement list for openings.")
-    assign_family(locked, family, role, actor=actor,
-                  source=ShiftOffer.Source.MANUAL)
+    assign_family(locked, family, role, actor=actor, source=source)
     application, _created = ShiftApplication.objects.update_or_create(
         shift=locked, family=family, role=role,
         status=ShiftApplication.Status.PENDING,
