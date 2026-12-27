@@ -39,6 +39,17 @@ Variables: {{1}} first name
 Buttons: Yes, we can serve / Not available
 Variables: {{1}} first name, {{2}} shelter, {{3}} date
 
+## signup_invite (Utility) - invite engine, NOT yet submitted/approved
+"Namaste {{1}}, this is Annalakshmi by Sewa Seattle. Your family is invited to serve for {{2}} on {{3}} ({{4}} meals). Open the app to pick host, contributor or delivery, choose another date, or skip. This invite expires in 3 days."
+Buttons: Accept / Other date / Skip
+Variables: {{1}} first name, {{2}} shelter(s), {{3}} date, {{4}} meals
+Code path is live behind config: set `WHATSAPP_SIGNUP_INVITE_TEMPLATE=signup_invite`
+(or the per-program template name) only after Meta approves it. Until
+then invites fall back to `sunday_cooking_slot` + in-app inbox/push/Home.
+Button taps route as `signup_invite:accept|other_date|skip`; other-date
+is not terminal (family picks an alternate in the app), skip is terminal
+for that Signup.
+
 ## sunday_confirmed (Utility) - confirmation
 "Namaste {{1}}, your Annalakshmi Sunday service is confirmed for {{2}} on {{3}}. We will send a reminder one month before and one week before. Reply here if your plans change."
 Variables: {{1}} first name, {{2}} shelter, {{3}} date

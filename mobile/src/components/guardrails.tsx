@@ -146,23 +146,14 @@ export function lastSuccessfulCookingPartyDate(input: {
   return dates.filter((d) => d <= today).sort().pop();
 }
 
-/** No auto-scheduling offer before one week after the last
- * successful cooking party. The API's date wins when it sends one;
- * otherwise it is that party date + 7 days. */
+/** Phase 2 deleted the one-week gap: no eligibility wait.
+ * Kept returning undefined so callers show no wait line. */
 export function autoSchedulingEligibleFrom(input: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   lastCookingPartyDate?: string | null;
 }): string | undefined {
-  const fromApi = input.info?.auto_scheduling_eligible_from
-    ?? input.info?.eligible_from
-    ?? (input.info && 'eligibility_date' in input.info
-      ? input.info.eligibility_date : undefined);
-  if (fromApi) return fromApi.slice(0, 10);
-  const last = input.lastCookingPartyDate
-    ?? input.info?.last_successful_cooking_party_date
-    ?? (input.info && 'last_cooking_party_date' in input.info
-      ? input.info.last_cooking_party_date : undefined);
-  return last ? addDaysISO(last, 7) : undefined;
+  void input;
+  return undefined;
 }
 
 /** Plain eligibility line shared by the volunteer and organizer
@@ -177,18 +168,9 @@ export function eligibilityText(input: {
   const last = input.lastCookingPartyDate
     ? ` Last successful cooking party: ${formatDate(input.lastCookingPartyDate)}.`
     : '';
-  if (!input.eligibleFrom) {
-    return `No successful cooking party yet, so there is no `
-      + `one-week wait before an offer for ${subject}.`;
-  }
-  if (input.eligibleFrom > localTodayISO()) {
-    return `Eligible for an auto-scheduling offer from `
-      + `${formatDate(input.eligibleFrom)} — one week after the last `
-      + `successful cooking party. No offer before that date.${last}`;
-  }
-  return `Eligible for auto-scheduling offers since `
-    + `${formatDate(input.eligibleFrom)} — one week after the last `
-    + `successful cooking party.${last}`;
+  void input.eligibleFrom;
+  return `Eligible for auto-scheduling invites: families who have `
+    + `not served in the longest time are invited first.${last}`;
 }
 
 /** Family auto-scheduling card: clear On/Off status and main

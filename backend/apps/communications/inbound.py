@@ -93,7 +93,8 @@ def _handle_button_payload(phone, payload, program=None):
             return {"action": f"family_join_{exc.code}",
                     "programs": []}
         return {"action": f"family_join_{action}d", "programs": []}
-    if kind in ("offer", "reminder_1month", "reminder_1week"):
+    if kind in ("offer", "signup_invite", "reminder_1month",
+                "reminder_1week"):
         from apps.shifts import services
         from apps.shifts.models import ShiftOffer
 
@@ -103,17 +104,25 @@ def _handle_button_payload(phone, payload, program=None):
         if offer is None:
             return {"action": "ignored", "programs": []}
         slug = offer.shift.shelter.program.slug
-        if kind == "offer" and action == "accept" and \
+        if kind in ("offer", "signup_invite") and action == "accept" and \
                 offer.status == ShiftOffer.Status.OFFERED:
             try:
                 services.accept_offer(offer)
             except ValueError:
                 return {"action": "number_blocked", "programs": [slug]}
             return {"action": "offer_accepted", "programs": [slug]}
-        if kind == "offer" and action == "decline" and \
+        if kind in ("offer", "signup_invite") and \
+                action in ("decline", "skip") and \
                 offer.status == ShiftOffer.Status.OFFERED:
-            services.decline_offer(offer, "Declined on WhatsApp")
+            services.decline_offer(
+                offer, "skip" if action == "skip"
+                else "Declined on WhatsApp")
             return {"action": "offer_declined", "programs": [slug]}
+        if kind == "signup_invite" and action == "other_date" and \
+                offer.status == ShiftOffer.Status.OFFERED:
+            # Not terminal: family picks an alternate date in the
+            # app/Home invite card (instant signup there).
+            return {"action": "offer_other_date", "programs": [slug]}
         if action == "confirm" and \
                 offer.status == ShiftOffer.Status.ACCEPTED:
             return {"action": "reminder_confirmed", "programs": [slug]}

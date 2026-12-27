@@ -36,10 +36,6 @@ export interface Program {
   shelters?: Shelter[]; selected_shelter_slug?: string;
   /** Organizer auto-scheduling defaults (family overrides win). */
   auto_scheduling_enabled?: boolean;
-  auto_gap_days?: number;
-  auto_max_cooks_per_quarter?: number;
-  auto_confirmation_wait_days?: number;
-  auto_reminder_cadence_days?: number;
   test_phone_numbers?: string[];
 }
 
@@ -196,10 +192,9 @@ export interface OfferedSignup {
   shelter_id?: Id; shelter_name?: string; status?: string;
 }
 /** Auto-scheduling state. The family or an organizer sets the
- * mode; only an organizer sets the main shelter. Eligibility:
- * no offer before
- * one week after the last successful cooking party, so
- * eligible_from is that party date + 7 days when the API sends it. */
+ * mode; only an organizer sets the main shelter. No gap/cap/
+ * cooldown knobs (Phase 2): families sort by days since last
+ * Signup; eligible_from is always null. */
 export interface AutoSchedulingInfo {
   scheduling_mode?: SchedulingMode;
   auto_scheduling_enabled?: boolean;
@@ -217,17 +212,11 @@ export interface AutoSchedulingInfo {
   eligible_from?: string | null;
   eligibility_date?: string | null;
   config?: AutoSchedulingConfig;
-  config_overrides?: Partial<Record<keyof AutoSchedulingConfig, number | null>>;
-  program_config?: Partial<AutoSchedulingConfig>;
   program_auto_scheduling_enabled?: boolean;
 }
 
 export interface AutoSchedulingConfig {
   program_enabled?: boolean;
-  gap_days: number;
-  max_cooks_per_quarter: number;
-  confirmation_wait_days: number;
-  reminder_cadence_days: number;
 }
 export type OptInStrictness = 'attestation_allowed' | 'confirmation_required';
 /** What a supervisor may record via whatsapp-opt-in/ (basis mandatory). */
@@ -489,6 +478,7 @@ export interface ChannelConfig {
   whatsapp_business_account_id?: string; whatsapp_display_number?: string;
   whatsapp_api_version?: string; whatsapp_template_language?: string;
   whatsapp_otp_template?: string; whatsapp_offer_template?: string;
+  whatsapp_signup_invite_template?: string;
   whatsapp_confirmed_template?: string;
   whatsapp_reminder_1month_template?: string;
   whatsapp_reminder_1week_template?: string;
@@ -773,6 +763,7 @@ export interface Shift {
   photo_thumbnails?: string[];
   /** Organizer-only on shift detail: waiting offers. */
   offers?: Offer[];
+  invites?: InviteStatusRow[];
   delivery_details?: DeliveryDetails | null;
 }
 export interface DeliveryDetails {
@@ -1148,4 +1139,32 @@ export interface AppNotification {
 }
 export interface AppNotificationsResponse {
   unread_count: number; notifications: AppNotification[];
+}
+
+/** Organizer invite dashboard (Phase 2). */
+export interface InviteStatusRow {
+  id: Id; family_id: Id; family_name: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired';
+  role?: string; accepted_role?: string | null;
+  source?: string; invited_by?: string | null;
+  offered_at?: string; expires_at?: string | null;
+  reminders_sent?: number; terminal_reason?: string | null;
+}
+export interface InviteSuggestion {
+  family_id: Id; family_name: string;
+  days_since_last_signup?: number | null;
+  never_served?: boolean;
+  services_last_12m?: number;
+  last_served?: string | null;
+  auto_scheduling_on?: boolean;
+}
+export interface ShiftInvitesPayload {
+  shift_id: Id; date?: string; shelter_name?: string;
+  invites: InviteStatusRow[];
+  suggestions: InviteSuggestion[];
+  pending_count: number; pending_target: number;
+  over_pending_target: boolean;
+  created?: Id[]; created_count?: number;
+  skipped?: { family_id: Id; family_name?: string; reason: string }[];
+  warning?: string;
 }

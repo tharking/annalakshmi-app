@@ -195,7 +195,7 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
                                      date=self.sundays[1])
         offer, report = offer_shift_with_report(shift)
         self.assertIsNone(offer)
-        self.assertEqual(report["skipped_counts"].get("manual_only"), 1)
+        self.assertEqual(report["skipped_counts"].get("auto_scheduling_off"), 1)
         self.assertFalse(ShiftOffer.objects.filter(
             family=self.family).exists())
         listing = self.client.get(
@@ -278,33 +278,25 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         self.assertFalse(ShiftOffer.objects.filter(
             family=opted_family).exists())
 
-    def test_no_offer_before_one_week_after_cooking_party(self):
-        # Last successful cooking party yesterday: eligible in 6
-        # days. The offered Sunday is the first open Sunday on or
-        # after the eligibility date, never an earlier one.
+    def test_no_gap_after_cooking_party(self):
+        # Phase 2 deleted the one-week gap: last party yesterday,
+        # earliest open Signup is offered; eligible_from is null.
         last_party = self.today - timedelta(days=1)
-        eligible_from = last_party + timedelta(days=7)
         CookingParty.objects.create(
             host_family=self.family, program=self.program,
             title="Last party", date=last_party,
             status=CookingParty.Status.COMPLETED)
         for sunday in self.sundays[:3]:
             Shift.objects.create(shelter=self.main, date=sunday)
-        expected = next(s for s in self.sundays if s >= eligible_from)
-
         resp = self.set_mode(self.family, "auto", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(
             resp.data["last_successful_cooking_party_date"],
             last_party.isoformat())
-        self.assertEqual(resp.data["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
-        self.assertEqual(resp.data["eligible_from"],
-                         eligible_from.isoformat())
+        self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
+        self.assertIsNone(resp.data["eligible_from"])
         self.assertEqual(resp.data["offered_sunday"]["date"],
-                         expected.isoformat())
-        self.assertFalse(ShiftOffer.objects.filter(
-            family=self.family, shift__date__lt=eligible_from).exists())
+                         self.sundays[0].isoformat())
 
     def test_eligible_exactly_one_week_after_last_party(self):
         sunday = self.sundays[0]
@@ -315,30 +307,20 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         Shift.objects.create(shelter=self.main, date=sunday)
         resp = self.set_mode(self.family, "auto", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["auto_scheduling_eligible_from"],
-                         sunday.isoformat())
+        self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
         self.assertEqual(resp.data["offered_sunday"]["date"],
                          sunday.isoformat())
 
-    def test_no_open_sunday_on_or_after_eligibility_reason(self):
+    def test_recent_party_still_offered_no_eligibility_wait(self):
         sunday = self.sundays[0]
-        # Eligibility lands after the only open Sunday.
-        last_party = (sunday - timedelta(days=3)
-                      if sunday <= self.today + timedelta(days=3)
-                      else self.today)
         ServiceRecord.objects.create(
             family=self.family, shelter=self.main,
-            service_date=last_party,
+            service_date=self.today,
             kind=ServiceRecord.Kind.COOKING_PARTY_HOST, meals_served=30)
         Shift.objects.create(shelter=self.main, date=sunday)
         resp = self.set_mode(self.family, "auto", self.main.id)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(
-            resp.data["offer_reason"],
-            "no_open_sunday_on_or_after_eligibility_date")
-        self.assertIsNone(resp.data["offered_sunday"])
-        self.assertFalse(ShiftOffer.objects.filter(
-            family=self.family).exists())
+        self.assertEqual(resp.data["offer_reason"], "offered")
+        self.assertIsNotNone(resp.data["offered_sunday"])
 
     def test_general_auto_offer_skips_recent_cooking_family(self):
         sunday = self.sundays[0]
@@ -369,10 +351,11 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
 
         offer, report = offer_shift_with_report(shift)
         self.assertIsNotNone(offer)
+        # Never-served other family sorts before the recent cook;
+        # no gap/cooldown skip reason exists any more.
         self.assertEqual(offer.family, other_family)
-        skipped = {row["family_name"]: row for row in report["skipped"]}
-        self.assertEqual(skipped["Auto Family"]["reason"],
-                         "recent_cooking_party")
+        self.assertNotIn("recent_cooking_party",
+                         report["skipped_counts"])
 
     def test_eligibility_sources_delivery_only_and_future_join(self):
         # Delivery-only service does not start the one-week wait.
@@ -415,7 +398,6 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
 
     def test_eligibility_exposed_to_organizer_and_volunteer(self):
         last_party = self.today - timedelta(days=2)
-        eligible_from = last_party + timedelta(days=7)
         ServiceRecord.objects.create(
             family=self.family, shelter=self.main,
             service_date=last_party,
@@ -431,11 +413,8 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         self.assertEqual(
             row["last_successful_cooking_party_date"],
             last_party.isoformat())
-        self.assertEqual(row["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
-        self.assertEqual(
-            row["auto_scheduling"]["eligible_from"],
-            eligible_from.isoformat())
+        self.assertIsNone(row["auto_scheduling_eligible_from"])
+        self.assertIsNone(row["auto_scheduling"]["eligible_from"])
         mapping = [m for m in row["shelter_mappings"]
                    if m["shelter_id"] == str(self.main.id)][0]
         self.assertTrue(mapping["is_main_shelter"])
@@ -445,12 +424,10 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             f"{self.family.id}/")
         self.assertEqual(detail.data["main_shelter_id"],
                          str(self.main.id))
-        self.assertEqual(detail.data["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
-        self.assertEqual(
+        self.assertIsNone(detail.data["auto_scheduling_eligible_from"])
+        self.assertIsNone(
             detail.data["whatsapp_opt_in"]
-            ["auto_scheduling_eligible_from"],
-            eligible_from.isoformat())
+            ["auto_scheduling_eligible_from"])
 
         # Volunteer home summary + own family.
         auth(self.client, self.family_user)
@@ -461,15 +438,14 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         self.assertEqual(auto["main_shelter_id"], str(self.main.id))
         self.assertEqual(auto["last_successful_cooking_party_date"],
                          last_party.isoformat())
-        self.assertEqual(auto["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
+        self.assertIsNone(auto["auto_scheduling_eligible_from"])
 
         mine = self.client.get("/api/v1/families/me/")
         self.assertEqual(mine.data["main_shelter_id"], str(self.main.id))
         self.assertEqual(
             mine.data["auto_scheduling"]
             ["auto_scheduling_eligible_from"],
-            eligible_from.isoformat())
+            None)
 
     def test_signup_join_shelter_slug_ignored_no_mapping(self):
         user = make_user("+14255550708", "Joiner")

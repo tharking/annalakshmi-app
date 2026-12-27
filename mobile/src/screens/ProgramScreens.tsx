@@ -218,8 +218,7 @@ export function ProgramSettingsScreen() {
   const { currentProgram, refreshPrograms } = useAuth();
   const [form, setForm] = useState({ name: '', brand_name: '', tagline: '',
     city: '', region: '', description: '', logo_url: '' });
-  const [auto, setAuto] = useState({ enabled: true, gap: '7',
-    maxQuarter: '0', wait: '3', cadence: '1' });
+  const [auto, setAuto] = useState({ enabled: true });
   const [testNumbers, setTestNumbers] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -236,13 +235,7 @@ export function ProgramSettingsScreen() {
         description: currentProgram.description ?? '',
         logo_url: currentProgram.logo_url ?? '',
       });
-      setAuto({
-        enabled: currentProgram.auto_scheduling_enabled !== false,
-        gap: String(currentProgram.auto_gap_days ?? 7),
-        maxQuarter: String(currentProgram.auto_max_cooks_per_quarter ?? 0),
-        wait: String(currentProgram.auto_confirmation_wait_days ?? 3),
-        cadence: String(currentProgram.auto_reminder_cadence_days ?? 1),
-      });
+      setAuto({ enabled: currentProgram.auto_scheduling_enabled !== false });
       setTestNumbers((currentProgram.test_phone_numbers ?? []).join(', '));
     }
   }, [currentProgram]);
@@ -257,20 +250,9 @@ export function ProgramSettingsScreen() {
   const save = async () => {
     setBusy(true); setNotice(undefined); setError(undefined);
     try {
-      const num = (v: string) => {
-        const n = Number(v);
-        if (!Number.isInteger(n) || n < 0 || n > 365) {
-          throw new Error('Auto-scheduling numbers must be whole, 0 to 365.');
-        }
-        return n;
-      };
       await api.updateProgram(currentProgram.slug, {
         ...form,
         auto_scheduling_enabled: auto.enabled,
-        auto_gap_days: num(auto.gap),
-        auto_max_cooks_per_quarter: num(auto.maxQuarter),
-        auto_confirmation_wait_days: num(auto.wait),
-        auto_reminder_cadence_days: num(auto.cadence),
         test_phone_numbers: testNumbers.split(',')
           .map((n) => n.trim()).filter(Boolean),
       });
@@ -322,24 +304,14 @@ export function ProgramSettingsScreen() {
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
         <ToggleRow label="Auto-scheduling on"
-          description="Off pauses all automatic Signup offers."
+          description="Off pauses all automatic Signup invites. Organizer invites still work."
           value={auto.enabled}
           onChange={(v) => setAuto((a) => ({ ...a, enabled: v }))} />
-        <TextField label="Gap after a cook (days)" value={auto.gap}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, gap: v }))} />
-        <TextField label="Max cooks per family per quarter (0 = no limit)"
-          value={auto.maxQuarter} keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, maxQuarter: v }))} />
-        <TextField label="Wait for reply (days)" value={auto.wait}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, wait: v }))} />
-        <TextField label="Remind every (days, 0 = never)" value={auto.cadence}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, cadence: v }))} />
         <Text style={typography.small}>
-          Defaults for every family. A family can have its own
-          numbers from its volunteer page.
+          Daily auto invites top each future Signup with no host
+          up to 3 pending invites, longest since last Signup
+          first. Invites expire in 3 days, with reminders on
+          day 1 and day 2.
         </Text>
       </Card>
       <Card>
@@ -1031,6 +1003,10 @@ export function ChannelSettingsScreen() {
           hint="Blank uses the deployment default template." />
         <TextField label="Signup invitation template name" value={text('whatsapp_offer_template')}
           onChangeText={(v) => set('whatsapp_offer_template', v)} autoCapitalize="none" />
+        <TextField label="Invite template name (signup_invite, once approved)"
+          value={text('whatsapp_signup_invite_template')}
+          onChangeText={(v) => set('whatsapp_signup_invite_template', v)}
+          autoCapitalize="none" />
         <TextField label="Reminder (1 month) template"
           value={text('whatsapp_reminder_1month_template')}
           onChangeText={(v) => set('whatsapp_reminder_1month_template', v)}

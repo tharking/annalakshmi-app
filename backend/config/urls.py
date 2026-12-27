@@ -134,6 +134,7 @@ from apps.shifts.role_views import (
     ShiftAssignView,
     ShiftCreateView,
     ShiftDetailView,
+    ShiftInvitesView,
 )
 from apps.shifts.simulation_views import (
     SimulationLinkRevokeView,
@@ -385,6 +386,8 @@ api = [
     path("shifts/generate/", ShiftGenerateView.as_view(), name="shift-generate"),
     path("shifts/create/", ShiftCreateView.as_view(), name="shift-create"),
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),
+    path("shifts/<uuid:shift_id>/invites/",
+         ShiftInvitesView.as_view(), name="shift-invites"),
     path("shifts/<uuid:shift_id>/assign/",
          ShiftAssignView.as_view(action="assign"), name="shift-assign"),
     path("shifts/<uuid:shift_id>/unassign/",

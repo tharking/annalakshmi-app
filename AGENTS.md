@@ -91,10 +91,13 @@ Monorepo:
 - **Auto-scheduling is OFF by default** for every volunteer. The
   family turns it on/off itself, picking its main shelter in the
   same flow; no organizer approval (Dec 25 2026). An organizer
-  can also set it; blocked families get no offers and cannot
-  sign up. Eligibility
-  starts one week after the last successful cooking party. Signup,
-  login, and joining a shelter never enable it.
+  can also set it; blocked families get no invites and cannot
+  sign up. Invite engine Phase 2: daily auto tops future no-host
+  Signups up to 3 pending invites, stale-first, one pending auto
+  per family, reminders day 1/day 2, expiry day 3 + organizer
+  notify, never re-invite terminal family+Signup. No
+  gap/cap/cooldown/ranking boosts; only the program kill switch.
+  Signup, login, and joining a shelter never enable it.
 - **Terminology is Signups** (Kamal, Dec 24 2026): people host a
   signup, join an existing signup, or sign up to deliver. Do not
   call the entity a "Sunday" in UI/messages/docs; Sunday remains

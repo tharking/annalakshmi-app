@@ -437,8 +437,8 @@ def supervisor_family_payload(family, program):
         # WhatsApp opt-in status/basis/attester: opted-out and
         # unknown volunteers receive no shift messages (see optin.py).
         "whatsapp_opt_in": opt_in_payload(program, family),
-        # Auto-scheduling mode/main shelter/offered Signup/one-week
-        # eligibility, flat aliases plus the nested shape.
+        # Auto-scheduling mode/main shelter/offered Signup/last
+        # service, flat aliases plus the nested shape.
         "auto_scheduling": auto,
         "main_shelter_id": auto["main_shelter_id"],
         "main_shelter_name": auto["main_shelter_name"],
