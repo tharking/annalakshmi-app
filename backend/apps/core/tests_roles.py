@@ -326,8 +326,13 @@ class SupervisorVolunteerManagementTests(RoleFixture):
         self.assertNotIn("home_address", resp.data)
         self.assertEqual(self.client.patch(
             url, {"home_address": "secret"}, format="json").status_code, 400)
-        self.assertEqual(self.client.patch(
-            url, {"primary_phone": "+14255551012"}, format="json").status_code, 409)
+        # #143: fam1's primary is linked to a login, so changing
+        # primary_phone here is refused outright (400), even onto
+        # another family's number.
+        resp = self.client.patch(
+            url, {"primary_phone": "+14255551012"}, format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "use_phone_change")
         # Hard delete blocked by history.
         ServiceRecord.objects.create(family=self.fam1, shelter=self.shelter_a1,
                                      service_date=self.today)
