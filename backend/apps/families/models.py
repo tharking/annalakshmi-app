@@ -147,6 +147,11 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
         APPROVED = "approved", "Approved"
         DECLINED = "declined", "Declined"
         WITHDRAWN = "withdrawn", "Withdrawn"
+        EXPIRED = "expired", "Expired"
+
+    # Kamal, Dec 27 2026: an unanswered join request expires after
+    # 14 days (lazy expiry on read/decide; no cron needed).
+    EXPIRY_DAYS = 14
 
     class DecidedVia(models.TextChoices):
         APP = "app", "In the app"
@@ -184,6 +189,7 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
     decided_via = models.CharField(
         max_length=20, blank=True, choices=DecidedVia.choices)
     decided_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -204,3 +210,141 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
     def __str__(self):
         return (f"{self.requester_name or self.requester_user_id} -> "
                 f"{self.target_family.name} ({self.status})")
+
+
+class FamilyInvite(TimeStampedUUIDModel):
+    """Single-use 7-day invite link (Kamal, Dec 27 2026).
+
+    Two flavours, one token shape (hash only, raw shown once):
+    - family invite: an adult member invites someone into THEIR
+      family; redeeming adds the person directly, no approval.
+    - organizer invite: family is null, program is set; an organizer
+      adding a volunteer by link. Redeeming joins that program;
+      family setup then runs as normal onboarding.
+    invited_phone, when set, binds the link to that number: only a
+    login with that number can redeem it.
+    """
+
+    EXPIRY_DAYS = 7
+
+    family = models.ForeignKey(
+        Family, null=True, blank=True, on_delete=models.CASCADE,
+        related_name="invites")
+    program = models.ForeignKey(
+        "programs.Program", null=True, blank=True,
+        on_delete=models.CASCADE, related_name="onboarding_invites")
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    invited_name = models.CharField(max_length=120, blank=True)
+    invited_phone = models.CharField(max_length=20, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="family_invites_created")
+    expires_at = models.DateTimeField(db_index=True)
+    redeemed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="family_invites_redeemed")
+    redeemed_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["family", "expires_at"],
+                                name="family_invite_family_exp_idx")]
+
+    @property
+    def status(self):
+        from django.utils import timezone
+
+        if self.revoked_at is not None:
+            return "revoked"
+        if self.redeemed_at is not None:
+            return "redeemed"
+        if timezone.now() >= self.expires_at:
+            return "expired"
+        return "active"
+
+    @property
+    def is_active(self):
+        return self.status == "active"
+
+    def save(self, *args, **kwargs):
+        if self.invited_phone:
+            from apps.core.utils import normalize_phone
+            self.invited_phone = normalize_phone(self.invited_phone)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        target = self.family.name if self.family_id else (
+            self.program.name if self.program_id else "invite")
+        return f"Invite to {target} ({self.status})"
+
+
+class OnboardingState(TimeStampedUUIDModel):
+    """Server-side onboarding progress for one login (Dec 27 2026).
+
+    Persisted so incomplete onboarding reprompts on every launch and
+    skipped steps resume from the Home alert / Profile, on any
+    device. Step completion is explicit here; the service layer
+    (onboarding.py) also derives completion for pre-existing
+    families (claimed record, named multi-member family) so long-time
+    volunteers are never pushed back into the wizard.
+
+    Link context (program / family invite / Signup invite) is stored
+    as row references, never raw tokens, and is only acted on at the
+    post-auth confirmation step.
+    """
+
+    class Source(models.TextChoices):
+        APP = "app", "Downloaded the app"
+        PROGRAM_LINK = "program_link", "Program signup link"
+        ORGANIZER_INVITE = "organizer_invite", "Organizer invite"
+        FAMILY_INVITE = "family_invite", "Family invite"
+        SIGNUP_INVITE = "signup_invite", "Signup host invite"
+        SOCIAL_LINK = "social_link", "Facebook/Instagram/WhatsApp link"
+
+    class FamilyMode(models.TextChoices):
+        NONE = "", "Not set up yet"
+        CREATED = "created", "Created a new family group"
+        SKIPPED_DEFAULT = "skipped_default", "Skipped; one-member family"
+        JOIN_PENDING = "join_pending", "Waiting for family approval"
+        JOINED_EXISTING = "joined_existing", "Joined an existing family"
+        FAMILY_INVITE = "family_invite", "Added by family invite"
+        EXISTING_NUMBER = "existing_number", "Number already in a family"
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="onboarding_state")
+    first_name = models.CharField(max_length=80, blank=True)
+    last_name = models.CharField(max_length=80, blank=True)
+    name_completed_at = models.DateTimeField(null=True, blank=True)
+    program_completed_at = models.DateTimeField(null=True, blank=True)
+    program_skipped_at = models.DateTimeField(null=True, blank=True)
+    family_completed_at = models.DateTimeField(null=True, blank=True)
+    family_skipped_at = models.DateTimeField(null=True, blank=True)
+    family_mode = models.CharField(
+        max_length=30, blank=True, choices=FamilyMode.choices)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    # Link context awaiting post-auth confirmation.
+    source = models.CharField(
+        max_length=30, blank=True, choices=Source.choices)
+    context_program = models.ForeignKey(
+        "programs.Program", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="onboarding_contexts")
+    context_family = models.ForeignKey(
+        Family, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="onboarding_contexts")
+    context_family_invite = models.ForeignKey(
+        FamilyInvite, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="onboarding_contexts")
+    context_signup_invite = models.ForeignKey(
+        "shifts.SignupInviteLink", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="onboarding_contexts")
+    context_role = models.CharField(max_length=30, blank=True)
+    context_set_at = models.DateTimeField(null=True, blank=True)
+    context_confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Onboarding for {self.user_id} ({self.family_mode or 'new'})"

@@ -1,0 +1,521 @@
+"""Onboarding join-family backend (Kamal, Dec 27 2026).
+
+OTP -> first/last name -> link-context confirmation -> program
+pick/auto -> family suggestions/search/create/skip; family invite
+direct add; join-request approval merge + 14-day expiry; invite
+7-day single-use; privacy (family name + adult first names/avatar
+only); one family per user; established-family merge blocked.
+Fictional people/555 numbers only.
+"""
+import json
+from datetime import timedelta
+
+from django.test import override_settings
+from django.utils import timezone
+
+from apps.communications.models import NotificationLog
+from apps.families.models import (
+    Family,
+    FamilyInvite,
+    FamilyJoinRequest,
+    FamilyMember,
+)
+from apps.programs.models import (
+    Program,
+    ProgramSupervisor,
+    get_default_program,
+)
+from apps.shelters.models import Shelter
+from apps.shifts import invite_links
+from apps.shifts.models import ServiceRecord, Shift, ShiftOffer
+
+from .tests import AnnalakshmiAPITestCase, join_program, make_user
+from .tests_roles import auth
+
+
+class OnboardingBase(AnnalakshmiAPITestCase):
+    def setUp(self):
+        self.program = get_default_program()
+        self.shelter = Shelter.objects.create(
+            program=self.program, name="Porchlight", meals_needed=50)
+
+    def otp_login(self, phone):
+        with override_settings(DEBUG=True):
+            resp = self.client.post(
+                "/api/v1/auth/otp/request/", {"phone": phone},
+                format="json")
+            self.assertEqual(resp.status_code, 200, resp.data)
+            resp = self.client.post(
+                "/api/v1/auth/otp/verify/",
+                {"phone": phone, "code": resp.data["dev_code"]},
+                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Token {resp.data['token']}")
+        return resp.data
+
+    def state(self):
+        resp = self.client.get("/api/v1/onboarding/state/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        return resp.data
+
+    def submit_name(self, first="Priya", last="Sharma"):
+        resp = self.client.post(
+            "/api/v1/onboarding/name/",
+            {"first_name": first, "last_name": last}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        return resp.data
+
+    def make_existing_family(self, name="Sharma family",
+                             approver_phone="+14255550101",
+                             approver_name="Ananya Sharma",
+                             extra_members=()):
+        approver = make_user(approver_phone, approver_name)
+        family = Family.objects.create(
+            name=name, home_address="9 Private Lane")
+        FamilyMember.objects.create(
+            family=family, user=approver, name=approver_name,
+            relationship="self", phone=approver_phone,
+            phone_verified=True, is_primary=True)
+        for member_name, phone, minor in extra_members:
+            FamilyMember.objects.create(
+                family=family, name=member_name,
+                relationship="child" if minor else "spouse",
+                phone=phone, is_minor_override=True if minor else None)
+        join_program(family, self.program)
+        return approver, family
+
+
+class NewUserFlowTests(OnboardingBase):
+    def test_name_program_auto_skip_then_create_family(self):
+        self.otp_login("+14255550201")
+        data = self.state()
+        self.assertTrue(data["needs_name"])
+        self.assertTrue(data["needs_program"])
+        self.assertTrue(data["needs_family_setup"])
+        self.assertTrue(data["blocking"])
+        self.assertTrue(data["reprompt_on_launch"])
+        self.assertEqual(data["next_step"], "name")
+        # Single program, no context: auto-assign available.
+        self.assertTrue(data["program_auto_assign"]["available"])
+
+        data = self.submit_name()
+        self.assertFalse(data["needs_name"])
+        self.assertEqual(data["next_step"], "program")
+
+        resp = self.client.post("/api/v1/onboarding/program/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["auto_assigned"])
+        self.assertEqual(resp.data["joined_program"]["slug"],
+                         self.program.slug)
+        self.assertFalse(resp.data["needs_program"])
+        self.assertEqual(resp.data["next_step"], "family")
+
+        # Skip family: default one-member family, resumable.
+        resp = self.client.post("/api/v1/onboarding/family/skip/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["needs_family_setup"])
+        self.assertTrue(resp.data["family_skipped"])
+        self.assertIn("family", resp.data["resumable_steps"])
+        self.assertTrue(resp.data["home_alert"])
+        self.assertTrue(resp.data["reprompt_on_launch"])
+        self.assertFalse(resp.data["blocking"])
+        self.assertEqual(resp.data["family"]["name"], "Sharma family")
+        # Persists across launches (fresh read).
+        self.assertTrue(self.state()["family_skipped"])
+
+        # Resume: create the family group with members.
+        resp = self.client.post("/api/v1/onboarding/family/", {
+            "last_name": "Sharma",
+            "members": [
+                {"name": "Rohan Sharma", "phone": "+14255550202",
+                 "relationship": "spouse"},
+                {"name": "Kabir Sharma", "phone": "+14255550203",
+                 "is_minor": True},
+            ]}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["members_added"], 2)
+        self.assertTrue(resp.data["is_complete"])
+        self.assertFalse(resp.data["reprompt_on_launch"])
+        family = Family.objects.get(pk=resp.data["family"]["id"])
+        kid = family.members.get(name="Kabir Sharma")
+        self.assertEqual(kid.phone, "")  # minors never carry a phone
+        self.assertTrue(kid.is_minor)
+        # Added adult got the family_invite WhatsApp (console log).
+        self.assertTrue(NotificationLog.objects.filter(
+            phone="+14255550202").exists())
+
+    def test_multiple_programs_require_pick_and_skip_resumes(self):
+        other = Program.objects.create(
+            name="Other Program", slug="other-program")
+        self.otp_login("+14255550211")
+        self.submit_name("Meera", "Iyer")
+        resp = self.client.post("/api/v1/onboarding/program/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "program_required")
+        self.assertEqual(len(resp.data["available_programs"]), 2)
+        # Skip is resumable, then pick works.
+        resp = self.client.post("/api/v1/onboarding/program/skip/", {},
+                                format="json")
+        self.assertTrue(resp.data["program_skipped"])
+        self.assertIn("program", resp.data["resumable_steps"])
+        resp = self.client.post(
+            "/api/v1/onboarding/program/",
+            {"program_slug": other.slug}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["auto_assigned"])
+        self.assertFalse(resp.data["needs_program"])
+        self.assertFalse(resp.data["program_skipped"])
+
+    def test_program_link_context_confirmation_before_joining(self):
+        self.otp_login("+14255550221")
+        self.submit_name("Dev", "Patel")
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "program_slug": self.program.slug,
+            "source": "social_link"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        card = resp.data["confirmation"]
+        self.assertTrue(card["required"])
+        self.assertEqual(card["source"], "social_link")
+        self.assertEqual(card["program"]["slug"], self.program.slug)
+        self.assertFalse(card["program"]["joined"])
+        self.assertTrue(resp.data["needs_program"])  # not joined yet
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["needs_program"])
+        self.assertIsNone(resp.data["confirmation"])
+        self.assertEqual(
+            resp.data["confirmation_result"]["joined_program"]["slug"],
+            self.program.slug)
+
+
+class SuggestionsAndJoinTests(OnboardingBase):
+    def setUp(self):
+        super().setUp()
+        self.approver, self.target = self.make_existing_family(
+            extra_members=[("Rohan Sharma", "+14255550102", False),
+                           ("Kabir Sharma", "", True)])
+
+    def test_suggestions_and_search_privacy(self):
+        self.otp_login("+14255550231")
+        data = self.submit_name()
+        suggestions = data["same_last_name_suggestions"]
+        self.assertEqual([s["id"] for s in suggestions],
+                         [str(self.target.id)])
+        blob = json.dumps(suggestions)
+        for leaked in ("+14255550101", "+14255550102", "5550101",
+                       "Private Lane", "Kabir"):
+            self.assertNotIn(leaked, blob)
+        self.assertEqual(suggestions[0]["adult_first_names"],
+                         ["Ananya", "Rohan"])
+        self.assertIn("avatar_url", suggestions[0]["adult_members"][0])
+        resp = self.client.get("/api/v1/onboarding/family-search/",
+                               {"q": "Sharma"})
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertNotIn("Kabir", json.dumps(resp.data))
+
+    def test_join_request_approval_merges_and_connects_name_record(self):
+        # Parent added Priya by name, no number.
+        waiting = FamilyMember.objects.create(
+            family=self.target, name="Priya Sharma",
+            relationship="child")
+        ServiceRecord.objects.create(
+            family=self.target, shelter=self.shelter,
+            service_date=timezone.localdate() - timedelta(days=30),
+            meals_served=50)
+        login = self.otp_login("+14255550241")
+        self.submit_name()
+        self.client.post("/api/v1/onboarding/program/", {}, format="json")
+        own_family_id = login["family_id"]
+        ServiceRecord.objects.create(
+            family_id=own_family_id, shelter=self.shelter,
+            service_date=timezone.localdate() - timedelta(days=5),
+            meals_served=20)
+        resp = self.client.post("/api/v1/families/join-requests/",
+                                {"family_id": str(self.target.id)},
+                                format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertIsNotNone(resp.data["expires_at"])
+        request_id = resp.data["id"]
+        data = self.state()
+        self.assertEqual(data["next_step"], "family_join_pending")
+        self.assertIsNotNone(data["pending_join_request"])
+        # Existing adults notified on WhatsApp (family_join_request).
+        self.assertTrue(NotificationLog.objects.filter(
+            phone="+14255550101").exists())
+        self.assertTrue(NotificationLog.objects.filter(
+            phone="+14255550102").exists())
+
+        auth(self.client, self.approver)
+        resp = self.client.post(
+            f"/api/v1/families/join-requests/{request_id}/approve/",
+            {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["merged"])
+        # History preserved in the surviving family; default gone.
+        self.assertFalse(Family.objects.filter(
+            pk=own_family_id).exists())
+        self.assertEqual(self.target.service_records.count(), 2)
+        # Name-no-number record connected, not duplicated.
+        priyas = self.target.members.filter(name="Priya Sharma")
+        self.assertEqual(priyas.count(), 1)
+        self.assertEqual(priyas.first().pk, waiting.pk)
+        self.assertEqual(priyas.first().phone, "+14255550241")
+        self.assertIsNotNone(priyas.first().user_id)
+        # One number, one family.
+        self.assertEqual(FamilyMember.objects.filter(
+            phone="+14255550241").count(), 1)
+
+    def test_join_request_expires_after_14_days(self):
+        self.otp_login("+14255550251")
+        self.submit_name()
+        resp = self.client.post("/api/v1/families/join-requests/",
+                                {"family_id": str(self.target.id)},
+                                format="json")
+        request_id = resp.data["id"]
+        FamilyJoinRequest.objects.filter(pk=request_id).update(
+            expires_at=timezone.now() - timedelta(days=1))
+        auth(self.client, self.approver)
+        resp = self.client.post(
+            f"/api/v1/families/join-requests/{request_id}/approve/",
+            {}, format="json")
+        self.assertEqual(resp.status_code, 410, resp.data)
+        self.assertEqual(resp.data["code"], "request_expired")
+        self.assertEqual(FamilyJoinRequest.objects.get(
+            pk=request_id).status, "expired")
+        # Requester can ask again.
+        from apps.accounts.models import User
+        auth(self.client, User.objects.get(phone="+14255550251"))
+        data = self.state()
+        self.assertIsNone(data["pending_join_request"])
+        self.assertTrue(data["needs_family_setup"])
+        resp = self.client.post("/api/v1/families/join-requests/",
+                                {"family_id": str(self.target.id)},
+                                format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+
+    def test_create_family_member_number_elsewhere_prompts_join(self):
+        self.otp_login("+14255550261")
+        self.submit_name("Asha", "Verma")
+        resp = self.client.post("/api/v1/onboarding/family/", {
+            "last_name": "Verma",
+            "members": [{"name": "Ananya Sharma",
+                         "phone": "+14255550101"}]}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "prompt_join_existing")
+        self.assertEqual(resp.data["existing_family"]["id"],
+                         str(self.target.id))
+        blob = json.dumps(resp.data)
+        self.assertNotIn("Private Lane", blob)
+        self.assertNotIn("Kabir", blob)
+        # No partial write: still needs family setup, no Verma member.
+        self.assertTrue(self.state()["needs_family_setup"])
+        self.assertFalse(FamilyMember.objects.filter(
+            name="Ananya Sharma").exclude(family=self.target).exists())
+
+
+class InviteTests(OnboardingBase):
+    def setUp(self):
+        super().setUp()
+        self.approver, self.target = self.make_existing_family(
+            extra_members=[("Kabir Sharma", "", True)])
+
+    def create_family_invite(self, **body):
+        auth(self.client, self.approver)
+        resp = self.client.post("/api/v1/families/me/invites/", body,
+                                format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        return resp.data
+
+    def test_family_invite_direct_add_single_use_phone_bound(self):
+        invite = self.create_family_invite(
+            invited_name="Priya Sharma",
+            invited_phone="+14255550271")
+        self.assertIn("/invite/family/", invite["url"])
+        # Public landing is privacy-safe.
+        self.client.credentials()
+        resp = self.client.get(
+            f"/api/v1/onboarding/invites/{invite['token']}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        blob = json.dumps(resp.data)
+        for leaked in ("+14255550101", "+14255550271", "Private Lane",
+                       "Kabir"):
+            self.assertNotIn(leaked, blob)
+        self.assertEqual(resp.data["family"]["name"], "Sharma family")
+
+        # Wrong number cannot use it.
+        self.otp_login("+14255550272")
+        self.submit_name("Other", "Person")
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": invite["token"]}, format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "invite_phone_mismatch")
+
+        # Invited number: confirmation card, then direct add.
+        self.otp_login("+14255550271")
+        self.submit_name()
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": invite["token"]}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        card = resp.data["confirmation"]
+        self.assertEqual(card["source"], "family_invite")
+        self.assertEqual(card["family"]["name"], "Sharma family")
+        self.assertEqual(card["program"]["slug"], self.program.slug)
+        self.assertNotIn("Kabir", json.dumps(card))
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["is_complete"], resp.data)
+        self.assertEqual(resp.data["family_mode"], "family_invite")
+        self.assertEqual(resp.data["family"]["id"], str(self.target.id))
+        self.assertTrue(self.target.members.filter(
+            phone="+14255550271").exists())
+        self.assertEqual(FamilyInvite.objects.get(
+            pk=invite["id"]).status, "redeemed")
+        # Single-use: a second person gets 410.
+        self.otp_login("+14255550273")
+        self.submit_name("Second", "Person")
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": invite["token"]}, format="json")
+        self.assertEqual(resp.status_code, 410, resp.data)
+
+    def test_family_invite_expires_in_7_days(self):
+        invite = self.create_family_invite()
+        row = FamilyInvite.objects.get(pk=invite["id"])
+        self.assertLessEqual(
+            (row.expires_at - timezone.now()).days, 7)
+        FamilyInvite.objects.filter(pk=row.pk).update(
+            expires_at=timezone.now() - timedelta(hours=1))
+        self.client.credentials()
+        resp = self.client.get(
+            f"/api/v1/onboarding/invites/{invite['token']}/")
+        self.assertEqual(resp.data["status"], "expired")
+        self.otp_login("+14255550281")
+        self.submit_name()
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": invite["token"]}, format="json")
+        self.assertEqual(resp.status_code, 410, resp.data)
+        self.assertEqual(resp.data["code"], "invite_expired")
+
+    def test_organizer_invite_joins_program_then_family_setup(self):
+        organizer = make_user("+14255550291", "Organizer One")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=organizer)
+        auth(self.client, organizer)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/onboarding-invites/",
+            {"invited_name": "New Volunteer",
+             "invited_phone": "+14255550292"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        token = resp.data["token"]
+        self.otp_login("+14255550292")
+        self.submit_name("New", "Volunteer")
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": token}, format="json")
+        self.assertEqual(resp.data["confirmation"]["source"],
+                         "organizer_invite")
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["needs_program"])
+        self.assertTrue(resp.data["needs_family_setup"])
+
+    def test_signup_invite_context_confirmation_and_redeem(self):
+        host_user, host_family = self.approver, self.target
+        shift = Shift.objects.create(
+            shelter=self.shelter,
+            date=timezone.localdate() + timedelta(days=10),
+            meals_needed=50)
+        invite_links.services.assign_family(
+            shift, host_family, ShiftOffer.Role.COOK)
+        link, raw = invite_links.create_invite_link(
+            shift, created_by=host_user, role_intent="any")
+        self.otp_login("+14255550301")
+        self.submit_name("Dev", "Patel")
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "signup_invite_token": raw}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        card = resp.data["confirmation"]
+        self.assertEqual(card["source"], "signup_invite")
+        self.assertEqual(card["signup"]["host_family_name"],
+                         "Sharma family")
+        self.assertEqual(card["signup"]["shelters"][0]["name"],
+                         "Porchlight")
+        self.assertIn("contributor", card["signup"]["open_roles"])
+        resp = self.client.post("/api/v1/onboarding/confirm/",
+                                {"role": "contributor"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["needs_program"])
+        result = resp.data["confirmation_result"]["signup"]
+        self.assertEqual(result["role"], "contributor")
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=shift, status=ShiftOffer.Status.ACCEPTED,
+            role=ShiftOffer.Role.CONTRIBUTOR).exists())
+
+
+class ExistingNumberAndEstablishedTests(OnboardingBase):
+    def test_existing_number_signs_straight_into_family(self):
+        _approver, target = self.make_existing_family(
+            extra_members=[("Rohan Sharma", "+14255550102", False),
+                           ("Kabir Sharma", "", True)])
+        # Rohan's number is on the record, no login yet.
+        login = self.otp_login("+14255550102")
+        self.assertTrue(login["claimed_volunteer_record"])
+        self.assertEqual(login["family_id"], str(target.id))
+        data = self.state()
+        self.assertFalse(data["needs_name"])
+        self.assertFalse(data["needs_family_setup"])
+        self.assertFalse(data["needs_program"])
+        self.assertTrue(data["is_complete"], data)
+        first_names = [m["first_name"]
+                       for m in data["family"]["members"]]
+        self.assertEqual(first_names, ["Ananya", "Rohan", "Kabir"])
+        you = [m for m in data["family"]["members"] if m["is_you"]]
+        self.assertEqual(you[0]["first_name"], "Rohan")
+
+    def test_add_member_from_established_family_blocked(self):
+        _approver, target = self.make_existing_family(
+            extra_members=[("Rohan Sharma", "+14255550102", False)])
+        self.otp_login("+14255550311")
+        self.submit_name("Asha", "Verma")
+        self.client.post("/api/v1/onboarding/family/skip/", {},
+                         format="json")
+        resp = self.client.post("/api/v1/families/me/members/", {
+            "name": "Rohan Sharma", "phone": "+14255550102",
+            "confirm_merge": True}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "prompt_join_existing")
+        self.assertTrue(resp.data["established_family"])
+        self.assertEqual(resp.data["existing_family"]["id"],
+                         str(target.id))
+        # Nothing merged: Rohan still only in the target family.
+        self.assertEqual(FamilyMember.objects.filter(
+            phone="+14255550102").count(), 1)
+        self.assertTrue(Family.objects.filter(pk=target.id).exists())
+
+    def test_family_invite_into_established_own_family_blocked(self):
+        approver, _target = self.make_existing_family()
+        auth(self.client, approver)
+        resp = self.client.post("/api/v1/families/me/invites/", {},
+                                format="json")
+        token = resp.data["token"]
+        # A person already in another established family.
+        other_user, _other = self.make_existing_family(
+            name="Iyer family", approver_phone="+14255550321",
+            approver_name="Meera Iyer",
+            extra_members=[("Arun Iyer", "+14255550322", False)])
+        auth(self.client, other_user)
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": token}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "established_family")
+        # Token not consumed by the blocked attempt.
+        self.assertEqual(FamilyInvite.objects.get(
+            token_hash__isnull=False).status, "active")
