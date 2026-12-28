@@ -7,7 +7,10 @@ import {
   NavigationContainer, createNavigationContainerRef,
   getPathFromState, type LinkingOptions, type ParamListBase,
 } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import {
+  createNativeStackNavigator,
+  type NativeStackNavigationProp,
+} from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AppIcon } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
@@ -40,9 +43,15 @@ import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
-import { NotificationsScreen } from '../screens/NotificationScreens';
+import {
+  NotificationsScreen, openDeepLinkTarget,
+} from '../screens/NotificationScreens';
+import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
-import { registerForPushNotifications } from '../utils/push';
+import {
+  addPushTapListener, getInitialPushTap,
+  registerForPushNotifications, type PushTapTarget,
+} from '../utils/push';
 import { flushTelemetry, trackScreenView } from '../utils/telemetry';
 import { colors, fonts } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
@@ -300,6 +309,43 @@ export function RootNavigator() {
       void flushTelemetry();
     }
   }, [user]);
+  // Push tap deep link: a tapped push carries notification_id +
+  // deep_link {route, params} from the backend. Route it through
+  // the same target logic as an inbox tap. Taps that arrive
+  // signed out / mid-onboarding wait in pendingPushTap until the
+  // main app is up; cold-start and live listener dedupe by tapKey.
+  const [pendingPushTap, setPendingPushTap] =
+    React.useState<PushTapTarget | undefined>();
+  const handledPushTapKey = React.useRef<string | undefined>(
+    undefined);
+  React.useEffect(() => {
+    const capture = (target: PushTapTarget | null) => {
+      if (target) setPendingPushTap(target);
+    };
+    void getInitialPushTap().then(capture).catch(() => {});
+    return addPushTapListener(capture);
+  }, []);
+  React.useEffect(() => {
+    if (!pendingPushTap || !user || !hasAnyRole || showWizard) {
+      return;
+    }
+    if (handledPushTapKey.current === pendingPushTap.tapKey) {
+      setPendingPushTap(undefined);
+      return;
+    }
+    if (!navigationRef.isReady()) return;
+    handledPushTapKey.current = pendingPushTap.tapKey;
+    const target = pendingPushTap;
+    setPendingPushTap(undefined);
+    if (target.notificationId) {
+      void api.markNotificationRead(target.notificationId)
+        .catch(() => { /* read state is best-effort */ });
+    }
+    openDeepLinkTarget(
+      navigationRef as unknown as
+        NativeStackNavigationProp<MainStackParamList>,
+      target.deepLink);
+  }, [pendingPushTap, user, hasAnyRole, showWizard]);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
       <ActivityIndicator color={colors.purple} size="large" />

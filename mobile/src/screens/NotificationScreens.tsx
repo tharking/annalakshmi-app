@@ -13,7 +13,8 @@ import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, spacing, typography } from '../theme';
 import {
-  pushPermissionStep, registerForPushNotifications,
+  isPushRegistrationError, pushPermissionStep,
+  registerForPushNotifications,
 } from '../utils/push';
 import {
   openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
@@ -26,8 +27,18 @@ type Nav = NativeStackNavigationProp<MainStackParamList>;
 export function openNotificationTarget(
   navigation: Nav, notification: AppNotification,
 ) {
-  const route = notification.deep_link?.route;
-  const params = notification.deep_link?.params ?? {};
+  openDeepLinkTarget(navigation, notification.deep_link);
+}
+
+/** Same routing from a bare deep_link (push tap payload carries
+ * {route, params} without the inbox row). Unknown routes land
+ * on the Notifications inbox. */
+export function openDeepLinkTarget(
+  navigation: Nav,
+  deepLink?: { route?: string; params?: Record<string, unknown> },
+) {
+  const route = deepLink?.route;
+  const params = deepLink?.params ?? {};
   if (route === 'signups') {
     navigation.navigate('Tabs', {
       screen: 'Shifts',
@@ -43,6 +54,8 @@ export function openNotificationTarget(
     navigation.navigate('Tabs', { screen: 'Manage' });
   } else if (route === 'profile') {
     navigation.navigate('Tabs', { screen: 'Profile' });
+  } else {
+    navigation.navigate('Notifications');
   }
 }
 
@@ -213,8 +226,17 @@ export function NotificationsScreen() {
                 } else if (result === 'unsupported') {
                   setNotice('Push starts with the iPhone and '
                     + 'Android apps. This inbox still works.');
+                } else if (isPushRegistrationError(result)) {
+                  // Setup failed (token/backend), permission was
+                  // not denied: say so plainly and leave the
+                  // saved push preference exactly as it was, so
+                  // a transient error never turns push off.
+                  setError('Push could not be set up on this '
+                    + 'phone just now. Your push setting was not '
+                    + 'changed. Please try again in a bit.');
                 } else {
-                  // Denied: do not claim push is on anywhere.
+                  // Denied at the prompt / OS settings: do not
+                  // claim push is on anywhere.
                   await api.setNotificationPreferences(false);
                   setError(PERMISSION_DENIED.notifications);
                 }

@@ -489,6 +489,44 @@ class PushDevice(TimeStampedUUIDModel):
         return f"{self.user} {self.platform} push device"
 
 
+class PushTicket(TimeStampedUUIDModel):
+    """One Expo push ticket: proof Expo accepted a message for a
+    device, kept so the receipt can be fetched later (Expo holds
+    receipts ~24h; fetch_push_receipts runs on cron). A receipt
+    error of DeviceNotRegistered disables the device so dead
+    tokens stop receiving pushes. Ticket ids are not secrets and
+    carry no message content."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Receipt not fetched yet"
+        OK = "ok", "Delivered to push service"
+        ERROR = "error", "Receipt reported an error"
+
+    notification = models.ForeignKey(
+        AppNotification, on_delete=models.CASCADE,
+        related_name="push_tickets")
+    device = models.ForeignKey(
+        PushDevice, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="push_tickets")
+    ticket_id = models.CharField(max_length=200, unique=True,
+                                 db_index=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices,
+        default=Status.PENDING, db_index=True)
+    # Expo receipt error code, e.g. DeviceNotRegistered.
+    error_code = models.CharField(max_length=80, blank=True)
+    receipt_checked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"push ticket {self.ticket_id} {self.status}"
+
+
 class AppNotificationPreference(TimeStampedUUIDModel):
     """Push preference, separate from WhatsApp opt-in.
 

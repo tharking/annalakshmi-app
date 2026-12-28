@@ -18,7 +18,9 @@ everything":
 - Secure action links and any URL are stripped from the stored
   body; the inbox deep-links inside the signed-in app instead.
 - Push is a separate opt-in from WhatsApp. Test (555) numbers
-  get the inbox but never an external push.
+  get the inbox but never an external push. Family kinds push
+  to every adult family member with a device; organizer and
+  personal kinds push directly to the recipient only.
 - Blocked numbers keep sign-in/history/inbox, but signup
   actions still fail in the shared handler (number_blocked).
 """
@@ -306,69 +308,249 @@ def perform_action(notification, user, action):
         return result, False
 
 
+# Kinds that are family business: push fans out to every adult
+# family member with a device, not only the adult contact the
+# WhatsApp message was addressed to. Anything else (organizer
+# notices like volunteer_claimed / signup_confirmed, personal
+# notices like phone_change) pushes directly to the recipient
+# user only, never to their family.
+FAMILY_PUSH_KINDS = {
+    "offer", "signup_invite", "invite_expired", "confirmed",
+    "reminder_1month", "reminder_1week", "replacement",
+    "party_join", "service_completed", "intro", "family_invite",
+    "family_join", "family_join_request",
+}
+
+EXPO_PUSH_SEND_URL = "https://exp.host/--/api/v2/push/send"
+EXPO_PUSH_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts"
+# Expo caps one send request at 100 messages, receipts at 1000 ids.
+_EXPO_SEND_CHUNK = 100
+_EXPO_RECEIPT_CHUNK = 1000
+
+
+def _expo_headers():
+    """Expo push API headers. EXPO_ACCESS_TOKEN (env, optional)
+    is required only when the Expo project enforces push
+    security; send it whenever configured."""
+    from django.conf import settings
+
+    headers = {"Content-Type": "application/json",
+               "Accept": "application/json"}
+    token = getattr(settings, "EXPO_ACCESS_TOKEN", "") or ""
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _expo_post(url, payload):
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode(),
+        headers=_expo_headers(), method="POST")
+    with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 (fixed Expo host)
+        return json.loads(resp.read().decode())
+
+
+def _push_target_users(notification):
+    """[(user, phone)] who should get this push.
+
+    Family kinds: every adult member of the family who has a
+    login (minors never), plus the addressed recipient when they
+    are not already in that set. Other kinds: the recipient user
+    directly (organizer notices stay with the organizer).
+    """
+    targets = {}
+    if (notification.family_id
+            and notification.kind in FAMILY_PUSH_KINDS):
+        from apps.families.models import FamilyMember
+
+        members = (FamilyMember.objects
+                   .filter(family_id=notification.family_id,
+                           user__isnull=False)
+                   .select_related("user"))
+        for member in members:
+            if member.is_minor:
+                continue
+            targets[member.user_id] = (member.user, member.phone)
+    if notification.recipient_user_id is not None:
+        targets.setdefault(
+            notification.recipient_user_id,
+            (notification.recipient_user,
+             notification.recipient_phone))
+    return list(targets.values())
+
+
+def _set_push_status(notification, status):
+    notification.push_status = status
+    notification.save(update_fields=["push_status", "updated_at"])
+    return status
+
+
 def send_push(notification):
     """Best-effort Expo push. No-op without devices/preference,
-    for test numbers, or before native builds exist."""
+    for test numbers, or before native builds exist.
+
+    Family notifications push to all adult family members with
+    devices (each person's own push preference and test-number
+    status respected); organizer/personal notices push directly
+    to the recipient. Accepted ticket ids are stored as
+    PushTicket rows for the receipts cron."""
     try:
         from apps.core.utils import is_test_number
 
-        from .models import AppNotificationPreference, PushDevice
+        from .models import AppNotificationPreference, PushDevice, PushTicket
 
-        if notification.recipient_user_id is None:
-            notification.push_status = "no_device"
-            notification.save(update_fields=["push_status", "updated_at"])
-            return "no_device"
-        if is_test_number(notification.recipient_phone,
-                          notification.program):
-            notification.push_status = "test_number"
-            notification.save(update_fields=["push_status", "updated_at"])
-            return "test_number"
-        pref = AppNotificationPreference.objects.filter(
-            user_id=notification.recipient_user_id).first()
-        if pref is not None and not pref.push_enabled:
-            notification.push_status = "opted_out"
-            notification.save(update_fields=["push_status", "updated_at"])
-            return "opted_out"
-        devices = list(PushDevice.objects.filter(
-            user_id=notification.recipient_user_id, enabled=True))
+        targets = _push_target_users(notification)
+        if not targets:
+            if is_test_number(notification.recipient_phone,
+                              notification.program):
+                return _set_push_status(notification, "test_number")
+            return _set_push_status(notification, "no_device")
+        prefs = {
+            pref.user_id: pref.push_enabled
+            for pref in AppNotificationPreference.objects.filter(
+                user_id__in=[user.id for user, _phone in targets])}
+        eligible_ids = []
+        saw_test_number = False
+        saw_opted_out = False
+        for user, phone in targets:
+            if is_test_number(phone or notification.recipient_phone,
+                              notification.program):
+                saw_test_number = True
+                continue
+            if prefs.get(user.id, True) is False:
+                saw_opted_out = True
+                continue
+            eligible_ids.append(user.id)
+        if not eligible_ids:
+            if saw_opted_out and not saw_test_number:
+                return _set_push_status(notification, "opted_out")
+            if saw_test_number and not saw_opted_out:
+                return _set_push_status(notification, "test_number")
+            return _set_push_status(notification, "opted_out")
+        devices = []
+        seen_tokens = set()
+        for device in PushDevice.objects.filter(
+                user_id__in=eligible_ids, enabled=True):
+            if device.expo_push_token in seen_tokens:
+                continue
+            seen_tokens.add(device.expo_push_token)
+            devices.append(device)
         if not devices:
-            notification.push_status = "no_device"
-            notification.save(update_fields=["push_status", "updated_at"])
-            return "no_device"
+            return _set_push_status(notification, "no_device")
         messages = [{
             "to": device.expo_push_token,
             "title": notification.title,
             "body": notification.body[:180],
             "sound": "default",
+            # Android channel created at app launch (mobile
+            # configurePushPresentation); high priority so signup
+            # offers/reminders are not batched by Doze.
+            "channelId": "default",
+            "priority": "high",
             "data": {
                 "notification_id": str(notification.id),
                 "deep_link": notification.deep_link,
             },
         } for device in devices]
-        req = urllib.request.Request(
-            "https://exp.host/--/api/v2/push/send",
-            data=json.dumps(messages).encode(),
-            headers={"Content-Type": "application/json",
-                     "Accept": "application/json"},
-            method="POST")
-        with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 (fixed Expo host)
-            result = json.loads(resp.read().decode())
-        tickets = result.get("data") or []
-        ok = any(t.get("status") == "ok" for t in tickets)
-        # DeviceNotRegistered: stop pushing to dead tokens.
-        for device, ticket in zip(devices, tickets, strict=False):
-            details = ticket.get("details") or {}
-            if details.get("error") == "DeviceNotRegistered":
-                device.enabled = False
-                device.save(update_fields=["enabled", "updated_at"])
-        notification.push_status = "sent" if ok else "failed"
-        notification.save(update_fields=["push_status", "updated_at"])
-        return notification.push_status
+        ok = False
+        for start in range(0, len(messages), _EXPO_SEND_CHUNK):
+            chunk_devices = devices[start:start + _EXPO_SEND_CHUNK]
+            result = _expo_post(
+                EXPO_PUSH_SEND_URL,
+                messages[start:start + _EXPO_SEND_CHUNK])
+            tickets = result.get("data") or []
+            for device, ticket in zip(
+                    chunk_devices, tickets, strict=False):
+                if not isinstance(ticket, dict):
+                    continue
+                if ticket.get("status") == "ok" and ticket.get("id"):
+                    ok = True
+                    PushTicket.objects.get_or_create(
+                        ticket_id=str(ticket["id"]),
+                        defaults={"notification": notification,
+                                  "device": device})
+                details = ticket.get("details") or {}
+                if details.get("error") == "DeviceNotRegistered":
+                    # Stop pushing to dead tokens.
+                    device.enabled = False
+                    device.save(
+                        update_fields=["enabled", "updated_at"])
+        return _set_push_status(
+            notification, "sent" if ok else "failed")
     except Exception:
         logger.exception("expo push failed")
         try:
-            notification.push_status = "failed"
-            notification.save(update_fields=["push_status", "updated_at"])
+            return _set_push_status(notification, "failed")
         except Exception:
-            pass
-        return "failed"
+            return "failed"
+
+
+def fetch_push_receipts(*, limit=1000, min_age_minutes=15):
+    """Fetch Expo receipts for pending push tickets.
+
+    Cron-ready (management command fetch_push_receipts): Expo
+    recommends waiting ~15 minutes after send and keeps receipts
+    ~24 hours, so run this every 15-30 minutes. Receipt errors
+    mark the ticket, DeviceNotRegistered disables the device,
+    and a notification whose tickets all resolve ok becomes
+    push_status=delivered (all error: failed). Returns counts.
+    """
+    from datetime import timedelta
+
+    from .models import PushTicket
+
+    cutoff = timezone.now() - timedelta(minutes=min_age_minutes)
+    pending = list(
+        PushTicket.objects.filter(
+            status=PushTicket.Status.PENDING,
+            created_at__lte=cutoff)
+        .select_related("device", "notification")
+        .order_by("created_at")[:limit])
+    counts = {"checked": 0, "ok": 0, "error": 0, "missing": 0}
+    if not pending:
+        return counts
+    touched_notifications = {}
+    for start in range(0, len(pending), _EXPO_RECEIPT_CHUNK):
+        chunk = pending[start:start + _EXPO_RECEIPT_CHUNK]
+        result = _expo_post(
+            EXPO_PUSH_RECEIPTS_URL,
+            {"ids": [row.ticket_id for row in chunk]})
+        receipts = result.get("data") or {}
+        now = timezone.now()
+        for row in chunk:
+            receipt = receipts.get(row.ticket_id)
+            if not isinstance(receipt, dict):
+                counts["missing"] += 1
+                continue
+            counts["checked"] += 1
+            row.receipt_checked_at = now
+            if receipt.get("status") == "ok":
+                row.status = PushTicket.Status.OK
+                row.error_code = ""
+                counts["ok"] += 1
+            else:
+                row.status = PushTicket.Status.ERROR
+                row.error_code = str(
+                    (receipt.get("details") or {}).get("error")
+                    or "unknown")[:80]
+                counts["error"] += 1
+                if (row.error_code == "DeviceNotRegistered"
+                        and row.device_id and row.device.enabled):
+                    row.device.enabled = False
+                    row.device.save(
+                        update_fields=["enabled", "updated_at"])
+            row.save(update_fields=[
+                "status", "error_code", "receipt_checked_at",
+                "updated_at"])
+            touched_notifications[row.notification_id] = (
+                row.notification)
+    for notification in touched_notifications.values():
+        statuses = list(notification.push_tickets.values_list(
+            "status", flat=True))
+        if statuses and all(
+                s == PushTicket.Status.OK for s in statuses):
+            _set_push_status(notification, "delivered")
+        elif statuses and all(
+                s == PushTicket.Status.ERROR for s in statuses):
+            _set_push_status(notification, "failed")
+    return counts

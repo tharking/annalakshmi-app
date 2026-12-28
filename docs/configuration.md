@@ -35,6 +35,7 @@ off, and the current app identity.
 | iOS bundle ID (Apple account) | `IOS_BUNDLE_IDENTIFIER` | EAS env | `org.sewaseattle.annalakshmi` |
 | Android package (Play account) | `ANDROID_PACKAGE` | EAS env | `org.sewaseattle.annalakshmi` |
 | Expo/EAS owner + project | `EXPO_OWNER`, `EAS_PROJECT_ID` | EAS env / local `.env` | Unlinked; `eas init` under the chosen account supplies both |
+| Expo push access token | `EXPO_ACCESS_TOKEN` (backend only, never `EXPO_PUBLIC_*`) | Host secret manager | Unset: push sends without an Authorization header. Set it when the Expo project enforces push security; send + receipt calls then carry it as a Bearer header. Push receipts are fetched by the `fetch_push_receipts` management command — run it on cron every 15–30 minutes alongside reminders |
 | Django secret / debug | `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` | Host secret manager | Dev placeholder locally; production boot refuses placeholders and `DEBUG=true` |
 
 App-store *accounts* themselves (Apple Developer, Google Play Console)

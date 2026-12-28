@@ -50,6 +50,14 @@ assert.equal(crash.stack.length, 8000);
 assert.equal(buildClientErrorPayload(
   { name: '4255550123', message: 'boom' }, 'Home', ''), null);
 
+// Push registration outcomes are allowlisted with the result
+// code in status (error codes stay distinct from denial).
+const pushReg = buildEventPayload('push_registration', 'Notifications',
+  { status: 'token_error', source: 'prompt' });
+assert.equal(pushReg.event, 'push_registration');
+assert.deepEqual(pushReg.properties,
+  { status: 'token_error', source: 'prompt' });
+
 // Opt-out gate.
 assert.equal(shouldSendTelemetry(false), true);
 assert.equal(shouldSendTelemetry(true), false);
