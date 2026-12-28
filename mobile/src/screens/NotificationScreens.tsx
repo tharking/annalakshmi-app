@@ -1,24 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+} from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type { AppNotification } from '../api/types';
 import {
-  Button, Card, Chip, EmptyState, ErrorState, Loading, Notice,
-  Screen, TextLink, ToggleRow,
+  AppIcon, Button, Card, Chip, EmptyState, ErrorState, Loading,
+  LogoHeader, Notice, Screen, TextLink, ToggleRow,
 } from '../components/ui';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
-import { colors, spacing, typography } from '../theme';
+import { colors, radius, shadow, spacing, typography } from '../theme';
 import {
   isPushRegistrationError, pushPermissionStep,
   registerForPushNotifications,
 } from '../utils/push';
 import {
   openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
-  type PermissionStep,
+  PUSH_EDUCATION, type PermissionStep,
 } from '../utils/permissions';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -57,6 +59,63 @@ export function openDeepLinkTarget(
   } else {
     navigation.navigate('Notifications');
   }
+}
+
+/** One-time post-onboarding education before the OS prompt.
+ * Allow is the only button that can trigger the system prompt;
+ * Not now (including Android back) leaves push preference and
+ * WhatsApp/inbox untouched. Navigation owns when this appears
+ * and persists the choice through completePushEducation. */
+export function PushEducationModal({ visible, busy, onAllow, onNotNow }: {
+  visible: boolean;
+  busy?: boolean;
+  onAllow: () => void;
+  onNotNow: () => void;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="fade"
+      onRequestClose={busy ? undefined : onNotNow}>
+      <View style={styles.educationBackdrop}>
+        <ScrollView contentContainerStyle={styles.educationScroll}
+          keyboardShouldPersistTaps="handled">
+          <View style={styles.educationCard} accessibilityViewIsModal>
+            <LogoHeader />
+            <View style={styles.educationIcon}>
+              <AppIcon name="notifications" size={30}
+                color={colors.purple} />
+            </View>
+            <Text style={[typography.title, styles.educationTitle]}
+              accessibilityRole="header">
+              {PUSH_EDUCATION.title}
+            </Text>
+            <Text style={[typography.body, styles.educationBody]}>
+              {PUSH_EDUCATION.body}
+            </Text>
+            <View style={styles.educationPoints}>
+              {PUSH_EDUCATION.points.map((point) => (
+                <View key={point} style={styles.educationPoint}>
+                  <AppIcon name="checkmark-circle" size={22}
+                    color={colors.success} />
+                  <Text style={[typography.body, styles.flex]}>
+                    {point}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            <Text style={[typography.small, styles.educationBody]}>
+              {PUSH_EDUCATION.footer}
+            </Text>
+            <View style={styles.educationActions}>
+              <Button title={PUSH_EDUCATION.allow} icon="notifications"
+                loading={busy} onPress={onAllow} />
+              <Button title={PUSH_EDUCATION.notNow} variant="ghost"
+                disabled={busy} onPress={onNotNow} />
+            </View>
+          </View>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
 }
 
 function whenLabel(iso: string): string {
@@ -268,4 +327,27 @@ const styles = StyleSheet.create({
     backgroundColor: colors.maroon,
   },
   actions: { gap: spacing.sm, marginTop: spacing.sm },
+  educationBackdrop: {
+    flex: 1, backgroundColor: 'rgba(33, 22, 49, 0.48)',
+  },
+  educationScroll: {
+    flexGrow: 1, justifyContent: 'center', padding: spacing.lg,
+  },
+  educationCard: {
+    width: '100%', maxWidth: 520, alignSelf: 'center',
+    backgroundColor: colors.surface, borderRadius: radius.lg,
+    padding: spacing.lg, gap: spacing.md, ...shadow,
+  },
+  educationIcon: {
+    width: 58, height: 58, borderRadius: 29,
+    alignItems: 'center', justifyContent: 'center',
+    alignSelf: 'center', backgroundColor: colors.purpleTint,
+  },
+  educationTitle: { textAlign: 'center' },
+  educationBody: { textAlign: 'center' },
+  educationPoints: { gap: spacing.sm },
+  educationPoint: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  },
+  educationActions: { gap: spacing.sm },
 });

@@ -44,13 +44,13 @@ import {
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import {
-  NotificationsScreen, openDeepLinkTarget,
+  NotificationsScreen, openDeepLinkTarget, PushEducationModal,
 } from '../screens/NotificationScreens';
 import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
 import {
-  addPushTapListener, ensurePushOnByDefault, getInitialPushTap,
-  type PushTapTarget,
+  addPushTapListener, completePushEducation, getInitialPushTap,
+  preparePushOnByDefault, type PushTapTarget,
 } from '../utils/push';
 import { flushTelemetry, trackScreenView } from '../utils/telemetry';
 import { colors, fonts } from '../theme';
@@ -302,25 +302,60 @@ export function RootNavigator() {
   }, [pendingFamilyInvite]);
   const pushDefaultForUser = React.useRef<string | undefined>(
     undefined);
+  const [pushEducationUserId, setPushEducationUserId] =
+    React.useState<string | undefined>();
+  const [pushEducationBusy, setPushEducationBusy] =
+    React.useState(false);
+  const needsProgramSelection = Boolean(user) && hasAnyRole
+    && rolePrograms.length > 1 && !programChosen;
+  const pastOnboarding = Boolean(user && !showWizard
+    && !needsProgramSelection && (hasAnyRole || onboarding));
   React.useEffect(() => {
     if (!user) {
       pushDefaultForUser.current = undefined;
+      setPushEducationUserId(undefined);
+      setPushEducationBusy(false);
       return;
     }
     // Flush pre-sign-in telemetry queue (app_open / OTP events).
     void flushTelemetry();
-    // Push is ON by default: once past onboarding, register an
-    // already-granted device or show the one-time OS prompt.
-    // While the wizard is up, wait; finishing/skipping it flips
-    // showWizard and this runs then. Once per user per launch:
-    // ensurePushOnByDefault itself respects opt-out, a previous
-    // prompt on this device, and a final OS denial.
-    if (showWizard) return;
+    // Push is ON by default, but never prompt during onboarding.
+    // Once past it, register an already-granted device silently
+    // or show the education screen; only Allow there can show
+    // the OS prompt. Invite landings go first, then this runs
+    // when their pending token clears. Once per user per launch:
+    // preparePushOnByDefault respects opt-out, a previous
+    // education/prompt answer, and a final OS denial.
+    if (!pastOnboarding || pendingInvite?.token
+      || pendingFamilyInvite?.token) return;
     const userKey = String(user.id);
     if (pushDefaultForUser.current === userKey) return;
     pushDefaultForUser.current = userKey;
-    void ensurePushOnByDefault(user.id);
-  }, [user, showWizard]);
+    void preparePushOnByDefault(user.id).then((result) => {
+      if (result === 'education') {
+        setPushEducationUserId(userKey);
+      }
+    }).catch(() => {
+      // Push setup never blocks entering the app; next launch
+      // retries because no education choice was recorded.
+      pushDefaultForUser.current = undefined;
+    });
+  }, [user, pastOnboarding, pendingInvite, pendingFamilyInvite]);
+  const finishPushEducation = React.useCallback(
+    async (allow: boolean) => {
+      if (!pushEducationUserId || pushEducationBusy) return;
+      setPushEducationBusy(true);
+      try {
+        await completePushEducation(pushEducationUserId, allow);
+      } catch {
+        // Even if recording/registration fails, do not trap the
+        // person on this screen. Granted permission re-registers
+        // silently next launch; otherwise Notifications can ask.
+      } finally {
+        setPushEducationBusy(false);
+        setPushEducationUserId(undefined);
+      }
+    }, [pushEducationUserId, pushEducationBusy]);
   // Push tap deep link: a tapped push carries notification_id +
   // deep_link {route, params} from the backend. Route it through
   // the same target logic as an inbox tap. Taps that arrive
@@ -369,8 +404,6 @@ export function RootNavigator() {
   //  signed in, no roles/memberships -> join-program path
   //  otherwise -> role-driven main app (supervisor/coordinator with no
   //  family goes straight to their capabilities, no registration wall)
-  const needsProgramSelection = Boolean(user) && hasAnyRole
-    && rolePrograms.length > 1 && !programChosen;
   // Each stack's initial screen stays FIRST in its stack. The
   // conditional stacks share one NativeStackNavigator component,
   // so the router/state carry across the sign-in transition and
@@ -379,6 +412,7 @@ export function RootNavigator() {
   // the first route name. InviteLanding first therefore mounted
   // it with no token right after sign-in (PR136 e2e smoke).
   return (
+    <>
     <NavigationContainer ref={navigationRef}
       linking={user ? undefined : linking}
       onReady={() => {
@@ -505,5 +539,11 @@ export function RootNavigator() {
         </MainStack.Navigator>
       )}
     </NavigationContainer>
+    <PushEducationModal
+      visible={Boolean(pushEducationUserId)}
+      busy={pushEducationBusy}
+      onAllow={() => void finishPushEducation(true)}
+      onNotNow={() => void finishPushEducation(false)} />
+    </>
   );
 }
