@@ -356,7 +356,7 @@ export function InviteLinksCard({ shiftId, future }: {
           <TextField label="Label (optional)"
             placeholder="Mill Creek neighbours"
             value={label} onChangeText={setLabel} />
-          <TextField label="Max uses" keyboardType="number-pad"
+          <TextField label="Max uses (optional)" keyboardType="number-pad"
             value={maxUses} onChangeText={setMaxUses} />
           <Button title="Create and share link" disabled={busy}
             loading={busy} onPress={() => void create()} />

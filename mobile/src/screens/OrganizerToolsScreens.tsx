@@ -175,7 +175,7 @@ export function HistoryImportScreen() {
       </Text>
       <Button title="Pick a CSV file" variant="secondary"
         onPress={() => void pickFile()} />
-      <TextField label="…or paste CSV here" value={csv}
+      <TextField label="…or paste CSV here (optional)" value={csv}
         onChangeText={(v) => {
           setCsv(v); setFilename(undefined);
           setPreview(undefined); setResult(undefined);

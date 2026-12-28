@@ -303,7 +303,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
                 label="I understand I am sending before the observation window ends"
                 description="Replies, opt-outs and blocks from this group may not have arrived yet. Sending anyway can put the WhatsApp account at risk, and this override is recorded with my name."
                 value={overrideAck} onChange={setOverrideAck} />
-              <TextField label="Reason for sending early (required, recorded)"
+              <TextField required label="Reason for sending early (required, recorded)"
                 value={overrideReason} onChangeText={setOverrideReason}
                 multiline placeholder="e.g. Shelter Signup this weekend needs these volunteers now" />
               <Button title="Override and send next group" variant="danger"

@@ -232,8 +232,8 @@ export function SimulationLinksScreen() {
             value={offerId} onChangeText={setOfferId} autoCapitalize="none" />
         ) : null}
         {(kind === 'family_invite' || kind === 'welcome' || kind === 'otp') ? (
-          <TextField label={kind === 'family_invite'
-            ? 'Member ID (required)' : 'Member ID (optional)'}
+          <TextField required={kind === 'family_invite'} label={kind === 'family_invite'
+            ? 'Member ID' : 'Member ID (optional)'}
             value={memberId} onChangeText={setMemberId} autoCapitalize="none" />
         ) : null}
         {kind === 'party_decision' ? (
@@ -241,7 +241,7 @@ export function SimulationLinksScreen() {
             value={joinRequestId} onChangeText={setJoinRequestId}
             autoCapitalize="none" />
         ) : null}
-        <TextField label="Expires in (hours)" value={expiresHours}
+        <TextField label="Expires in (hours, optional)" value={expiresHours}
           onChangeText={setExpiresHours} keyboardType="numeric"
           hint="Default 72 hours, maximum 14 days." />
         <Button title="Generate preview link" onPress={generate}
