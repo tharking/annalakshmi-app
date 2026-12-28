@@ -71,9 +71,11 @@ permission all exist. The backend sends via the Expo push API
 and disables tokens Expo reports as `DeviceNotRegistered`.
 Push payload: title, short body, `notification_id` + `deep_link`.
 
-Android push additionally needs FCM credentials in EAS
-(`eas credentials`); iOS push needs the Apple Developer account
-and APNs key in EAS. Neither is needed for the inbox.
+Firebase project `annalakshmi-be0b6` is wired through
+`mobile/google-services.json` and `mobile/GoogleService-Info.plist`
+(public app identifiers). The FCM V1 service-account key and APNs
+key live only in EAS credentials, never in git. Native builds are
+required after credential/config changes; OTA cannot add them.
 
 ## Test builds (staging)
 

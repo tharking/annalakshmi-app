@@ -53,7 +53,7 @@ settings** plus a check-again action.
   picker is used first.
 - Profile picture uses the same just-in-time camera/photos flow
   from Profile only; it is optional and never asked at signup.
-- Push still needs the Expo project + FCM/APNs credentials in EAS
+- Push uses Expo project + FCM/APNs credentials in EAS; native build required
   before a device token can be issued (see
   [notifications.md](notifications.md)). Permission UX works
   before that; registration reports `no_project` honestly.
