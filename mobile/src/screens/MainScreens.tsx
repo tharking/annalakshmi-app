@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Image, Modal, PixelRatio, Pressable, ScrollView, Text, View,
+  ActivityIndicator, Image, Modal, PixelRatio, Pressable,
+  ScrollView, Text, View,
   useWindowDimensions,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -1227,6 +1228,12 @@ export function ShiftsScreen({ route }: {
         .filter((s) => String(s.date).startsWith(monthKey))
       : [];
     return {
+      // Tag the payload with the month it was fetched for. On a
+      // month change useAsync keeps the previous month's data
+      // until the fetch lands; without the tag the new month
+      // filters that stale data to zero and flashes
+      // "No Signups" before the real list arrives (Kamal).
+      monthKey,
       shifts: [...shifts, ...fetched],
       parties: pick<Party[]>(0, []),
       offers: pick<Offer[]>(1, []),
@@ -1237,6 +1244,14 @@ export function ShiftsScreen({ route }: {
     };
   }, [slug, hasFamily, monthKey], { pollMs: LIST_POLL_MS });
   const data = bundle.data;
+  const bundleStale = !data || data.monthKey !== monthKey;
+  const showListLoading = bundle.loading
+    || (bundleStale && !bundle.error);
+  // Filters apply to the loaded month instantly, but the
+  // matching-months list behind the arrows refetches; say so
+  // instead of silently updating the pager a moment later.
+  const filtersUpdating = monthsState.data?.key !== monthsKey
+    && !monthsState.error;
   // One card per grouped Signup: linked shifts never list separately.
   const sorted = [...new Map(
     (data?.shifts ?? []).map((s) => [String(s.id), s] as const)).values()]
@@ -1565,7 +1580,19 @@ export function ShiftsScreen({ route }: {
           <TextLink title="Clear all" onPress={clearFilters} />
         </View>
       </>) : null}
-      {!bundle.loading && !bundle.error ? (
+      {filtersUpdating && !showListLoading ? (
+        <View accessibilityRole="progressbar"
+          accessibilityLabel="Updating matching months"
+          style={{ flexDirection: 'row', alignItems: 'center',
+            gap: layout.gap }}>
+          <ActivityIndicator color={colors.purple} size="small" />
+          <Text style={{ fontFamily: fonts.regular,
+            color: colors.muted, fontSize: layout.small }}>
+            Updating matching months…
+          </Text>
+        </View>
+      ) : null}
+      {!showListLoading && !bundle.error ? (
         <ResultCount>
           {visible.length + visibleParties.length}{' '}
           {visible.length + visibleParties.length === 1 ? 'Signup' : 'Signups'}{' '}
@@ -1573,7 +1600,10 @@ export function ShiftsScreen({ route }: {
           {appliedCount ? ' matching filters' : ''}
         </ResultCount>
       ) : null}
-      {bundle.loading ? <Loading />
+      {showListLoading ? (
+        <Loading label={'Loading Signups for '
+          + `${MONTH_NAMES[month.m]} ${month.y}…`} />
+      )
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
           ? (

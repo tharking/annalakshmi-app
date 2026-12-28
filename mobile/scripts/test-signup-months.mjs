@@ -49,4 +49,17 @@ assert.ok(main.includes('accessibilityState={{ disabled: prevDisabled }}'));
 // Tap while months load queues instead of dead arrow / Oct step.
 assert.ok(main.includes('setPendingStep(delta)'));
 assert.ok(main.includes('contributor_family_ids'));
+// Month-change loading (Kamal): previous month data must never
+// render as the new month's empty state; a progress indicator
+// shows until the fetched payload matches the shown month.
+assert.ok(main.includes('monthKey,\n      shifts:'));
+assert.ok(main.includes('const bundleStale = !data || data.monthKey !== monthKey;'));
+assert.ok(main.includes('const showListLoading = bundle.loading'));
+assert.ok(main.includes('Loading Signups for '));
+assert.ok(main.includes('{!showListLoading && !bundle.error ? ('));
+assert.ok(!main.includes('{bundle.loading ? <Loading />'));
+assert.ok(main.includes('Updating matching months'));
+const ui = readFileSync(
+  new URL('../src/components/ui.tsx', import.meta.url), 'utf8');
+assert.ok(ui.includes('accessibilityRole="progressbar"'));
 console.log('signup months tests passed');
