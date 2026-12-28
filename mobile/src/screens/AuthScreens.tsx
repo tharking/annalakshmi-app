@@ -70,7 +70,6 @@ function useSigninLayout() {
     logo: Math.min(clamp(0.32 * availH, 118, 292), 0.88 * width),
     headline: font(0.0235 * availH, 16, 20),
     body: font(0.0195 * availH, 13, 16.5),
-    label: font(0.02 * availH, 13, 17),
     inputH,
     inputFont: font(0.025 * availH, 17, 21),
     arrow: 0.82 * inputH,
@@ -149,8 +148,6 @@ function PhoneEntry({ busy, error, onSubmit }: {
               height: e.nativeEvent.layout.height,
             };
           }}>
-          <Text maxFontSizeMultiplier={2}
-            style={[styles.label, { fontSize: L.label }]}>Mobile number</Text>
           <View style={[styles.phoneRow, focused && styles.phoneRowFocused,
             { minHeight: L.inputH, paddingRight: L.innerGap,
               paddingLeft: L.sidePadding * 0.75, gap: L.innerGap }]}>
@@ -240,7 +237,6 @@ const styles = StyleSheet.create({
   introBody: {
     fontFamily: fonts.regular, color: colors.muted, textAlign: 'center',
   },
-  label: { fontFamily: fonts.semibold, color: colors.text, textAlign: 'center' },
   phoneRow: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: colors.inputFill, borderWidth: 1.5,
