@@ -146,16 +146,41 @@ class ProgramMemberDetailView(APIView):
         if primary is not None and "primary_phone" in request.data:
             phone = normalize_phone(request.data["primary_phone"])
             if len(phone) < 11:
-                return Response({"detail": "primary_phone is not valid."},
-                                status=400)
+                return Response({"detail": "primary_phone is not valid.",
+                                 "code": "invalid_phone"}, status=400)
+            if primary.user_id is not None and phone != primary.phone:
+                # The primary's number is their sign-in identity.
+                # Editing only the contact record here would leave
+                # sign-in on the old number and strand the volunteer
+                # in a new, empty account on the new one (#143).
+                # Nothing is saved: the whole PATCH is refused.
+                return Response(
+                    {"detail": "This volunteer already signs in with "
+                               "that number, so it cannot be changed "
+                               "here. Ask them to sign in with their "
+                               "current number, then use Profile > "
+                               "Change phone number (WhatsApp "
+                               "verified) to move their account to "
+                               "the new number.",
+                     "code": "use_phone_change"}, status=400)
             clash = FamilyMember.objects.filter(phone=phone).exclude(
                 pk=primary.pk).exists()
             if clash:
                 return Response(
                     {"detail": "That phone already belongs to another "
                                "volunteer family."}, status=409)
-            primary.phone = phone
-            primary.phone_verified = False
+            if phone != primary.phone:
+                from apps.accounts.models import User
+
+                if User.objects.filter(phone=phone).exists():
+                    return Response(
+                        {"detail": "That number already has an "
+                                   "Annalakshmi login. One number "
+                                   "belongs to exactly one family, "
+                                   "so it was not saved here.",
+                         "code": "phone_taken_by_user"}, status=409)
+                primary.phone = phone
+                primary.phone_verified = False
         family.save()
         if primary is not None:
             primary.save()

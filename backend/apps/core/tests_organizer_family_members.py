@@ -150,6 +150,66 @@ class OrganizerFamilyMemberTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(resp.data["name"], "Priya S Sharma")
 
+    def test_linked_primary_phone_refused_on_member_detail(self):
+        # #143: PATCH members/{family_id}/ {primary_phone} used to
+        # move only the contact record, leaving sign-in on the old
+        # number. A linked primary's number must be refused here,
+        # with nothing from the same PATCH saved.
+        url = (f"/api/v1/programs/{self.program.slug}/members/"
+               f"{self.family.id}/")
+        resp = self.client.patch(url, {
+            "name": "Sharma family renamed",
+            "primary_phone": "+14255550809"}, format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "use_phone_change")
+        self.assertIn("signs in with", resp.data["detail"])
+        self.assertIn("Change phone number", resp.data["detail"])
+        self.primary.refresh_from_db()
+        self.family.refresh_from_db()
+        self.family_user.refresh_from_db()
+        self.assertEqual(self.primary.phone, "+14255550802")
+        self.assertTrue(self.primary.phone_verified)
+        self.assertEqual(self.family_user.phone, "+14255550802")
+        self.assertEqual(self.family.name, "Sharma family")
+        # Re-sending the same number (any formatting) is a no-op
+        # and other edits in the same PATCH still save.
+        resp = self.client.patch(url, {
+            "name": "Sharma family renamed",
+            "primary_phone": "425-555-0802"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.primary.refresh_from_db()
+        self.assertEqual(self.primary.phone, "+14255550802")
+        self.assertTrue(self.primary.phone_verified)
+
+    def test_unlinked_primary_phone_correction_allowed(self):
+        # No login yet: an organizer correcting a wrong number is
+        # exactly what this edit is for.
+        family, primary = make_family(
+            "Mehta family", phone="+14255550810")
+        join_program(family, self.program)
+        url = (f"/api/v1/programs/{self.program.slug}/members/"
+               f"{family.id}/")
+        resp = self.client.patch(url, {
+            "primary_phone": "425-555-0811"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["primary_phone"], "+14255550811")
+        primary.refresh_from_db()
+        self.assertEqual(primary.phone, "+14255550811")
+        self.assertFalse(primary.phone_verified)
+        # Correcting onto another family's number is a 409 clash.
+        resp = self.client.patch(url, {
+            "primary_phone": "+14255550802"}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        # Correcting onto a number that already has a login is
+        # refused, never a silent merge/claim.
+        make_user("+14255550812", "Login Only")
+        resp = self.client.patch(url, {
+            "primary_phone": "+14255550812"}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "phone_taken_by_user")
+        primary.refresh_from_db()
+        self.assertEqual(primary.phone, "+14255550811")
+
     def test_only_organizer_manages_members(self):
         auth(self.client, self.family_user)
         resp = self.client.post(self.base, {
