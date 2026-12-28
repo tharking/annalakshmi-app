@@ -167,7 +167,8 @@ class PlaceholderFamilyFixTests(AnnalakshmiAPITestCase):
         waiting = resp.data["supervisor"]["waiting_for_pics_items"]
         self.assertTrue(waiting[0]["needs_family_name"])
         shift.refresh_from_db()
-        self.assertEqual(shift.lifecycle_label, "Waiting for pics")
+        # Consented pic already in: details are what is missing (#77).
+        self.assertEqual(shift.lifecycle_label, "Details needed")
         resp = self.client.post(f"/api/v1/shifts/{shift.id}/host-submit/", {
             "attendees": "A", "meal": "Dal", "meals_count": 10,
             "family_name": "Sharma family"}, format="json")

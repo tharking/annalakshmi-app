@@ -16,20 +16,20 @@ export const storage = {
     if (isWeb) {
       try { return window.localStorage.getItem(key); } catch { return null; }
     }
-    return SecureStore.getItemAsync(key);
+    try { return await SecureStore.getItemAsync(key); } catch { return null; }
   },
   async setItemAsync(key: string, value: string): Promise<void> {
     if (isWeb) {
       try { window.localStorage.setItem(key, value); } catch { /* private mode */ }
       return;
     }
-    await SecureStore.setItemAsync(key, value);
+    try { await SecureStore.setItemAsync(key, value); } catch { /* keychain unavailable */ }
   },
   async deleteItemAsync(key: string): Promise<void> {
     if (isWeb) {
       try { window.localStorage.removeItem(key); } catch { /* ignore */ }
       return;
     }
-    await SecureStore.deleteItemAsync(key);
+    try { await SecureStore.deleteItemAsync(key); } catch { /* ignore */ }
   },
 };

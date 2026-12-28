@@ -10,7 +10,7 @@ Read it before changing code. Human workflow detail is in
 Annalakshmi by Sewa Seattle coordinates Sunday home cooking, pickup,
 and delivery to homeless shelters. Families sign in with a WhatsApp
 code, host or join a cooking party, deliver meals, upload photos, and
-get a thank-you post. Organizers manage shelters, Sundays, volunteers,
+get a thank-you post. Organizers manage shelters, Signups, volunteers,
 and the thank-you queue.
 
 Monorepo:
@@ -19,7 +19,7 @@ Monorepo:
   token auth, OpenAPI at `/api/schema/`. Apps: accounts, families,
   shelters, shifts, communications, recognition, imports, programs,
   core.
-- `mobile/` — Expo SDK 52 / React Native 0.76 / TypeScript. One
+- `mobile/` — Expo SDK 54 / React Native 0.81 (Android targetSdk 36) / TypeScript. One
   codebase: web now, iOS/Android later. Same REST API.
 - `docs/` — architecture, data model, API, configuration, deployment,
   WhatsApp setup/templates, privacy, roles, import.
@@ -54,7 +54,7 @@ Monorepo:
    directly, never carry a phone, and never appear in posts without
    guardian consent. A host's home address is shared only after the
    host accepts a join request (or with the assigned delivery family
-   for that Sunday). Other volunteers see name/family/shelter/date
+   for that Signup). Other volunteers see name/family/shelter/date
    only. Do not widen any of this without maintainer approval.
 6. **One number, one family.** A phone number belongs to exactly one
    family; any adult number in the family signs into the same family
@@ -70,24 +70,61 @@ Monorepo:
 ## Product decisions already made (do not re-litigate in code)
 
 - **Roles are two levels:** Organizer and Volunteer. Exactly five
-  organizers today; everyone else is a volunteer. Only an organizer
-  can promote/demote a volunteer number, in-app. There is no
-  volunteer-facing "become an organizer" flow or copy.
+  organizers today; everyone else is a volunteer. Organizer access
+  changes in exactly one place: organizer Manage > Setup >
+  Program settings, by number. No promote/demote anywhere else, and no
+  volunteer-facing "become an organizer" flow or copy. That page
+  also holds blocked numbers: a blocked number (and its family)
+  cannot host, join, or deliver a signup and is never
+  auto-scheduled; sign-in/history still work. Organizers can
+  switch Profile between organizer and volunteer view (persisted
+  per number) to experience the simple volunteer view.
 - **Signup is minimal:** branding, phone number, Go. No sign-in vs
   sign-up choice, no shelter pick at signup. Role/family status
   decides the home screen after the code.
 - **No Facebook/Instagram ID collection.** Thank-you posts are
   copy-pasted by an organizer; do not re-add social ID fields.
-- **Grouped Sundays:** confirming a host bundles nearby shelters
-  (within 10 miles) into one cooking party / one pickup. One Sunday
+- **Grouped Signups:** confirming a host bundles nearby shelters
+  (within 10 miles) into one cooking party / one pickup. One Signup
   is primary, others link to it. Host/organizer can unlink a shelter;
   removing the primary promotes a linked shelter. No meal cap.
-- **Auto-scheduling is OFF by default** for every volunteer. An
-  organizer turns it on and sets the family's main shelter; the
-  family can turn it on/off once a main shelter exists. Eligibility
-  starts one week after the last successful cooking party. Signup,
-  login, and joining a shelter never enable it.
-- **Sunday lifecycle:** Needs a family → Confirmed → Waiting for
+- **Auto-scheduling is OFF by default** for every volunteer. The
+  family turns it on/off itself, picking a nearby shelter in the
+  same flow (mapped to it plus direct 10-mile neighbors; there is
+  no main/primary shelter, Dec 28 2026); no organizer approval
+  (Dec 25 2026). New shelters auto-attach families serving
+  nearby shelters; per-shelter leaves stick. An organizer
+  can also set it; blocked families get no invites and cannot
+  sign up. Invite engine Phase 2: daily auto tops future no-host
+  Signups up to 3 pending invites, stale-first, one pending auto
+  per family, reminders day 1/day 2, expiry day 3 + organizer
+  notify, never re-invite terminal family+Signup. No
+  gap/cap/cooldown/ranking boosts; only the program kill switch.
+  Signup, login, and joining a shelter never enable it.
+- **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
+  unset/in_app/outside_app; no auto-default menu until in_app.
+  Team families claim supplies first-come with partial
+  quantities, release/brought. Host Zelle/Venmo/PayPal handles
+  are serializer-gated to the Signup team + organizers only;
+  others get a contribute CTA without handles. Never put
+  handles in share cards, WhatsApp, captions, or public APIs.
+- **Generic invite link (Phase 4):** organizer share link per
+  Signup, role intent any/host/contributor/delivery, defaults
+  7-day expiry (or Signup date) and 10 uses, hashed token,
+  revoke/rotate, redemption audit. Public landing shows date,
+  shelters, total meals, open roles, host family name only:
+  never address/phone/payment. Redeem joins the team via
+  instant confirmation (source=link); a non-member family
+  joins the program on redeem; blocked refused; filled role
+  offers contributor/alternate, never a waitlist.
+- **Terminology is Signups** (Kamal, Dec 24 2026): people host a
+  signup, join an existing signup, or sign up to deliver. Do not
+  call the entity a "Sunday" in UI/messages/docs; Sunday remains
+  the weekday/date word and in approved WhatsApp template bodies.
+  API/model names keep their historical names. **There is no
+  waitlist** (removed Dec 24 2026): historical rows are kept, old
+  waitlist endpoints return 410, do not re-add waitlist UI.
+- **Signup lifecycle:** Needs a family → Confirmed → Waiting for
   pics → Ready for post → Completed.
 - **Five starting shelters**, add-a-shelter flow in-app. Do not
   hard-code a sixth.

@@ -1,11 +1,13 @@
-"""Daily auto-scheduling cron.
+"""Daily invite-engine cron (Phase 2, shelter-driven).
 
-Expires stale offers (3 days, or Sunday passed), then scans families
-with auto-scheduling explicitly enabled whose one-week-after-last-
-party date has arrived and offers each the next open Sunday at their
-main shelter. Off-by-default families are never scanned. Sends use
-the normal policy-checked WhatsApp path; console mode sends nothing
-real. Run daily from Railway cron (see docs/railway-deployment.md).
+Expires day-3 invites (organizers notified), sends day-1/day-2
+reminders, then tops every future no-host Signup up to 3 pending
+invites from auto-ON families sorted by days since last Signup
+(never served first), one pending auto invite per family, never
+re-inviting a terminal family+Signup. Sends use the policy-checked
+WhatsApp path with signup_invite template fallback to the existing
+offer template + inbox/push; console mode sends nothing real.
+Run daily from Railway cron (see docs/railway-deployment.md).
 """
 from django.core.management.base import BaseCommand
 
@@ -13,8 +15,8 @@ from apps.shifts.services import run_daily_auto_scheduling
 
 
 class Command(BaseCommand):
-    help = ("Expire stale Sunday offers and offer the next open "
-            "Sunday to eligible auto-scheduling families.")
+    help = ("Expire stale Signup offers and offer the next open "
+            "Signup to eligible auto-scheduling families.")
 
     def add_arguments(self, parser):
         parser.add_argument(

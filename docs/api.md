@@ -33,7 +33,15 @@ Rules:
 - Rate-limit OTP requests per phone and per IP; responses must not reveal
   whether a phone number is registered.
 - In local dev (`WHATSAPP_PROVIDER=console`) the code is printed in backend
-  logs. Console mode must be impossible to enable in production.
+  logs. Console mode must be impossible to enable in production. Staging
+  shows/prefills the code only with `WHATSAPP_PROVIDER=console` set
+  explicitly; an unresolved provider (e.g. `WHATSAPP_PROVIDER=program`
+  with no program context on a normal sign-in, or console in
+  beta/production) fails the send with `502 whatsapp_send_failed` and
+  no code is issued — the API never claims "Code sent" when nothing
+  was sent. Reminders likewise send only the nearest window: joining
+  within 7 days gets the 1-week reminder only, 8-30 days out gets the
+  1-month reminder.
 - Tokens are stored in secure device storage on mobile. Logging out
   deletes the token server-side (revocation endpoint) and on device.
 - Roles: `volunteer`, shelter `coordinator`, **Program Supervisor**
@@ -72,7 +80,7 @@ Rules:
 > family create (`POST /families/`) + `families/me` + members + invite +
 > member consents, shelters list/detail/create, shifts list/generate,
 > offers/mine + accept/decline/choose-alternate/request-replacement,
-> waitlist + waitlist/mine, parties list/create + join-requests +
+> parties list/create + join-requests +
 > `join-requests/{id}/accept|decline`, menus list/create, delivery-runs/mine +
 > `PATCH delivery-runs/{id}/status`, photos create, recognition list/generate,
 > awards, imports create/preview/approve. The live OpenAPI schema at
@@ -96,14 +104,13 @@ Rules:
 | --- | --- | --- | --- |
 | GET | `/families/me` | user | Own family (create-on-first-access or 404 until registered) |
 | POST | `/families/` | user | Register family (optional but recommended) |
-| PATCH | `/families/me` | user | Update family name, preferred shelter, primary contact |
+| PATCH | `/families/me` | user | Update family name, primary contact (no main/preferred shelter; `mapped_shelter_ids`/`mapped_shelter_names` are read-only, `main_shelter_id`/`preferred_shelter` deprecated nulls) |
 | POST | `/families/me/members/{id}/invite` | user | Invite adult member to verify own phone |
-| POST | `/families/me/members/{id}/consents` | user | Set consent kinds: `birthday`, `social_tagging`, `photo`, `contact_sharing` (all default off) |
-| POST | `/families/me/members/{id}/confirm-details/` | user (the member themselves) | Confirm own DOB/FB/IG (`{confirm:[...]}` and/or new values); only the claimed person can verify their own details — supervisor-supplied values stay unverified (untagged, no birthday wish) until then |
-| POST | `/families/me/members` | user | Add member (name, relationship, phone, DOB, FB/IG/WhatsApp IDs — finish-later allowed) |
+| POST | `/families/me/members/{id}/consents` | user | Set privacy opt-outs: `hide_phone`, `no_tagging` (both default off; old kinds ignored) |
+| POST | `/families/me/members` | user | Add member (name, relationship, phone, child-under-18 flag) |
 | PATCH | `/families/me/members/{id}` | user | Update member; adults verify their own phone |
 | DELETE | `/families/me/members/{id}` | user | Remove member |
-| GET | `/families/search/?q=` | user | Find an existing family by family/adult-member name (min 3 letters). Results: id, family name, city, adult first names, `already_requested` only — never phone/email/address or a child's name; a phone-like query matches nothing |
+| GET | `/families/search/?q=` | user | Find an existing family by family/adult-member name (min 3 letters). Results: id, family name, adult first names, `already_requested` only — never phone/address or a child's name; a phone-like query matches nothing |
 | POST | `/families/join-requests/` | user | Ask to join a family (`{family_id, relationship?, message?}`). One pending request per person; a family with another adult cannot be merged by one person asking (`409 established_family`). Adult members are notified on WhatsApp (Approve/Decline buttons) and in-app |
 | GET | `/families/join-requests/mine/` | user | My join requests, newest first (status only, no approver phone) |
 | GET | `/families/me/join-requests/` | adult member | Pending requests to join my family: requester name, adults/children joining, relationship, message — never the requester's phone or children's names |
@@ -117,6 +124,61 @@ endpoints with audit logging. Join-request approval also works from
 the WhatsApp quick-reply buttons (`family_join:approve|decline`);
 only an adult member of the target family, tapping from their own
 number, can decide.
+
+
+### Onboarding join-family (Dec 27 2026)
+
+New-user order: mobile + WhatsApp OTP, first/last name, post-auth
+confirmation of any link context (program / family / Signup), program
+pick (auto-assigned when there is no context and a single active
+program), then family setup. A number already in a family record signs
+straight into that family and only confirms. Every mutating endpoint
+returns the full onboarding state; incomplete onboarding reprompts on
+every launch (`reprompt_on_launch`) and skipped steps stay resumable
+(`resumable_steps`, `home_alert`) from Home/Profile.
+
+State fields: `user{id,name,first_name,last_name,phone}`,
+`needs_name`, `needs_program`, `needs_family_setup`,
+`family_skipped`, `program_skipped`, `skipped_steps`,
+`resumable_steps`, `is_complete`, `blocking`, `reprompt_on_launch`,
+`home_alert`, `next_step`
+(`name|confirm_context|program|family|family_join_pending|done`),
+`source`, `family_mode`, `family{id,name,members[{first_name,
+avatar_url,is_minor,is_you}],adult_members}` (own family),
+`programs_joined[]`, `available_programs[]` (only while
+`needs_program`), `program_auto_assign{available,program}`,
+`confirmation` (null, or `{required,source,program,family,signup,
+role,expires_at}`), `pending_join_request`,
+`same_last_name_suggestions[]`. Program payload:
+`{id,slug,name,brand_name,tagline,logo_url,city,region,is_default,
+joined}`. Other-family payload (suggestions/search/confirmation):
+`{id,name,adult_first_names,adult_members[{first_name,avatar_url}]}`
+only — never phone, minors, or address.
+
+| Method | Path | Who | Purpose |
+| --- | --- | --- | --- |
+| GET | `/onboarding/state/` | user | Onboarding state (above). After OTP the server also matches live number-bound invites by `invited_phone_hash` (phase 1, no paste/token on device) and returns them as the confirmation card with `confirmation.matched_by: "number"` (`"link"` when a deep-link token set the context); nothing joins until `/onboarding/confirm/` |
+| POST | `/onboarding/name/` | user | `{first_name,last_name}` |
+| GET | `/onboarding/programs/` | user | All active programs for the picker |
+| POST | `/onboarding/program/` | user | `{program_slug?}` pick; empty auto-assigns (link context or single program), else `400 program_required` with `available_programs`. Adds `joined_program`, `auto_assigned` |
+| POST | `/onboarding/program/skip/` | user | No program skip: `409 program_required` (joining a program is required; only family setup may skip) |
+| GET | `/onboarding/family-suggestions/` | user | Same-last-name families, privacy payload |
+| GET | `/onboarding/family-search/?q=` | user | Alias of `/families/search/` |
+| POST | `/families/join-requests/` | user | Ask to join a suggested/searched family; adult members notified on WhatsApp (`family_join_request` template) + in-app; one adult approves (may mark the requester under 18: `mark_minor` on approve); expires after 14 days (`410 request_expired` on a late decision) |
+| POST | `/onboarding/family/` | user | Create family group `{last_name?\|family_name?,members?:[{name,phone?,relationship?,is_minor?}],skip_members?}`; a member number already in another family is `409 prompt_join_existing` with privacy-safe `existing_family` and no partial write |
+| POST | `/onboarding/family/skip/` | user | Skip family setup; default one-member family, resumable |
+| POST | `/onboarding/context/` | user | Store link context `{program_slug?\|family_invite_token?\|signup_invite_token?,role?,source?}`; returns state with the confirmation card; nothing joins yet |
+| POST | `/onboarding/confirm/` | user | `{role?}` join exactly what the card showed (program, family invite direct add, or Signup team); adds `confirmation_result` |
+| POST | `/families/me/invites/` | adult member | Family invite link `{invited_name?,invited_phone?}`; 1-year single-use, raw token returned once (`token,url,deep_link,expires_at`); redeeming adds directly, no approval; bound by number hash when `invited_phone` is set -- that number sees the invite automatically after OTP sign-in even without opening the link; a different number (forwarded invite) ignores the invite and onboards as a fresh download |
+| POST | `/programs/{slug}/onboarding-invites/` | organizer | Organizer invite link for a volunteer; redeeming joins the program, family setup follows |
+| GET | `/onboarding/invites/{token}/` | public | Invite landing: kind, status, expiry, program, family privacy payload |
+
+Adding a member whose number is in an established (multi-adult) family
+is `409 prompt_join_existing` with `established_family: true`, even
+with `confirm_merge`: established-family merges are organizer-only
+(`POST /programs/{slug}/families/merge/`). On join approval, a
+name-only member record with the requester's exact name and no number
+is connected to the new number instead of duplicated.
 
 ### Shelters
 
@@ -132,8 +194,9 @@ number, can decide.
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
 | GET | `/shifts` | user | Shifts (filter `shelter`, `from`, `to`, `status`) |
+| GET | `/shifts/months/` | user | Months (`YYYY-MM`, ascending) with a Signup card matching `program`, `needs`, `mine`, `when=upcoming|past`, `shelter`, `cook_together`, `match=all\|any` filters; Signups pager arrows skip empty months (#79) |
 | GET | `/shifts/{id}` | user | Shift detail |
-| POST | `/shifts/generate` | coordinator | Generate Sunday shifts for a shelter/date range |
+| POST | `/shifts/generate` | coordinator | Generate signups for a shelter/date range |
 | GET | `/offers/mine` | user | Offers for my family (pending first) |
 | GET | `/offers/{id}` | owner/coordinator | Offer detail incl. up to 3 alternates |
 | POST | `/offers/{id}/accept` | owner | Accept — assigns shift, creates party + delivery run |
@@ -144,14 +207,12 @@ WhatsApp Yes/No/alternate replies will drive the same transitions via a
 webhook *(planned; today WhatsApp is outbound notification and offers are
 answered in the app)*. The API and WhatsApp must never diverge in state.
 
-### Waitlist
+### Waitlist (removed)
 
-| Method | Path | Who | Purpose |
-| --- | --- | --- | --- |
-| GET | `/waitlist/mine` | user | My family's waitlist entries |
-| POST | `/waitlist` | user | Join waitlist (optional shelter preference) |
-| DELETE | `/waitlist/{id}` | owner | Leave waitlist |
-| GET | `/waitlist` | coordinator | Full waitlist for placement decisions |
+Removed Dec 24, 2026. Historical rows are kept; the old waitlist
+endpoints return `410 waitlist_removed`. Pick an open signup or
+join a cooking party instead.
+
 
 ### Cooking parties & join requests
 
@@ -181,7 +242,7 @@ answered in the app)*. The API and WhatsApp must never diverge in state.
 | --- | --- | --- | --- |
 | GET | `/delivery-runs/mine` | user | My family's upcoming/past runs |
 | GET | `/delivery-runs/{id}` | assigned/coordinator | Run detail incl. shelter delivery instructions |
-| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled"}` |
+| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled", "meals_delivered"?: int}`. `delivered` is refused before the Signup date (`delivery_before_date`); `meals_delivered` must be a positive whole number at most twice the planned total (grouped shelters summed), unless an organizer/coordinator confirms a larger delivery (`invalid_meals_delivered` / `meals_over_limit`) |
 
 ### Photos
 
@@ -278,17 +339,26 @@ their program through the shelter.
 | `GET /api/v1/programs/<slug>/signup/` | public | Branding + active shelters, no private data; powers signup links |
 | `GET /api/v1/programs/signup-by-shelter/<shelter-slug>/` | public | Legacy shelter-only links → default program |
 | `POST /api/v1/programs/<slug>/join/` | signed in (family) | Join program, optional `shelter_slug`; idempotent |
-| `GET /api/v1/programs/<slug>/members/` | supervisor/admin, or coordinator of any shelter in the program (read-only) | Privacy-safe volunteer list: `family_id`/`family_name` (+ public `family`), `membership_status`, `shelter_mappings[]` (shelter id/name/slug, eligible/preferred/is_active/source, this program only). **No phone/email/DOB/social/address** — a coordinator needing a phone uses their own shelter's `/shelters/<id>/volunteers/`. Plain volunteer of the program: `403`; other program: `404` |
-| `POST /api/v1/programs/<slug>/members/` | supervisor/admin | Add existing family by `phone` or `family_id` (or create phone-only volunteer with `name`). WhatsApp opt-in: `whatsapp_opt_in_basis` or `attest_whatsapp_opt_in:true` records the supervisor attestation; no basis → `unknown`, no shift messages. Optional `date_of_birth`/`facebook_id`/`instagram_id` stored **unverified** |
-| `GET/PATCH /api/v1/programs/<slug>/members/<family_id>/` | supervisor/admin | Privacy-safe volunteer view incl. `members[]` (name/relationship/phone/primary/minor, never DOB) and `whatsapp_opt_in` {status, basis, source, recorded_by_phone, recorded_at, opted_out_at, intro_sent_at, strictness}; edit name/city/area/contact_email/preferred shelter/primary name+phone only |
+| `GET /api/v1/programs/<slug>/members/` | supervisor/admin, or coordinator of any shelter in the program (read-only) | Privacy-safe volunteer list: `family_id`/`family_name` (+ public `family`), `membership_status`, `shelter_mappings[]` (shelter id/name/slug, eligible/is_active/source, this program only), `mapped_shelter_ids`/`mapped_shelter_names`; `?q=` searches family/member name or actively mapped shelter name. **No phone/social/address** — a coordinator needing a phone uses their own shelter's `/shelters/<id>/volunteers/`. Plain volunteer of the program: `403`; other program: `404` |
+| `POST /api/v1/programs/<slug>/members/` | supervisor/admin | Add existing family by `phone` or `family_id` (or create phone-only volunteer with `name`). WhatsApp opt-in: `whatsapp_opt_in_basis` or `attest_whatsapp_opt_in:true` records the supervisor attestation; no basis → `unknown`, no shift messages. |
+| `GET/PATCH /api/v1/programs/<slug>/members/<family_id>/` | supervisor/admin | Privacy-safe volunteer view incl. `members[]` (name/relationship/phone/primary/minor) and `whatsapp_opt_in` {status, basis, source, recorded_by_phone, recorded_at, opted_out_at, intro_sent_at, strictness}; edit name/`nearby_shelter_id` (maps family to that shelter + direct 10-mile neighbors)/primary name+phone only (legacy `city`/`area`/`contact_email` in a PATCH are ignored); `primary_phone` may only correct a number with no login yet — changing a linked sign-in number is refused `400 use_phone_change` (nothing in the PATCH saves; the volunteer moves their own number via the verified phone-change flow), and a number that already has a login is `409 phone_taken_by_user` |
 | `POST /api/v1/programs/<slug>/members/<family_id>/whatsapp-opt-in/` | supervisor/admin | `{status: attested\|confirmed\|opted_out, basis}` — basis mandatory, audit-logged; overriding an opt-out is `409 opted_out_cannot_override` (volunteer must START / confirm link / claim+consent) |
 | `POST /api/v1/programs/<slug>/members/<family_id>/family-members/` | supervisor/admin | Add family member `{name, relationship, phone?, is_primary?, is_minor_override?}`; one number one family (`409` clash, never silent merge), children under 18 carry no phone, no WhatsApp message sent |
 | `PATCH/DELETE /api/v1/programs/<slug>/members/<family_id>/family-members/<member_id>/` | supervisor/admin | Edit/remove family member; primary contact and the family's last number are protected, a linked login member's phone cannot change here |
-| `POST /api/v1/programs/<slug>/me/auto-scheduling/` | volunteer family | `{enabled}` family turns own auto-scheduling on/off; on requires organizer-set main shelter, otherwise records a request for organizers and stays off |
+| `POST /api/v1/programs/<slug>/me/auto-scheduling/` | volunteer family | `{enabled, nearby_shelter_id?}` family turns own auto-scheduling on/off, no organizer approval; needs at least one mapped shelter, picking a nearby shelter in-flow when it has none (mapped to it + direct 10-mile neighbors); earliest open Signup across all mapped shelters offered; blocked families refused. Response: `mapped_shelter_ids`/`mapped_shelter_names`, `added_shelter_ids`/`added_shelter_names`; `main_shelter_id`/`main_shelter_name`/`main_shelter` deprecated nulls, and `main_shelter_id` in the request is a deprecated alias for `nearby_shelter_id` |
 | `DELETE /api/v1/programs/<slug>/members/<family_id>/` | supervisor/admin | Soft-remove membership; `?hard=true` hard-deletes only with no history, else `409` |
 | `GET /api/v1/programs/<slug>/members/<family_id>/history/` | supervisor/admin | Past+future shifts, offers, service records, counts |
 | `POST /api/v1/programs/<slug>/volunteers/import/preview/` | supervisor/admin | CSV `file` or JSON `{rows}`/`{csv}`; classify create/duplicate_review/error, writes nothing. Returns `suggested_whatsapp_opt_in_basis` to pre-fill for existing-volunteer uploads; rows carry `whatsapp_opt_in_status` preview |
-| `POST /api/v1/programs/<slug>/volunteers/import/confirm/` | supervisor/admin | Create phone-only family/membership (+shelter mapping); duplicate phones are **queued for merge review**, never silently skipped/merged; created/queued/errors report. Attestation: per-row `whatsapp_opt_in_basis` column, or confirm-level `whatsapp_opt_in_basis` / `attest_whatsapp_opt_in:true` covering all rows (supervisor recorded as attester); no basis → opt-in `unknown`. Optional `date_of_birth`/`facebook_id`/`instagram_id` columns stored unverified |
+| `POST /api/v1/programs/<slug>/volunteers/import/confirm/` | supervisor/admin | Create phone-only family/membership (+shelter mapping); duplicate phones are **queued for merge review**, never silently skipped/merged; created/queued/errors report. Attestation: per-row `whatsapp_opt_in_basis` column, or confirm-level `whatsapp_opt_in_basis` / `attest_whatsapp_opt_in:true` covering all rows (supervisor recorded as attester); no basis → opt-in `unknown`. `email`/`city`/`area`/`date_of_birth` columns, if present, are ignored (families carry no contact email or location) |
+Volunteer cleanup is filters on the one Volunteers list (Dec 28
+2026), not Setup screens: same phone twice, matched record check,
+possible duplicates, no phone/name-only, welcome waiting/STOP,
+marked cleanup, with decision/bulk actions in place. Home lines,
+the Manage Volunteers badge and inbox/push alerts land on
+Volunteers with the matching filter, like Signup alerts land on
+Signups filtered. Setup keeps program settings, channels and
+Import past meals only. The endpoints below are unchanged.
+
 | `GET /api/v1/programs/<slug>/duplicate-reviews/?status=open\|all` | supervisor/admin | Merge-review queue for duplicate-phone uploads |
 | `POST /api/v1/programs/<slug>/duplicate-reviews/<id>/resolve/` | supervisor/admin | `{action: merge_into_existing\|create_separate\|discard, note?}`; merge preserves memberships/history, deletes nothing; audit-logged |
 | `GET /api/v1/programs/<slug>/whatsapp-send-batches/` | supervisor/admin | Staged welcome trial batches: status, cumulative metrics (sent/delivered/read/replies/stay/manual-only/program opt-outs/STOPs/blocks-reports/invalid), `chunks[]` (per-chunk metrics, `warning_active`, `warning_reasons[]` with code/chunk_number/count/threshold), batch `warning_reasons`, gate snapshot (`observation_window_hours`, `block_report_threshold_count`, `opt_out_threshold_count`, `invalid_threshold_count`, `opt_out_threshold_percent`), `last_chunk_sent_at`, `observation_unlock_at`, `observation_locked`/`continue_locked`, and `observation{window_hours,enabled,unlock_at,locked,override_by_phone,override_at,override_reason}`. Trial chunks select most recently active volunteers first (latest verified last-served in this program, then no-history, stable queue-order tie-break). Upload confirm returns the batch as `whatsapp_send_batch` |
@@ -298,7 +368,7 @@ their program through the shelter.
 | `GET /api/v1/programs/<slug>/claim-events/` | supervisor/admin | Volunteer records claimed via OTP, with name-mismatch / sensitive-history flags |
 | `POST /api/v1/programs/<slug>/claim-events/<id>/action/` | supervisor/admin | `{action: flag\|revoke_link\|clear, note?}`; revoke unlinks the login pending review, history stays with the family |
 | `GET /api/v1/programs/<slug>/roster/` | supervisor/admin | All shifts: shelter, date, cook family, delivery family, status; `?from=&to=&shelter=&status=` |
-| `GET /api/v1/programs/<slug>/home-summary/` | any role in program | Role-first Home payload: volunteer next shift/history/signups, coordinator shelter queues + pending, supervisor totals (engaged volunteers, meals/services 12m + all time) + per-shelter status; sections only for roles held, cross-program 404 |
+| `GET /api/v1/programs/<slug>/home-summary/` | any role in program | Role-first Home payload: volunteer next shift/history (incl. `last_signup_date`)/signups, needing-help only with no next Signup or pending action and host/delivery needs only (missing menu/outside_app never needs help), coordinator shelter queues + pending, supervisor totals (engaged volunteers, meals/services 12m + all time) + per-shelter status; sections only for roles held, cross-program 404 |
 | `GET /api/v1/programs/<slug>/supervisors/` | supervisor/admin | List supervisors |
 | `POST /api/v1/programs/<slug>/supervisors/` | admin only | Appoint supervisor by phone (multiple per program; no volunteer profile created) |
 | `DELETE /api/v1/programs/<slug>/supervisors/<user_id>/` | admin only | Deactivate one supervisor; last active one cannot be removed (`409`) |
@@ -368,28 +438,44 @@ volunteer, capability matrix, documented behaviors).
 | Call | Who | Notes |
 | --- | --- | --- |
 | `GET /auth/me/` | signed in | `family_id` may be null; `is_organizer`, `program_roles[]` (incl. `display_role`/`display_role_label`/`can_manage_setup`/`organizer_shelter_ids[]`), `volunteer_program_slugs`, `supervised_program_slugs`; `programs[]` entries also carry populated `my_role`, `roles[]`, `coordinator_shelter_ids[]` and the display fields (same as `programs/mine/`) |
-| `POST /shelters/` , `PATCH /shelters/<id>/` | supervisor/admin | Adding/editing shelters is a supervisor duty |
+| `POST /shelters/` , `PATCH /shelters/<id>/` | supervisor/admin | Adding/editing shelters is a supervisor duty. Create, coordinate edit, and reopen auto-attach families actively serving shelters within 10 miles (sticky leaves respected) and return `nearby_families_added` + `nearby_families_added_names`; missing coordinates attach nobody and set `coordinates_missing: true` (organizer flag: add coordinates to auto-map nearby families) |
 | `GET/POST /shelters/<id>/coordinators/` | coordinator/supervisor list; supervisor/admin add | Multiple per shelter, by phone; creates login only, no volunteer profile |
 | `DELETE /shelters/<id>/coordinators/<user_id>/` | supervisor/admin | Deactivate one coordinator |
-| `GET/POST /shelters/<id>/volunteers/` | coordinator of shelter / supervisor | Shelter-volunteer mapping (eligible/preferred/notes); program members only |
-| `PATCH/DELETE /shelters/<id>/volunteers/<family_id>/` | coordinator/supervisor | Edit mapping; delete soft-deactivates |
-| `POST /shelters/<id>/join/` , `/leave/` | volunteer member | Self-service shelter join/leave |
+| `GET/POST /shelters/<id>/volunteers/` | coordinator of shelter / supervisor | Shelter-volunteer mapping (eligible/notes); program members only. POST maps the family to this shelter plus direct 10-mile neighbors (sticky leaves respected; explicit `eligible:false` restricts this shelter only and does not expand) and returns `mapped_shelter_ids`/`mapped_shelter_names` + `added_shelter_*` |
+| `PATCH/DELETE /shelters/<id>/volunteers/<family_id>/` | coordinator/supervisor | Per-shelter edit; delete soft-deactivates (sticky: auto-mapping never resurrects it) |
+| `POST /shelters/<id>/join/` , `/leave/` | volunteer member | Self-service nearby-shelter pick/leave. Join maps the family to this shelter plus every active shelter within a direct 10-mile radius (not transitive; distance only, no city fallback) and returns `mapped_shelter_ids`/`mapped_shelter_names`, `added_shelter_*`, `coordinates_missing`. Leave is per-shelter and sticky; offers continue for remaining mapped shelters |
 | `GET/POST /shelters/<id>/menus/` | member read; coordinator/supervisor add | Shelter menu selection from global library (`serves_override`, order, notes) |
 | `PATCH/DELETE /shelters/<id>/menus/<selection_id>/` | coordinator/supervisor | Edit/deactivate selection |
-| `POST /shifts/create/` | coordinator/supervisor | Single shift; inherits shelter menu; duplicate shelter/date `409` |
-| `GET /shifts/<id>/` | program member | Cook/delivery families, party id; coordinator sees pending counts |
+| `POST /shifts/create/` | coordinator/supervisor | Single shift; no auto-default menu (host decides `menu_mode`); duplicate shelter/date `409` |
+| `GET /shifts/<id>/` | program member | Cook/delivery families, party id; coordinator sees pending counts. List + detail also carry `contributors` (adult host/delivery/accepted-joiner people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 uploaded photo URLs, empty when none uploaded) for the Signups card people/photo strip |
 | `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
 | `POST /shifts/<id>/unassign/` `{role}` | coordinator/supervisor | Frees slot(s) |
-| `POST /shifts/<id>/unlink/` `{note?}` | host family or organizer (coordinator of removed/primary/promoted shelter, supervisor, admin) | Removes one shelter from a grouped Sunday (host cannot cook that much): a linked shelter, or the primary itself — then the first linked Sunday is promoted to primary and inherits party/delivery run/menu/pics/host details, remaining linked shelters unchanged. Removed Sunday returns to Needs a family with host offer cancelled, organizers notified (host too when an organizer removed), party total + delivery/service records adjusted; returns `was_primary`, `promoted_shift_id`/`promoted_shelter_name`, `meals_removed`, `previous_total_meals`, `new_total_meals`, new primary `shift` + `unlinked_shift`. Solo or already-delivered Sundays `409`, other families `403`, other program `404` |
-| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Pending application; **no auto-assign**, coordinator approves |
+| `POST /shifts/<id>/unlink/` `{note?}` | host family or organizer (coordinator of removed/primary/promoted shelter, supervisor, admin) | Removes one shelter from a grouped Signup (host cannot cook that much): a linked shelter, or the primary itself — then the first linked Signup is promoted to primary and inherits party/delivery run/menu/pics/host details, remaining linked shelters unchanged. Removed Signup returns to Needs a family with host offer cancelled, organizers notified (host too when an organizer removed), party total + delivery/service records adjusted; returns `was_primary`, `promoted_shift_id`/`promoted_shelter_name`, `meals_removed`, `previous_total_meals`, `new_total_meals`, new primary `shift` + `unlinked_shift`. Solo or already-delivered Signups `409`, other families `403`, other program `404` |
+| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Instant confirmation for open role: `cook` (host), `contributor` (cap 8 families), `delivery`, `cook_delivery` (host+delivery). First team join clubs shelters within 10 miles. Blocked family 403, filled/full 409 |
+| `GET /shifts/<id>/invites/` | coordinator/supervisor | Invite dashboard: every invited family + status (pending/accepted+role/declined/cancelled/expired), stale-first suggestions excluding terminal/blocked/ineligible/same-date/team and test families (`is_demo` or only fictional 555 numbers), pending count vs target 3, `next_auto_candidates` (next 3 auto-eligible stale-first families auto-scheduling would invite while host is open) |
+| `POST /shifts/<id>/invites/` `{family_ids[], role?, override_terminal?}` | coordinator/supervisor | Invite multiple families at once (source=organizer, role = intended role); beyond 3 pending allowed with `warning`; ineligible families returned in `skipped` with reasons; `override_terminal:true` only for explicit organizer lookup/add re-inviting a declined/expired family (auto/suggestions never override) |
+| `POST /shifts/<id>/invites/remind/` | coordinator/supervisor | Reminder to every pending invite for the Signup; families invited/reminded today are skipped (`reminded_count`, `reminder_skipped_count`) |
+| `GET /shifts/<id>/invite-links/` | coordinator/supervisor | Phase 4 generic share links for the Signup: status (active/expired/revoked/exhausted), uses/max, redemptions audit. Never carries a token |
+| `POST /shifts/<id>/invite-links/` `{role_intent?, label?, max_uses?}` | coordinator/supervisor | Create share link (defaults: any open role, expires 7 days or Signup date end, max 10 uses). Returns one-time `token`/`url`/`deep_link` for the share sheet; only the hash is stored |
+| `POST /shifts/<id>/invite-links/share/` | coordinator/supervisor | One-tap shared link: create-or-reuse the primary Signup's single shared link (any role, auto label, expires 365 days from creation, unlimited uses, `max_uses`/`remaining_uses` null). No input. Returns the link row plus `token`/`url`/`deep_link` and `reused` (201 created, 200 reused with the same URL); after revoke/expiry the next tap mints a fresh link. Linked shelter resolves to the primary |
+| `POST /invite-links/<id>/revoke/` , `POST /invite-links/<id>/rotate/` | coordinator/supervisor | Revoke, or rotate to a fresh token (old token dies immediately; rotate returns the new one-time token/URLs) |
+| `GET /invite-links/<token>/` | public, no login | Landing: date, shelters + meals, total meals, open roles, host family name, role intent, link status. Never address/phone/payment handles. Unknown token 404 |
+| `POST /invite-links/<token>/redeem/` `{role?}` | signed-in family | Accept host/contributor/delivery into the team via instant confirmation (`source=link`); a non-member family joins the program on redeem. Blocked 403, filled 409 `role_filled` + contributor/alternate options (no waitlist), expired/revoked/exhausted 410 |
+| `POST /offers/<id>/accept/` `{role?}` | invited family | Accept invite picking host/contributor/delivery/host+delivery; first host wins (Signup row locked, slot re-checked), others may still take contributor/delivery. Past Signup refused (`signup_passed`), filled role refused (`role_filled`) on app and WhatsApp alike; WhatsApp replies say which |
+| `POST /offers/<id>/decline/` `{skip?}` | invited family | Skip/decline is terminal for that Signup (never re-invited), returns alternate dates |
+| `POST /offers/<id>/choose-alternate/` `{shift_id, role?}` | invited family | Instant signup on alternate date; original invite closes `alternate_taken` |
 | `GET /shifts/<id>/applications/` , `GET /applications/mine/` | coordinator / volunteer | Application lists |
 | `POST /applications/<id>/approve/` / `reject/` | coordinator/supervisor | Approve assigns + auto-rejects filled-slot others |
 | `POST /offers/<id>/request-replacement/` | assigned family | Opens replacement; original stays assigned until confirmed |
 | `GET /replacements/?program=&status=open` | program member | Open swap candidates in my programs |
 | `POST /replacements/<id>/claim/` | volunteer member | First claim wins |
 | `POST /replacements/<id>/confirm/` / `decline-claim/` / `cancel/` | original family or coordinator/supervisor | Confirm moves assignment |
-| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities, host, spots; address only host/accepted/coordinator |
+| `POST /shifts/<id>/menu/` `{menu_mode}` or `{menu_item_ids[]}` | host family or organizer | Phase 3: host sets `menu_mode` `unset`/`in_app`/`outside_app`; no default menu until `in_app` (then shelter selection or Rajma/Jeera Rice/Sabzi). Choosing menu items implies `in_app`. `outside_app` hides menu/supplies |
+| `POST /shifts/<id>/supplies/claims/` `{line_key, quantity}` | Signup team or organizer | Claim part/all of a supplies line, first-come, partial quantities allowed; non-team 403 + `contribute_cta` (no payment handles) |
+| `POST /shifts/<id>/supplies/claims/<claim_id>/` `{action: release\|brought\|claimed}` | claiming family, host, or organizer | Release frees the claim; brought marks it done |
+| Shift payload | program member | `menu_mode`, `supply_claims` (first-come), `is_team_member`; `payment_handles` (host Zelle/Venmo/PayPal) for Signup team + organizers only, else null + `contribute_cta` to join as contributor to claim supplies or pay. Handles never in share cards, WhatsApp, captions, or public payloads |
+| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities (only when `menu_mode=in_app`), host, spots; address only host/accepted/coordinator; never payment handles |
 | `GET /parties/<id>/join-requests/list/` | host/coordinator | Join requests (POST join + accept/decline as before, host-only) |
 | `POST /photos/` (multipart) , `GET /photos/?party=&shift=&delivery_run=` | member/coordinator | Consent required; program-scoped list |
 | `GET /recognition/queue/?shelter=&status=` | coordinator (own shelter) / supervisor | Approval queue |
@@ -447,7 +533,11 @@ with `program_slug` when a family already exists likewise joins that
 program and returns the existing family (`200`), never a duplicate.
 Joining other shelters/programs afterwards:
 `POST /programs/<slug>/join/` then `POST /shelters/<id>/join/`.
-Family profile: `PATCH /families/me/`; member FB/IG IDs:
+Family profile: `PATCH /families/me/` (legacy `city`/`area`/
+`contact_email` fields from old clients are ignored on family and
+organizer PATCHes, never stored or echoed back; families and
+cooking parties carry no city/area and no contact email — shelter
+city/area and program city are unaffected); member FB/IG IDs:
 `PATCH /families/me/members/<id>/`; consents:
 `POST /families/me/members/<id>/consents/`. A linked member's phone
 cannot be edited directly (`400 use_phone_change`); member phones
@@ -455,7 +545,7 @@ that collide with another login/volunteer family are `409`.
 
 | Call | Who | Notes |
 | --- | --- | --- |
-| `GET /me/shelter-mappings/?program=<slug>` | signed in | Caller's family shelter join/mapping state across every actively-joined program: one row per mapping (`shelter_id/name/slug/city/area`, `program_id/slug/name`, `joined`/`is_active`, `eligible`, `preferred`, `source`; left shelters included with `joined:false`). No family (supervisor/coordinator-only) → `[]`. Optional `?program=` filter |
+| `GET /me/shelter-mappings/?program=<slug>` | signed in | Caller's family shelter join/mapping state across every actively-joined program: one row per mapping (`shelter_id/name/slug/city/area`, `program_id/slug/name`, `joined`/`is_active`, `eligible`, `source` (`preferred`/`is_main_shelter` deprecated, always false); left shelters included with `joined:false`). No family (supervisor/coordinator-only) → `[]`. Optional `?program=` filter |
 | `GET /me/history/?program=<slug>` | signed in | Own past/future shifts, offers, service records, award standing + counts, grouped per program (all programs the family belongs to; empty for supervisor/coordinator-only users) |
 | `POST /me/phone-change/request/` `{new_phone, program_slug?}` | signed in | WhatsApp OTP to the **new** number (console in dev; `dev_code` only when DEBUG). Program resolution: explicit slug, else first volunteer membership, else supervised program, else env/default account. Rate-limited (per number + per account), expiry/attempts as login OTP |
 | `POST /me/phone-change/verify/` `{code, program_slug?}` | signed in | Switches login + linked/primary member phone atomically; keeps family/memberships/assignments/history; revokes outstanding action links; audit log + WhatsApp notice to both numbers; old number no longer signs in to the account. Returns `old_phone`, `phone`, `revoked_action_links`, `user` |
@@ -480,3 +570,96 @@ response, no other family's details exposed), and a
 involved families' programs (and global admin) via the
 claim-conflicts endpoints above. Repeat sign-ins refresh the one
 open conflict instead of spamming new ones.
+
+
+## Release tracks and profile picture
+
+- `GET /api/v1/app-config/` — public; release track
+  (alpha/beta/production), beta invite-only flag,
+  min/latest app version, maintenance message, feature flags.
+  See [release-tracks.md](release-tracks.md).
+- Beta sign-in: on `APP_ENVIRONMENT=beta`, OTP request/verify
+  for a number not on the beta allowlist returns
+  `403 {code: "beta_not_invited"}` before any code is sent.
+  Organizers manage the list via access-settings actions
+  `beta_add` / `beta_remove`.
+- `POST /api/v1/me/profile-picture/` (multipart `picture`,
+  JPEG/PNG/WebP, max 5 MB) and `DELETE` same path: own optional
+  profile picture (in-app bubble for signed-in volunteers;
+  see privacy.md). Minors: `403`.
+
+
+## Telemetry Phase A (diagnostics, usage, organizer dashboard)
+
+- `POST /api/v1/telemetry/errors/` (signed in) — one JS crash
+  report `{error_type, message?, stack?, screen?, app_version?,
+  build_number?, ota_update_id?, platform?, os_version?}`. Stored
+  scrubbed (`log_scrub`) with a server-computed hashed family id;
+  phone-shaped structured fields rejected `400`; rate-limited per
+  family (`TELEMETRY_ERROR_RATE_LIMIT_PER_HOUR`, default 60).
+  Diagnostics opt-out: `202 {accepted: 0, opted_out: true}`, nothing
+  stored. Success: `202 {accepted: 1}`.
+- `POST /api/v1/telemetry/events/` (signed in) — batch
+  `{events: [{event, screen?, properties?, occurred_at?}], app_version?,
+  build_number?, ota_update_id?, platform?}`, max 100. Event names
+  and property keys (`screen|endpoint|status|source|role`) are
+  allowlists; non-allowlisted events/properties are rejected/dropped
+  and counted. Returns `202 {accepted, rejected}` (plus
+  `opted_out: true` when diagnostics are off). Rate limit default
+  600/hour/family (`TELEMETRY_EVENT_RATE_LIMIT_PER_HOUR`).
+- `GET /api/v1/organizer/health-usage/?days=7|30&shelter_id=<uuid>`
+  (organizer/coordinator only) — aggregates only: crash-free %,
+  JS error count, API p50/p95 + 5xx rate (from aggregated
+  `RequestStat` route-pattern rows), invite funnel by source with
+  accept rate and median time to accept, Signup host/contributor/
+  delivery fill by shelter, alternate-date and generic-link
+  conversion, WhatsApp sent/failed by template, OTP
+  requested/verified rate, active families per week, build/OTA
+  distribution, stale-version families, top JS errors. Cron
+  last-run is reported as `not_tracked` until job-run recording
+  exists; `/healthz/` stays the live health probe.
+- Retention: `python manage.py cleanup_telemetry` deletes
+  telemetry older than 90 days; run daily from cron.
+
+## Sewa Feed (program activity)
+
+All program activity as privacy-safe cards, newest activity first.
+Access: signed in **and** an actual role in the named program
+(volunteer membership, shelter coordinator, program supervisor, or
+global admin). There is no default-program fallback: no role,
+another program, or an unknown slug are all `404`. Blocked
+numbers/families can read but every write is `403`
+(`code: number_blocked`).
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `GET /programs/<slug>/feed/?cursor=&page_size=` | program role | `{results, next_cursor}`; keyset cursor on `last_activity_at`/`id`, `page_size` default 20, max 50. First fetch lazily backfills recent safe activity (capped, idempotent) when the program has no cards yet |
+| `GET /programs/<slug>/feed/<id>/` | program role | One card |
+| `DELETE /programs/<slug>/feed/<id>/` | organizer, Signup host, or person/family in activity; not blocked | `204`, soft delete for everyone; idempotent |
+| `PUT` / `DELETE /programs/<slug>/feed/<id>/heart/` | program role, not blocked | Idempotent; returns the updated card |
+| `GET /programs/<slug>/feed/<id>/hearts/?cursor=` | program role | `{results: [{name, family_name, avatar_url}], next_cursor}` |
+| `GET /programs/<slug>/feed/<id>/comments/?cursor=` | program role | `{results, next_cursor}`, oldest first |
+| `POST /programs/<slug>/feed/<id>/comments/` `{body}` | program role, not blocked | `201` comment; max 1000 chars; phone numbers, emails and links are refused `400` |
+| `DELETE /programs/<slug>/feed/<id>/comments/<comment_id>/` | author or organizer | `204`, soft delete |
+| `POST /programs/<slug>/feed/<id>/hide/` | organizer | Hides the card for everyone; idempotent |
+
+Card: `{id, kind, headline, detail, created_at, last_activity_at,
+actor: {family_name, avatar_url}, signup: {shift_id, date,
+shelter_name, linked_shelter_names, total_meals} | null,
+photos: [{id, url}], heart_count, hearted_by_me,
+hearts_preview: [{name, family_name, avatar_url}], comment_count,
+comments_preview: [comment], can_heart, can_comment, can_hide,
+can_delete}`.
+Comment: `{id, body, created_at, author: {name, family_name,
+avatar_url, is_organizer}, can_delete}`. Names are family display
+names only. Signup creation itself never creates a card, live or
+in backfill. Kinds: `host_joined`, `contributor_joined`,
+`delivery_joined`, `party_joined`, `slot_reopened` (neutral, never
+names the family that left), `shelter_linked`, `shelter_unlinked`,
+`menu_set`, `menu_updated`, `supplies_opened`,
+`contributions_opened` (host + payment handles on file; handles
+never appear), `supply_claimed` / `supply_contributed` (coalesced),
+`photos_uploaded` (coalesced, consented only, consent rechecked on
+read), `delivered`, `thank_you_ready`, `thank_you_posted` (the
+posted/completed transition). Emission is best-effort inside a
+savepoint and suppressed for simulation links and seed/demo runs.

@@ -91,10 +91,10 @@ npx eas-cli build --profile production --platform all
 
 `expo-image-picker` (party photo upload), `expo-document-picker` +
 `expo-file-system` (CSV volunteer upload), installed with
-`expo install` for SDK 52-compatible versions.
+`expo install` for SDK 54-compatible versions.
 
 Program-first role model and capabilities: see `../docs/roles.md`.
 
 One-tap Meta connect for supervisors: see `../docs/meta-connect.md`.
 
-expo-font is pinned to the SDK 52 range; do not let it float to latest.
+expo-font is pinned to the SDK 54 range; do not let it float to latest.

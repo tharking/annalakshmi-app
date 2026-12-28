@@ -134,7 +134,8 @@ class RoleResolutionTests(RoleFixture):
         self.assertEqual(self.client.get(
             f"/api/v1/programs/{self.prog_a.slug}/channel-config/").status_code, 200)
         resp = self.client.post("/api/v1/shelters/", {
-            "name": "A Three", "program_slug": self.prog_a.slug}, format="json")
+            "name": "A Three", "program_slug": self.prog_a.slug,
+            "address": "1 Main St"}, format="json")
         self.assertEqual(resp.status_code, 201)
         # Not in volunteer lists or scheduling ranking.
         members = self.client.get(
@@ -154,30 +155,33 @@ class MultipleSupervisorsCoordinatorsTests(RoleFixture):
             self.as_user(sup)
             self.assertEqual(self.client.get(
                 f"/api/v1/programs/{self.prog_a.slug}/members/").status_code, 200)
-        # Supervisor cannot appoint/remove peers (admin-only, flagged).
+        # Old appoint/remove paths are gone: Program settings only.
         self.as_user(self.sup_a)
         self.assertEqual(self.client.post(
             f"/api/v1/programs/{self.prog_a.slug}/supervisors/",
-            {"phone": "+14255551999"}, format="json").status_code, 403)
+            {"phone": "+14255551999"}, format="json").status_code, 410)
         self.assertEqual(self.client.delete(
             f"/api/v1/programs/{self.prog_a.slug}/supervisors/{self.sup_a2.id}/"
-        ).status_code, 403)
-        # Admin removes one; the other keeps working, removed loses access.
-        self.as_user(self.admin)
-        self.assertEqual(self.client.delete(
-            f"/api/v1/programs/{self.prog_a.slug}/supervisors/{self.sup_a2.id}/"
-        ).status_code, 204)
+        ).status_code, 410)
+        # Remove one in Program settings; removed loses access.
+        resp = self.client.post(
+            f"/api/v1/programs/{self.prog_a.slug}/access-settings/",
+            {"action": "remove_organizer", "phone": self.sup_a2.phone},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
         self.as_user(self.sup_a)
         self.assertEqual(self.client.get(
             f"/api/v1/programs/{self.prog_a.slug}/members/").status_code, 200)
         self.as_user(self.sup_a2)
         self.assertEqual(self.client.get(
             f"/api/v1/programs/{self.prog_a.slug}/members/").status_code, 404)
-        # Last active supervisor cannot be removed.
-        self.as_user(self.admin)
-        self.assertEqual(self.client.delete(
-            f"/api/v1/programs/{self.prog_a.slug}/supervisors/{self.sup_a.id}/"
-        ).status_code, 409)
+        # Self-removal refused in Program settings.
+        self.as_user(self.sup_a)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.prog_a.slug}/access-settings/",
+            {"action": "remove_organizer", "phone": self.sup_a.phone},
+            format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
 
     def test_two_coordinators_both_manage_supervisor_appoints_removes(self):
         for coord, fam in ((self.coord_a1, self.fam1), (self.coord_a1b, self.fam2)):
@@ -186,24 +190,17 @@ class MultipleSupervisorsCoordinatorsTests(RoleFixture):
                 f"/api/v1/shifts/{self.shift_a1.id}/assign/",
                 {"family_id": str(fam.id), "role": "cook_delivery"}, format="json")
             self.assertEqual(resp.status_code, 200)
-        # Coordinator cannot appoint coordinators; supervisor can (by
-        # phone, creating a login with no volunteer profile).
+        # Coordinator appoint/remove paths are gone for everyone:
+        # organizer access changes only in Program settings.
         self.as_user(self.coord_a1)
         self.assertEqual(self.client.post(
             f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/",
-            {"phone": "+14255551998"}, format="json").status_code, 403)
+            {"phone": "+14255551998"}, format="json").status_code, 410)
         self.as_user(self.sup_a)
-        resp = self.client.post(
+        self.assertEqual(self.client.post(
             f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/",
-            {"phone": "+14255551998", "name": "New Coord"}, format="json")
-        self.assertEqual(resp.status_code, 201)
-        new_user_id = resp.data["user"]
-        listing = self.client.get(
-            f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/").data
-        self.assertEqual(len(listing), 3)
-        self.assertEqual(self.client.delete(
-            f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/{new_user_id}/"
-        ).status_code, 204)
+            {"phone": "+14255551998", "name": "New Coord"},
+            format="json").status_code, 410)
         listing = self.client.get(
             f"/api/v1/shelters/{self.shelter_a1.id}/coordinators/").data
         self.assertEqual(len(listing), 2)
@@ -284,6 +281,8 @@ class SupervisorVolunteerManagementTests(RoleFixture):
         resp = self.client.post(f"{url}/preview/", {"csv": self.CSV},
                                 format="json")
         self.assertEqual(resp.status_code, 200)
+        # Legacy email column is ignored: never previewed/stored.
+        self.assertTrue(all("email" not in r for r in resp.data["rows"]))
         # Duplicate phones queue for merge review, never silent skip.
         self.assertEqual(resp.data["summary"],
                          {"total": 4, "create": 1, "duplicate_review": 2,
@@ -299,7 +298,9 @@ class SupervisorVolunteerManagementTests(RoleFixture):
         self.assertEqual(resp.data["summary"]["errors"], 1)
         membership = ProgramMembership.objects.get(
             program=self.prog_a, family__name="New Family")
-        self.assertEqual(membership.family.contact_email, "new@example.org")
+        self.assertFalse(hasattr(membership.family, "contact_email"))
+        self.assertTrue(all("email" not in r
+                            for r in resp.data["created"] + resp.data["queued"]))
         self.assertTrue(ShelterVolunteer.objects.filter(
             shelter=self.shelter_a1, family=membership.family,
             source="import").exists())
@@ -311,16 +312,27 @@ class SupervisorVolunteerManagementTests(RoleFixture):
     def test_edit_soft_and_hard_delete(self):
         self.as_user(self.sup_a)
         url = f"/api/v1/programs/{self.prog_a.slug}/members/{self.fam1.id}/"
+        # Legacy city/area/contact_email from old clients are
+        # accepted and ignored, never stored or echoed back.
         resp = self.client.patch(url, {"name": "Family One Renamed",
-                                       "contact_email": "one@example.org"},
+                                       "contact_email": "one@example.org",
+                                       "city": "Bothell",
+                                       "area": "Bothell"},
                                  format="json")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["name"], "Family One Renamed")
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, resp.data)
         self.assertNotIn("home_address", resp.data)
         self.assertEqual(self.client.patch(
             url, {"home_address": "secret"}, format="json").status_code, 400)
-        self.assertEqual(self.client.patch(
-            url, {"primary_phone": "+14255551012"}, format="json").status_code, 409)
+        # #143: fam1's primary is linked to a login, so changing
+        # primary_phone here is refused outright (400), even onto
+        # another family's number.
+        resp = self.client.patch(
+            url, {"primary_phone": "+14255551012"}, format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "use_phone_change")
         # Hard delete blocked by history.
         ServiceRecord.objects.create(family=self.fam1, shelter=self.shelter_a1,
                                      service_date=self.today)
@@ -467,10 +479,19 @@ class CoordinatorShiftTests(RoleFixture):
         self.client.post(f"/api/v1/shelters/{self.shelter_a1.id}/volunteers/",
                          {"family_id": str(self.fam3.id), "eligible": False},
                          format="json")
+        # A legacy preferred flag in the request is ignored: no
+        # main shelter, and the response reports it false.
+        self.assertFalse(resp.data["preferred"])
+        self.assertFalse(resp.data["is_main_shelter"])
         ranked = rank_families(shelter=self.shelter_a1)
-        self.assertEqual(ranked[0]["family"], self.fam2)
-        self.assertIn("preferred volunteer", " ".join(ranked[0]["reasons"]))
-        self.assertNotIn(self.fam3.id, {r["family"].id for r in ranked})
+        # No ranking boost; stale-first only. Ineligible mapping
+        # still excluded.
+        by_id = {r["family"].id: r for r in ranked}
+        self.assertTrue(by_id[self.fam2.id]["mapped_here"])
+        self.assertNotIn("preferred_here", by_id[self.fam2.id])
+        self.assertNotIn("preferred volunteer",
+                         " ".join(by_id[self.fam2.id]["reasons"]))
+        self.assertNotIn(self.fam3.id, by_id)
         # Volunteer self join/leave own mapping.
         self.as_user(self.vol1)
         resp = self.client.post(f"/api/v1/shelters/{self.shelter_a2.id}/join/",
@@ -499,14 +520,16 @@ class CoordinatorShiftTests(RoleFixture):
         self.assertEqual(self.client.patch(
             f"/api/v1/shelters/{self.shelter_a1.id}/menus/{selection_id}/",
             {"notes": "no"}, format="json").status_code, 403)
-        # Single shift create inherits shelter menu; duplicate 409.
+        # Phase 3: single shift create gets NO auto-default menu
+        # until the host picks in_app; duplicate 409.
         self.as_user(self.coord_a1)
         resp = self.client.post("/api/v1/shifts/create/", {
             "shelter_id": str(self.shelter_a1.id),
             "date": str(self.today + timedelta(days=28))}, format="json")
         self.assertEqual(resp.status_code, 201)
         new_shift_id = resp.data["id"]
-        self.assertEqual([str(i) for i in resp.data["menu_items"]], [str(item.id)])
+        self.assertEqual(resp.data["menu_mode"], "unset")
+        self.assertEqual(resp.data["menu_items"], [])
         self.assertEqual(self.client.post("/api/v1/shifts/create/", {
             "shelter_id": str(self.shelter_a1.id),
             "date": str(self.today + timedelta(days=28))},
@@ -523,34 +546,57 @@ class CoordinatorShiftTests(RoleFixture):
 
 
 class VolunteerFlowTests(RoleFixture):
-    def test_apply_approve_reject_and_filled_slot(self):
+    def test_apply_instant_confirms_and_filled_slot(self):
+        # Issue #87: open slot confirms immediately, confirmation
+        # WhatsApp/inbox sent, organizers alerted in-app.
+        from apps.communications.models import AppNotification
+
         self.as_user(self.vol1)
         resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
                                 {"role": "cook", "message": "We can cook"},
                                 format="json")
-        self.assertEqual(resp.status_code, 201)
-        app1 = resp.data["id"]
-        # No auto-assign: slot still open until coordinator approves.
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["status"], "approved")
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=self.shift_a1, family=self.fam1,
+            status="accepted").exists())
+        self.assertTrue(NotificationLog.objects.filter(
+            phone=self.vol1.phone).exists())
+        self.assertTrue(AppNotification.objects.filter(
+            kind="organizer_alert",
+            recipient_user__in=[self.sup_a, self.coord_a1]).exists())
+        # Filled slot: clear 409, no silent pending ask.
+        self.as_user(self.vol2)
+        resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
+                                {"role": "cook"}, format="json")
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("already filled", resp.data["detail"])
+        self.assertFalse(ShiftApplication.objects.filter(
+            shift=self.shift_a1, family=self.fam2,
+            status="pending").exists())
+
+    def test_blocked_number_never_instant_confirmed(self):
+        # Blocked numbers check (Kamal Dec 25): 403, no assignment,
+        # no application, slot stays open for others.
+        self.prog_a.blocked_phone_numbers = [self.vol1.phone]
+        self.prog_a.save(update_fields=["blocked_phone_numbers"])
+        self.as_user(self.vol1)
+        resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
+                                {"role": "cook"}, format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "number_blocked")
         self.assertFalse(ShiftOffer.objects.filter(
             shift=self.shift_a1, status="accepted").exists())
+        self.assertFalse(ShiftApplication.objects.filter(
+            shift=self.shift_a1, family=self.fam1).exists())
+        # An unblocked family can still take the open slot.
         self.as_user(self.vol2)
-        app2 = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
-                                {"role": "cook"}, format="json").data["id"]
-        self.as_user(self.coord_a1)
-        listing = self.client.get(
-            f"/api/v1/shifts/{self.shift_a1.id}/applications/").data
-        self.assertEqual(len(listing), 2)
-        resp = self.client.post(f"/api/v1/applications/{app1}/approve/", {},
-                                format="json")
-        self.assertEqual(resp.data["status"], "approved")
-        self.assertEqual(ShiftApplication.objects.get(pk=app2).status, "rejected")
-        # Filled slot rejects new applications.
-        self.as_user(self.vol3)
-        self.assertEqual(self.client.post(
-            f"/api/v1/shifts/{self.shift_a1.id}/apply/", {"role": "cook"},
-            format="json").status_code, 409)
-        mine = self.client.get("/api/v1/applications/mine/").data
-        self.assertEqual(mine, [])
+        resp = self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/apply/",
+                                {"role": "cook"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=self.shift_a1, family=self.fam2,
+            status="accepted").exists())
 
     def test_replacement_claim_confirm_and_decline(self):
         self.as_user(self.coord_a1)
@@ -611,6 +657,9 @@ class VolunteerFlowTests(RoleFixture):
         party.address = "9 Host Home Ln"
         party.menu_items.set([MenuItem.objects.create(name="Rice", serves=25)])
         party.save()
+        # Invite-card menu shows only when host chose in_app.
+        self.shift_a1.menu_mode = "in_app"
+        self.shift_a1.save(update_fields=["menu_mode"])
         # Other volunteer: invite card without address.
         self.as_user(self.vol2)
         data = self.client.get(f"/api/v1/parties/{party.id}/").data
@@ -717,8 +766,6 @@ class BackendGapFixTests(RoleFixture):
         # Mapping in another program must not leak into program A's list.
         ShelterVolunteer.objects.create(
             shelter=self.shelter_b1, family=self.fam1)
-        self.fam1.contact_email = "one@example.org"
-        self.fam1.save(update_fields=["contact_email"])
         self.as_user(self.coord_a1)
         resp = self.client.get(f"/api/v1/programs/{self.prog_a.slug}/members/")
         self.assertEqual(resp.status_code, 200)
@@ -733,17 +780,20 @@ class BackendGapFixTests(RoleFixture):
         self.assertEqual(
             [(m["shelter_id"], m["preferred"], m["is_active"])
              for m in row["shelter_mappings"]],
-            [(str(self.shelter_a1.id), True, True)])
+            [(str(self.shelter_a1.id), False, True)])
         self.assertEqual(
             [m["shelter_id"] for m in rows["Family Two"]["shelter_mappings"]],
             [str(self.shelter_a2.id)])
         self.assertEqual(rows["Family Three"]["shelter_mappings"], [])
-        # Privacy: no phone/email/DOB/social/address anywhere in payload.
+        # Privacy: no phone/DOB/social/address anywhere in payload,
+        # and no removed family city/area/contact_email fields.
         blob = str(resp.data)
-        for secret in ("+14255551011", "one@example.org", "1 Private Ln",
+        for secret in ("+14255551011", "1 Private Ln",
                        "date_of_birth", "facebook", "instagram",
                        "home_address", "contact_email", "primary_phone"):
             self.assertNotIn(secret, blob)
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, row["family"])
         # Writes stay supervisor-only for coordinators.
         self.assertEqual(self.client.post(
             f"/api/v1/programs/{self.prog_a.slug}/members/",
@@ -790,7 +840,10 @@ class BackendGapFixTests(RoleFixture):
                                            str(self.shelter_a2.id),
                                            str(self.shelter_b1.id)})
         self.assertTrue(by_shelter[str(self.shelter_a1.id)]["joined"])
-        self.assertTrue(by_shelter[str(self.shelter_a1.id)]["preferred"])
+        # Deprecated preferred flag always reports false now.
+        self.assertFalse(by_shelter[str(self.shelter_a1.id)]["preferred"])
+        self.assertFalse(
+            by_shelter[str(self.shelter_a1.id)]["is_main_shelter"])
         self.assertFalse(by_shelter[str(self.shelter_a2.id)]["joined"])
         self.assertEqual(by_shelter[str(self.shelter_b1.id)]["program_slug"],
                          "program-b")

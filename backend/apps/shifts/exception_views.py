@@ -2,7 +2,7 @@
 
 - POST shifts/{id}/nudge/     waiting-for-pics checklist chase
 - POST shifts/{id}/exception/ {kind: host_cancel|no_show|shelter_closure}
-- POST shelters/{id}/closure/ cancel upcoming Sundays + deactivate
+- POST shelters/{id}/closure/ cancel upcoming Signups + deactivate
 
 All three are shelter-tight: coordinator of THIS shelter, program
 supervisor, or global admin. Another shelter's coordinator gets 403,
@@ -64,7 +64,8 @@ class WaitingForPicsNudgeView(APIView):
                 "created_at": log.created_at.isoformat(),
             },
             "detail": (
-                "Nudge blocked by WhatsApp policy; nothing was sent."
+                "Nudge delivered in-app; WhatsApp was blocked "
+                f"({(log.payload or {}).get('blocked_reason') or log.error})."
                 if log.status == "blocked" else
                 "Simulation nudge recorded (console only, no real "
                 "WhatsApp sent)." if environment in ("staging", "local")

@@ -10,12 +10,17 @@ from apps.programs.models import default_program_id
 STARTING_SHELTERS = ["Porchlight", "Helen's Place", "Auburn Shelter",
                      "Friends of Youth", "Sophia's Way"]
 
-# Approximate coordinates for the five known shelters, from their
-# public addresses (PorchLight 13668 SE Eastgate Way, Bellevue;
-# Sophia's Way, Bellevue; Helen's Place, Kirkland; Friends of Youth
-# 13116 NE 132nd St, Kirkland; Auburn overnight shelter 2806 Auburn
-# Way N, Auburn). These are editable starting points for the
-# 10-mile Sunday grouping, not surveyed locations: an organizer can
+# Approximate coordinates for the five known shelters. Authoritative
+# drop-off addresses are the ones organizers enter from the Sewa
+# Seattle WhatsApp group description (Kamal, Dec 26, 2026):
+# Porchlight 13668 SE Eastgate Way, Bellevue WA 98005; Sophia's Way
+# 3032 Bellevue Way NE, Bellevue 98004; Helen's Place 8045 120th
+# Ave NE, Kirkland 98033; Friends of Youth 12735 Willows Rd NE,
+# Kirkland WA 98034; Auburn Shelter 9 16th St NW, Auburn, WA 98001.
+# Earlier comments cited different Friends of Youth / Auburn
+# addresses from the initial bootstrap with no source; do not use
+# those. Coordinates below are editable starting points for the
+# 10-mile Signup grouping, not surveyed locations: an organizer can
 # correct latitude/longitude on the shelter edit screen / admin,
 # and backfill/seed never overwrite a value already set.
 KNOWN_SHELTER_COORDS = {
@@ -43,7 +48,7 @@ class Shelter(TimeStampedUUIDModel):
     area = models.CharField(max_length=80, blank=True, db_index=True,
                             help_text="Neighbourhood/area, used as a distance proxy "
                                       "in fair scheduling (e.g. Bellevue, Auburn).")
-    # For 10-mile Sunday grouping. Blank = grouping falls back to
+    # For 10-mile Signup grouping. Blank = grouping falls back to
     # same city/area (flagged as such). Editable; approximate is fine.
     latitude = models.FloatField(
         null=True, blank=True,
@@ -107,12 +112,15 @@ class CoordinatorAssignment(TimeStampedUUIDModel):
 class ShelterVolunteer(TimeStampedUUIDModel):
     """Shelter <-> volunteer-family mapping for scheduling.
 
-    A coordinator maps families to their shelter (eligible/preferred);
-    a volunteer may also self-join/leave a shelter in a program they
-    belong to. Fair scheduling prefers mapped eligible families (and
-    preferred ones most), and never offers a shelter's shifts to a
-    family mapped as ineligible for it. Leaving deactivates the row
-    (history/notes survive); rejoining reactivates it.
+    There is no main/primary shelter: selecting a nearby shelter
+    maps the family to it plus every active shelter within a direct
+    10-mile radius (apps.shelters.nearby), and a new shelter
+    auto-attaches families serving nearby shelters. A coordinator
+    may also map a family directly; a volunteer may self-join/leave
+    a shelter in a program they belong to. Leaving deactivates the
+    row (history/notes survive) and sticks: auto-mapping never
+    resurrects an inactive or ineligible row. Rejoining that exact
+    shelter reactivates it.
     """
 
     class Source(models.TextChoices):
@@ -120,6 +128,7 @@ class ShelterVolunteer(TimeStampedUUIDModel):
         COORDINATOR = "coordinator", "Coordinator mapped"
         SUPERVISOR = "supervisor", "Supervisor mapped"
         IMPORT = "import", "Supervisor CSV upload"
+        NEARBY = "nearby", "Nearby shelter auto-map"
 
     shelter = models.ForeignKey(Shelter, on_delete=models.CASCADE,
                                 related_name="volunteer_mappings")
@@ -127,8 +136,11 @@ class ShelterVolunteer(TimeStampedUUIDModel):
                                related_name="shelter_mappings")
     eligible = models.BooleanField(
         default=True, help_text="False = never offer this shelter's shifts.")
+    # Retired main-shelter flag: kept (always False, cleared by the
+    # nearby backfill migration) for one release so old clients and
+    # staging data stay readable; drop in a follow-up migration.
     preferred = models.BooleanField(
-        default=False, help_text="Preferred for this shelter; ranks first.")
+        default=False, help_text="Retired main-shelter flag; unused.")
     is_active = models.BooleanField(default=True, db_index=True)
     source = models.CharField(max_length=20, choices=Source.choices,
                               default=Source.SELF)
@@ -138,7 +150,7 @@ class ShelterVolunteer(TimeStampedUUIDModel):
                                  related_name="shelter_volunteers_added")
 
     class Meta:
-        ordering = ["shelter__name", "-preferred", "family__name"]
+        ordering = ["shelter__name", "family__name"]
         constraints = [models.UniqueConstraint(
             fields=["shelter", "family"], name="uniq_volunteer_per_shelter")]
 

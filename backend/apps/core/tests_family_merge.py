@@ -45,7 +45,7 @@ class FamilyMergeTests(AnnalakshmiAPITestCase):
     def test_add_existing_volunteer_merges_history(self):
         other, member = make_family("Other Family", phone="+14255554002")
         join_program(other, self.program)
-        Consent.objects.create(member=member, kind="photo", granted=True)
+        Consent.objects.create(member=member, kind="hide_phone", granted=True)
         ServiceRecord.objects.create(
             family=other, shelter=self.shelter,
             service_date=self.today - timedelta(days=14), meals_served=60)
@@ -64,8 +64,8 @@ class FamilyMergeTests(AnnalakshmiAPITestCase):
         self.assertEqual(
             ranking[str(self.my_family.id)]["services_last_12m"], 2)
         self.assertEqual(ranking[str(self.my_family.id)]["meals_served"], 110)
-        # Consent preserved unchanged, merge noted, person notified.
-        self.assertTrue(member.consents.get(kind="photo").granted)
+        # Privacy opt-out preserved, merge noted, person notified.
+        self.assertTrue(member.consents.get(kind="hide_phone").granted)
         self.my_family.refresh_from_db()
         self.assertIn("Merged family 'Other Family'", self.my_family.notes)
         self.assertTrue(NotificationLog.objects.filter(

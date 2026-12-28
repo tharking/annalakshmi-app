@@ -149,7 +149,7 @@ The Expo app ships through **EAS** (Expo Application Services):
 5. App config (`app.config.ts`/`eas.json` in `mobile/`, identity from env — see [configuration.md](configuration.md)): bundle IDs, scheme
    for deep links, version/build numbers bumped per release, privacy
    labels/data-safety forms matching [privacy.md](privacy.md) (phone
-   number, name, photos, DOB if collected — declare honestly).
+   number, name, photos — declare honestly).
 6. Store listing: Sewa Seattle + Annalakshmi branding (deep purple /
    maroon / gold / cream), "Together We Serve Better", screenshots with
    fictional data only.

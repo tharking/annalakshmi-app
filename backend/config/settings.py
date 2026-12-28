@@ -27,9 +27,28 @@ def env_list(name, default=""):
     return [v.strip() for v in os.environ.get(name, default).split(",") if v.strip()]
 
 
-# local | staging | production. Production turns on fail-loud validation
-# below; staging should mirror production values with its own accounts.
+# Release tracks (docs/release-tracks.md):
+#   local | alpha (= staging, internal) | beta (opt-in few,
+#   invite-only sign-in, separate DB) | production (everyone).
+# "alpha" normalizes to the historical "staging" value so every
+# staging guard keeps working; beta shares production's fail-loud
+# validation below.
 APP_ENVIRONMENT = os.environ.get("APP_ENVIRONMENT", "local").lower()
+if APP_ENVIRONMENT == "alpha":
+    APP_ENVIRONMENT = "staging"
+RELEASE_TRACK = {"staging": "alpha", "beta": "beta",
+                 "production": "production"}.get(APP_ENVIRONMENT, "local")
+# Beta bootstrap allowlist (first organizers); the ongoing list is
+# organizer-managed per program in Program settings.
+BETA_ALLOWLIST_PHONES = env_list("BETA_ALLOWLIST_PHONES")
+# App compatibility / feature flags, served at GET app-config/.
+MIN_SUPPORTED_APP_VERSION = os.environ.get(
+    "MIN_SUPPORTED_APP_VERSION", "0.1.0")
+LATEST_APP_VERSION = os.environ.get("LATEST_APP_VERSION", "0.1.0")
+MAINTENANCE_MESSAGE = os.environ.get("MAINTENANCE_MESSAGE", "")
+FEATURE_PROFILE_PICTURE = env_bool("FEATURE_PROFILE_PICTURE", True)
+FEATURE_PUSH_NOTIFICATIONS = env_bool("FEATURE_PUSH_NOTIFICATIONS", True)
+FEATURE_AUTO_SCHEDULING = env_bool("FEATURE_AUTO_SCHEDULING", True)
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-insecure-key-change-me")
@@ -53,6 +72,10 @@ PUBLIC_BASE_URL = os.environ.get(
     else "http://localhost:8000").rstrip("/")
 PUBLIC_SIGNUP_URL = os.environ.get(
     "PUBLIC_SIGNUP_URL", f"{PUBLIC_BASE_URL}/signup")
+# Generic invite links (Phase 4): point at the web app origin
+# serving /invite/<token> when it differs from the API origin.
+PUBLIC_INVITE_URL = os.environ.get(
+    "PUBLIC_INVITE_URL", f"{PUBLIC_BASE_URL}/invite")
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 if not CSRF_TRUSTED_ORIGINS and PUBLIC_BASE_URL.startswith("https://"):
     CSRF_TRUSTED_ORIGINS = [PUBLIC_BASE_URL]
@@ -90,7 +113,13 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    # Telemetry Phase A: aggregated route/status/duration only.
+    "apps.core.telemetry.RequestStatsMiddleware",
 ]
+TELEMETRY_ERROR_RATE_LIMIT_PER_HOUR = int(
+    os.environ.get("TELEMETRY_ERROR_RATE_LIMIT_PER_HOUR", "60"))
+TELEMETRY_EVENT_RATE_LIMIT_PER_HOUR = int(
+    os.environ.get("TELEMETRY_EVENT_RATE_LIMIT_PER_HOUR", "600"))
 
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
@@ -207,7 +236,7 @@ REST_FRAMEWORK = {
 }
 SPECTACULAR_SETTINGS = {
     "TITLE": "Annalakshmi API",
-    "DESCRIPTION": "Sewa Seattle Annalakshmi volunteer scheduling API (v1). "
+    "DESCRIPTION": "Annalakshmi by Sewa Seattle volunteer scheduling API (v1). "
                    "Sign-in is mobile + WhatsApp OTP only; no passwords.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -222,6 +251,17 @@ SPECTACULAR_SETTINGS = {
 OTP_EXPIRY_MINUTES = int(os.environ.get("OTP_EXPIRY_MINUTES", "10"))
 OTP_MAX_ATTEMPTS = int(os.environ.get("OTP_MAX_ATTEMPTS", "5"))
 OTP_RESEND_COOLDOWN_SECONDS = int(os.environ.get("OTP_RESEND_COOLDOWN_SECONDS", "60"))
+# OTP abuse throttle by IP/device (issue #4 Phase 0). On unless
+# explicitly disabled; limits are per fixed window.
+OTP_IP_THROTTLE_ENABLED = os.environ.get(
+    "OTP_IP_THROTTLE_ENABLED", "true").lower() in ("1", "true", "yes")
+OTP_IP_THROTTLE_WINDOW_SECONDS = int(
+    os.environ.get("OTP_IP_THROTTLE_WINDOW_SECONDS", "3600"))
+OTP_IP_THROTTLE_LIMIT = int(os.environ.get("OTP_IP_THROTTLE_LIMIT", "300"))
+OTP_IP_PHONE_THROTTLE_LIMIT = int(
+    os.environ.get("OTP_IP_PHONE_THROTTLE_LIMIT", "10"))
+OTP_DEVICE_THROTTLE_LIMIT = int(
+    os.environ.get("OTP_DEVICE_THROTTLE_LIMIT", "10"))
 # console | cloud (env account) | program (per-program DB config,
 # supervisor-editable in-app; env values below are the fallback)
 WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "console")
@@ -236,6 +276,13 @@ WHATSAPP_TEMPLATE_LANGUAGE = os.environ.get("WHATSAPP_TEMPLATE_LANGUAGE", "en_US
 # Defaults preserve the names the code has always sent.
 WHATSAPP_OTP_TEMPLATE = os.environ.get("WHATSAPP_OTP_TEMPLATE", "annalakshmi_otp")
 WHATSAPP_OFFER_TEMPLATE = os.environ.get("WHATSAPP_OFFER_TEMPLATE", "sunday_cooking_slot")
+# Invite-engine template (name, meals, shelters, date, elapsed
+# service phrase; static Open Annalakshmi URL button). Empty until
+# Meta approves `signup_invite` as Utility:
+# invites then fall back to WHATSAPP_OFFER_TEMPLATE + inbox/push.
+# Set WHATSAPP_SIGNUP_INVITE_TEMPLATE=signup_invite once approved.
+WHATSAPP_SIGNUP_INVITE_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_INVITE_TEMPLATE", "")
 WHATSAPP_CONFIRMED_TEMPLATE = os.environ.get(
     "WHATSAPP_CONFIRMED_TEMPLATE", "sunday_confirmed")
 WHATSAPP_REMINDER_1MONTH_TEMPLATE = os.environ.get(
@@ -263,6 +310,21 @@ WHATSAPP_REPLACEMENT_TEMPLATE = os.environ.get(
     "WHATSAPP_REPLACEMENT_TEMPLATE", "replacement_needed")
 WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
     "WHATSAPP_PARTY_JOIN_TEMPLATE", "party_join_decision")
+# Config-gated generic templates (docs/whatsapp-templates.md):
+# blank until Meta approves each one. Blank = inbox+push only,
+# no WhatsApp and no borrowing an unrelated approved template.
+# Set e.g. WHATSAPP_SIGNUP_UPDATE_TEMPLATE=signup_update after
+# approval (or the per-program template name).
+WHATSAPP_SIGNUP_UPDATE_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_UPDATE_TEMPLATE", "")
+WHATSAPP_ORGANIZER_ALERT_TEMPLATE = os.environ.get(
+    "WHATSAPP_ORGANIZER_ALERT_TEMPLATE", "")
+WHATSAPP_ACCOUNT_UPDATE_TEMPLATE = os.environ.get(
+    "WHATSAPP_ACCOUNT_UPDATE_TEMPLATE", "")
+WHATSAPP_FAMILY_JOIN_DECISION_TEMPLATE = os.environ.get(
+    "WHATSAPP_FAMILY_JOIN_DECISION_TEMPLATE", "")
+WHATSAPP_SIGNUP_PICS_NEEDED_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_PICS_NEEDED_TEMPLATE", "")
 
 # Per-program channel secrets (WhatsApp/FB/IG tokens entered by a
 # Program Supervisor in the app) are Fernet-encrypted at rest with
@@ -271,6 +333,11 @@ WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
 # apps/programs/secrets.py); set it explicitly in production.
 PROGRAM_SECRETS_ENCRYPTION_KEY = os.environ.get(
     "PROGRAM_SECRETS_ENCRYPTION_KEY", "")
+# Expo push access token (backend only, never EXPO_PUBLIC_*).
+# Optional: required only when the Expo project enforces push
+# security. When set, push send/receipt calls carry it as a
+# Bearer header (apps/communications/app_notifications.py).
+EXPO_ACCESS_TOKEN = os.environ.get("EXPO_ACCESS_TOKEN", "")
 # Fallback program for legacy shelter-only signup links / old rows.
 DEFAULT_PROGRAM_SLUG = os.environ.get("DEFAULT_PROGRAM_SLUG", "sewa-annalakshmi")
 
@@ -349,7 +416,8 @@ def production_config_errors(cfg=None):
     """Return config problems that must block a production boot.
 
     `cfg` defaults to this module's settings; tests pass explicit dicts.
-    Only enforced when APP_ENVIRONMENT=production, so local dev and CI
+    Only enforced when APP_ENVIRONMENT is beta or production, so
+    local dev and CI
     (console WhatsApp, localhost) keep working with safe defaults.
     """
     if cfg is None:
@@ -445,8 +513,9 @@ def production_config_errors(cfg=None):
     return errors
 
 
-if APP_ENVIRONMENT == "production":
+if APP_ENVIRONMENT in ("beta", "production"):
     _errors = production_config_errors()
     if _errors:
         raise ImproperlyConfigured(
-            "Production configuration incomplete:\n- " + "\n- ".join(_errors))
+            f"{APP_ENVIRONMENT.capitalize()} configuration incomplete:\n- "
+            + "\n- ".join(_errors))

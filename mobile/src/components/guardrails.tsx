@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type {
-  AutoSchedulingInfo, Offer, OfferedSunday, SchedulingMode, ServiceRecord,
+  AutoSchedulingInfo, Id, Offer, OfferedSignup, SchedulingMode,
+  ServiceRecord, Shelter,
   WhatsAppBatchStatus, WhatsAppOptIn,
   WhatsAppSendBatch,
 } from '../api/types';
@@ -11,6 +12,10 @@ import { api } from '../api/client';
 import {
   Button, Card, Chip, confirmAction, Notice,
 } from './ui';
+import { NearbyShelterPicker } from './NearbyShelterPicker';
+import {
+  mappedNamesFromResponse, nearbyMappingNote, nearbyShelters,
+} from '../utils/nearbyShelters';
 
 /** Shared WhatsApp-guardrail labels/display (docs/roles.md). Copy is
  * plain about the two opt-out levels so organizers never confuse
@@ -48,7 +53,7 @@ export function SchedulingLine({ mode }: { mode?: SchedulingMode }) {
   );
 }
 
-/* --- Auto-scheduling: family/organizer mode, organizer main --- */
+/* --- Auto-scheduling: family/organizer mode, nearby shelters --- */
 
 /** Explicit mode only: absent data means "not shown", never a
  * guessed "auto". (schedulingModeOf above keeps the organizer
@@ -66,35 +71,37 @@ export function explicitSchedulingMode(
   return undefined;
 }
 
-export function mainShelterOf(
-  ...sources: (AutoSchedulingInfo | WhatsAppOptIn | {
-    main_shelter_id?: unknown; main_shelter_name?: string | null;
-    main_shelter?: { id: unknown; name: string } | null;
+/** Mapped shelter names from whichever payload carries them:
+ * mapped_shelter_names, or the active shelter_mappings rows.
+ */
+export function mappedShelterNamesOf(
+  ...sources: ({ mapped_shelter_names?: string[] | null;
+    shelter_mappings?: { shelter_name: string;
+      is_active?: boolean }[] | null;
   } | null | undefined)[]
-): { id?: string; name?: string } {
+): string[] {
+  const names: string[] = [];
   for (const src of sources) {
     if (!src) continue;
-    const nested = 'main_shelter' in src ? src.main_shelter : undefined;
-    const id = ('main_shelter_id' in src ? src.main_shelter_id : undefined)
-      ?? nested?.id;
-    const name = ('main_shelter_name' in src
-      ? src.main_shelter_name : undefined) ?? nested?.name;
-    if (id !== undefined && id !== null || name) {
-      return {
-        id: id === undefined || id === null ? undefined : String(id),
-        name: name ?? undefined,
-      };
+    for (const name of src.mapped_shelter_names ?? []) {
+      if (name && !names.includes(name)) names.push(name);
+    }
+    for (const mapping of src.shelter_mappings ?? []) {
+      if (mapping.is_active !== false && mapping.shelter_name
+        && !names.includes(mapping.shelter_name)) {
+        names.push(mapping.shelter_name);
+      }
     }
   }
-  return {};
+  return names;
 }
 
-export function offeredSundayOf(
+export function offeredSignupOf(
   ...sources: (AutoSchedulingInfo | WhatsAppOptIn | {
-    offered_sunday?: OfferedSunday | null;
-    next_offered_sunday?: OfferedSunday | null;
+    offered_sunday?: OfferedSignup | null;
+    next_offered_sunday?: OfferedSignup | null;
   } | null | undefined)[]
-): OfferedSunday | undefined {
+): OfferedSignup | undefined {
   for (const src of sources) {
     const offered = src?.offered_sunday ?? src?.next_offered_sunday;
     if (offered?.date || offered?.shelter_name) return offered;
@@ -102,7 +109,7 @@ export function offeredSundayOf(
   return undefined;
 }
 
-export function offeredSundayText(offered?: OfferedSunday | null): string {
+export function offeredSignupText(offered?: OfferedSignup | null): string {
   if (!offered) return '';
   return [offered.date ? formatDate(offered.date) : '',
     offered.shelter_name ?? ''].filter(Boolean).join(' at ');
@@ -117,7 +124,7 @@ export function addDaysISO(dateISO: string, days: number): string {
 
 /** Latest successful cooking party on or before today: a served
  * record that involved cooking (delivery-only does not count), or
- * a past accepted/completed Sunday the family cooked for. */
+ * a past accepted/completed Signup the family cooked for. */
 export function lastSuccessfulCookingPartyDate(input: {
   serviceRecords?: ServiceRecord[];
   pastOffers?: Offer[];
@@ -145,23 +152,14 @@ export function lastSuccessfulCookingPartyDate(input: {
   return dates.filter((d) => d <= today).sort().pop();
 }
 
-/** No auto-scheduling offer before one week after the last
- * successful cooking party. The API's date wins when it sends one;
- * otherwise it is that party date + 7 days. */
+/** Phase 2 deleted the one-week gap: no eligibility wait.
+ * Kept returning undefined so callers show no wait line. */
 export function autoSchedulingEligibleFrom(input: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   lastCookingPartyDate?: string | null;
 }): string | undefined {
-  const fromApi = input.info?.auto_scheduling_eligible_from
-    ?? input.info?.eligible_from
-    ?? (input.info && 'eligibility_date' in input.info
-      ? input.info.eligibility_date : undefined);
-  if (fromApi) return fromApi.slice(0, 10);
-  const last = input.lastCookingPartyDate
-    ?? input.info?.last_successful_cooking_party_date
-    ?? (input.info && 'last_cooking_party_date' in input.info
-      ? input.info.last_cooking_party_date : undefined);
-  return last ? addDaysISO(last, 7) : undefined;
+  void input;
+  return undefined;
 }
 
 /** Plain eligibility line shared by the volunteer and organizer
@@ -176,33 +174,25 @@ export function eligibilityText(input: {
   const last = input.lastCookingPartyDate
     ? ` Last successful cooking party: ${formatDate(input.lastCookingPartyDate)}.`
     : '';
-  if (!input.eligibleFrom) {
-    return `No successful cooking party yet, so there is no `
-      + `one-week wait before an offer for ${subject}.`;
-  }
-  if (input.eligibleFrom > localTodayISO()) {
-    return `Eligible for an auto-scheduling offer from `
-      + `${formatDate(input.eligibleFrom)} — one week after the last `
-      + `successful cooking party. No offer before that date.${last}`;
-  }
-  return `Eligible for auto-scheduling offers since `
-    + `${formatDate(input.eligibleFrom)} — one week after the last `
-    + `successful cooking party.${last}`;
+  void input.eligibleFrom;
+  return `Eligible for auto-scheduling invites: families who have `
+    + `not served in the longest time are invited first.${last}`;
 }
 
-/** Family auto-scheduling card: clear On/Off status and main
- * shelter, with an explicit Turn on / Turn off button. Turning
- * on needs an organizer-set main shelter; without one the
- * button asks an organizer to set it (request recorded, stays
- * off). Joining/leaving shelters stays the family's own choice
- * (My shelters) and never sets the main shelter. */
-export function AutoSchedulingStatusCard({ info, mainShelterName,
-  joinedShelterNames, offeredSunday, lastCookingPartyDate,
-  onJoinShelter, programSlug, onChanged, collapsed }: {
+/** Family auto-scheduling card: clear On/Off status and the
+ * shelters the family is mapped to, explicit Turn on / Turn off.
+ * No organizer approval (Kamal, Dec 25 2026): turning on needs at
+ * least one mapped shelter, picked here as a nearby shelter (its
+ * direct 10-mile neighbors are mapped too). Blocked families are
+ * refused by the API and get no offers. */
+export function AutoSchedulingStatusCard({ info,
+  mappedShelterNames, joinedShelterNames, offeredSignup,
+  lastCookingPartyDate, onJoinShelter, programSlug, onChanged,
+  collapsed }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
-  mainShelterName?: string;
+  mappedShelterNames?: string[];
   joinedShelterNames: string[];
-  offeredSunday?: OfferedSunday;
+  offeredSignup?: OfferedSignup;
   lastCookingPartyDate?: string | null;
   onJoinShelter?: () => void;
   programSlug?: string;
@@ -218,73 +208,80 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
   // before the parent reload lands.
   const [localInfo, setLocalInfo] = useState<
     AutoSchedulingInfo | undefined>();
+  const [localMapped, setLocalMapped] = useState<string[]>([]);
+  const [shelters, setShelters] = useState<Shelter[]>([]);
+  const [pickedId, setPickedId] = useState<Id | undefined>();
   const shown = localInfo ?? info;
   const mode = explicitSchedulingMode(shown) ?? 'manual_only';
   const on = mode === 'auto';
-  const requested = Boolean(shown?.auto_scheduling_requested) && !on;
-  const offered = offeredSunday ?? offeredSundayOf(shown);
+  const mappedNames = [...new Set([
+    ...(mappedShelterNames ?? []), ...joinedShelterNames,
+    ...mappedShelterNamesOf(shown), ...localMapped,
+  ])];
+  const hasMapped = mappedNames.length > 0;
+  const picked = shelters.find(
+    (s) => String(s.id) === String(pickedId));
+  useEffect(() => {
+    if (!expanded || !programSlug) return;
+    let live = true;
+    api.shelters(programSlug)
+      .then((rows) => { if (live) setShelters(rows); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [expanded, programSlug]);
+  const offered = offeredSignup ?? offeredSignupOf(shown);
   const eligibleFrom = autoSchedulingEligibleFrom(
     { info: shown, lastCookingPartyDate });
 
   const toggle = async (turnOn: boolean) => {
     if (!programSlug) return;
+    if (turnOn && !picked && !hasMapped) {
+      setError('Select a nearby shelter first, then turn on.');
+      return;
+    }
     const ok = await confirmAction(
+      turnOn && on ? 'Add these shelters?'
+        : turnOn ? 'Turn on auto-scheduling?'
+        : 'Turn off auto-scheduling?',
       turnOn
-        ? (mainShelterName
-          ? 'Turn on auto-scheduling?'
-          : 'Ask an organizer to set your main shelter?')
-        : (requested
-          ? 'Cancel your request?' : 'Turn off auto-scheduling?'),
-      turnOn
-        ? (mainShelterName
-          ? `Main shelter: ${mainShelterName}\n\n`
-            + 'Sundays at your main shelter may be offered to '
-            + 'your family automatically on WhatsApp, starting '
-            + 'with the next open Sunday. Nearby shelters that '
-            + 'still need a family that Sunday are grouped into '
-            + 'the same cooking party when you accept. No offer '
-            + 'before one week after your last successful '
-            + 'cooking party. Nothing is booked without your '
-            + 'reply, and you can turn this off any time.'
-          : 'An organizer sets your main shelter for automatic '
-            + 'Sunday offers. We will record your request for '
-            + 'an organizer. Auto-scheduling stays off until '
-            + 'they set it. You can still pick Sundays '
-            + 'yourselves any time.')
-        : (requested
-          ? 'Your request to an organizer will be cancelled. '
-            + 'Auto-scheduling stays off.'
-          : 'No Sundays will be offered automatically. Your '
-            + 'family can still pick Sundays itself and will '
-            + 'still get confirmations and reminders for Sundays '
-            + 'you chose. You can turn auto-scheduling back on '
-            + 'any time.'),
-      turnOn
-        ? (mainShelterName ? 'Turn on' : 'Ask organizer')
-        : (requested ? 'Cancel request' : 'Turn off'));
+        ? (picked
+          ? `Nearby shelter: ${picked.name}. `
+            + `${nearbyMappingNote(picked, shelters)} `
+          : `Shelters: ${mappedNames.join(', ')}. `)
+          + "We'll offer open Signups on WhatsApp. "
+          + 'Nothing is booked without your reply.'
+        : 'No Signups will be offered automatically. '
+          + 'You can turn this back on any time.',
+      turnOn && on ? 'Add shelters'
+        : turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const result = await api.setMyAutoScheduling(
-        programSlug, turnOn);
+        programSlug, turnOn, turnOn ? picked?.id : undefined);
       if (result.auto_scheduling) setLocalInfo(result.auto_scheduling);
+      const resultMapped = mappedNamesFromResponse(
+        result as Record<string, unknown>);
+      const computed = picked
+        ? [picked.name,
+          ...nearbyShelters(picked, shelters).map((s) => s.name)]
+        : [];
+      const nowMapped = [...new Set([
+        ...mappedNames,
+        ...(resultMapped.length ? resultMapped : computed)])];
+      if (turnOn) setLocalMapped(nowMapped);
       const resultOffered = result.offered_sunday
-        ?? offeredSundayOf(result.auto_scheduling);
-      setNotice(result.request_pending
-        ? 'Request sent to an organizer to set your main '
-          + 'shelter. Auto-scheduling stays off until then.'
-        : turnOn
-          ? `Auto-scheduling is on`
-            + `${result.main_shelter_name ?? mainShelterName
-              ? ` for ${result.main_shelter_name
-                ?? mainShelterName}` : ''}.`
-            + (resultOffered
-              ? ` Offered Sunday: ${offeredSundayText(resultOffered)}.`
-              : ' No Sunday offered yet.')
-          : requested
-            ? 'Request cancelled. Auto-scheduling is off.'
-            : 'Auto-scheduling is off. Your family can still '
-              + 'pick Sundays itself.');
+        ?? offeredSignupOf(result.auto_scheduling);
+      setNotice(turnOn
+        ? (on ? 'Shelters added. Auto-scheduling stays on. '
+            : 'Auto-scheduling is on. ')
+          + (nowMapped.length
+            ? `Shelters: ${nowMapped.join(', ')}. ` : '')
+          + (resultOffered
+            ? `Offered Signup: ${offeredSignupText(resultOffered)}.`
+            : 'No Signup offered yet.')
+        : 'Auto-scheduling is off. Your family can still '
+          + 'pick Signups itself.');
       await onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message
@@ -297,13 +294,19 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
         <Text style={typography.body}>
-          {on ? 'On' : requested ? 'Asked an organizer for a main shelter' : 'Off'}
-          {mainShelterName ? ` · main shelter ${mainShelterName}` : ' · no main shelter set yet'}
+          {on ? 'On' : 'Off'}
+          {hasMapped ? ` · Shelters: ${mappedNames.join(', ')}` : ''}
+          {on ? '' : ' · Get offered open Signups on WhatsApp.'}
         </Text>
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
-        <Button title="Auto-scheduling details" variant="secondary"
-          onPress={() => setExpanded(true)} />
+        {!on && hasMapped && programSlug ? (
+          <Button title="Turn on" loading={busy}
+            onPress={() => void toggle(true)} />
+        ) : null}
+        <Button title={hasMapped
+            ? 'Auto-scheduling details' : 'Select a nearby shelter'}
+          variant="secondary" onPress={() => setExpanded(true)} />
       </Card>
     );
   }
@@ -312,52 +315,19 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       <Text style={typography.heading}>Auto-scheduling</Text>
       <View style={styles.chipRow}>
         <Chip label={on ? 'On' : 'Off'} selected={on} />
-        {requested
-          ? <Chip label="Asked an organizer for a main shelter" />
-          : null}
       </View>
       <Text style={typography.body}>
-        Main shelter: {mainShelterName ?? 'not set yet'}
-        {mainShelterName ? ' (set by an organizer)' : ''}
+        Shelters we serve: {hasMapped
+          ? mappedNames.join(', ') : 'none selected yet'}
       </Text>
-      <Text style={typography.body}>
-        {on
-          ? (mainShelterName
-            ? 'Sundays at your main shelter may be offered to '
-              + 'your family automatically on WhatsApp. Reply to '
-              + 'accept or pass — nothing is booked without '
-              + 'your reply.'
-            : 'On, but no main shelter is set yet, so no '
-              + 'Sundays can be offered automatically. An '
-              + 'organizer sets the main shelter.')
-          : requested
-            ? 'Off for now. An organizer has your request to '
-              + 'set a main shelter. Once they set it, you can '
-              + 'turn auto-scheduling on here. You can still '
-              + 'pick Sundays yourselves any time.'
-            : mainShelterName
-              ? 'Off: no Sundays are offered automatically. '
-                + 'Your family picks Sundays itself, and still '
-                + 'gets confirmations and reminders for Sundays '
-                + 'you chose. Turn it on any time.'
-              : 'Off: no Sundays are offered automatically. '
-                + 'Your family picks Sundays itself. To turn '
-                + 'auto-scheduling on, an organizer first sets '
-                + 'your main shelter — ask them below.'}
-      </Text>
-      {joinedShelterNames.length ? (
-        <Text style={typography.small}>
-          Joined: {joinedShelterNames.join(', ')}
+      {!on ? (
+        <Text style={typography.body}>
+          Get offered open Signups on WhatsApp.
         </Text>
-      ) : (
-        <Text style={typography.small}>
-          Your family has not joined a shelter yet. Joining is
-          your choice and does not set your main shelter.
-        </Text>
-      )}
+      ) : null}
       {offered && on ? (
         <Text style={typography.body}>
-          Offered Sunday: {offeredSundayText(offered)} — waiting
+          Offered Signup: {offeredSignupText(offered)} — waiting
           for your family&apos;s reply.
         </Text>
       ) : null}
@@ -368,23 +338,27 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {shelters.length ? (
+        <NearbyShelterPicker shelters={shelters}
+          selectedId={pickedId}
+          onSelect={(s) => { setPickedId(s.id);
+            setError(undefined); }} />
+      ) : null}
       {programSlug ? (
-        on ? (
+        on ? (<>
+          {picked ? (
+            <Button title="Add these shelters" loading={busy}
+              onPress={() => void toggle(true)} />
+          ) : null}
           <Button title="Turn off auto-scheduling"
             variant="secondary" loading={busy}
             onPress={() => void toggle(false)} />
-        ) : requested ? (
-          <Button title="Cancel request" variant="secondary"
-            loading={busy} onPress={() => void toggle(false)} />
-        ) : mainShelterName ? (
+        </>) : (
           <Button title="Turn on auto-scheduling" loading={busy}
             onPress={() => void toggle(true)} />
-        ) : (
-          <Button title="Ask organizer to set main shelter"
-            loading={busy} onPress={() => void toggle(true)} />
         )
       ) : null}
-      {onJoinShelter && joinedShelterNames.length === 0 ? (
+      {onJoinShelter && !hasMapped ? (
         <Button title="Join a shelter" variant="secondary"
           onPress={onJoinShelter} />
       ) : null}
@@ -716,20 +690,19 @@ export function BatchSummary({ batch, onRefreshUnlock }: {
 const styles = StyleSheet.create({
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   warningBox: {
-    backgroundColor: '#FDECEA', borderWidth: 2, borderColor: colors.danger,
+    backgroundColor: colors.dangerTint,
     borderRadius: radius.md, padding: spacing.md, gap: spacing.xs,
   },
   warningTitle: { fontSize: 17, fontWeight: '700', color: colors.danger },
   warningBody: { fontSize: 15, color: colors.text },
   lockBox: {
-    backgroundColor: '#FFF4D6', borderWidth: 2, borderColor: colors.warning,
+    backgroundColor: colors.warningTint,
     borderRadius: radius.md, padding: spacing.md, gap: spacing.xs,
   },
   lockTitle: { fontSize: 17, fontWeight: '700', color: colors.warning },
   metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   metricCell: {
-    width: '31%', backgroundColor: colors.cream, borderWidth: 1,
-    borderColor: colors.border, borderRadius: radius.md,
+    width: '31%', backgroundColor: colors.inputFill, borderRadius: radius.md,
     padding: spacing.sm, alignItems: 'center',
   },
   metricValue: { fontSize: 20, fontWeight: '700', color: colors.purple },

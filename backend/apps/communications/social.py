@@ -52,8 +52,11 @@ class ConsoleSocialProvider:
         self.channel = channel
 
     def post(self, text, image_url=None, link=None, tags=None):
-        logger.info("[social:dry-run] channel=%s text=%s image=%s link=%s tags=%s",
-                    self.channel, text, image_url, link, tags or [])
+        # Never log post text/tags (names) (issue #4): lengths/counts.
+        logger.info("[social:dry-run] channel=%s text_len=%s has_image=%s "
+                    "has_link=%s tag_count=%s",
+                    self.channel, len(text or ""), bool(image_url),
+                    bool(link), len(tags or []))
         return SocialPostResult(channel=self.channel, status="dry_run")
 
 

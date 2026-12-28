@@ -1,17 +1,10 @@
-# Mobile CI: runs only when mobile code (or this workflow) changes,
-# so docs-only and backend-only PRs stay fast.
+# Mobile CI: runs on every pull request and push to main.
 name: Mobile CI
 
 "on":
   push:
     branches: [main]
-    paths:
-      - "mobile/**"
-      - ".github/workflows/mobile-ci.yml"
   pull_request:
-    paths:
-      - "mobile/**"
-      - ".github/workflows/mobile-ci.yml"
 
 permissions:
   contents: read
@@ -45,7 +38,7 @@ jobs:
         if: steps.layout.outputs.lockfile == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
@@ -53,7 +46,7 @@ jobs:
         if: steps.layout.outputs.lockfile != 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Warn if mobile is not scaffolded yet
         if: steps.layout.outputs.package != 'true'
@@ -86,3 +79,7 @@ jobs:
           else
             echo "No lint script in mobile/package.json yet; skipping."
           fi
+
+      - name: Run script tests
+        if: steps.layout.outputs.package == 'true'
+        run: npm run test:scripts

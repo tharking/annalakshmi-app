@@ -25,7 +25,7 @@ spaces/hyphens instead of underscores. Extra columns are ignored.
 
 **Volunteers** (`--volunteers`): `phone` (required; aliases
 `mobile`/`whatsapp`/`phone_number`), `name`, `family_name`,
-`email`, `shelter` (preferred shelter name or slug), `city`,
+`email`, `shelter` (nearby shelter name or slug; family also mapped to shelters within 10 miles), `city`,
 `area`. A blank name/family name uses the phone number as the
 name. Duplicate phones inside the file are counted and skipped.
 
@@ -178,16 +178,16 @@ curl -s -X POST https://backend-staging-62aabd55.up.railway.app/api/v1/admin/cle
 # then mode=run
 ```
 
-## Same-name merge + same-Sunday parties
+## Same-name merge + same-Signup parties
 
 Same full name usually means the same person (Kamal, Dec 20,
-2026), and several people mapped to one Sunday likely cooked
+2026), and several people mapped to one Signup likely cooked
 together and served several shelters. The idempotent
 `merge_duplicates` command (dry-run first) merges exact
 normalized full-name families — single first names, generic
 names and phone-as-name records are never merged; multiple
 phones are all kept as contact numbers and flagged in family
-notes for Core review — then links each past Sunday's cooks into
+notes for Core review — then links each past Signup's cooks into
 one completed cooking party (Organizer family hosts when present,
 others are accepted guests; existing service records link to the
 party, shelters/meals unchanged, no history duplicated).

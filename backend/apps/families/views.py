@@ -51,49 +51,13 @@ def _phone_clash_response(phone, family, exclude_member=None):
     return None
 
 
-_DETAIL_FIELDS = {"date_of_birth": "date_of_birth_verified"}
-
-
 def _payload_is_minor(data, instance=None):
     """True when the payload (or existing member) marks a child
-    under 18: explicit flag, or a date of birth under 18."""
+    under 18 via the explicit minor flag."""
     flag = data.get("is_minor_override",
                     getattr(instance, "is_minor_override", None))
-    if flag:
-        return True
-    dob = data.get("date_of_birth",
-                   getattr(instance, "date_of_birth", None))
-    if dob:
-        from datetime import date as _date
+    return bool(flag) or bool(getattr(instance, "is_minor", False))
 
-        from django.utils import timezone as _tz
-
-        if isinstance(dob, str):
-            try:
-                dob = _date.fromisoformat(dob.strip())
-            except ValueError:
-                return False
-        today = _tz.localdate()
-        age = today.year - dob.year - (
-            (today.month, today.day) < (dob.month, dob.day))
-        return age < 18
-    return bool(getattr(instance, "is_minor", False))
-
-
-def _mark_detail_verification(member, request_user, changed_fields):
-    """DOB is verified only when the person themselves
-    supplies/confirms them. A family member editing someone else
-    (spouse/child) leaves the values unverified, as does any
-    supervisor-supplied value; claiming via OTP verifies phone only.
-    """
-    if not changed_fields:
-        return
-    is_self = member.user_id is not None and member.user_id == request_user.id
-    for field in changed_fields:
-        setattr(member, _DETAIL_FIELDS[field], bool(is_self))
-    member.profile_details_source = "self" if is_self else "family"
-    member.save(update_fields=[*_DETAIL_FIELDS.values(),
-                               "profile_details_source", "updated_at"])
 
 
 def _own_family_or_404(request):
@@ -171,6 +135,16 @@ class FamilyCreateView(APIView):
                     return Response({"detail": "We could not find the Annalakshmi group in "
                                      "that signup link. Check the link and try again.",
                                      "code": "unknown_program"}, status=400)
+                if program.requires_organizer_invite and not (
+                        ProgramMembership.objects.filter(
+                            program=program, family=existing,
+                            status=ProgramMembership.Status.ACTIVE
+                        ).exists()):
+                    return Response(
+                        {"detail": "This program is invite-only. Ask "
+                                   "an organizer to invite your number.",
+                         "code": "organizer_invite_required"},
+                        status=403)
                 ProgramMembership.objects.update_or_create(
                     program=program, family=existing,
                     defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -178,7 +152,8 @@ class FamilyCreateView(APIView):
                               "added_by": request.user})
                 # Legacy shelter_slug/shelter_id/preferred_shelter
                 # on signup are ignored: signup never maps a family
-                # to a shelter (organizer sets the main shelter).
+                # to a shelter (the family picks a nearby shelter
+                # later).
                 data = FamilySerializer(
                     existing, context={"request": request}).data
                 data["joined_program_slug"] = program.slug
@@ -187,16 +162,23 @@ class FamilyCreateView(APIView):
                                        "You can update it from your family profile."}, status=400)
         if request.data.get("program_slug"):
             from apps.programs.models import Program as _Program
-            if not _Program.objects.filter(
-                    slug=request.data["program_slug"], is_active=True).exists():
+            _program = _Program.objects.filter(
+                slug=request.data["program_slug"], is_active=True).first()
+            if _program is None:
                 return Response(
                     {"detail": "We could not find the Annalakshmi group in "
                                "that signup link. Check the link and try again.",
                      "code": "unknown_program"}, status=400)
+            if _program.requires_organizer_invite:
+                return Response(
+                    {"detail": "This program is invite-only. Ask an "
+                               "organizer to invite your number, then "
+                               "open that invite link.",
+                     "code": "organizer_invite_required"}, status=403)
         # Signup never maps a family to a shelter: legacy
         # shelter_slug/shelter_id/preferred_shelter are accepted
-        # for compatibility and ignored. An organizer sets the
-        # main shelter when switching the family to auto-scheduling.
+        # for compatibility and ignored. The family picks a nearby
+        # shelter later.
         data = {k: v for k, v in request.data.items()
                 if k not in ("program_slug", "shelter_slug",
                              "shelter_id", "preferred_shelter")}
@@ -259,10 +241,33 @@ class MyFamilyView(APIView):
         fam = _own_family_or_404(request)
         if fam is None:
             return Response({"detail": "No family yet."}, status=404)
+        had_handles = bool(fam.zelle_handle or fam.venmo_handle
+                           or fam.paypal_handle)
         serializer = FamilySerializer(fam, data=request.data, partial=True,
                                       context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        has_handles = bool(fam.zelle_handle or fam.venmo_handle
+                           or fam.paypal_handle)
+        if has_handles and not had_handles:
+            # Contributions open for upcoming Signups this family
+            # hosts. The feed card never carries the handles.
+            from django.utils import timezone as _tz
+
+            from apps.shifts import feed
+            from apps.shifts.models import ShiftOffer
+
+            offers = (ShiftOffer.objects.filter(
+                family=fam, status=ShiftOffer.Status.ACCEPTED,
+                role__in=[ShiftOffer.Role.COOK,
+                          ShiftOffer.Role.COOK_DELIVERY],
+                shift__primary_shift__isnull=True,
+                shift__date__gte=_tz.localdate())
+                .select_related("shift__shelter__program")
+                .order_by("shift__date")[:20])
+            for offer in offers:
+                feed.maybe_emit_contributions_opened(
+                    offer.shift, actor=request.user)
         return Response(serializer.data)
 
 
@@ -276,6 +281,7 @@ class FamilyMemberListCreateView(APIView):
             return Response({"detail": "Register your family first."}, status=404)
         data = dict(request.data)
         data.pop("confirm_merge", None)
+        data.pop("date_of_birth", None)
         if isinstance(data.get("phone"), str):
             data["phone"] = data["phone"].strip()
         phone_stripped_for_minor = False
@@ -298,9 +304,6 @@ class FamilyMemberListCreateView(APIView):
             # Added adult verifies own number by OTP login (claim);
             # invite tells them, phone stays unverified until then.
             self._notify_merged(request, fam, member)
-        _mark_detail_verification(
-            member, request.user,
-            [f for f in _DETAIL_FIELDS if data.get(f)])
         self._save_consents(member, request.data.get("consents"))
         payload = FamilyMemberSerializer(member).data
         if phone_stripped_for_minor:
@@ -332,6 +335,29 @@ class FamilyMemberListCreateView(APIView):
             return Response(payload, status=200)
         confirmed = request.data.get("confirm_merge") in (
             True, "true", "True", "1", 1)
+        if existing is not None:
+            from .join_requests import (
+                family_is_established,
+                privacy_family_payload,
+            )
+
+            if family_is_established(existing.family,
+                                     exclude_member_id=existing.pk):
+                # Established-family merge is organizer-only
+                # (Dec 27 2026): never pull a person out of a
+                # multi-adult family by adding their number.
+                # Prompt joining that existing family instead.
+                return Response(
+                    {"detail": "That number already belongs to "
+                               f"{existing.family.name}, which has "
+                               "other adult members. Join that "
+                               "existing family instead, or ask an "
+                               "organizer to merge the families.",
+                     "code": "prompt_join_existing",
+                     "prompt_join_existing": True,
+                     "established_family": True,
+                     "existing_family": privacy_family_payload(
+                         existing.family)}, status=409)
         if (existing is not None or user is not None) and not confirmed:
             # Never merge silently: the person adding must confirm
             # that two records become one family first.
@@ -351,9 +377,15 @@ class FamilyMemberListCreateView(APIView):
                     f"({who}). Adding it here links that login to "
                     "your family. Confirm to continue, or leave the "
                     "number blank.")
+            from .join_requests import privacy_family_payload
+
             return Response(
                 {"detail": detail, "code": "needs_merge_confirm",
-                 "needs_merge_confirm": True}, status=409)
+                 "needs_merge_confirm": True,
+                 "prompt_join_existing": existing is not None,
+                 "existing_family": (
+                     privacy_family_payload(existing.family)
+                     if existing is not None else None)}, status=409)
         if existing is not None:
             counts = merge_families(fam, existing.family,
                                     actor=request.user)
@@ -408,15 +440,16 @@ class FamilyMemberListCreateView(APIView):
 
     @staticmethod
     def _save_consents(member, consents):
-        # Children under 18: birthday/tagging/photo permission is never switched on
-        # without a guardian; keep them off regardless of payload.
+        # Opt-outs only (hide_phone / no_tagging); old kinds
+        # (birthday/photo/contact_sharing/social_tagging) are
+        # ignored. Minors are always opted out, whatever was sent.
         if not isinstance(consents, dict):
             return
         for kind, granted in consents.items():
             if kind in Consent.Kind.values:
                 Consent.objects.update_or_create(
                     member=member, kind=kind,
-                    defaults={"granted": bool(granted) and not member.is_minor})
+                    defaults={"granted": bool(granted) or member.is_minor})
 
 
 class FamilyMemberDetailView(APIView):
@@ -435,6 +468,7 @@ class FamilyMemberDetailView(APIView):
             return Response({"detail": "No family yet."}, status=404)
         data = dict(request.data)
         data.pop("confirm_merge", None)
+        data.pop("date_of_birth", None)
         if _payload_is_minor(data, instance=member):
             # Becoming/being a minor strips phone + username.
             if data.get("phone") or member.phone:
@@ -463,16 +497,10 @@ class FamilyMemberDetailView(APIView):
             return Response(
                 {"detail": "A family must have at least one number."},
                 status=400)
-        before = {f: getattr(member, f) for f in _DETAIL_FIELDS}
         serializer = FamilyMemberSerializer(member, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         member.refresh_from_db()
-        _mark_detail_verification(
-            member, request.user,
-            [f for f in _DETAIL_FIELDS
-             if f in data and str(getattr(member, f) or "")
-             != str(before[f] or "")])
         FamilyMemberListCreateView._save_consents(member, request.data.get("consents"))
         member.refresh_from_db()
         return Response(FamilyMemberSerializer(member).data)
@@ -545,64 +573,20 @@ class MemberConsentView(APIView):
         if fam is None:
             return Response({"detail": "No family yet."}, status=404)
         member = get_object_or_404(FamilyMember, pk=member_id, family=fam)
+        # Privacy choices are personal (#25): only the member
+        # themselves (linked login or matching phone) may change
+        # them. Family admins still add/remove members, but cannot
+        # set another adult's opt-outs.
+        own = member.user_id == request.user.id or (
+            bool(member.phone) and bool(request.user.phone)
+            and normalize_phone(member.phone)
+            == normalize_phone(request.user.phone))
+        if not own:
+            return Response(
+                {"detail": "Privacy choices can only be changed by "
+                           "that person themselves, signed in with "
+                           "their own number.",
+                 "code": "privacy_own_only"}, status=403)
         FamilyMemberListCreateView._save_consents(member, request.data)
         return Response(ConsentSerializer(member.consents.all(), many=True).data)
 
-
-class MemberConfirmDetailsView(APIView):
-    """POST families/me/members/{id}/confirm-details/
-
-    The person confirms their OWN profile details after claiming:
-    {confirm: ["date_of_birth"]} marks
-    existing (e.g. supervisor-supplied) values verified, and/or new
-    values may be supplied in the same call. Only the member linked
-    to the signed-in user can confirm their own details — nobody can
-    verify someone else's DOB. Until confirmed, birthday logic
-    skips the value.
-    """
-
-    serializer_class = FamilyMemberSerializer
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, member_id):
-        fam = _own_family_or_404(request)
-        if fam is None:
-            return Response({"detail": "No family yet."}, status=404)
-        member = get_object_or_404(FamilyMember, pk=member_id, family=fam)
-        if member.user_id != request.user.id:
-            return Response(
-                {"detail": "Only the person themselves can confirm "
-                           "their own details, after signing in with "
-                           "their phone number so we can match them to "
-                           "their record.",
-                 "code": "not_own_record"}, status=403)
-        data = {f: request.data[f] for f in _DETAIL_FIELDS
-                if f in request.data}
-        if data:
-            serializer = FamilyMemberSerializer(member, data=data,
-                                                partial=True)
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-            member.refresh_from_db()
-        confirm = request.data.get("confirm") or []
-        if isinstance(confirm, str):
-            confirm = [confirm]
-        confirmed = []
-        for field in confirm:
-            if field in _DETAIL_FIELDS and getattr(member, field):
-                setattr(member, _DETAIL_FIELDS[field], True)
-                confirmed.append(field)
-        for field in data:
-            if getattr(member, field):
-                setattr(member, _DETAIL_FIELDS[field], True)
-                if field not in confirmed:
-                    confirmed.append(field)
-        if confirmed:
-            member.profile_details_source = "self"
-            member.save(update_fields=[*_DETAIL_FIELDS.values(),
-                                       "profile_details_source",
-                                       "updated_at"])
-        member.refresh_from_db()
-        payload = FamilyMemberSerializer(member).data
-        payload["confirmed_fields"] = confirmed
-        return Response(payload)

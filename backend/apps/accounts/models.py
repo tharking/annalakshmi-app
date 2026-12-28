@@ -1,9 +1,19 @@
+import uuid
+from pathlib import Path
+
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.db import models
 from django.utils import timezone
 
 from apps.core.models import TimeStampedUUIDModel
+
+
+def profile_picture_upload_to(instance, filename):
+    """Unguessable media name (see shifts photo_upload_to)."""
+    ext = Path(filename or "").suffix.lower()[:10]
+    return f"profile-pictures/{timezone.now():%Y/%m}/{uuid.uuid4().hex}{ext}"
+
 
 
 class UserManager(BaseUserManager):
@@ -32,6 +42,11 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedUUIDModel):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     phone_verified_at = models.DateTimeField(null=True, blank=True)
+    # Optional, Profile-page only (Dec 24, 2026): never asked at
+    # signup, never shown in volunteer lists or thank-you posts.
+    # Adults only; minors have no login and no profile picture.
+    profile_picture = models.ImageField(
+        upload_to=profile_picture_upload_to, null=True, blank=True)
     last_login = models.DateTimeField(null=True, blank=True)
 
     objects = UserManager()

@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as WebBrowser from 'expo-web-browser';
 import { ApiError, api } from '../api/client';
 import type {
-  ChannelConfig, ChannelTestResult, MetaConnectChannel,
+  AccessSettings, ChannelConfig, ChannelTestResult, MetaConnectChannel,
   MetaConnectHealth, MetaConnectSelectPayload, MetaConnectSession,
   MetaConnectStatus, MetaPage, MetaWhatsAppAccount,
   MetaWhatsAppPhoneNumber,
@@ -68,14 +68,170 @@ export function isSupervisorOfCurrent(
     || user?.supervised_program_slugs?.includes(programSlug));
 }
 
-/** Organizer: edit program name/branding/city shown on signup links. */
+
+/** Organizer numbers + blocked numbers. This card, on the
+ * organizer's Manage > Setup > Program settings page, is the only place
+ * either list changes. */
+function AccessSettingsCard({ slug }: { slug: string }) {
+  const access = useAsync(() => api.accessSettings(slug), [slug]);
+  const [orgName, setOrgName] = useState('');
+  const [orgPhone, setOrgPhone] = useState('');
+  const [blockPhone, setBlockPhone] = useState('');
+  const [betaPhone, setBetaPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const act = async (
+    action: string,
+    phone: string, done: string, name?: string) => {
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await api.updateAccessSettings(slug, { action, phone, name });
+      setNotice(done);
+      await access.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That did not go through.');
+    } finally { setBusy(false); }
+  };
+  const data: AccessSettings | undefined = access.data;
+  return (<>
+    <Card>
+      <Text style={typography.heading}>Organizer access</Text>
+      <Text style={typography.small}>
+        Only these numbers see the organizer view when they sign in.
+        This is the only place organizer access changes.
+      </Text>
+      {access.loading ? <Loading />
+        : access.error ? <ErrorState message={access.error}
+            onRetry={access.reload} />
+        : (data?.organizers ?? []).map((o) => (
+          <View key={o.phone} style={{ gap: 4 }}>
+            <Text style={typography.body}>
+              {o.name || 'Organizer'} · {o.phone}
+              {o.is_self ? ' · you' : ''}
+            </Text>
+            {!o.is_self ? (
+              <Button title={`Remove ${o.name || o.phone}`}
+                variant="ghost" disabled={busy}
+                onPress={() => void (async () => {
+                  if (await confirmAction(
+                    'Remove organizer access?',
+                    `${o.name || o.phone} will become volunteer only. `
+                      + 'Their family and history stay.',
+                    'Remove access')) {
+                    await act('remove_organizer', o.phone,
+                      'Organizer access removed.');
+                  }
+                })()} />
+            ) : null}
+          </View>
+        ))}
+      <TextField label="New organizer name (optional)" value={orgName}
+        onChangeText={setOrgName} placeholder="e.g. Priya Sharma" />
+      <TextField required label="New organizer mobile number" value={orgPhone}
+        onChangeText={setOrgPhone} keyboardType="phone-pad"
+        placeholder="Mobile number" />
+      <Button title="Add organizer" loading={busy}
+        onPress={() => void act('add_organizer', orgPhone.trim(),
+          'Organizer added. They see the organizer view when '
+            + 'they sign in from that number.',
+          orgName.trim() || undefined)
+          .then(() => { setOrgName(''); setOrgPhone(''); })} />
+    </Card>
+    <Card>
+      <Text style={typography.heading}>Who can join</Text>
+      <ToggleRow
+        label="Invite-only program"
+        description={'Off: anyone who downloads the app can join. '
+          + 'On: new volunteers need an organizer, family, or '
+          + 'Signup invite. Existing members are unaffected.'}
+        value={Boolean(data?.requires_organizer_invite)}
+        disabled={busy || access.loading}
+        onChange={(v) => void act(
+          v ? 'require_invite_on' : 'require_invite_off', '',
+          v ? 'Program is now invite-only.'
+            : 'Anyone can join this program now.')} />
+    </Card>
+    <Card>
+      <Text style={typography.heading}>Blocked numbers</Text>
+      <Text style={typography.small}>
+        A blocked number cannot sign up to host, join, or deliver,
+        and is never auto-scheduled. Their family cannot bypass it
+        with another number. They can still sign in and see history.
+      </Text>
+      {(data?.blocked_numbers ?? []).length === 0
+        ? <Text style={typography.small}>No numbers blocked.</Text>
+        : (data?.blocked_numbers ?? []).map((b) => (
+          <View key={b.phone} style={{ gap: 4 }}>
+            <Text style={typography.body}>{b.phone}</Text>
+            <Button title={`Unblock ${b.phone}`} variant="ghost"
+              disabled={busy}
+              onPress={() => void act('unblock', b.phone,
+                'Number unblocked.')} />
+          </View>
+        ))}
+      <TextField required label="Mobile number to block" value={blockPhone}
+        onChangeText={setBlockPhone} keyboardType="phone-pad"
+        placeholder="Mobile number" />
+      <Button title="Block number" variant="danger" loading={busy}
+        onPress={() => void (async () => {
+          if (await confirmAction('Block this number?',
+            'It cannot host, join, or deliver signups, and will '
+              + 'not be auto-scheduled.',
+            'Block number')) {
+            await act('block', blockPhone.trim(), 'Number blocked.');
+            setBlockPhone('');
+          }
+        })()} />
+    </Card>
+    <Card>
+      <Text style={typography.heading}>Beta invite list</Text>
+      <Text style={typography.small}>
+        On the beta release, only these numbers (plus organizers)
+        can sign in. Alpha is internal and production is open to
+        everyone, so this list only gates beta.
+      </Text>
+      {(data?.beta_numbers ?? []).length === 0
+        ? <Text style={typography.small}>No beta numbers yet.</Text>
+        : (data?.beta_numbers ?? []).map((b) => (
+          <View key={b.phone} style={{ gap: 4 }}>
+            <Text style={typography.body}>{b.phone}</Text>
+            <Button title={`Remove ${b.phone} from beta`} variant="ghost"
+              disabled={busy}
+              onPress={() => void act('beta_remove', b.phone,
+                'Removed from the beta list.')} />
+          </View>
+        ))}
+      <TextField required label="Mobile number to invite to beta" value={betaPhone}
+        onChangeText={setBetaPhone} keyboardType="phone-pad"
+        placeholder="Mobile number" />
+      <Button title="Add to beta list" loading={busy}
+        onPress={() => void act('beta_add', betaPhone.trim(),
+          'Added to the beta list. They can sign in on the beta '
+            + 'release now.')
+          .then(() => setBetaPhone(''))} />
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      {(data?.audit ?? []).length ? (<>
+        <Text style={typography.heading}>Recent changes</Text>
+        {(data?.audit ?? []).slice(0, 5).map((a, i) => (
+          <Text key={`${a.created_at}-${i}`} style={typography.small}>
+            {a.action.replaceAll('_', ' ')} · {a.phone}
+            {a.actor_name ? ` · by ${a.actor_name}` : ''}
+          </Text>
+        ))}
+      </>) : null}
+    </Card>
+  </>);
+}
+
+/** Organizer: program settings, from Profile. */
 export function ProgramSettingsScreen() {
   const navigation = useNavigation<Nav>();
   const { currentProgram, refreshPrograms } = useAuth();
   const [form, setForm] = useState({ name: '', brand_name: '', tagline: '',
     city: '', region: '', description: '', logo_url: '' });
-  const [auto, setAuto] = useState({ enabled: true, gap: '7',
-    maxQuarter: '0', wait: '3', cadence: '1' });
+  const [auto, setAuto] = useState({ enabled: true });
   const [testNumbers, setTestNumbers] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -92,13 +248,7 @@ export function ProgramSettingsScreen() {
         description: currentProgram.description ?? '',
         logo_url: currentProgram.logo_url ?? '',
       });
-      setAuto({
-        enabled: currentProgram.auto_scheduling_enabled !== false,
-        gap: String(currentProgram.auto_gap_days ?? 7),
-        maxQuarter: String(currentProgram.auto_max_cooks_per_quarter ?? 0),
-        wait: String(currentProgram.auto_confirmation_wait_days ?? 3),
-        cadence: String(currentProgram.auto_reminder_cadence_days ?? 1),
-      });
+      setAuto({ enabled: currentProgram.auto_scheduling_enabled !== false });
       setTestNumbers((currentProgram.test_phone_numbers ?? []).join(', '));
     }
   }, [currentProgram]);
@@ -113,20 +263,9 @@ export function ProgramSettingsScreen() {
   const save = async () => {
     setBusy(true); setNotice(undefined); setError(undefined);
     try {
-      const num = (v: string) => {
-        const n = Number(v);
-        if (!Number.isInteger(n) || n < 0 || n > 365) {
-          throw new Error('Auto-scheduling numbers must be whole, 0 to 365.');
-        }
-        return n;
-      };
       await api.updateProgram(currentProgram.slug, {
         ...form,
         auto_scheduling_enabled: auto.enabled,
-        auto_gap_days: num(auto.gap),
-        auto_max_cooks_per_quarter: num(auto.maxQuarter),
-        auto_confirmation_wait_days: num(auto.wait),
-        auto_reminder_cadence_days: num(auto.cadence),
         test_phone_numbers: testNumbers.split(',')
           .map((n) => n.trim()).filter(Boolean),
       });
@@ -138,7 +277,8 @@ export function ProgramSettingsScreen() {
   };
   return (
     <Screen>
-      <Text style={typography.title}>Annalakshmi settings</Text>
+      <Text style={typography.title}>Program settings</Text>
+      <AccessSettingsCard slug={currentProgram.slug} />
       <Card>
         <Text style={typography.heading}>Signup link for new families</Text>
         <Text style={typography.small} selectable>
@@ -160,46 +300,36 @@ export function ProgramSettingsScreen() {
                   : `Copy this signup link: ${url}`));
           }} />
       </Card>
-      <TextField label="Group name" value={form.name}
+      <TextField required label="Group name" value={form.name}
         onChangeText={(v) => set({ name: v })} />
-      <TextField label="Brand name (shown to volunteers)" value={form.brand_name}
+      <TextField label="Brand name (optional, shown to volunteers)" value={form.brand_name}
         onChangeText={(v) => set({ brand_name: v })} />
-      <TextField label="Tagline" value={form.tagline}
+      <TextField label="Tagline (optional)" value={form.tagline}
         onChangeText={(v) => set({ tagline: v })} />
-      <TextField label="City" value={form.city}
+      <TextField label="City (optional)" value={form.city}
         onChangeText={(v) => set({ city: v })} />
-      <TextField label="Region" value={form.region}
+      <TextField label="Region (optional)" value={form.region}
         onChangeText={(v) => set({ region: v })} />
-      <TextField label="Description" value={form.description} multiline
+      <TextField label="Description (optional)" value={form.description} multiline
         onChangeText={(v) => set({ description: v })} />
       <TextField label="Logo URL (optional)" value={form.logo_url}
         onChangeText={(v) => set({ logo_url: v })} autoCapitalize="none" />
       <Card>
         <Text style={typography.heading}>Auto-scheduling</Text>
         <ToggleRow label="Auto-scheduling on"
-          description="Off pauses all automatic Sunday offers."
+          description="Off pauses all automatic Signup invites. Organizer invites still work."
           value={auto.enabled}
           onChange={(v) => setAuto((a) => ({ ...a, enabled: v }))} />
-        <TextField label="Gap after a cook (days)" value={auto.gap}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, gap: v }))} />
-        <TextField label="Max cooks per family per quarter (0 = no limit)"
-          value={auto.maxQuarter} keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, maxQuarter: v }))} />
-        <TextField label="Wait for reply (days)" value={auto.wait}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, wait: v }))} />
-        <TextField label="Remind every (days, 0 = never)" value={auto.cadence}
-          keyboardType="number-pad"
-          onChangeText={(v) => setAuto((a) => ({ ...a, cadence: v }))} />
         <Text style={typography.small}>
-          Defaults for every family. A family can have its own
-          numbers from its volunteer page.
+          Daily auto invites top each future Signup with no host
+          up to 3 pending invites, longest since last Signup
+          first. Invites expire in 3 days, with reminders on
+          day 1 and day 2.
         </Text>
       </Card>
       <Card>
         <Text style={typography.heading}>Test numbers</Text>
-        <TextField label="Test numbers (comma separated)"
+        <TextField label="Test numbers (optional, comma separated)"
           value={testNumbers} onChangeText={setTestNumbers}
           keyboardType="phone-pad" autoCapitalize="none" />
         <Text style={typography.small}>
@@ -871,30 +1001,34 @@ export function ChannelSettingsScreen() {
         <ToggleRow label="WhatsApp enabled for this program"
           value={Boolean(form.whatsapp_enabled)}
           onChange={(v) => set('whatsapp_enabled', v)}
-          description="Sunday invitations, reminders and codes send from this number." />
-        <TextField label="Display number" value={text('whatsapp_display_number')}
+          description="Signup invitations, reminders and codes send from this number." />
+        <TextField label="Display number (optional)" value={text('whatsapp_display_number')}
           onChangeText={(v) => set('whatsapp_display_number', v)}
           keyboardType="phone-pad" placeholder="+1 425 555 0100" />
-        <TextField label="Phone number ID (Meta)" value={text('whatsapp_phone_number_id')}
+        <TextField label="Phone number ID (Meta, optional)" value={text('whatsapp_phone_number_id')}
           onChangeText={(v) => set('whatsapp_phone_number_id', v)} autoCapitalize="none" />
-        <TextField label="WhatsApp Business account ID"
+        <TextField label="WhatsApp Business account ID (optional)"
           value={text('whatsapp_business_account_id')}
           onChangeText={(v) => set('whatsapp_business_account_id', v)}
           autoCapitalize="none" />
-        <TextField label="OTP template name" value={text('whatsapp_otp_template')}
+        <TextField label="OTP template name (optional)" value={text('whatsapp_otp_template')}
           onChangeText={(v) => set('whatsapp_otp_template', v)} autoCapitalize="none"
           hint="Blank uses the deployment default template." />
-        <TextField label="Sunday invitation template name" value={text('whatsapp_offer_template')}
+        <TextField label="Signup invitation template name (optional)" value={text('whatsapp_offer_template')}
           onChangeText={(v) => set('whatsapp_offer_template', v)} autoCapitalize="none" />
-        <TextField label="Reminder (1 month) template"
+        <TextField label="Invite template name (optional, signup_invite, once approved)"
+          value={text('whatsapp_signup_invite_template')}
+          onChangeText={(v) => set('whatsapp_signup_invite_template', v)}
+          autoCapitalize="none" />
+        <TextField label="Reminder (1 month) template (optional)"
           value={text('whatsapp_reminder_1month_template')}
           onChangeText={(v) => set('whatsapp_reminder_1month_template', v)}
           autoCapitalize="none" />
-        <TextField label="Reminder (1 week) template"
+        <TextField label="Reminder (1 week) template (optional)"
           value={text('whatsapp_reminder_1week_template')}
           onChangeText={(v) => set('whatsapp_reminder_1week_template', v)}
           autoCapitalize="none" />
-        <TextField label="Welcome / introduction template name"
+        <TextField label="Welcome / introduction template name (optional)"
           value={text('whatsapp_intro_template')}
           onChangeText={(v) => set('whatsapp_intro_template', v)}
           autoCapitalize="none"
@@ -902,19 +1036,19 @@ export function ChannelSettingsScreen() {
       </Card>
       <Card>
         <Text style={typography.heading}>Welcome message groups</Text>
-        <TextField label="Welcome message group size"
+        <TextField required label="Welcome message group size"
           value={text('whatsapp_trial_batch_size')}
           onChangeText={(v) => set('whatsapp_trial_batch_size', v)}
           keyboardType="number-pad"
           hint="Welcomes for an uploaded list send in batches of this size (default 10), pausing for your review between batches. The next batch never auto-sends." />
-        <TextField label="Opt-out warning threshold (% of sent)"
+        <TextField required label="Opt-out warning threshold (% of sent)"
           value={text('whatsapp_trial_opt_out_threshold_percent')}
           onChangeText={(v) => set(
             'whatsapp_trial_opt_out_threshold_percent', v)}
           keyboardType="number-pad"
           hint="Additional per-chunk trigger: warn when a chunk's program opt-out/STOP rate is above this share of sent (default 25%). Clean the list, or the WhatsApp account might get blocked. Continuing past a warning needs explicit confirmation, re-acknowledged on every Continue." />
         {gateFields.map(([key, label, hint]) => (
-          <TextField key={key} label={label} value={text(key)}
+          <TextField required key={key} label={label} value={text(key)}
             onChangeText={(v) => set(key, v)}
             keyboardType="number-pad" hint={hint} />
         ))}
@@ -929,19 +1063,19 @@ export function ChannelSettingsScreen() {
         <ToggleRow label="Facebook posting enabled"
           value={Boolean(form.facebook_enabled)}
           onChange={(v) => set('facebook_enabled', v)} />
-        <TextField label="Facebook Page ID" value={text('facebook_page_id')}
+        <TextField label="Facebook Page ID (optional)" value={text('facebook_page_id')}
           onChangeText={(v) => set('facebook_page_id', v)} autoCapitalize="none" />
-        <TextField label="Facebook handle" value={text('facebook_handle')}
+        <TextField label="Facebook handle (optional)" value={text('facebook_handle')}
           onChangeText={(v) => set('facebook_handle', v)} autoCapitalize="none"
           placeholder="@SewaSeattle" />
         <ToggleRow label="Instagram posting enabled"
           value={Boolean(form.instagram_enabled)}
           onChange={(v) => set('instagram_enabled', v)} />
-        <TextField label="Instagram business account ID"
+        <TextField label="Instagram business account ID (optional)"
           value={text('instagram_business_account_id')}
           onChangeText={(v) => set('instagram_business_account_id', v)}
           autoCapitalize="none" />
-        <TextField label="Instagram handle" value={text('instagram_handle')}
+        <TextField label="Instagram handle (optional)" value={text('instagram_handle')}
           onChangeText={(v) => set('instagram_handle', v)} autoCapitalize="none"
           placeholder="@sewa.seattle" />
         <ToggleRow label="Live posting (off = preview mode, log only)"
@@ -960,7 +1094,7 @@ export function ChannelSettingsScreen() {
           does not enable the account either.
         </Text>
         {SECRET_FIELDS.map(([key, label]) => (
-          <TextField key={key} label={label} value={secrets[key] ?? ''}
+          <TextField key={key} label={`${label} (optional)`} value={secrets[key] ?? ''}
             onChangeText={(v) => setSecrets(s => ({ ...s, [key]: v }))}
             autoCapitalize="none" secureTextEntry hint={secretStatus(key)} />
         ))}

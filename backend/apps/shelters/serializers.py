@@ -82,6 +82,36 @@ class VolunteerCountMixin(serializers.Serializer):
 class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
     program_slug = serializers.CharField(source="program.slug", read_only=True)
     program_name = serializers.CharField(source="program.name", read_only=True)
+    address_missing = serializers.SerializerMethodField()
+    # Organizer flag: without coordinates this shelter cannot
+    # auto-map nearby families (distance-only mapping).
+    coordinates_missing = serializers.SerializerMethodField()
+
+    def get_address_missing(self, obj) -> bool:
+        return bool(obj.is_active and not (obj.address or "").strip())
+
+    def get_coordinates_missing(self, obj) -> bool:
+        return bool(obj.is_active and (obj.latitude is None
+                                       or obj.longitude is None))
+
+    def validate(self, attrs):
+        # Unrelated patches (e.g. coordinates) on a legacy shelter
+        # with no address yet are not blocked; the Manage flag
+        # stays until an organizer adds the address. Create, edit
+        # (address sent) and reopen (is_active sent) are blocked.
+        if self.instance and "address" not in attrs \
+                and "is_active" not in attrs:
+            return attrs
+        is_active = attrs.get(
+            "is_active",
+            self.instance.is_active if self.instance else True)
+        address = attrs.get(
+            "address", self.instance.address if self.instance else "")
+        if is_active and not (address or "").strip():
+            raise serializers.ValidationError(
+                {"address": "Add the shelter address. Volunteers "
+                            "need it before they sign up."})
+        return attrs
 
     class Meta:
         model = Shelter
@@ -89,10 +119,12 @@ class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
                   "slug", "address", "city", "area", "latitude", "longitude",
                   "meals_needed",
                   "contact_name", "contact_phone", "notes", "is_active",
+                  "address_missing", "coordinates_missing",
                   "volunteer_count", "volunteer_count_visible",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "slug", "program_slug", "program_name",
                             "volunteer_count", "volunteer_count_visible",
+                            "address_missing", "coordinates_missing",
                             "created_at", "updated_at"]
         extra_kwargs = {"program": {"required": False}}
 
@@ -100,33 +132,37 @@ class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
 class PublicShelterSerializer(VolunteerCountMixin,
                               serializers.ModelSerializer):
     """What a signed-in volunteer / public signup sees (no contact
-    phone; volunteer_count only for own shelter, else null)."""
+    phone; volunteer_count only for own shelter, else null).
+    Address is a public facility address; organizer notes for
+    volunteers are signed-in only, empty when not signed in."""
+
+    notes = serializers.SerializerMethodField()
+    address_missing = serializers.SerializerMethodField()
+
+    def get_notes(self, obj) -> str:
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated:
+            return obj.notes or ""
+        return ""
+
+    def get_address_missing(self, obj) -> bool:
+        return bool(obj.is_active and not (obj.address or "").strip())
 
     class Meta:
         model = Shelter
         fields = ["id", "program", "name", "slug", "address", "city", "area",
-                  "latitude", "longitude",
+                  "latitude", "longitude", "notes", "address_missing",
                   "meals_needed", "is_active",
                   "volunteer_count", "volunteer_count_visible"]
         read_only_fields = fields
 
 
 def is_main_shelter_mapping(obj) -> bool:
-    """True when this active mapping is the organizer-set main
-    shelter for auto-scheduling. Stored as family.preferred_shelter,
-    else (legacy rows) the active preferred mapping in the program.
-    A preferred mapping is not main when the stored main shelter is
-    a different shelter in the same program."""
-    if not obj.is_active:
-        return False
-    preferred_id = obj.family.preferred_shelter_id
-    if preferred_id == obj.shelter_id:
-        return True
-    if preferred_id:
-        preferred = obj.family.preferred_shelter
-        if preferred.program_id == obj.shelter.program_id:
-            return False
-    return bool(obj.preferred)
+    """Deprecated: there is no main shelter any more. Kept one
+    release, always False, so old clients reading is_main_shelter /
+    is_main see a plain value instead of a missing field."""
+    return False
 
 
 class ShelterVolunteerSerializer(serializers.ModelSerializer):
@@ -136,23 +172,27 @@ class ShelterVolunteerSerializer(serializers.ModelSerializer):
     supervisor / self checks (never public lists)."""
 
     family_name = serializers.CharField(source="family.name", read_only=True)
-    family_area = serializers.CharField(source="family.area", read_only=True)
     primary_phone = serializers.SerializerMethodField()
     shelter_name = serializers.CharField(source="shelter.name", read_only=True)
     # Assign-time fairness vs this shelter (last served / 12m /
-    # area-city distance proxy).
+    # mapped_here).
     fairness = serializers.SerializerMethodField()
+    # Deprecated main-shelter fields, one release: always False.
+    preferred = serializers.SerializerMethodField()
     is_main_shelter = serializers.SerializerMethodField()
     is_main = serializers.SerializerMethodField()
+
+    def get_preferred(self, obj) -> bool:
+        return False
 
     class Meta:
         model = ShelterVolunteer
         fields = ["id", "shelter", "shelter_name", "family", "family_name",
-                  "family_area", "primary_phone", "eligible", "preferred",
+                  "primary_phone", "eligible", "preferred",
                   "is_main_shelter", "is_main", "fairness",
                   "is_active", "source", "notes", "created_at", "updated_at"]
         read_only_fields = ["id", "shelter", "shelter_name", "family_name",
-                            "family_area", "primary_phone", "fairness",
+                            "primary_phone", "fairness", "preferred",
                             "is_main_shelter", "is_main", "source",
                             "created_at", "updated_at"]
 
@@ -209,8 +249,13 @@ class MyShelterMappingSerializer(serializers.ModelSerializer):
     volunteer_count = serializers.SerializerMethodField()
     volunteer_count_visible = serializers.BooleanField(
         source="is_active", read_only=True)
+    # Deprecated main-shelter fields, one release: always False.
+    preferred = serializers.SerializerMethodField()
     is_main_shelter = serializers.SerializerMethodField()
     is_main = serializers.SerializerMethodField()
+
+    def get_preferred(self, obj) -> bool:
+        return False
 
     class Meta:
         model = ShelterVolunteer

@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import {
+  ActivityIndicator, Image, Modal, PixelRatio, Pressable,
+  ScrollView, Text, View,
+  useWindowDimensions,
+} from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
@@ -8,30 +12,67 @@ import type {
   ShiftApplication, ShiftRole,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState, FilterRow,
-  ListRow, Loading, Notice, RecipeDetails, Screen, ShelterPicker,
-  TextField, TextLink,
+  Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
+  FilterRow, ListRow, Loading, Notice, RecipeDetails, RoleTiles, Screen,
+  type ScreenHandle,
+  ResultCount, ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
 } from '../components/ui';
-import {
-  AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
-} from '../components/guardrails';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
-import { typography } from '../theme';
+import { colors, fonts, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
+import { sundayActions } from '../utils/sundayActions';
 import { displayName } from '../utils/displayName';
 import { groupOffers } from '../utils/historyGroups';
+import {
+  cardMenuLine, confirmDialogDetailLines, partyMenuLine,
+} from '../utils/menuDisplay';
+import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
+import {
+  firstMatchingMonth, matchingMonthTarget, skipsMonth,
+  stepCalendarMonth,
+} from '../utils/signupMonths';
 import { useShelters } from './OnboardingScreens';
-import { ProgramSwitcher } from './ProgramScreens';
+import { GenerateSignupsButton } from '../components/GenerateSundays';
+import {
+  FamilyInviteShareCard, OnboardingResumeCard,
+} from './OnboardingWizardScreens';
+import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
+import {
+  APP_VERSION, RELEASE_TRACK, checkForOtaUpdate, restartForUpdate,
+} from '../utils/release';
+import { TRACK_LABEL } from '../utils/releaseLogic';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
+const clampN = (v: number, lo: number, hi: number) =>
+  Math.min(hi, Math.max(lo, v));
+/** Signups sizing relative to screen height (Kamal, Dec 25):
+ * percentages of available height, clamp guardrails only, system
+ * font scale capped so cards never clip on small phones. */
+function useSignupsLayout() {
+  const { width, height } = useWindowDimensions();
+  const fontScale = Math.min(PixelRatio.getFontScale(), 1.3);
+  const font = (v: number, lo: number, hi: number) =>
+    clampN(v, lo, hi) * fontScale;
+  return {
+    gap: clampN(0.01 * height, 6, 12),
+    eyebrow: font(0.015 * height, 10.5, 12.5),
+    title: font(0.026 * height, 17, 22),
+    small: font(0.017 * height, 11.5, 13.5),
+    month: font(0.022 * height, 16, 20),
+    avatar: clampN(0.038 * height, 26, 34),
+    thumb: clampN(0.085 * height, 56, 76),
+    pad: clampN(0.055 * width, 16, 28),
+  };
+}
 
 /** Plain-language labels (audit §5); raw API values never shown. */
 const STATUS_LABELS: Record<string, string> = {
   open: 'Needs a family', unassigned: 'Needs a family', assigned: 'Confirmed', confirmed: 'Confirmed',
-  waiting_for_pics: 'Waiting for pics', ready_for_post: 'Ready for post',
+  waiting_for_pics: 'Needs pics / details', ready_for_post: 'Ready for post',
   offered: 'Waiting for your reply', accepted: 'Confirmed',
   declined: 'Declined', pending: 'Waiting', approved: 'Confirmed',
   rejected: 'Not this time', completed: 'Completed', cancelled: 'Cancelled',
@@ -67,16 +108,16 @@ const stageOf = (s: Shift) => s.lifecycle_stage
     : s.status === 'completed' ? 'completed'
     : s.status === 'cancelled' ? 'cancelled' : 'unassigned');
 
-export type SundayFilter = 'needs' | 'mine' | 'open' | 'cook' | 'upcoming' | 'all';
-export type SundayRoleFilter = 'all' | 'cook' | 'delivery' | 'together';
+export type SignupFilter = 'needs' | 'mine' | 'open' | 'cook' | 'upcoming' | 'all';
+export type SignupRoleFilter = 'all' | 'cook' | 'delivery' | 'together';
 
-interface SundayExtras {
+interface SignupExtras {
   party?: Party; offer?: Offer; application?: ShiftApplication;
   replacement?: Replacement; deliveryRun?: DeliveryRun;
 }
 
 /**
- * One Sunday card in the one Sundays list. Cook-together, offers,
+ * One Signup card in the one Signups list. Cook-together, offers,
  * asks, substitutes and delivery all fold into this card's detail;
  * there is no separate Cook / Open / Asked / Substitute list.
  * Exactly one gold primary action per card; the rest are text links.
@@ -122,7 +163,7 @@ export function GuestAskForm({ party, onDone }: {
   if (!open) {
     return (<>
       {notice ? <Notice message={notice} tone="success" /> : null}
-      <Button title="Ask to join cook-together" loading={busy}
+      <Button title="Join this signup" loading={busy}
         onPress={() => setOpen(true)} />
     </>);
   }
@@ -162,17 +203,23 @@ export function GuestAskForm({ party, onDone }: {
   );
 }
 
-function SundayCard({ s, extras, canManage, canManageShelter, isHost,
-  isDelivery, isVolunteer, memberNames, myFamilyName, onDone }: {
-  s: Shift; extras: SundayExtras; canManage: boolean;
+function SignupCard({ s, extras, canManage, canManageShelter, isHost,
+  isDelivery, isVolunteer, memberNames, myFamilyName, onDone,
+  highlighted = false }: {
+  s: Shift; extras: SignupExtras; canManage: boolean;
   canManageShelter?: (id?: string | number) => boolean; isHost: boolean;
   isDelivery: boolean; isVolunteer: boolean;
   memberNames: string[]; myFamilyName?: string;
   onDone: () => Promise<void>;
+  /** Exact landing (Sewa Feed View Signup): details start open. */
+  highlighted?: boolean;
 }) {
   const navigation = useNav();
+  const layout = useSignupsLayout();
   const { party, offer, application, replacement, deliveryRun } = extras;
-  const stage = stageOf(s);
+  const actions = sundayActions(stageOf(s), String(s.date),
+    localTodayISO(), Boolean(s.cook_family));
+  const stage = actions.stage;
   const linked = s.linked_shifts ?? s.group?.linked_shifts ?? [];
   const grouped = linked.length > 0;
   const totalMeals = s.total_meals ?? s.group?.total_meals
@@ -183,7 +230,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       (s.cook_family.name ?? '').trim().toLowerCase());
   // Host submit prefilled from what we already know: saved host
   // fields first, then family members, the chosen menu, and the
-  // Sunday's meals needed. The host only corrects, not retypes.
+  // Signup's meals needed. The host only corrects, not retypes.
   const [attendees, setAttendees] = useState(s.host_attendees ?? '');
   const [meal, setMeal] = useState(s.host_meal ?? '');
   const [meals, setMeals] = useState(
@@ -195,7 +242,10 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   const [prefillLoading, setPrefillLoading] = useState(false);
   const [prefillSource, setPrefillSource] = useState<string | undefined>();
   const edited = useRef({ attendees: false, meal: false, meals: false });
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(highlighted);
+  useEffect(() => {
+    if (highlighted) setDetailOpen(true);
+  }, [highlighted]);
   // Host-submit starts as a one-line summary of the prefill; the
   // long form only opens when the host wants to correct something
   // (or must add the real family name).
@@ -217,7 +267,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   // meal from the menu, meals from the delivery run. Fields the host
   // already typed in are never overwritten; confirm waits for the
   // prefill so guest families are not silently dropped.
-  const hostSubmitStage = stage === 'waiting_for_pics' && (isHost || canManage);
+  const hostSubmitStage = actions.hostSubmit && (isHost || canManage);
   useEffect(() => {
     if (!hostSubmitStage) return;
     let live = true;
@@ -248,7 +298,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       const result = await fn() as { alternates?: Shift[] } | undefined;
       if (result?.alternates?.length) {
         setAlternates(result.alternates);
-        setNotice('No problem. Choose another Sunday below, or leave it with us.');
+        setNotice('No problem. Choose another Signup below, or leave it with us.');
       } else {
         if (done) setNotice(done);
         await onDone();
@@ -264,6 +314,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   const openRoles: ShiftRole[] = [];
   if (!s.cook_family && !s.delivery_family) openRoles.push('cook_delivery');
   if (!s.cook_family) openRoles.push('cook');
+  openRoles.push('contributor');
   if (!s.delivery_family) openRoles.push('delivery');
   // Default ask is Cook, never cook+delivery by surprise.
   const chosenAskRole = askRole && openRoles.includes(askRole)
@@ -272,15 +323,21 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
     role: ShiftRole, action: 'accept' | 'ask') => {
     setBusy(true); setError(undefined);
     let preview = s.nearby_group_preview;
+    let detail: Shift | undefined;
     try {
-      preview = (await api.shift(s.id)).nearby_group_preview ?? preview;
+      detail = await api.shift(s.id);
+      preview = detail.nearby_group_preview ?? preview;
     } catch { /* fall back to card data */ }
     setBusy(false);
-    const groupedRole = role === 'cook_delivery';
+    const groupedRole = true; // first join clubs nearby shelters
     const shelters = groupedRole && preview?.shelters?.length
       ? preview.shelters
       : [{ name: s.shelter?.name ?? 'Shelter',
-          meals_needed: s.meals_needed ?? 0 }];
+          meals_needed: s.meals_needed ?? 0,
+          address: detail?.shelter?.address ?? s.shelter?.address,
+          notes: detail?.shelter?.notes ?? s.shelter?.notes,
+          city: detail?.shelter?.city ?? s.shelter?.city,
+          area: detail?.shelter?.area ?? s.shelter?.area }];
     const bundleTotal = groupedRole && preview
       ? preview.total_meals
       : shelters.reduce((n, x) => n + (x.meals_needed ?? 0), 0);
@@ -289,32 +346,39 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       `Your role: ${roleLabel(role)}`,
       ...shelters.map((x) => `${x.name}: ${x.meals_needed} meals`),
       `Total: ${bundleTotal} meals`,
+      ...confirmDialogDetailLines(
+        detail?.menu_names ?? s.menu_names,
+        groupedRole && preview?.shelters?.length ? shelters
+          : [...shelters, ...linked.map((g) => ({
+              name: g.name, address: g.address, notes: g.notes,
+              city: g.city, area: g.area }))]),
       groupedRole && shelters.length > 1
         ? 'Nearby shelters are grouped into one cooking party. '
           + 'You can unlink a shelter later from this card if it is '
-          + 'too much, including the main shelter.'
-        : 'Nearby shelters are grouped only when one family cooks '
-          + 'and delivers. You can unlink a shelter later if grouped.',
+          + 'too much, including the first shelter in the group.'
+        : 'Nearby shelters within 10 miles are grouped into one '
+          + 'Signup when the first family joins. The host can unlink '
+          + 'a shelter later.',
     ];
     const ok = await confirmAction(
-      action === 'accept' ? 'Confirm this Sunday?' : 'Ask to serve?',
+      action === 'accept' ? 'Confirm this Signup?' : 'Confirm this Signup?',
       lines.join('\n'),
-      action === 'accept' ? 'Yes, we can serve' : 'Send ask');
+      action === 'accept' ? 'Yes, we can serve' : 'Sign up');
     if (!ok) return;
     if (action === 'accept' && offer) {
-      await act(() => api.acceptOffer(offer.id),
+      await act(() => api.acceptOffer(offer.id, role),
         `Confirmed. Thank you for serving. Total ${bundleTotal} meals `
         + `across ${shelters.length} ${plural(shelters.length, 'shelter', 'shelters')}.`);
     } else {
       await act(() => api.applyForShift(s.id, role),
-        `Thank you, you asked to serve. Total ${bundleTotal} meals. `
-        + 'The organizer will confirm on WhatsApp.');
+        `Confirmed. Thank you for serving. Total ${bundleTotal} meals. `
+        + 'Confirmation sent on WhatsApp.');
     }
   };
   const canAsk = isVolunteer && !isHost && !isDelivery && !isPast
     && stage !== 'completed' && stage !== 'cancelled'
     && openRoles.length > 0 && application?.status !== 'pending'
-    && offer?.status !== 'offered';
+    && offer?.status !== 'offered' && offer?.status !== 'accepted';
   const spotsLeft = party?.capacity_guests !== undefined
     ? Math.max(0, party.capacity_guests - (party.accepted_guest_count ?? 0))
     : party?.invite_card?.spots_left;
@@ -331,20 +395,19 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
       || canManage
       || canManageShelter?.(replacement.shelter?.id)));
   const deliveryMine = Boolean(deliveryRun && isDelivery
-    && deliveryRun.status !== 'delivered');
-  const hostSubmit = stage === 'waiting_for_pics' && (isHost || canManage);
-  const readyManage = stage === 'ready_for_post' && canManage;
+    && deliveryRun.status !== 'delivered' && actions.delivery);
+  const hostSubmit = actions.hostSubmit && (isHost || canManage);
+  const readyManage = actions.readyForPost && canManage;
 
   // The one gold action, by urgency.
   let primary: React.ReactNode = null;
-  if (offer?.status === 'offered') {
-    primary = <Button title="Yes, we can serve" loading={busy}
-      onPress={() => void confirmServe(
-        (offer.role as ShiftRole) ?? 'cook_delivery', 'accept')} />;
-  } else if (hostSubmit && !(s.photo_count ?? 0)) {
+  if (offer?.status === 'offered' && actions.ask) {
+    primary = <Button title="Accept invite" loading={busy}
+      onPress={() => void confirmServe(chosenAskRole, 'accept')} />;
+  } else if (hostSubmit && !(s.consented_photo_count ?? s.photo_count ?? 0)) {
     primary = <Button loading={busy} title="Add pics first"
-      onPress={() => navigation.navigate('PhotoUpload',
-        { shiftId: s.id, partyId: s.party_id ?? undefined })} />;
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'photos' })} />;
   } else if (hostSubmit) {
     primary = <Button loading={busy} disabled={prefillLoading}
       title={prefillLoading ? 'Loading who attended…'
@@ -354,25 +417,25 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           setError('Check who attended, the meal, and number of meals, then confirm.');
           return;
         }
-        void act(() => api.hostSubmitSunday(s.id, {
+        void act(() => api.hostSubmitSignup(s.id, {
           attendees: attendees.trim(), meal: meal.trim(),
           meals_count: Number(meals),
           ...(familyName.trim() ? { family_name: familyName.trim() } : {}),
-        }), 'Thank you. This Sunday is ready for its thank-you post.');
+        }), 'Thank you. This Signup is ready for its thank-you post.');
       }} />;
   } else if (readyManage) {
-    primary = <Button title="Review in Thank-you posts" loading={busy}
-      onPress={() => navigation.navigate('RecognitionQueue',
-        { tab: 'ready' })} />;
+    primary = <Button title="Review thank-you post" loading={busy}
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'post' })} />;
   } else if (replacementClaimed && replacement) {
     primary = <Button title="Confirm substitute" loading={busy}
       onPress={() => void confirmThen('Confirm this substitute?',
-        'This Sunday moves to the substitute family.', 'Confirm substitute',
+        'This Signup moves to the substitute family.', 'Confirm substitute',
         () => api.confirmReplacement(replacement.id),
-        'Substitute confirmed. This Sunday has moved to the new family.')} />;
+        'Substitute confirmed. This Signup has moved to the new family.')} />;
   } else if (replacementOpen && replacement) {
-    primary = <Button title="We can take this Sunday" loading={busy}
-      onPress={() => void confirmThen('Take this Sunday?',
+    primary = <Button title="We can take this Signup" loading={busy}
+      onPress={() => void confirmThen('Take this Signup?',
         `Your family would serve on ${formatDate(s.date)}${s.shelter?.name ? ` at ${s.shelter.name}` : ''}. The other family keeps it until the swap is confirmed.`,
         'We can take it', () => api.claimReplacement(replacement.id),
         'Thank you. The other family (or the organizer) confirms the swap.')} />;
@@ -390,90 +453,237 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
         <View style={{ flex: 1 }}>
           <Button title="Delivered" loading={busy}
             onPress={() => void confirmThen('Mark delivered?',
-              'This records the Sunday as served.', 'Delivered',
+              'This records the Signup as served.', 'Delivered',
               () => api.updateDeliveryStatus(deliveryRun.id, 'delivered'),
               'Marked delivered. Thank you for serving.')} />
         </View>
       </View>);
   } else if (canManage && !isPast && stage !== 'completed'
-    && stage !== 'cancelled') {
+    && stage !== 'cancelled'
+    && ((s.pending_applications ?? 0) > 0 || !s.cook_family
+      || !s.delivery_family)) {
     // Organizer primary is organizing; own ask/join live in Details.
     primary = <Button loading={busy}
       title={(s.pending_applications ?? 0) > 0
         ? `Review ${s.pending_applications} ${plural(s.pending_applications!, 'ask', 'asks')}`
-        : s.cook_family && s.delivery_family
-          ? 'Manage this Sunday' : 'Assign a family'}
-      onPress={() => navigation.navigate('ShiftManage', { shiftId: s.id })} />;
+        : 'Assign family'}
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'invites' })} />;
   } else if (canAsk && chosenAskRole) {
     primary = <Button loading={busy}
-      title={`We can ${chosenAskRole === 'cook_delivery' ? 'cook and deliver'
-        : chosenAskRole === 'cook' ? 'cook' : 'deliver'} this Sunday`}
+      title="Sign up"
       onPress={() => void confirmServe(chosenAskRole, 'ask')} />;
   } else if (canJoinParty && party) {
     primary = <GuestAskForm party={party} onDone={onDone} />;
+  } else if (stage === 'confirmed' && !isPast && (isHost || canManage)) {
+    primary = <Button title="Invite others" loading={busy}
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'invites' })} />;
+  } else {
+    primary = null;
   }
 
+  // Designer-mock ranking: status pill and accent bar lead the card,
+  // date is the eyebrow, cooking/delivering are tinted role tiles.
+  const statusText = !isPast
+    && ['open', 'unassigned', 'assigned', 'confirmed'].includes(stage)
+    ? s.cook_family && !s.delivery_family
+      ? 'Driver needed'
+      : s.delivery_family && !s.cook_family
+        ? 'Cook needed'
+        : s.cook_family && s.delivery_family
+          ? 'Confirmed' : 'Needs a family'
+    : stage === 'waiting_for_pics'
+      ? waitingStageLabel(s.consented_photo_count)
+      : s.lifecycle_label ?? statusLabel(stage);
+  const accent = statusText === 'Needs a family' ? 'maroon' as const
+    : statusText === 'Confirmed' || statusText === 'Completed'
+      ? 'green' as const
+      : statusText.includes('needed') ? 'purple' as const
+        : 'gold' as const;
+  const mealsText = grouped && totalMeals
+    ? `${totalMeals} meals total`
+    : s.meals_needed ? `${s.meals_needed} meals` : '';
   return (
-    <Card>
-      <Text style={typography.heading}>
-        {grouped
-          ? [s.shelter?.name, ...linked.map((g) => g.name)]
-            .filter(Boolean).join(' + ')
-          : s.shelter?.name ?? 'Sunday service'}
-      </Text>
-      <Text style={typography.body}>
-        {formatDate(s.date)}
-        {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-        {grouped && totalMeals
-          ? ` · ${totalMeals} meals total`
-          : s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-        {isHost ? ' · your family cooks' : isDelivery ? ' · your family delivers' : ''}
-      </Text>
-      <Text style={typography.small}>
-        Cooking: {s.cook_family ? displayName(s.cook_family.name, 'host family') : 'needs a family'} · Delivering:{' '}
-        {s.delivery_family ? displayName(s.delivery_family.name, 'delivery family') : 'needs a family'}
-        {party ? ` · cook-together${spotsLeft !== undefined ? `, ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}` : ''}
-      </Text>
-      {grouped ? (<>
+    <Card accent={accent}>
+      <Pressable accessibilityRole="button"
+        accessibilityLabel={`View Signup, ${s.shelter?.name ?? 'Signup'}, ${formatDate(s.date)}`}
+        onPress={() => navigation.navigate('SignupDetail',
+          { shiftId: s.id })}
+        style={{ gap: layout.gap * 1.2 }}>
+      <View style={{ gap: layout.gap }}>
+        <View style={{ gap: layout.gap * 0.6 }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
+            fontSize: layout.eyebrow, letterSpacing: 0.8,
+            textTransform: 'uppercase' }}>
+            {formatDate(s.date)}
+            {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
+            {mealsText ? ` · ${mealsText}` : ''} {'›'}
+          </Text>
+          <Text style={{ fontFamily: fonts.bold, color: colors.text,
+            fontSize: layout.title,
+            lineHeight: layout.title * 1.25 }}>
+            {grouped
+              ? linked.length === 1
+                ? `${s.shelter?.name ?? 'Signup'} + ${linked[0].name}`
+                : `${s.shelter?.name ?? 'Signup'} + ${linked.length} more`
+              : s.shelter?.name ?? 'Signup'}
+          </Text>
+          {grouped ? (
+            <Text style={{ fontFamily: fonts.regular,
+              color: colors.muted, fontSize: layout.small }}>
+              {[`${s.shelter?.name ?? 'Primary'} ${s.meals_needed ?? 0}`,
+                ...linked.map((g) => `${g.name} ${g.meals_needed}`)]
+                .join(' · ')}
+            </Text>) : null}
+          {/* Pill below the title (approved mock): never overlaps a
+              long shelter name, status stays one short phrase. */}
+          {!['Needs a family', 'Driver needed', 'Cook needed',
+            'Confirmed'].includes(statusText) ? (
+            <View style={{ flexDirection: 'row',
+              marginTop: layout.gap * 0.4 }}>
+              <Chip label={statusText} />
+            </View>) : null}
+          {isHost || isDelivery ? (
+            <Text style={typography.small}>
+              {isHost ? 'Your family cooks' : 'Your family delivers'}
+              {party ? ` · cook-together${spotsLeft !== undefined ? `, ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}` : ''}
+            </Text>
+          ) : party ? (
+            <Text style={typography.small}>
+              Cook-together{spotsLeft !== undefined
+                ? ` · ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      <RoleTiles
+        cook={{
+          label: 'Host',
+          emptyLabel: 'Needs host',
+          name: s.cook_family
+            ? displayName(s.cook_family.name, 'host family') : undefined,
+          avatar: !s.cook_family ? (
+            <View style={{ width: 32, height: 32, borderRadius: 16,
+              borderWidth: 1.5, borderStyle: 'dashed',
+              borderColor: colors.maroon, alignItems: 'center',
+              justifyContent: 'center' }}>
+              <Text style={{ fontFamily: fonts.bold,
+                color: colors.maroon }}>?</Text></View>) : s.cook_family ? (
+            <FamilyAvatar name={displayName(s.cook_family.name, 'host family')}
+              avatarUrl={s.cook_family.avatar_url} size={32} />) : undefined,
+        }}
+        delivery={{
+          label: 'Delivery',
+          emptyLabel: 'Needs delivery',
+          name: s.delivery_family
+            ? displayName(s.delivery_family.name, 'delivery family')
+            : undefined,
+          avatar: !s.delivery_family ? (
+            <View style={{ width: 32, height: 32, borderRadius: 16,
+              borderWidth: 1.5, borderStyle: 'dashed',
+              borderColor: colors.maroon, alignItems: 'center',
+              justifyContent: 'center' }}>
+              <Text style={{ fontFamily: fonts.bold,
+                color: colors.maroon }}>?</Text></View>) : s.delivery_family ? (
+            <FamilyAvatar name={displayName(s.delivery_family.name, 'delivery family')}
+              avatarUrl={s.delivery_family.avatar_url} size={32} />) : undefined,
+        }} />
+      </Pressable>
+      {/* Contributing people: overlapping profile-pic circles for
+          host, delivery and accepted joiners (adults only, from
+          the API; older backend falls back to the two families). */}
+      {(() => {
+        const people = s.contributors?.length ? s.contributors
+          : [s.cook_family, s.delivery_family]
+            .filter(Boolean)
+            .map((f) => ({ name: displayName(f!.name, 'family'),
+              avatar_url: f!.avatar_url }));
+        if (!people.length) return null;
+        const total = s.contributor_count ?? people.length;
+        const shown = people.slice(0, 6);
+        return (
+          <View style={{ flexDirection: 'row', alignItems: 'center',
+            gap: layout.gap }}
+            accessibilityLabel={`Contributing: ${people.map((p) => p.name).join(', ')}`}>
+            <View style={{ flexDirection: 'row' }}>
+              {shown.map((p, i) => (
+                <View key={`${p.name}-${i}`}
+                  style={{ marginLeft: i === 0 ? 0 : -layout.avatar * 0.32,
+                    borderWidth: 2, borderColor: colors.surface,
+                    borderRadius: layout.avatar / 2 + 2 }}>
+                  <FamilyAvatar name={p.name} avatarUrl={p.avatar_url}
+                    size={layout.avatar} />
+                </View>
+              ))}
+            </View>
+            <Text style={{ fontFamily: fonts.regular,
+              color: colors.muted, fontSize: layout.small }}>
+              {total} {plural(total, 'person', 'people')} contributing
+            </Text>
+          </View>
+        );
+      })()}
+      {/* Completed cards show uploaded pics only when pics exist:
+          no placeholders, no strip when nothing was uploaded. */}
+      {stage === 'completed' && s.photo_thumbnails?.length ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="View signup photos"
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'photos' })}
+          style={{ flexDirection: 'row', gap: layout.gap }}>
+          {s.photo_thumbnails.slice(0, 4).map((uri, i) => (
+            <Image key={`${uri}-${i}`} source={{ uri }}
+              style={{ width: layout.thumb, height: layout.thumb,
+                borderRadius: layout.thumb * 0.18 }}
+              accessibilityLabel="Signup photo" />
+          ))}
+        </Pressable>
+      ) : null}
+      {grouped && detailOpen ? (<>
         <Text style={typography.small}>
-          One grouped Sunday:{' '}
-          {[`${s.shelter?.name ?? 'Primary'} (${s.meals_needed ?? 0})`,
+          One grouped Signup:{' '}
+          {[`${s.shelter?.name ?? 'Shelter'} (${s.meals_needed ?? 0})`,
             ...linked.map((g) => `${g.name} (${g.meals_needed})`)].join(' + ')}
           {' '}— cook {totalMeals} meals in one go, one menu, one
           cooking party, one delivery pickup
           {s.group?.delivery_pickup
             ? ` from ${s.group.delivery_pickup.address
-              || `the host family's place${s.group.delivery_pickup.city ? ` in ${s.group.delivery_pickup.city}` : ''}`}`
+              || `the host family's place`}`
             : ''}.
           {s.group?.basis === 'city_area'
             ? ' Grouped because they are in the same city or area.'
             : ''}
         </Text>
-        {/* Host (or organizer) can drop the primary shelter too:
-            the first linked shelter becomes the main one and the
-            removed primary needs a family again. */}
+        {/* Host (or organizer) can drop the first shelter of the
+            grouped Signup too: the next linked shelter becomes
+            the first shelter and the removed one needs a family
+            again. */}
         {stage === 'confirmed' && !isPast && linked.length
           && (isHost || canManage
             || canManageShelter?.(s.shelter?.id)
             || canManageShelter?.(linked[0].shelter_id)) ? (
             <TextLink danger disabled={busy}
-              title={`Remove ${s.shelter?.name ?? 'main shelter'} (${s.meals_needed ?? 0} meals)`}
+              title={`Remove ${s.shelter?.name ?? 'this shelter'} (${s.meals_needed ?? 0} meals)`}
               onPress={() => void confirmThen(
-                `Remove ${s.shelter?.name ?? 'main shelter'}?`,
-                `Remove ${s.shelter?.name ?? 'the main shelter'} `
-                + `(${s.meals_needed ?? 0} meals), the main shelter, `
-                + `from this grouped Sunday? It will need a family `
+                `Remove ${s.shelter?.name ?? 'this shelter'}?`,
+                `Remove ${s.shelter?.name ?? 'this shelter'} `
+                + `(${s.meals_needed ?? 0} meals) `
+                + `from this grouped Signup? It will need a family `
                 + `again and the organizer will be notified. `
-                + `${linked[0].name} becomes the main shelter. `
+                + `${linked[0].name} becomes the first shelter in `
+                + `this grouped Signup. `
                 + `Meals removed: ${s.meals_needed ?? 0}. `
                 + `New total to cook: `
                 + `${totalMeals - (s.meals_needed ?? 0)} meals.`,
-                `Remove ${s.shelter?.name ?? 'main shelter'}`,
+                `Remove ${s.shelter?.name ?? 'this shelter'}`,
                 () => api.unlinkLinkedShift(s.id),
-                `${s.shelter?.name ?? 'Main shelter'} removed `
+                `${s.shelter?.name ?? 'Shelter'} removed `
                 + `(${s.meals_needed ?? 0} meals removed). It now `
-                + `needs a family; ${linked[0].name} is now the main `
-                + `shelter and the new total to cook is `
+                + `needs a family; ${linked[0].name} is now the `
+                + `first shelter in this grouped Signup and the `
+                + `new total to cook is `
                 + `${totalMeals - (s.meals_needed ?? 0)} meals.`)} />
           ) : null}
         {/* Host (or organizer) can drop one linked shelter they
@@ -487,7 +697,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               onPress={() => void confirmThen(
                 `Unlink ${g.name}?`,
                 `Remove ${g.name} (${g.meals_needed} meals) from this `
-                + `grouped Sunday? ${g.name} will need a family again `
+                + `grouped Signup? ${g.name} will need a family again `
                 + `and the organizer will be notified. Meals removed: `
                 + `${g.meals_needed}. New total to cook: `
                 + `${totalMeals - g.meals_needed} meals.`,
@@ -499,7 +709,6 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           )) : null}
       </>) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label={s.lifecycle_label ?? statusLabel(stage)} selected />
         {offer?.status === 'offered' ? <Chip label="Waiting for your reply" /> : null}
         {application?.status === 'pending'
           ? <Chip label="You asked — waiting for organizer" /> : null}
@@ -516,16 +725,20 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
             ? 'You offered — waiting for confirm'
             : 'Substitute found — confirm'} /> : null}
       </View>
-      {s.cook_family ? (
-        <Text style={typography.small}>
-          Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'host to choose'}
-        </Text>
-      ) : null}
-      {s.delivery_details && (isDelivery || isHost || canManage) ? (
+      {(() => {
+        const line = cardMenuLine({
+          menuNames: s.menu_names, isPast, stage,
+          hasCook: Boolean(s.cook_family),
+          hasDelivery: Boolean(s.delivery_family),
+        });
+        return line ? <Text style={typography.small}>{line}</Text> : null;
+      })()}
+      {s.delivery_details && !isPast
+        && (isDelivery || isHost || canManage) ? (
         <View style={{ gap: 2 }}>
           <Text style={typography.small}>
             Pickup: {s.delivery_details.pickup.address
-              ?? `host family's place${s.delivery_details.pickup.city ? ` in ${s.delivery_details.pickup.city}` : ''}`}
+              ?? `host family's place`}
             {s.delivery_details.pickup.time
               ? ` · ${formatTime(s.delivery_details.pickup.time)}` : ''}
             {s.delivery_details.pickup.host_family
@@ -540,6 +753,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               {` · ${d.meals_needed} meals`}
               {d.contact_name ? ` · ${d.contact_name}` : ''}
               {d.contact_phone ? ` ${d.contact_phone}` : ''}
+              {d.notes?.trim() ? `\n${d.notes.trim()}` : ''}
             </Text>
           ))}
         </View>
@@ -551,7 +765,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           Ready to confirm: {attendees || 'who attended to add'} ·{' '}
           {meal || 'meal to add'}
           {meals ? ` · ${meals} meals` : ''}
-          {s.photo_count ? ` · ${s.photo_count} pic${s.photo_count === 1 ? '' : 's'} added` : ' · no pics yet'}.
+          {picsSharedLine(s.consented_photo_count) ? ` · ${picsSharedLine(s.consented_photo_count)}` : ' · no pics yet'}.
           {prefillSource ? ` ${prefillSource}` : ''}
         </Text>
         <TextLink
@@ -560,77 +774,108 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
           onPress={() => setHostFormOpen(!hostFormOpen)} />
         {hostFormOpen || placeholderFamily ? (<>
           <Text style={typography.small}>
-            Prefilled from your family, menu and this Sunday — correct
+            Prefilled from your family, menu and this Signup — correct
             anything, add pics, then confirm.
           </Text>
           {placeholderFamily ? (<>
             <Notice message="Add the host family's real name, so the thank-you post does not say 'My family'." tone="error" />
-            <TextField label="Host family name" value={familyName}
+            <TextField required label="Host family name" value={familyName}
               onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
           </>) : null}
-          <TextField label="Who attended" value={attendees}
+          <TextField required label="Who attended" value={attendees}
             onChangeText={(v) => { edited.current.attendees = true; setAttendees(v); }} placeholder="Names of everyone who cooked" />
-          <TextField label="Meal prepared" value={meal}
+          <TextField required label="Meal prepared" value={meal}
             onChangeText={(v) => { edited.current.meal = true; setMeal(v); }} placeholder="e.g. Rajma, rice and salad" />
-          <TextField label="Number of meals" value={meals}
+          <TextField required label="Number of meals" value={meals}
             onChangeText={(v) => { edited.current.meals = true; setMeals(v); }} keyboardType="numeric" />
         </>) : null}
       </>) : null}
-      {canAsk && !canManage && openRoles.length > 1 ? (
+      {((canAsk && !canManage) || offer?.status === 'offered') && openRoles.length > 1 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {openRoles.map((role) => (
             <Chip key={role} selected={chosenAskRole === role}
-              label={role === 'cook_delivery' ? 'Cook + deliver'
-                : role === 'cook' ? 'Cook' : 'Deliver'}
+              label={role === 'cook_delivery' ? 'Host + deliver'
+                : role === 'cook' ? 'Host'
+                : role === 'contributor' ? 'Contributor' : 'Deliver'}
               onPress={() => setAskRole(role)} />
           ))}
         </View>
       ) : null}
       {primary}
-      {offer?.status === 'offered' ? (
-        <TextLink danger title="We can't this Sunday" disabled={busy}
-          onPress={() => void confirmThen("We can't this Sunday?",
-            'We will offer this Sunday to another family and show you other Sundays to choose from.',
-            "We can't", () => api.declineOffer(offer.id),
-            'No problem. We will offer this Sunday to another family.')} />
+      {offer?.status === 'offered' && actions.ask ? (
+        <TextLink danger title="Skip this invite" disabled={busy}
+          onPress={() => void confirmThen("Skip this invite?",
+            'You will not be invited to this Signup again. Other dates are shown after skipping.',
+            "Skip", () => api.declineOffer(offer.id),
+            'Skipped. Choose another date below if you like.')} />
       ) : null}
-      {alternates.length && offer ? (
+      {alternates.length && offer && actions.ask ? (
         <View style={{ gap: 4 }}>
-          <Text style={typography.small}>Or choose another Sunday:</Text>
+          <Text style={typography.small}>Or choose another Signup:</Text>
           {alternates.slice(0, 3).map((alt) => (
             <TextLink key={String(alt.id)} disabled={busy}
               title={`${formatDate(alt.date)}${alt.shelter?.name ? ` · ${alt.shelter.name}` : ''}`}
               onPress={() => void act(
                 () => api.chooseAlternate(offer.id, alt.id),
-                'Sunday chosen. Thank you for serving.')} />
+                'Signup chosen. Thank you for serving.')} />
           ))}
         </View>
       ) : null}
       {/* Upload pics is a main job after serving, not a detail:
           surface it on the card, not behind the Details toggle. */}
-      {(isHost || canManage) && stage !== 'completed'
-        && stage !== 'cancelled' ? (
-        <TextLink title={`Upload pics${s.photo_count ? ` (${s.photo_count} added)` : ''}`}
-          onPress={() => navigation.navigate('PhotoUpload',
-            { shiftId: s.id, partyId: s.party_id ?? undefined })} />
+      {(isHost || canManage) && actions.uploadPics ? (
+        <TextLink title={`Upload pics${s.consented_photo_count ? ` (${s.consented_photo_count} shared)` : ''}`}
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'photos' })} />
       ) : null}
-      <TextLink title={detailOpen ? 'Hide details' : 'Details · cook together · menu · substitute'}
-        onPress={() => setDetailOpen(!detailOpen)} />
+      {/* State secondary actions */}
+      {stage === 'confirmed' && !isPast
+        && (isHost || canManage || s.is_team_member
+          || s.contribute_cta) ? (
+        <TextLink title="Menu & supplies"
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'menu' })} />) : null}
+      {!isPast && stage === 'confirmed'
+        && (isDelivery || isHost || canManage) ? (
+        <TextLink title="Delivery"
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'delivery' })} />) : null}
+      <TextLink title="View Signup details"
+        onPress={() => navigation.navigate('SignupDetail',
+          { shiftId: s.id })} />
+      {!detailOpen ? (
+        <TextLink title="More actions on this card"
+          onPress={() => setDetailOpen(true)} />
+      ) : null}
       {detailOpen ? (
         <View style={{ gap: 4 }}>
+          {[{ name: s.shelter?.name, address: s.shelter?.address,
+              notes: s.shelter?.notes, city: s.shelter?.city,
+              area: s.shelter?.area },
+            ...linked.map((g) => ({ name: g.name, address: g.address,
+              notes: g.notes, city: g.city, area: g.area }))]
+            .filter((sh) => sh.address?.trim() || sh.notes?.trim())
+            .map((sh, i) => (
+              <Text key={`${sh.name ?? 'shelter'}-${i}`}
+                style={typography.small}>
+                {sh.name ? `${sh.name}: ` : ''}
+                {sh.address?.trim()
+                  || [sh.area, sh.city].filter(Boolean).join(', ')}
+                {sh.notes?.trim() ? `\n${sh.notes.trim()}` : ''}
+              </Text>
+            ))}
           {party ? (<>
             <Text style={typography.small}>
               Cook together with {displayName(party.host_family?.name, 'the host family')}
-              {party.area ? ` · ${party.area}` : ''}
               {party.address ? ` · ${party.address}`
                 : ' · address shared after the host family accepts you.'}
             </Text>
             <TextLink title="Invite card and who asked to join"
-              onPress={() => navigation.navigate('PartyDetail',
-                { partyId: party.id })} />
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: s.id, section: 'invites' })} />
             {party && !party.my_join_status && !isHost && isPast ? (
               <Text style={typography.small}>
-                This cook-together Sunday has passed, so asking to join is closed.
+                This cook-together Signup has passed, so asking to join is closed.
               </Text>
             ) : party && !party.my_join_status && !isHost
               && spotsLeft !== undefined && spotsLeft <= 0 ? (
@@ -650,30 +895,29 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               card once it appears here.
             </Text>
           ) : null}
-          {(isHost || canManage) && s.cook_family && !isPast
-            && stage !== 'completed' && stage !== 'cancelled' ? (
+          {(isHost || canManage) && s.cook_family && actions.menu ? (
             <TextLink title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
-              onPress={() => navigation.navigate('MenuPartyCard',
-                { shiftId: s.id })} />
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: s.id, section: 'menu' })} />
           ) : null}
-          {offer?.status === 'accepted' && !replacement ? (
+          {offer?.status === 'accepted' && !replacement && actions.substitute ? (
             <TextLink title="Can't make it? Find a substitute" disabled={busy}
               onPress={() => void confirmThen('Find a substitute?',
-                'Your family keeps this Sunday until another family confirms they can take it.',
+                'Your family keeps this Signup until another family confirms they can take it.',
                 'Find a substitute', () => api.requestReplacement(offer.id),
-                'We are looking for a substitute. You keep this Sunday until another family confirms.')} />
+                'We are looking for a substitute. You keep this Signup until another family confirms.')} />
           ) : null}
           {application?.status === 'pending' ? (
             <TextLink danger title="Withdraw my ask" disabled={busy}
               onPress={() => void confirmThen('Withdraw this ask?',
-                'Your family will no longer be asking for this Sunday. You can ask again any time.',
+                'Your family will no longer be asking for this Signup. You can ask again any time.',
                 'Withdraw', () => api.withdrawApplication(application.id),
                 'Ask withdrawn.')} />
           ) : null}
           {replacementClaimed && replacement ? (
             <TextLink danger title="Decline substitute" disabled={busy}
               onPress={() => void confirmThen('Decline this substitute?',
-                'We will keep looking for another family for this Sunday.',
+                'We will keep looking for another family for this Signup.',
                 'Decline', () => api.declineReplacementClaim(replacement.id),
                 'Declined. We are still looking for a substitute.')} />
           ) : null}
@@ -684,12 +928,12 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               : 'Cancel substitute request'} disabled={busy}
               onPress={() => void confirmThen('Cancel looking for a substitute?',
                 replacement.is_mine
-                  ? 'Your family keeps this Sunday.'
-                  : 'The family who asked keeps this Sunday.',
-                replacement.is_mine ? 'Keep our Sunday' : 'Cancel request',
+                  ? 'Your family keeps this Signup.'
+                  : 'The family who asked keeps this Signup.',
+                replacement.is_mine ? 'Keep our Signup' : 'Cancel request',
                 () => api.cancelReplacement(replacement.id),
                 replacement.is_mine
-                  ? 'Cancelled. Your family keeps this Sunday.'
+                  ? 'Cancelled. Your family keeps this Signup.'
                   : 'Substitute request cancelled.')} />
           ) : null}
           {canAsk && canManage && chosenAskRole ? (<>
@@ -698,20 +942,20 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {openRoles.map((role) => (
                   <Chip key={role} selected={chosenAskRole === role}
-                    label={role === 'cook_delivery' ? 'Cook + deliver'
+                    label={role === 'cook_delivery' ? 'Host (cook + deliver)'
                       : role === 'cook' ? 'Cook' : 'Deliver'}
                     onPress={() => setAskRole(role)} />
                 ))}
               </View>
             ) : null}
             <TextLink disabled={busy}
-              title={`We can ${chosenAskRole === 'cook_delivery' ? 'cook and deliver' : chosenAskRole === 'cook' ? 'cook' : 'deliver'} this Sunday`}
+              title={chosenAskRole === 'cook_delivery' ? 'Host this signup' : chosenAskRole === 'cook' ? 'Sign up as host' : chosenAskRole === 'contributor' ? 'Sign up as contributor' : 'Sign up to deliver'}
               onPress={() => void confirmServe(chosenAskRole, 'ask')} />
           </>) : null}
           {canManage ? (
-            <TextLink title="Assign / manage this Sunday"
-              onPress={() => navigation.navigate('ShiftManage',
-                { shiftId: s.id })} />
+            <TextLink title="Invite / assign families"
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: s.id, section: 'invites' })} />
           ) : null}
           {readyManage ? (
             <Text style={typography.small}>
@@ -725,7 +969,7 @@ function SundayCard({ s, extras, canManage, canManageShelter, isHost,
   );
 }
 
-/** Cook-together party with no Sunday in the list (rare): same card
+/** Cook-together party with no Signup in the list (rare): same card
  * shape, ask-to-join is its one gold action. */
 function PartyOnlyCard({ party, isVolunteer, onDone }: {
   party: Party; isVolunteer: boolean; onDone: () => Promise<void>;
@@ -738,14 +982,13 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
     ? Math.max(0, party.capacity_guests - (party.accepted_guest_count ?? 0))
     : party.invite_card?.spots_left;
   return (
-    <Card>
+    <Card accent="purple">
+      <Eyebrow>
+        Cook together · {formatDate(party.date)}
+        {party.start_time ? ` · ${formatTime(party.start_time)}` : ''}
+      </Eyebrow>
       <Text style={typography.heading}>
         {party.title ?? displayName(party.host_family?.name, 'Cook together')}
-      </Text>
-      <Text style={typography.body}>
-        {formatDate(party.date)}
-        {party.start_time ? ` · ${formatTime(party.start_time)}` : ''}
-        {party.area ? ` · ${party.area}` : ''}
       </Text>
       <Text style={typography.small}>
         Cook together
@@ -753,13 +996,16 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
         {spotsLeft !== undefined ? ` · ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}
         {party.address ? ` · ${party.address}` : ' · address shared after the host family accepts you.'}
       </Text>
+      <Text style={typography.small}>
+        {partyMenuLine(party.invite_card?.menu)}
+      </Text>
       {party.my_join_status
         ? <Chip label={`You asked to join: ${statusLabel(party.my_join_status)}`} selected /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {isVolunteer && !party.my_join_status && !party.invite_card?.is_host
         && String(party.date ?? '') < localTodayISO() ? (
-        <Notice message="This cook-together Sunday has passed, so asking to join is closed." />
+        <Notice message="This cook-together Signup has passed, so asking to join is closed." />
       ) : isVolunteer && !party.my_join_status && !party.invite_card?.is_host
         && spotsLeft !== undefined && spotsLeft <= 0 ? (
         <Notice message="This cook-together is full — no guest spots are open." />
@@ -776,26 +1022,322 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
 }
 
 /**
- * The one Sundays list. State filter (needs / mine / open / cook
- * together / upcoming / all) + role filter (cook / deliver / cook
- * together) + shelter filter replace the old Cook tab, Open
- * Sundays, Sundays we asked for, Substitutes, Delivery, Offer and
- * All Sundays (roster) screens. Deep links from Home / Manage /
- * Profile land here with a preset filter instead of a duplicate list.
+ * The one Signups list, by month (Kamal, Dec 25): ‹ Month Year ›
+ * pager forward/back into history, Plus / Filter top-right like
+ * Manage Volunteers, multiple filters (needs/status, mine,
+ * shelter, past/upcoming) with only applied filters shown as
+ * ×-out chips, and
+ * sorting. Deep links from Home / Manage / Profile land here with
+ * a preset that maps onto the same filter system.
  */
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May',
+  'June', 'July', 'August', 'September', 'October', 'November',
+  'December'];
+const MONTH_SHORT = MONTH_NAMES.map((m) => m.slice(0, 3));
+type NeedsKey = 'needs_host' | 'needs_delivery' | 'needs_menu'
+  | 'pending_pics' | 'ready_to_post' | 'completed';
+type MineKey = 'mine' | 'my_hosting' | 'my_delivering';
+type WhenKey = 'upcoming' | 'past';
+type SortKey = 'date' | 'shelter' | 'meals' | 'status';
+const NEEDS_OPTIONS: [NeedsKey, string][] = [
+  ['needs_host', 'Needs host'],
+  ['needs_delivery', 'Needs delivery'],
+  ['needs_menu', 'Needs menu'],
+  ['pending_pics', 'Needs pics / details'],
+  ['ready_to_post', 'Ready to post'],
+  ['completed', '✓ Completed'],
+];
+const WHEN_OPTIONS: [WhenKey, string][] = [
+  ['upcoming', 'Upcoming'],
+  ['past', 'Past'],
+];
+const MINE_OPTIONS: [MineKey, string][] = [
+  ['mine', 'Mine'],
+  ['my_hosting', 'My family hosting'],
+  ['my_delivering', 'My family delivering'],
+];
+const SORT_OPTIONS: [SortKey, string][] = [
+  ['date', 'Date'], ['shelter', 'Shelter'],
+  ['meals', 'Meals'], ['status', 'Status'],
+];
+
 export function ShiftsScreen({ route }: {
-  route?: { params?: { filter?: SundayFilter; role?: SundayRoleFilter;
-    shelterId?: string } };
+  route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
+    shelterId?: string; resetAt?: number;
+    date?: string; needs?: string; when?: string;
+    firstMatch?: boolean; shiftId?: string; from?: string } };
 }) {
   const navigation = useNav();
+  const layout = useSignupsLayout();
   const {
     currentProgram, isSupervisor, isCoordinator, isVolunteer,
     isOrganizer, organizerShelterIds,
     coordinatorShelterIds, user, hasFamily,
   } = useAuth();
   const slug = currentProgram?.slug;
+  const today = localTodayISO();
+  const [curY, curM] = today.split('-').map(Number);
+  const [month, setMonth] = useState(() => {
+    const [dy, dm] = (route?.params?.date ?? '').split('-').map(Number);
+    return dy && dm ? { y: dy, m: dm - 1 } : { y: curY, m: curM - 1 };
+  });
+  const monthKey = `${month.y}-${String(month.m + 1).padStart(2, '0')}`;
+  const monthFrom = `${monthKey}-01`;
+  const monthTo = `${monthKey}-${String(
+    new Date(month.y, month.m + 1, 0).getDate()).padStart(2, '0')}`;
+  const isCurrentMonth = month.y === curY && month.m === curM - 1;
+  const isPastMonth = monthKey < today.slice(0, 7);
+
+  const preset = (f?: SignupFilter, role?: SignupRoleFilter,
+    shelterId?: string, needsParam?: string, whenParam?: string) => {
+    const exact = (needsParam ?? '').split(',')
+      .filter((k): k is NeedsKey => NEEDS_OPTIONS
+        .some(([v]) => v === k));
+    const needs: NeedsKey[] = exact.length ? exact
+      : f === 'needs'
+      ? ['needs_host', 'needs_delivery', 'needs_menu',
+        'pending_pics', 'ready_to_post']
+      : f === 'open' ? ['needs_host', 'needs_delivery'] : [];
+    const mineSel: MineKey[] = f === 'mine' ? ['mine'] : [];
+    if (role === 'cook' && !needs.includes('needs_host')) {
+      needs.push('needs_host');
+    }
+    if (role === 'delivery' && !needs.includes('needs_delivery')) {
+      needs.push('needs_delivery');
+    }
+    const whenSel = (whenParam ?? '').split(',')
+      .filter((k): k is WhenKey => WHEN_OPTIONS
+        .some(([v]) => v === k));
+    return {
+      needs, mineSel, whenSel,
+      shelters: shelterId && shelterId !== 'all' ? [shelterId] : [],
+      cookTogether: f === 'cook' || role === 'together',
+    };
+  };
+  const initial = route?.params?.shiftId
+    ? { needs: [] as NeedsKey[], mineSel: [] as MineKey[],
+        whenSel: [] as WhenKey[],
+        shelters: [] as string[], cookTogether: false }
+    : preset(route?.params?.filter, route?.params?.role,
+      route?.params?.shelterId, route?.params?.needs,
+      route?.params?.when);
+  // Assign families: land on the first month that actually has an
+  // upcoming host/delivery need, not the current month (Kamal:
+  // late in a month it often has few/none left). Pending holds
+  // the preset filter key; it resolves only against the
+  // matching-months list fetched for exactly those filters, and
+  // any manual filter change cancels it.
+  const firstMatchKeyFor = (needs: NeedsKey[], mine: MineKey[],
+    when: WhenKey[], shelters: string[], cook: boolean) =>
+    [needs.join(','), mine.join(','), when.join(','),
+      shelters.join(','), cook, 'all'].join('|');
+  const [firstMatchPending, setFirstMatchPending] =
+    useState<string | null>(route?.params?.firstMatch
+      ? firstMatchKeyFor(initial.needs, initial.mineSel,
+        initial.whenSel, initial.shelters, initial.cookTogether)
+      : null);
+  const [needsSel, setNeedsSel] = useState<NeedsKey[]>(initial.needs);
+  const [mineSel, setMineSel] = useState<MineKey[]>(initial.mineSel);
+  const [whenSel, setWhenSel] = useState<WhenKey[]>(initial.whenSel);
+  const [shelterSel, setShelterSel] = useState<string[]>(initial.shelters);
+  const [cookTogether, setCookTogether] = useState(initial.cookTogether);
+  const [matchMode, setMatchMode] = useState<'all' | 'any'>('all');
+  const [sortKey, setSortKey] = useState<SortKey>('date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [plusMode, setPlusMode] = useState<'menu' | 'add' | 'generate'>('menu');
+  const [addShelter, setAddShelter] = useState<Shelter | undefined>();
+  const [addDate, setAddDate] = useState('');
+  const [addMeals, setAddMeals] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [addNotice, setAddNotice] = useState<string | undefined>();
+  const [addError, setAddError] = useState<string | undefined>();
+  const organizerShelters = useAsync(
+    () => (slug && isOrganizer ? api.shelters(slug, true)
+      : Promise.resolve([] as Shelter[])), [slug, isOrganizer]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [showCount, setShowCount] = useState(30);
+  // Exact Signup landing (Sewa Feed View Signup): the card to
+  // expand/highlight/scroll to, fetched directly when the month
+  // list does not carry it (linked shelter, page limit, …).
+  const [targetShiftId, setTargetShiftId] = useState<string | undefined>(
+    route?.params?.shiftId);
+  const [targetCard, setTargetCard] = useState<Shift | undefined>();
+  const [targetError, setTargetError] = useState<string | undefined>();
+  const screenRef = useRef<ScreenHandle>(null);
+  const scrolledFor = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // A shortcut that names a view is a fresh entry: filters it
+    // does not name reset instead of silently retaining a shelter
+    // or role filter from an earlier visit (#15).
+    if (route?.params?.shiftId) {
+      setFirstMatchPending(null);
+      // Exact landing wins over any filter the caller also sent:
+      // clear everything that could hide the target card.
+      setTargetShiftId(route.params.shiftId);
+      setTargetCard(undefined); setTargetError(undefined);
+      scrolledFor.current = undefined;
+      setNeedsSel([]); setMineSel([]); setWhenSel([]); setShelterSel([]);
+      setCookTogether(false); setMatchMode('all');
+      setSortKey('date'); setSortDir('asc');
+      const [dy, dm] = (route.params.date ?? '').split('-').map(Number);
+      if (dy && dm) setMonth({ y: dy, m: dm - 1 });
+    } else if (route?.params?.filter || route?.params?.role
+      || route?.params?.shelterId || route?.params?.date
+      || route?.params?.needs || route?.params?.when
+      || route?.params?.firstMatch) {
+      setTargetShiftId(undefined); setTargetCard(undefined);
+      const p = preset(route.params.filter, route.params.role,
+        route.params.shelterId, route.params.needs,
+        route.params.when);
+      setFirstMatchPending(route.params.firstMatch
+        ? firstMatchKeyFor(p.needs, p.mineSel, p.whenSel,
+          p.shelters, p.cookTogether)
+        : null);
+      setNeedsSel(p.needs); setMineSel(p.mineSel);
+      setWhenSel(p.whenSel);
+      setShelterSel(p.shelters); setCookTogether(p.cookTogether);
+      setMatchMode('all');
+      // Exact Signup links land in that Signup's month, not
+      // always the current month.
+      const d = route.params.date;
+      const [dy, dm] = (d ?? '').split('-').map(Number);
+      setMonth(dy && dm ? { y: dy, m: dm - 1 }
+        : { y: curY, m: curM - 1 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.params?.filter, route?.params?.role,
+    route?.params?.shelterId, route?.params?.date,
+    route?.params?.needs, route?.params?.when,
+    route?.params?.firstMatch, route?.params?.shiftId,
+    route?.params?.resetAt]);
+  useEffect(() => {
+    if (!targetShiftId) return;
+    let live = true;
+    void (async () => {
+      try {
+        const shift = await api.shift(targetShiftId);
+        const card = shift.primary_shift_id
+          ? await api.shift(shift.primary_shift_id) : shift;
+        if (!live) return;
+        setTargetCard(card); setTargetError(undefined);
+        const [dy, dm] = String(card.date).split('-').map(Number);
+        if (dy && dm) {
+          setMonth((prev) => (prev.y === dy && prev.m === dm - 1
+            ? prev : { y: dy, m: dm - 1 }));
+        }
+      } catch (e) {
+        if (live) {
+          setTargetError(e instanceof Error ? e.message
+            : 'Could not open that Signup.');
+        }
+      }
+    })();
+    return () => { live = false; };
+  }, [targetShiftId, route?.params?.resetAt]);
+  const filtersKey = [needsSel.join(','), mineSel.join(','),
+    whenSel.join(','), shelterSel.join(','), cookTogether,
+    matchMode, sortKey,
+    sortDir].join('|');
+  useEffect(() => { setShowCount(30); }, [monthKey, filtersKey]);
+  const toggleIn = <T,>(list: T[], value: T,
+    set: (v: T[]) => void) => set(list.includes(value)
+    ? list.filter((x) => x !== value) : [...list, value]);
+  const clearFilters = () => {
+    setFirstMatchPending(null);
+    setNeedsSel([]); setMineSel([]); setWhenSel([]); setShelterSel([]);
+    setCookTogether(false);
+  };
+  const appliedCount = needsSel.length + mineSel.length
+    + whenSel.length + shelterSel.length + (cookTogether ? 1 : 0);
+
+  // Issue #79: arrows skip months with no matching Signup. The
+  // months endpoint replicates the list predicates for the applied
+  // filters; on failure the pager falls back to calendar stepping.
+  const monthsKey = [slug ?? '', needsSel.join(','), mineSel.join(','),
+    whenSel.join(','), shelterSel.join(','), cookTogether,
+    matchMode].join('|');
+  const monthsState = useAsync(async () => ({
+    key: monthsKey,
+    months: (await api.shiftMonths(slug, {
+      needs: needsSel.join(',') || undefined,
+      mine: mineSel.join(',') || undefined,
+      when: whenSel.join(',') || undefined,
+      shelter: shelterSel.join(',') || undefined,
+      cook_together: cookTogether || undefined,
+      match: matchMode,
+    })).months,
+  }), [monthsKey], { pollMs: LIST_POLL_MS });
+  const matchingMonths = monthsState.data?.key === monthsKey
+    ? monthsState.data.months : undefined;
+  const prevTarget = matchingMonths
+    ? matchingMonthTarget(matchingMonths, month, -1) : undefined;
+  const nextTarget = matchingMonths
+    ? matchingMonthTarget(matchingMonths, month, 1) : undefined;
+  const monthsFailed = Boolean(monthsState.error) && !matchingMonths;
+  useEffect(() => {
+    if (!firstMatchPending) return;
+    if (monthsKey.split('|').slice(1).join('|')
+      !== firstMatchPending) {
+      setFirstMatchPending(null);
+    } else if (matchingMonths) {
+      const target = firstMatchingMonth(
+        matchingMonths, { y: curY, m: curM - 1 });
+      setFirstMatchPending(null);
+      if (target) setMonth(target);
+    } else if (monthsFailed && !monthsState.refreshing) {
+      // Months endpoint down: stay on the current month with the
+      // preset filters rather than trapping on a spinner.
+      setFirstMatchPending(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstMatchPending, matchingMonths, monthsFailed,
+    monthsState.refreshing, monthsKey]);
+  // A tap while the matching-months fetch is still in flight (or
+  // after it failed) must not be a dead arrow: queue the step,
+  // refetch, and apply it to the nearest matching month when the
+  // list lands. Calendar stepping is only the last resort after a
+  // failed refetch, so Sep + Mine + next lands on Dec, not Oct.
+  const [pendingStep, setPendingStep] = useState<-1 | 1 | null>(null);
+  const stepMonth = (delta: -1 | 1) => {
+    setFirstMatchPending(null);
+    if (matchingMonths) {
+      const target = delta < 0 ? prevTarget : nextTarget;
+      if (target) setMonth(target);
+    } else {
+      setPendingStep(delta);
+      void monthsState.reload();
+    }
+  };
+  useEffect(() => {
+    if (!pendingStep) return;
+    if (matchingMonths) {
+      const target = matchingMonthTarget(
+        matchingMonths, month, pendingStep);
+      setPendingStep(null);
+      if (target) setMonth(target);
+    } else if (monthsFailed && !monthsState.refreshing) {
+      setPendingStep(null);
+      setMonth(stepCalendarMonth(month, pendingStep));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStep, matchingMonths, monthsFailed, monthsState.refreshing]);
+  const prevDisabled = matchingMonths ? !prevTarget : false;
+  const nextDisabled = matchingMonths ? !nextTarget : false;
+  const monthLabel = (t: { y: number; m: number }) =>
+    `${MONTH_NAMES[t.m]} ${t.y}`;
+  const skipCaption = matchingMonths
+    && (skipsMonth(month, prevTarget ?? null)
+      || skipsMonth(month, nextTarget ?? null))
+    ? `${prevTarget ? `‹ ${MONTH_SHORT[prevTarget.m]} ${prevTarget.y} · ` : ''}`
+      + `${nextTarget ? `${MONTH_SHORT[nextTarget.m]} ${nextTarget.y} › — ` : ''}`
+      + 'arrows skip months with no match'
+    : null;
+
   const bundle = useAsync(async () => {
-    const shifts = await api.shifts(slug);
+    const shifts = await api.shifts(slug, {
+      from: monthFrom, to: monthTo, limit: 500,
+    });
     const optional = await Promise.allSettled([
       api.parties(slug), api.myOffers(), api.myApplications(),
       api.replacements(slug, 'open'), api.replacements(slug, 'claimed'),
@@ -807,12 +1349,9 @@ export function ShiftsScreen({ route }: {
         ? (optional[i] as PromiseFulfilledResult<T>).value : fallback);
     const replacements = [
       ...pick<Replacement[]>(3, []), ...pick<Replacement[]>(4, [])];
-    // A live substitute request must land in Needs action even
-    // when its Sunday is outside the list window / first page
-    // (the shelter filter is client-side, so it cannot rescue a
-    // Sunday that was never fetched). Fetch those few Sundays
-    // directly — the primary card, if the request is on a linked
-    // shelter — and merge them in.
+    // A live substitute request in the shown month must land on
+    // its card even when its Signup was outside the month fetch
+    // (opened on a linked shelter). Fetch those few directly.
     const loaded = new Set(shifts.map((s) => String(s.id)));
     const missing = [...new Set(replacements
       .map((r) => String(r.primary_shift_id ?? r.shift))
@@ -822,12 +1361,16 @@ export function ShiftsScreen({ route }: {
         .filter((r): r is PromiseFulfilledResult<Shift> =>
           r.status === 'fulfilled')
         .map((r) => r.value)
+        .filter((s) => String(s.date).startsWith(monthKey))
       : [];
     return {
+      // Tag the payload with the month it was fetched for. On a
+      // month change useAsync keeps the previous month's data
+      // until the fetch lands; without the tag the new month
+      // filters that stale data to zero and flashes
+      // "No Signups" before the real list arrives (Kamal).
+      monthKey,
       shifts: [...shifts, ...fetched],
-      // Server-list count only, for the load-later offset: the
-      // directly fetched substitute Sundays are not a list page.
-      listedShiftCount: shifts.length,
       parties: pick<Party[]>(0, []),
       offers: pick<Offer[]>(1, []),
       applications: pick<ShiftApplication[]>(2, []),
@@ -835,60 +1378,45 @@ export function ShiftsScreen({ route }: {
       deliveryRuns: pick<DeliveryRun[]>(5, []),
       family: pick(6, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
     };
-  }, [slug, hasFamily]);
-  const [filter, setFilter] = useState<SundayFilter>(route?.params?.filter ?? 'needs');
-  const [role, setRole] = useState<SundayRoleFilter>(route?.params?.role ?? 'all');
-  const [shelterId, setShelterId] = useState<string>(route?.params?.shelterId ?? 'all');
-  // Role + shelter filters collapse behind one toggle so the first
-  // screen is Sundays, not ~25 chips. Active choices stay visible
-  // in the toggle label while collapsed.
-  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
-  // Render in pages of 30; fetch the next server page (200) only
-  // when the organizer pages past what is loaded, so weeks 9-12
-  // are reachable without one huge response.
-  const [showCount, setShowCount] = useState(30);
-  const [extraShifts, setExtraShifts] = useState<Shift[]>([]);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<string | undefined>();
-  const [serverExhausted, setServerExhausted] = useState(false);
-  useEffect(() => {
-    if (route?.params?.filter) setFilter(route.params.filter);
-    if (route?.params?.role) setRole(route.params.role);
-    if (route?.params?.shelterId) setShelterId(route.params.shelterId);
-  }, [route?.params?.filter, route?.params?.role, route?.params?.shelterId]);
-
-  const canManage = (id?: string | number) => isSupervisor
-    || (id !== undefined && (coordinatorShelterIds.includes(String(id))
-      || organizerShelterIds.includes(String(id))));
-  const organizer = isOrganizer || isSupervisor || isCoordinator;
-  const today = localTodayISO();
+  }, [slug, hasFamily, monthKey], { pollMs: LIST_POLL_MS });
   const data = bundle.data;
-  // One card per grouped Sunday: linked shifts never list separately
-  // (counts below are over primaries, so filters stay truthful).
-  const fetchedCount = (data?.listedShiftCount
-    ?? (data?.shifts ?? []).length) + extraShifts.length;
+  const bundleStale = !data || data.monthKey !== monthKey;
+  const showListLoading = Boolean(firstMatchPending) || bundle.loading
+    || (bundleStale && !bundle.error);
+  // Filters apply to the loaded month instantly, but the
+  // matching-months list behind the arrows refetches; say so
+  // instead of silently updating the pager a moment later.
+  const filtersUpdating = monthsState.data?.key !== monthsKey
+    && !monthsState.error;
+  // One card per grouped Signup: linked shifts never list separately.
   const sorted = [...new Map(
-    [...(data?.shifts ?? []), ...extraShifts]
-      .map((s) => [String(s.id), s] as const)).values()]
-    .filter((s) => !s.primary_shift_id && !s.is_linked)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    (data?.shifts ?? []).map((s) => [String(s.id), s] as const)).values()]
+    .filter((s) => !s.primary_shift_id && !s.is_linked
+      && String(s.date).startsWith(monthKey));
+  // Exact landing: a fetched target the month list missed (page
+  // limit, linked primary) still gets its card in this month.
+  if (targetCard && String(targetCard.date).startsWith(monthKey)
+    && !sorted.some((s) => String(s.id) === String(targetCard.id))) {
+    sorted.push(targetCard);
+  }
+  const isTarget = (s: Shift) => Boolean(targetShiftId) && (
+    String(s.id) === targetShiftId
+    || String(s.id) === String(targetCard?.id ?? '')
+    || (s.linked_shifts ?? []).some(
+      (g) => String(g.shift_id) === targetShiftId));
   const partyByShift = new Map<string, Party>();
   for (const p of data?.parties ?? []) {
     if (p.shift) partyByShift.set(String(p.shift), p);
   }
   const shiftIds = new Set(sorted.map((s) => String(s.id)));
   const partyOnly = (data?.parties ?? []).filter(
-    (p) => !p.shift || !shiftIds.has(String(p.shift)));
+    (p) => (!p.shift || !shiftIds.has(String(p.shift)))
+      && String(p.date ?? '').startsWith(monthKey));
   const offerByShift = new Map((data?.offers ?? [])
     .filter((o) => o.shift?.id).map((o) => [String(o.shift!.id), o]));
   const applicationByShift = new Map((data?.applications ?? [])
     .filter((a) => a.status === 'pending')
     .map((a) => [String(a.shift), a]));
-  // Keyed by the primary card (a request on a linked shelter folds
-  // onto it). One card shows one request: the one this viewer can
-  // act on wins — claimed awaiting my confirm, then my own open
-  // request / one I organize, then an open request I could claim,
-  // then a claim I am waiting on — never whichever came last.
   const replacementRank = (r: Replacement) => (
     r.status === 'claimed' && r.can_confirm ? 0
       : r.status === 'open' && (r.is_mine || r.can_coordinate_shelter) ? 1
@@ -907,89 +1435,55 @@ export function ShiftsScreen({ route }: {
   const mine = (s: Shift) => Boolean(user?.family_id && (
     String(user.family_id) === String(s.cook_family?.id ?? '')
     || String(user.family_id) === String(s.delivery_family?.id ?? '')));
-  const extrasFor = (s: Shift): SundayExtras => ({
+  const extrasFor = (s: Shift): SignupExtras => ({
     party: partyByShift.get(String(s.id))
       ?? (s.party_id ? (data?.parties ?? []).find(
         (p) => String(p.id) === String(s.party_id)) : undefined),
     offer: offerByShift.get(String(s.id)),
     application: applicationByShift.get(String(s.id)),
-    // Primary key first; linked-shift key is the fallback for a
-    // backend that does not send primary_shift_id yet.
     replacement: replacementByShift.get(String(s.id))
       ?? (s.linked_shifts ?? []).map(
         (g) => replacementByShift.get(String(g.shift_id)))
         .find(Boolean),
     deliveryRun: deliveryByShift.get(String(s.id)),
   });
-  // Organizer of the primary or of any linked shelter in the group.
-  const canManageAny = (s: Shift) => canManage(s.shelter?.id)
-    || (s.linked_shifts ?? []).some((g) => canManage(g.shelter_id));
-  const needsAction = (s: Shift) => {
-    const stage = stageOf(s);
-    const ex = extrasFor(s);
-    if (stage === 'waiting_for_pics' && (mine(s) || canManage(s.shelter?.id))) return true;
-    if (stage === 'ready_for_post' && canManage(s.shelter?.id)) return true;
-    if (String(s.date) < today || stage === 'completed' || stage === 'cancelled') return false;
-    if (ex.offer?.status === 'offered') return true;
-    // Open substitute request: Needs action for the family who
-    // asked, for the organizer (even one who does not volunteer
-    // and so cannot claim it), and for volunteer families who
-    // could take it. Claimed: for whoever confirms it, and for
-    // the claiming family waiting on that confirm.
-    if (ex.replacement?.status === 'open'
-      && (ex.replacement.is_mine
-        || ex.replacement.can_coordinate_shelter
-        || canManageAny(s)
-        || (isVolunteer && !ex.replacement.is_mine))) return true;
-    if (ex.replacement?.status === 'claimed'
-      && (ex.replacement.can_confirm
-        || ex.replacement.is_mine
-        || ex.replacement.is_claimed_by_me)) return true;
-    if (organizer && canManage(s.shelter?.id)
-      && (s.pending_applications ?? 0) > 0) return true;
-    if (organizer && canManage(s.shelter?.id)
-      && (stage === 'unassigned' || !s.cook_family || !s.delivery_family)) return true;
-    return mine(s);
-  };
+  const canManage = (id?: string | number) => isSupervisor
+    || (id !== undefined && (coordinatorShelterIds.includes(String(id))
+      || organizerShelterIds.includes(String(id))));
   const isMineState = (s: Shift) => mine(s)
+    || Boolean(user?.family_id && (s.contributor_family_ids ?? [])
+      .map(String).includes(String(user.family_id)))
     || Boolean(extrasFor(s).application)
     || extrasFor(s).offer?.status === 'offered'
     || Boolean(extrasFor(s).replacement?.is_mine)
     || Boolean(extrasFor(s).replacement?.is_claimed_by_me);
-  const matchesStateFor = (s: Shift, f: SundayFilter) => {
-    const stage = stageOf(s);
-    switch (f) {
-      case 'needs': return needsAction(s);
-      case 'mine': return isMineState(s);
-      case 'open': return String(s.date) >= today
-        && stage !== 'completed' && stage !== 'cancelled'
-        && (!s.cook_family || !s.delivery_family
-          || extrasFor(s).replacement?.status === 'open');
-      case 'cook': return Boolean(s.party_id || extrasFor(s).party);
-      case 'upcoming': return String(s.date) >= today && stage !== 'cancelled';
-      default: return true;
+  const stage = (s: Shift) => sundayActions(stageOf(s), String(s.date),
+    today, Boolean(s.cook_family)).stage;
+  const needsPred = (s: Shift, key: NeedsKey) => {
+    const st = stage(s);
+    const future = String(s.date) >= today;
+    switch (key) {
+      case 'needs_host': return future && !s.cook_family
+        && st !== 'completed' && st !== 'cancelled';
+      case 'needs_delivery': return future && !s.delivery_family
+        && st !== 'completed' && st !== 'cancelled';
+      case 'needs_menu': return future && Boolean(s.cook_family)
+        && !s.menu_names?.length
+        && st !== 'completed' && st !== 'cancelled';
+      case 'pending_pics': return st === 'waiting_for_pics';
+      case 'ready_to_post': return st === 'ready_for_post';
+      case 'completed': return st === 'completed';
     }
   };
-  const matchesRoleFor = (s: Shift, f: SundayFilter) => {
-    if (role === 'all') return true;
-    if (role === 'together') {
-      return f !== 'cook' || Boolean(s.party_id || extrasFor(s).party);
-    }
-    // A live substitute request for this role stays visible under
-    // the role filter (the slot looks filled — that family is the
-    // one asking to be replaced).
-    const replacement = extrasFor(s).replacement;
-    if (replacement && (replacement.status === 'open'
-      || replacement.status === 'claimed')
-      && (replacement.role === 'cook_delivery'
-        || replacement.role === role)) return true;
-    if (role === 'cook') return mine(s)
-      ? String(user?.family_id) === String(s.cook_family?.id ?? '')
-      : !s.cook_family || canManage(s.shelter?.id);
-    return mine(s)
-      ? String(user?.family_id) === String(s.delivery_family?.id ?? '')
-      : !s.delivery_family || canManage(s.shelter?.id);
-  };
+  const whenPred = (date: string, key: WhenKey) => (
+    key === 'upcoming' ? date >= today : date < today);
+  const minePred = (s: Shift, key: MineKey) => (
+    key === 'mine' ? isMineState(s)
+      : key === 'my_hosting'
+        ? Boolean(user?.family_id && s.cook_family?.id
+          && String(user.family_id) === String(s.cook_family.id))
+        : Boolean(user?.family_id && s.delivery_family?.id
+          && String(user.family_id) === String(s.delivery_family.id)));
   const shelters = [...new Map(sorted.flatMap((s) => [
     ...(s.shelter?.name
       ? [[String(s.shelter.id ?? s.shelter.name), s.shelter.name] as const]
@@ -997,323 +1491,474 @@ export function ShiftsScreen({ route }: {
     ...(s.linked_shifts ?? []).map(
       (g) => [String(g.shelter_id), g.name] as const),
   ])).entries()];
-  const matchesShelter = (s: Shift) => shelterId === 'all'
-    || String(s.shelter?.id ?? s.shelter?.name) === shelterId
-    || (s.linked_shifts ?? []).some(
-      (g) => String(g.shelter_id) === shelterId)
-    // The substitute request's own shelter, in case it is the
-    // linked one the organizer filtered to.
-    || String(extrasFor(s).replacement?.shelter?.id ?? '') === shelterId;
-  const visible = sorted.filter((s) => matchesStateFor(s, filter)
-    && matchesRoleFor(s, filter)
-    && matchesShelter(s))
-    .sort((a, b) => {
-      if (filter !== 'needs') return String(a.date).localeCompare(String(b.date));
-      const rank = (s: Shift) => {
-        const ex = extrasFor(s);
-        if (ex.offer?.status === 'offered') return 0;
-        if (stageOf(s) === 'ready_for_post') return 1;
-        if (stageOf(s) === 'waiting_for_pics') return 2;
-        if (ex.replacement) return 3;
-        if (mine(s)) return 4;
-        return 5;
-      };
-      return rank(a) - rank(b) || String(a.date).localeCompare(String(b.date));
-    });
-  // Party-only cards honour the shelter filter too (they used to
-  // ignore it and bury the selected shelter's own Sundays).
-  const partyMatchesShelter = (p: Party) => shelterId === 'all'
-    || String(p.invite_card?.shelter?.id ?? '') === shelterId
-    || p.invite_card?.shelter?.name === shelterId
-    || (p.linked_shifts ?? p.group_shelters ?? []).some(
-      (g) => String(g.shelter_id) === shelterId || g.name === shelterId);
-  const partyVisibleFor = (f: SundayFilter) => {
-    if (role !== 'all' && role !== 'together') return [];
-    return partyOnly.filter((p) => {
-      if (String(p.date ?? '') < today || !partyMatchesShelter(p)) {
-        return false;
-      }
-      // Party-only cards: All and Cook together always; Mine only
-      // when it is ours; Needs action only when waiting on us.
-      if (f === 'all' || f === 'cook') return true;
-      if (f === 'mine') return Boolean(p.my_join_status
-        || p.invite_card?.is_host);
-      if (f === 'needs') return p.my_join_status === 'pending'
-        || Boolean(p.invite_card?.is_host);
-      return false;
-    });
+  const shelterPred = (s: Shift) => shelterSel.some((id) =>
+    String(s.shelter?.id ?? s.shelter?.name) === id
+    || (s.linked_shifts ?? []).some((g) => String(g.shelter_id) === id)
+    || String(extrasFor(s).replacement?.shelter?.id ?? '') === id);
+  const matches = (s: Shift) => {
+    const sections: boolean[] = [];
+    if (needsSel.length) {
+      sections.push(needsSel.some((k) => needsPred(s, k)));
+    }
+    if (mineSel.length) {
+      sections.push(mineSel.some((k) => minePred(s, k)));
+    }
+    if (whenSel.length) {
+      sections.push(whenSel.some((k) => whenPred(String(s.date), k)));
+    }
+    if (shelterSel.length) sections.push(shelterPred(s));
+    if (cookTogether) {
+      sections.push(Boolean(s.party_id || extrasFor(s).party));
+    }
+    if (!sections.length) return true;
+    return matchMode === 'all'
+      ? sections.every(Boolean) : sections.some(Boolean);
   };
-  const visibleParties = partyVisibleFor(filter);
-  // Counts are under the active role + shelter filters, so a chip
-  // never promises Sundays the filtered list will not show.
-  const countFor = (f: SundayFilter) => sorted.filter(
-    (s) => matchesStateFor(s, f) && matchesRoleFor(s, f)
-      && matchesShelter(s)).length + partyVisibleFor(f).length;
+  const statusRank = (s: Shift) => (
+    needsPred(s, 'needs_host') ? 0
+      : needsPred(s, 'needs_delivery') ? 1
+        : needsPred(s, 'needs_menu') ? 2
+          : stage(s) === 'waiting_for_pics' ? 3
+            : stage(s) === 'ready_for_post' ? 4
+              : stage(s) === 'completed' ? 6
+                : stage(s) === 'cancelled' ? 7 : 5);
+  const visible = sorted.filter(matches).sort((a, b) => {
+    const dir = sortDir === 'asc' ? 1 : -1;
+    let cmp = 0;
+    if (sortKey === 'date') {
+      cmp = String(a.date).localeCompare(String(b.date));
+    } else if (sortKey === 'shelter') {
+      cmp = (a.shelter?.name ?? '').localeCompare(b.shelter?.name ?? '');
+    } else if (sortKey === 'meals') {
+      cmp = (a.total_meals ?? a.meals_needed ?? 0)
+        - (b.total_meals ?? b.meals_needed ?? 0);
+    } else {
+      cmp = statusRank(a) - statusRank(b);
+    }
+    return cmp * dir
+      || String(a.date).localeCompare(String(b.date));
+  });
+  const visibleParties = partyOnly.filter((p) => {
+    if (whenSel.length && !whenSel.some(
+      (k) => whenPred(String(p.date ?? ''), k))) return false;
+    if (needsSel.length && !cookTogether) return false;
+    if (shelterSel.length && !shelterSel.some((id) =>
+      String(p.invite_card?.shelter?.id ?? '') === id
+      || p.invite_card?.shelter?.name === id
+      || (p.linked_shifts ?? p.group_shelters ?? []).some(
+        (g) => String(g.shelter_id) === id || g.name === id))) {
+      return false;
+    }
+    if (mineSel.length && !p.my_join_status
+      && !p.invite_card?.is_host) return false;
+    return true;
+  });
   const memberNames = (data?.family?.members ?? [])
     .map((m) => m.name).filter(Boolean);
+  const appliedChips: { key: string; label: string;
+    remove: () => void }[] = [
+    ...needsSel.map((k) => ({
+      key: `needs-${k}`,
+      label: NEEDS_OPTIONS.find(([v]) => v === k)?.[1] ?? k,
+      remove: () => setNeedsSel(needsSel.filter((x) => x !== k)),
+    })),
+    ...mineSel.map((k) => ({
+      key: `mine-${k}`,
+      label: MINE_OPTIONS.find(([v]) => v === k)?.[1] ?? k,
+      remove: () => setMineSel(mineSel.filter((x) => x !== k)),
+    })),
+    ...whenSel.map((k) => ({
+      key: `when-${k}`,
+      label: WHEN_OPTIONS.find(([v]) => v === k)?.[1] ?? k,
+      remove: () => setWhenSel(whenSel.filter((x) => x !== k)),
+    })),
+    ...shelterSel.map((id) => ({
+      key: `shelter-${id}`,
+      label: shelters.find(([sid]) => sid === id)?.[1] ?? 'Shelter',
+      remove: () => setShelterSel(shelterSel.filter((x) => x !== id)),
+    })),
+    ...(cookTogether ? [{
+      key: 'cook-together', label: 'Cook together',
+      remove: () => setCookTogether(false),
+    }] : []),
+  ];
+  const circleButton = (label: string, glyph: string,
+    onPress: () => void, badge?: number) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label}
+      onPress={onPress}
+      style={{ width: 44, height: 44, borderRadius: 22,
+        alignItems: 'center', justifyContent: 'center',
+        backgroundColor: badge ? colors.purple : colors.purpleTint }}>
+      <Text style={{ fontFamily: fonts.bold,
+        color: badge ? colors.surface : colors.purple,
+        fontSize: layout.month }}>{glyph}</Text>
+      {badge ? (
+        <View style={{ position: 'absolute', top: -2, right: -2,
+          minWidth: 18, height: 18, borderRadius: 9,
+          backgroundColor: colors.maroon, alignItems: 'center',
+          justifyContent: 'center', paddingHorizontal: 4 }}>
+          <Text style={{ fontFamily: fonts.bold,
+            color: colors.surface, fontSize: layout.small }}>
+            {badge}
+          </Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+  const addSignup = async () => {
+    if (!addShelter) { setAddError('Pick a shelter first.'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(addDate.trim())) {
+      setAddError('Enter the Signup date as YYYY-MM-DD.'); return;
+    }
+    setAddBusy(true); setAddError(undefined); setAddNotice(undefined);
+    try {
+      const shift = await api.createShift({
+        shelter_id: addShelter.id, date: addDate.trim(),
+        ...(addMeals.trim() ? { meals_needed: Number(addMeals) } : {}),
+      });
+      const [y, m] = (shift.date ?? addDate.trim()).split('-').map(Number);
+      if (y && m) setMonth({ y, m: m - 1 });
+      // Land on the Signup just added, expanded/highlighted.
+      setTargetShiftId(String(shift.id));
+      scrolledFor.current = undefined;
+      setAddNotice(`Signup added for ${formatDate(shift.date ?? addDate.trim())} at ${addShelter.name}.`);
+      setAddDate(''); setAddMeals('');
+      await bundle.reload();
+    } catch (e) {
+      setAddError(e instanceof Error ? e.message : 'Could not add that Signup.');
+    } finally { setAddBusy(false); }
+  };
+  const sheet = (open: boolean, close: () => void,
+    title: string, children: React.ReactNode) => (
+    <Modal visible={open} transparent animationType="slide"
+      onRequestClose={close}>
+      <Pressable accessibilityLabel="Close" onPress={close}
+        style={{ flex: 1, backgroundColor: 'rgba(33,22,49,0.45)',
+          justifyContent: 'flex-end' }}>
+        <Pressable onPress={() => undefined} accessibilityViewIsModal
+          accessibilityLabel={title}
+          style={{ backgroundColor: colors.surface,
+            borderTopLeftRadius: 20, borderTopRightRadius: 20,
+            padding: layout.pad, maxHeight: '85%' }}>
+          <ScrollView>
+            <View style={{ gap: layout.gap * 1.5 }}>
+              <Text style={{ fontFamily: fonts.bold,
+                color: colors.text, fontSize: layout.title }}>
+                {title}
+              </Text>
+              {children}
+            </View>
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+  const chipRow = (options: [string, string][],
+    selected: string[], onToggle: (v: string) => void) => (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap',
+      gap: layout.gap }}>
+      {options.map(([value, label]) => (
+        <Chip key={value} label={label}
+          selected={selected.includes(value)}
+          onPress={() => onToggle(value)} />
+      ))}
+    </View>
+  );
+  const sectionLabel = (text: string) => (
+    <Text style={{ fontFamily: fonts.bold, color: colors.maroon,
+      fontSize: layout.eyebrow, letterSpacing: 0.8,
+      textTransform: 'uppercase' }}>{text}</Text>
+  );
+  const plusRow = (label: string, hint: string,
+    onPress: () => void) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label}
+      onPress={onPress}
+      style={{ minHeight: 52, justifyContent: 'center',
+        paddingVertical: layout.gap,
+        borderBottomWidth: 1, borderBottomColor: colors.purpleTint }}>
+      <Text style={{ fontFamily: fonts.bold, color: colors.text,
+        fontSize: layout.small * 1.15 }}>{label}</Text>
+      <Text style={{ fontFamily: fonts.regular, color: colors.muted,
+        fontSize: layout.small }}>{hint}</Text>
+    </Pressable>
+  );
 
   return (
-    <Screen>
-      <Text style={typography.title}>Sundays</Text>
-      <Text style={typography.small}>
-        {currentProgram?.brand_name ?? currentProgram?.name} · {organizerLabel(currentProgram)}.
-        One list for serving, cooking together, substitutes and delivery.
-        Fair turns: every family is offered 2 to 3 Sundays a year.
-      </Text>
-      <FilterRow value={filter} onChange={setFilter} options={[
-        ['needs', `Needs action (${countFor('needs')})`],
-        ['mine', `Mine (${countFor('mine')})`],
-        ['open', `Open (${countFor('open')})`],
-        ['cook', `Cook together (${countFor('cook')})`],
-        ['upcoming', `Upcoming (${countFor('upcoming')})`],
-        ['all', `All (${countFor('all')})`],
-      ]} />
-      <TextLink
-        title={`${moreFiltersOpen ? 'Hide' : 'More'} filters`
-          + `${role !== 'all' ? ` · ${role === 'cook' ? 'Cooking' : role === 'delivery' ? 'Delivering' : 'Cook together'}` : ''}`
-          + `${shelterId !== 'all'
-            ? ` · ${shelters.find(([id]) => id === shelterId)?.[1] ?? 'one shelter'}`
-            : ''}`}
-        onPress={() => setMoreFiltersOpen(!moreFiltersOpen)} />
-      {moreFiltersOpen ? (<>
-        <FilterRow value={role} onChange={setRole} options={[
-          ['all', 'All roles'], ['cook', 'Cooking'],
-          ['delivery', 'Delivering'], ['together', 'Cook together'],
-        ]} />
-        {shelters.length > 1 ? (
-          <FilterRow value={shelterId} onChange={setShelterId} options={[
-            ['all', 'All shelters'], ...shelters,
-          ]} />
+    <Screen ref={screenRef}
+      onRefresh={() => { void bundle.reload(); void monthsState.reload(); }}
+      refreshing={bundle.refreshing}>
+      {/* Breathing space at top, inside the scroll content so it
+          scrolls away — not a fixed header band (Kamal, Dec 25). */}
+      <View style={{ flexDirection: 'row', alignItems: 'center',
+        gap: layout.gap, paddingTop: layout.gap * 1.6 }}>
+        <Text style={{ flex: 1, fontFamily: fonts.bold,
+          color: colors.text, fontSize: layout.title * 1.35 }}>Signups</Text>
+        {circleButton('Add', '+', () => setPlusOpen(true))}
+        {circleButton('Filter and sort', '≡', () => setFilterOpen(true),
+          appliedCount || undefined)}
+      </View>
+      {/* Month pager: forward into coming months, back into
+          history. Smaller month label (Kamal, Dec 25). */}
+      <View style={{ flexDirection: 'row', alignItems: 'center',
+        gap: layout.gap }}>
+        <Pressable accessibilityRole="button" disabled={prevDisabled}
+          accessibilityState={{ disabled: prevDisabled }}
+          accessibilityLabel={prevTarget
+            ? `Previous month with matching Signups, ${monthLabel(prevTarget)}`
+            : 'Previous month'}
+          onPress={() => stepMonth(-1)}
+          style={{ width: 44, height: 44, borderRadius: 22,
+            alignItems: 'center', justifyContent: 'center',
+            opacity: prevDisabled ? 0.35 : 1,
+            backgroundColor: colors.purpleTint }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.purple,
+            fontSize: layout.month }}>‹</Text>
+        </Pressable>
+        <Text numberOfLines={1} style={{ flex: 1, textAlign: 'center',
+          fontFamily: fonts.bold, color: colors.text,
+          fontSize: layout.month }}>
+          {MONTH_SHORT[month.m]} {month.y}
+        </Text>
+        {circleButton('Sort', '⇅', () => setFilterOpen(true))}
+        {!isCurrentMonth ? (
+          <Chip label="Today"
+            onPress={() => setMonth({ y: curY, m: curM - 1 })} />
         ) : null}
+        <Pressable accessibilityRole="button" disabled={nextDisabled}
+          accessibilityState={{ disabled: nextDisabled }}
+          accessibilityLabel={nextTarget
+            ? `Next month with matching Signups, ${monthLabel(nextTarget)}`
+            : 'Next month'}
+          onPress={() => stepMonth(1)}
+          style={{ width: 44, height: 44, borderRadius: 22,
+            alignItems: 'center', justifyContent: 'center',
+            opacity: nextDisabled ? 0.35 : 1,
+            backgroundColor: colors.purpleTint }}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.purple,
+            fontSize: layout.month }}>›</Text>
+        </Pressable>
+      </View>
+      {skipCaption ? (
+        <Text style={{ textAlign: 'center', fontFamily: fonts.regular,
+          color: colors.muted, fontSize: layout.small }}>
+          {skipCaption}
+        </Text>
+      ) : null}
+      {/* Only applied filters show, each with × to remove just
+          that one. Nothing applied = no chip row at all. */}
+      {appliedChips.length ? (<>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap',
+          gap: layout.gap }}>
+          {appliedChips.map((chip) => (
+            <Chip key={chip.key} label={`${chip.label} ×`} selected
+              onPress={chip.remove} />
+          ))}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center',
+          gap: layout.gap }}>
+          <Text style={{ flex: 1, fontFamily: fonts.regular,
+            color: colors.muted, fontSize: layout.small }}>
+            matching {matchMode === 'all' ? 'all' : 'any'}
+          </Text>
+          <TextLink title="Clear all" onPress={clearFilters} />
+        </View>
       </>) : null}
-      {bundle.loading ? <Loading />
+      {targetError ? <Notice message={targetError} tone="error" /> : null}
+      {filtersUpdating && !showListLoading ? (
+        <View accessibilityRole="progressbar"
+          accessibilityLabel="Updating matching months"
+          style={{ flexDirection: 'row', alignItems: 'center',
+            gap: layout.gap }}>
+          <ActivityIndicator color={colors.purple} size="small" />
+          <Text style={{ fontFamily: fonts.regular,
+            color: colors.muted, fontSize: layout.small }}>
+            Updating matching months…
+          </Text>
+        </View>
+      ) : null}
+      {!showListLoading && !bundle.error ? (
+        <ResultCount>
+          {visible.length + visibleParties.length}{' '}
+          {visible.length + visibleParties.length === 1 ? 'Signup' : 'Signups'}{' '}
+          in {MONTH_NAMES[month.m]} {month.y}
+          {appliedCount ? ' matching filters' : ''}
+        </ResultCount>
+      ) : null}
+      {showListLoading ? (
+        <Loading label={firstMatchPending
+          ? 'Finding the first month with Signups needing a family…'
+          : 'Loading Signups for '
+            + `${MONTH_NAMES[month.m]} ${month.y}…`} />
+      )
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
-          ? (organizer && !isVolunteer ? (
+          ? (
             <EmptyState
-              title={filter === 'needs' ? 'Nothing needs you right now'
-                : filter === 'open' ? 'No open Sundays right now'
-                : filter === 'cook' ? 'No cook-together Sundays here'
-                : 'No Sundays match these filters'}
-              message={filter === 'needs'
-                ? 'Every Sunday here has a family, or is waiting on '
-                  + 'someone else. Check Manage for asks to serve, '
-                  + 'thank-you posts and shelter setup.'
-                : filter === 'open'
-                  ? 'Every published Sunday has a family. Add more '
-                    + 'Sundays from Manage shelter, or clear the '
-                    + 'role/shelter filters above.'
-                  : 'Try another filter above, or open Manage to add '
-                    + 'Sundays and shelters.'}
-              actionTitle={filter === 'needs' || filter === 'open'
-                ? 'Open Manage' : 'See Sundays that need action'}
-              onAction={() => (filter === 'needs' || filter === 'open'
-                ? navigation.navigate('Tabs', { screen: 'Manage' })
-                : setFilter('needs'))} />
-          ) : (
-            <EmptyState
-              title={filter === 'needs' ? 'Nothing needs you right now'
-                : filter === 'cook' ? 'No cook-together Sundays here'
-                : filter === 'open' ? 'No open Sundays right now'
-                : 'No Sundays match'}
-              message={filter === 'open'
-                ? 'Join a shelter waitlist and we will message you when a Sunday opens, or cook together with another family.'
-                : 'Try another filter above, or join a shelter waitlist to stay in the rotation.'}
-              actionTitle={filter === 'open' ? 'Join a shelter waitlist' : 'See open Sundays'}
-              onAction={() => (filter === 'open'
-                ? navigation.navigate('Waitlist')
-                : setFilter('open'))} />
-          ))
+              title={appliedCount
+                ? 'No Signups match these filters'
+                : `No signups in ${MONTH_NAMES[month.m]} ${month.y}`}
+              message={appliedCount
+                ? 'Try removing a filter above, or page to another month.'
+                : isPastMonth
+                  ? 'Nothing was scheduled this month. Page forward to see later Signups.'
+                  : 'New Signups are generated about 12 weeks ahead. Page back for history.'}
+              actionTitle={appliedCount ? 'Clear filters'
+                : isCurrentMonth ? undefined : 'Back to this month'}
+              onAction={appliedCount ? clearFilters
+                : isCurrentMonth ? undefined
+                  : () => setMonth({ y: curY, m: curM - 1 })} />
+          )
           : (<>
-              {filter === 'needs' && !organizer ? (<>
-                {visible.some((s) => !extrasFor(s).replacement
-                  || extrasFor(s).replacement?.is_mine) ? (
-                  <Text style={typography.heading}>Waiting for you</Text>
-                ) : null}
-                {visible.slice(0, showCount)
-                  .filter((s) => !extrasFor(s).replacement
-                    || extrasFor(s).replacement?.is_mine)
-                  .map((s) => (
-                    <SundayCard key={String(s.id)} s={s}
-                      extras={extrasFor(s)}
-                      canManage={canManage(s.shelter?.id)}
-                      canManageShelter={canManage}
-                      isHost={Boolean(user?.family_id && s.cook_family?.id
-                        && String(user.family_id) === String(s.cook_family.id))}
-                      isDelivery={Boolean(user?.family_id && s.delivery_family?.id
-                        && String(user.family_id) === String(s.delivery_family.id))}
-                      isVolunteer={isVolunteer} memberNames={memberNames}
-                      myFamilyName={data?.family?.name}
-                      onDone={bundle.reload} />
-                  ))}
-                {visible.some((s) => extrasFor(s).replacement
-                  && !extrasFor(s).replacement?.is_mine) ? (
-                  <Text style={typography.heading}>Substitutes</Text>
-                ) : null}
-                {visible.slice(0, showCount)
-                  .filter((s) => extrasFor(s).replacement
-                    && !extrasFor(s).replacement?.is_mine)
-                  .map((s) => (
-                    <SundayCard key={String(s.id)} s={s}
-                      extras={extrasFor(s)}
-                      canManage={canManage(s.shelter?.id)}
-                      canManageShelter={canManage}
-                      isHost={Boolean(user?.family_id && s.cook_family?.id
-                        && String(user.family_id) === String(s.cook_family.id))}
-                      isDelivery={Boolean(user?.family_id && s.delivery_family?.id
-                        && String(user.family_id) === String(s.delivery_family.id))}
-                      isVolunteer={isVolunteer} memberNames={memberNames}
-                      myFamilyName={data?.family?.name}
-                      onDone={bundle.reload} />
-                  ))}
-              </>) : visible.slice(0, showCount).map((s) => (
-                <SundayCard key={String(s.id)} s={s} extras={extrasFor(s)}
-                  canManage={canManage(s.shelter?.id)}
-                  canManageShelter={canManage}
-                  isHost={Boolean(user?.family_id && s.cook_family?.id
-                    && String(user.family_id) === String(s.cook_family.id))}
-                  isDelivery={Boolean(user?.family_id && s.delivery_family?.id
-                    && String(user.family_id) === String(s.delivery_family.id))}
-                  isVolunteer={isVolunteer} memberNames={memberNames}
-                  myFamilyName={data?.family?.name}
-                  onDone={bundle.reload} />
-              ))}
+              {visible.slice(0, Math.max(showCount,
+                visible.findIndex(isTarget) + 1)).map((s) => {
+                const card = (
+                  <SignupCard s={s} extras={extrasFor(s)}
+                    canManage={canManage(s.shelter?.id)}
+                    canManageShelter={canManage}
+                    isHost={Boolean(user?.family_id && s.cook_family?.id
+                      && String(user.family_id) === String(s.cook_family.id))}
+                    isDelivery={Boolean(user?.family_id && s.delivery_family?.id
+                      && String(user.family_id) === String(s.delivery_family.id))}
+                    isVolunteer={isVolunteer} memberNames={memberNames}
+                    myFamilyName={data?.family?.name}
+                    highlighted={isTarget(s)}
+                    onDone={bundle.reload} />
+                );
+                if (!isTarget(s)) {
+                  return <React.Fragment key={String(s.id)}>{card}</React.Fragment>;
+                }
+                return (
+                  <View key={String(s.id)}
+                    accessibilityLabel={route?.params?.from
+                      ? `Signup from ${route.params.from}`
+                      : 'Highlighted Signup'}
+                    onLayout={(e) => {
+                      const key = `${targetShiftId}:${route?.params?.resetAt ?? ''}`;
+                      if (scrolledFor.current === key) return;
+                      scrolledFor.current = key;
+                      const y = e.nativeEvent.layout.y;
+                      setTimeout(() => screenRef.current
+                        ?.scrollToOffset(y - layout.gap * 2), 60);
+                    }}
+                    style={{ borderWidth: 2, borderColor: colors.goldBright,
+                      borderRadius: 22, padding: layout.gap / 2,
+                      backgroundColor: colors.goldTint, gap: layout.gap / 2 }}>
+                    <Text style={{ fontFamily: fonts.bold,
+                      color: colors.maroon, fontSize: layout.small }}>
+                      {route?.params?.from
+                        ? `From ${route.params.from}`
+                        : 'Highlighted Signup'}
+                    </Text>
+                    {card}
+                  </View>
+                );
+              })}
               {visibleParties.map((p) => (
                 <PartyOnlyCard key={String(p.id)} party={p}
                   isVolunteer={isVolunteer} onDone={bundle.reload} />
               ))}
-              {moreError ? <Notice message={moreError} tone="error" /> : null}
-              {visible.length > showCount
-                || (!serverExhausted && fetchedCount >= 200) ? (
-                <Button variant="secondary" loading={loadingMore}
-                  title={visible.length > showCount
-                    ? `Show more Sundays (${visible.length - showCount} more loaded)`
-                    : 'Load later Sundays'}
-                  onPress={() => void (async () => {
-                    if (visible.length > showCount) {
-                      setShowCount(showCount + 30);
-                      return;
-                    }
-                    setLoadingMore(true); setMoreError(undefined);
-                    try {
-                      const page = await api.shifts(slug, {
-                        limit: 200, offset: fetchedCount,
-                      });
-                      if (page.length < 200) setServerExhausted(true);
-                      setExtraShifts((cur) => [...cur, ...page]);
-                      setShowCount(showCount + 30);
-                    } catch (e) {
-                      setMoreError(e instanceof Error ? e.message
-                        : 'Could not load later Sundays.');
-                    } finally { setLoadingMore(false); }
-                  })()} />
+              {visible.length > showCount ? (
+                <Button variant="secondary"
+                  title={`Show more Signups (${visible.length - showCount} more)`}
+                  onPress={() => setShowCount(showCount + 30)} />
               ) : null}
             </>)}
-      <TextLink title="Join a shelter waitlist"
-        onPress={() => navigation.navigate('Waitlist')} />
-      <TextLink title="Refresh" onPress={bundle.reload} />
-    </Screen>
-  );
-}
-
-export function WaitlistScreen({ route }: {
-  route?: { params?: { organizer?: boolean; shelterId?: string } };
-} = {}) {
-  const organizerMode = Boolean(route?.params?.organizer);
-  const { shelters, offline, loading: sheltersLoading } = useShelters();
-  const { data, error, loading, reload } = useAsync(
-    () => (organizerMode ? api.organizerWaitlist() : api.waitlist()),
-    [organizerMode]);
-  const visibleEntries = (data ?? []).filter((w) =>
-    !route?.params?.shelterId
-    || String(w.shelter ?? '') === String(route.params.shelterId)
-    || !w.shelter);
-  const [shelter, setShelter] = useState<Shelter | undefined>();
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [actionError, setActionError] = useState<string | undefined>();
-  const join = async () => {
-    if (!shelter) { setActionError('Pick a shelter first.'); return; }
-    if (Number(shelter.id) < 0) { setActionError('You appear to be offline. Reconnect to join the waitlist.'); return; }
-    setBusy(true); setActionError(undefined);
-    try { await api.joinWaitlist(shelter.id); setNotice(`On the waitlist for ${shelter.name}.`); await reload(); }
-    catch (e) { setActionError(e instanceof Error ? e.message : 'Could not join the waitlist.'); }
-    finally { setBusy(false); }
-  };
-  const leave = async (id: string | number, name?: string) => {
-    const ok = await confirmAction('Leave the waitlist?',
-      `Your family will leave the waitlist${name ? ` for ${name}` : ''}. You can join again any time.`,
-      'Leave waitlist');
-    if (!ok) return;
-    setBusy(true); setActionError(undefined); setNotice(undefined);
-    try {
-      await api.leaveWaitlist(id);
-      setNotice(`Left the waitlist${name ? ` for ${name}` : ''}.`);
-      await reload();
-    } catch (e) { setActionError(e instanceof Error ? e.message : 'Could not leave the waitlist.'); }
-    finally { setBusy(false); }
-  };
-  return (
-    <Screen>
-      <Text style={typography.title}>Waitlist</Text>
-      <Text style={typography.body}>
-        {organizerMode
-          ? 'Families waiting for a Sunday. Offer the next open Sunday to the family at the top, or any family here.'
-          : 'No Sunday open in the next 3 months? Join the waitlist, or cook together with another family instead. Either way your family stays in the rotation, and we will message you when a Sunday opens.'}
-      </Text>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {actionError ? <Notice message={actionError} tone="error" /> : null}
-      {loading ? <Loading /> : error ? <ErrorState message={error} onRetry={reload} />
-        : visibleEntries.length === 0
-          ? <EmptyState title={organizerMode ? 'Nobody is waiting' : 'Not on a waitlist'}
-              message={organizerMode
-                ? 'Families who join a shelter waitlist appear here.'
-                : 'Next: pick a shelter below, then Join waitlist.'} />
-          : visibleEntries.map((w) => (
-              <Card key={String(w.id)}>
-                <Text style={typography.body}>
-                  {organizerMode && w.family?.name
-                    ? `${displayName(w.family.name, 'Family')} · `
-                    : ''}{w.shelter_name ?? 'Shelter'} waitlist
-                </Text>
-                {organizerMode && w.status === 'waiting' ? (
-                  <Button title="Offer next open Sunday" variant="secondary"
-                    loading={busy}
-                    onPress={() => void (async () => {
-                      setBusy(true); setActionError(undefined);
-                      try {
-                        const result = await api.waitlistOfferNext(w.id);
-                        setNotice(result.detail
-                          ?? 'Offered the next open Sunday.');
-                        await reload();
-                      } catch (e) {
-                        setActionError(e instanceof Error ? e.message
-                          : 'Could not offer a Sunday.');
-                      } finally { setBusy(false); }
-                    })()} />
-                ) : null}
-                {w.position ? <Text style={typography.small}>Number {w.position} in line</Text> : null}
-                {w.status ? <Chip label={statusLabel(w.status)} /> : null}
-                {w.is_mine !== false
-                  && (w.status === 'waiting' || w.status === 'offered') ? (
-                  <Button title="Leave waitlist" variant="ghost" loading={busy}
-                    onPress={() => void leave(w.id, w.shelter_name)} />
-                ) : null}
-              </Card>))}
-      {organizerMode ? null : (<>
-        {sheltersLoading ? <Loading /> : (
-          <ShelterPicker shelters={shelters} selectedId={shelter?.id} onSelect={setShelter} offlineNote={offline} />
-        )}
-        <Button title="Join waitlist" onPress={join} loading={busy} />
-      </>)}
+      {sheet(plusOpen, () => { setPlusOpen(false); setPlusMode('menu'); },
+        plusMode === 'add' ? 'Add a signup'
+          : plusMode === 'generate' ? 'Generate signups' : 'Add', (<>
+        {plusMode === 'menu' ? (<>
+        {plusRow('Host a signup', 'Cook for an open Signup',
+          () => {
+            setPlusOpen(false);
+            setMonth({ y: curY, m: curM - 1 });
+            setNeedsSel(['needs_host']);
+          })}
+        {plusRow('Sign up to deliver', 'Pick up and deliver meals',
+          () => {
+            setPlusOpen(false);
+            setMonth({ y: curY, m: curM - 1 });
+            setNeedsSel(['needs_delivery']);
+          })}
+        {isOrganizer ? (<>
+          {plusRow('Add a signup', 'Create one Signup for a shelter',
+            () => setPlusMode('add'))}
+          {plusRow('Generate signups',
+            'Next 12 weeks for all shelters',
+            () => setPlusMode('generate'))}
+        </>) : null}
+        </>) : plusMode === 'add' ? (<>
+          <ShelterPicker
+            shelters={(organizerShelters.data ?? []).filter(
+              (sh) => sh.is_active !== false && canManage(sh.id))}
+            selectedId={addShelter?.id}
+            onSelect={setAddShelter} />
+          <TextField required label="Date (YYYY-MM-DD)" value={addDate}
+            onChangeText={setAddDate} autoCapitalize="none"
+            placeholder="2026-12-27" />
+          <TextField label="Meals needed (optional, defaults to shelter)"
+            value={addMeals} onChangeText={setAddMeals}
+            keyboardType="number-pad" />
+          {addNotice ? <Notice message={addNotice} tone="success" /> : null}
+          {addError ? <Notice message={addError} tone="error" /> : null}
+          <Button title="Add Signup" loading={addBusy}
+            onPress={() => void addSignup()} />
+          <Button title="Back" variant="ghost"
+            onPress={() => setPlusMode('menu')} />
+        </>) : (<>
+          <GenerateSignupsButton onDone={() => bundle.reload()} />
+          <Button title="Back" variant="ghost"
+            onPress={() => setPlusMode('menu')} />
+        </>)}
+      </>))}
+      {sheet(filterOpen, () => setFilterOpen(false),
+        'Filter & sort', (<>
+          {sectionLabel('Match')}
+          {chipRow([['all', 'All filters (AND)'],
+            ['any', 'Any filter (OR)']], [matchMode],
+            (v) => setMatchMode(v as 'all' | 'any'))}
+          {sectionLabel('Needs / status')}
+          {chipRow(NEEDS_OPTIONS, needsSel,
+            (v) => toggleIn(needsSel, v as NeedsKey, setNeedsSel))}
+          {sectionLabel('Mine')}
+          {chipRow(MINE_OPTIONS, mineSel,
+            (v) => toggleIn(mineSel, v as MineKey, setMineSel))}
+          {sectionLabel('When')}
+          {chipRow(WHEN_OPTIONS, whenSel,
+            (v) => toggleIn(whenSel, v as WhenKey, setWhenSel))}
+          {shelters.length > 1 ? (<>
+            {sectionLabel('Shelter')}
+            {chipRow(shelters, shelterSel,
+              (v) => toggleIn(shelterSel, v, setShelterSel))}
+          </>) : null}
+          {sectionLabel('Sort by')}
+          {chipRow(SORT_OPTIONS, [sortKey],
+            (v) => setSortKey(v as SortKey))}
+          {chipRow([['asc', sortKey === 'date'
+            ? 'Soonest first ↑' : 'Ascending ↑'],
+            ['desc', sortKey === 'date'
+              ? 'Latest first ↓' : 'Descending ↓']], [sortDir],
+            (v) => setSortDir(v as 'asc' | 'desc'))}
+          <View style={{ flexDirection: 'row', gap: layout.gap }}>
+            <View style={{ flex: 1 }}>
+              <Button variant="secondary" title="Clear all"
+                onPress={clearFilters} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button title="Show results"
+                onPress={() => setFilterOpen(false)} />
+            </View>
+          </View>
+        </>))}
     </Screen>
   );
 }
 
 export function MenuPartyCardScreen(
-  { route }: { route: { params?: { shiftId?: string | number } } },
+  { route }: { route: { params?: { shiftId?: string | number;
+    section?: 'menu' | 'supplies' | 'contributions' } } },
 ) {
   const shiftId = route.params?.shiftId;
+  const section = route.params?.section;
   const menus = useAsync(() => api.menus(shiftId), [shiftId]);
   const shift = useAsync(
     () => (shiftId ? api.shift(shiftId) : Promise.resolve(undefined)),
@@ -1333,6 +1978,9 @@ export function MenuPartyCardScreen(
   const [newSupplies, setNewSupplies] = useState('');
   const [newPrepSteps, setNewPrepSteps] = useState('');
   const [adding, setAdding] = useState(false);
+  const [claimQty, setClaimQty] = useState<Record<string, string>>({});
+  const myFamily = useAsync(
+    () => api.myFamily().catch(() => undefined), []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -1362,7 +2010,7 @@ export function MenuPartyCardScreen(
       setNewName(''); setNewDescription(''); setNewIngredients('');
       setNewSupplies(''); setNewPrepSteps(''); setNewPrepTime('');
       setShowAdd(false);
-      setNotice(`Added “${item.name}” to the menu list and selected it for this Sunday. Tap Save to confirm.`);
+      setNotice(`Added “${item.name}” to the menu list and selected it for this Signup. Tap Save to confirm.`);
       await menus.reload();
     } catch (e) {
       const body = (e as { body?: { item?: { id: string | number; name?: string } } })?.body;
@@ -1377,7 +2025,7 @@ export function MenuPartyCardScreen(
     } finally { setAdding(false); }
   };
   const save = async () => {
-    if (!shiftId) { setError('Open this from your Sunday to choose its menu.'); return; }
+    if (!shiftId) { setError('Open this from your Signup to choose its menu.'); return; }
     if (!current.length && !custom.trim()) {
       setError('Pick at least one menu item, or write your own menu.'); return;
     }
@@ -1387,13 +2035,13 @@ export function MenuPartyCardScreen(
     }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      const saved = await api.setSundayMenu(shiftId, {
+      const saved = await api.setSignupMenu(shiftId, {
         menu_item_ids: current, custom_menu: custom.trim() || undefined,
         custom_serves: custom.trim() ? Number(customServes) : undefined,
       });
       setSelected((saved.menu_items ?? []).map(String));
       setCustom('');
-      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Sunday and invite card.`);
+      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Signup and invite card.`);
       await shift.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the menu.');
@@ -1414,10 +2062,10 @@ export function MenuPartyCardScreen(
         disabled={!selectedCount}
         onPress={() => void save()} />
     )}>
-      <Text style={typography.title}>Menu for your Sunday</Text>
+      <Text style={typography.title}>Menu for your Signup</Text>
       {shift.data ? (
         <Text style={typography.body}>
-          {formatDate(shift.data.date)} · {shift.data.shelter?.name ?? 'Sunday service'}
+          {formatDate(shift.data.date)} · {shift.data.shelter?.name ?? 'Signup'}
           {shift.data.meals_needed ? ` · ${shift.data.meals_needed} meals` : ''}
         </Text>
       ) : null}
@@ -1431,6 +2079,120 @@ export function MenuPartyCardScreen(
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {shift.data && shiftId ? (
+        <Card>
+          <Text style={typography.heading}>Menu and supplies{section === 'supplies' ? ' · supplies below' : section === 'contributions' ? ' · contributions' : ''}</Text>
+          {section && section !== 'menu' ? (
+            <Notice message={section === 'supplies'
+              ? 'You opened supplies for this Signup. Claim lines under Claim supplies below.'
+              : 'You opened contributions for this Signup. Payment details are in this card when shared with the team.'} />
+          ) : null}
+          <Text style={typography.small}>
+            {shift.data.menu_mode === 'in_app'
+              ? 'Menu and supplies are set in the app. Contributors can claim supplies below.'
+              : shift.data.menu_mode === 'outside_app'
+                ? 'The host is handling menu and supplies outside the app.'
+                : 'The host has not decided yet. No menu is set automatically.'}
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Chip label="Set menu in the app"
+              selected={shift.data.menu_mode === 'in_app'}
+              onPress={() => void api.setSignupMenu(shiftId,
+                { menu_mode: 'in_app' })
+                .then(() => shift.reload())
+                .catch((e) => setError(e instanceof Error
+                  ? e.message : 'Only the host can decide this.'))} />
+            <Chip label="Handle outside the app"
+              selected={shift.data.menu_mode === 'outside_app'}
+              onPress={() => void api.setSignupMenu(shiftId,
+                { menu_mode: 'outside_app' })
+                .then(() => shift.reload())
+                .catch((e) => setError(e instanceof Error
+                  ? e.message : 'Only the host can decide this.'))} />
+          </View>
+          {shift.data.payment_handles ? (
+            <Text style={typography.body}>
+              {`Pay ${shift.data.payment_handles.host_family} for supplies`
+                + (shift.data.payment_handles.display_name
+                  ? ` (${shift.data.payment_handles.display_name})` : '')
+                + [shift.data.payment_handles.zelle
+                    ? `\nZelle: ${shift.data.payment_handles.zelle}` : '',
+                   shift.data.payment_handles.venmo
+                    ? `\nVenmo: ${shift.data.payment_handles.venmo}` : '',
+                   shift.data.payment_handles.paypal
+                    ? `\nPayPal: ${shift.data.payment_handles.paypal}` : '',
+                  ].join('')}
+            </Text>
+          ) : shift.data.contribute_cta ? (
+            <Text style={typography.small}>
+              {shift.data.contribute_cta.message}
+            </Text>
+          ) : null}
+        </Card>
+      ) : null}
+      {shift.data?.menu_mode === 'in_app'
+        && shift.data.supplies_checklist?.length && shiftId ? (
+        <Card>
+          <Text style={typography.heading}>Claim supplies</Text>
+          <Text style={typography.small}>
+            Claim part or all of a line. First come, first listed.
+          </Text>
+          {shift.data.supplies_checklist.map((line) => (
+            <View key={line.key} style={{ gap: 4 }}>
+              <Text style={typography.body}>{line.label}</Text>
+              {(line.claims ?? []).map((c) => (
+                <View key={c.id}
+                  style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Text style={typography.small}>
+                    {`${c.family_name}${c.quantity ? ` · ${c.quantity}` : ''}`
+                      + (c.status === 'brought' ? ' · brought' : '')}
+                  </Text>
+                  {String(c.family_id) === String(myFamily.data?.id) ? (<>
+                    {c.status !== 'brought' ? (
+                      <TextLink title="Brought" onPress={() => void api
+                        .supplyClaimAction(shiftId, c.id, 'brought')
+                        .then(() => shift.reload())
+                        .catch((e) => setError(e instanceof Error
+                          ? e.message : 'Could not update claim.'))} />
+                    ) : null}
+                    <TextLink title="Release" onPress={() => void api
+                      .supplyClaimAction(shiftId, c.id, 'release')
+                      .then(() => shift.reload())
+                      .catch((e) => setError(e instanceof Error
+                        ? e.message : 'Could not release claim.'))} />
+                  </>) : null}
+                </View>
+              ))}
+              {shift.data?.is_team_member ? (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <TextField label="Quantity you will bring"
+                      value={claimQty[line.key] ?? ''}
+                      placeholder="e.g. 2 kg, half, 10 trays"
+                      onChangeText={(v) => setClaimQty(
+                        (q) => ({ ...q, [line.key]: v }))} />
+                  </View>
+                  <Button title="Claim" variant="secondary"
+                    onPress={() => void api.claimSupply(
+                      shiftId, line.key, claimQty[line.key] ?? '')
+                      .then(() => shift.reload())
+                      .catch((e) => setError(e instanceof Error
+                        ? e.message : 'Could not claim supplies.'))} />
+                </View>
+              ) : null}
+            </View>
+          ))}
+        </Card>
+      ) : null}
+      {shift.data?.supplies_checklist?.length && shiftId ? (
+        <SuppliesChecklist lines={shift.data.supplies_checklist}
+          onToggle={(key, checked) => {
+            void api.setSupplyCheck(shiftId, key, checked)
+              .then(() => shift.reload())
+              .catch((e) => setError(
+                e instanceof Error ? e.message : 'Could not save that tick.'));
+          }} />
+      ) : null}
       <TextField label="Search menu" value={menuQuery}
         onChangeText={setMenuQuery} placeholder="e.g. rajma, salad, pizza" />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -1450,7 +2212,7 @@ export function MenuPartyCardScreen(
                 <Text style={typography.heading}>{m.name ?? 'Menu'}</Text>
                 <RecipeDetails item={m} meals={shift.data?.meals_needed} />
                 <Chip selected={current.includes(String(m.id))}
-                  label={current.includes(String(m.id)) ? 'Selected — tap to remove' : 'Select for this Sunday'}
+                  label={current.includes(String(m.id)) ? 'Selected — tap to remove' : 'Select for this Signup'}
                   onPress={() => toggle(String(m.id))} />
               </Card>))}
       {showAdd ? (
@@ -1459,7 +2221,7 @@ export function MenuPartyCardScreen(
           <Text style={typography.small}>
             Saved to the menu list for everyone to reuse.
           </Text>
-          <TextField label="Item name" value={newName} onChangeText={setNewName}
+          <TextField required label="Item name" value={newName} onChangeText={setNewName}
             placeholder="e.g. Paneer Butter Masala" />
           <Text style={typography.small}>Category</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -1472,10 +2234,10 @@ export function MenuPartyCardScreen(
           <TextField label="Description (optional)" value={newDescription}
             onChangeText={setNewDescription}
             placeholder="e.g. Mild, no onion/garlic" />
-          <TextField label="Serves about how many meals each time? (required)"
+          <TextField required label="Serves about how many meals each time?"
             value={newServes}
             onChangeText={setNewServes} keyboardType="numeric"
-            hint="Quantities below are for making it once; the app scales them to the Sunday's meals." />
+            hint="Quantities below are for making it once; the app scales them to the Signup's meals." />
           <TextField label="Prep time in minutes (optional)" value={newPrepTime}
             onChangeText={setNewPrepTime} keyboardType="numeric" />
           <TextField label="Ingredients (optional)" value={newIngredients}
@@ -1487,7 +2249,7 @@ export function MenuPartyCardScreen(
           <TextField label="Prep steps (optional)" value={newPrepSteps}
             onChangeText={setNewPrepSteps} multiline
             placeholder="How to cook it, step by step" />
-          <Button title="Add and select for this Sunday" variant="secondary"
+          <Button title="Add and select for this Signup" variant="secondary"
             loading={adding} onPress={() => void addItem()} />
           <Button title="Cancel" variant="ghost"
             onPress={() => setShowAdd(false)} />
@@ -1500,7 +2262,7 @@ export function MenuPartyCardScreen(
         value={custom} onChangeText={setCustom}
         placeholder="e.g. Pizza and salad from a restaurant" />
       {custom.trim() ? (
-        <TextField label="Serves about how many meals each time? (required)"
+        <TextField required label="Serves about how many meals each time?"
           value={customServes} onChangeText={setCustomServes}
           keyboardType="numeric" />
       ) : null}
@@ -1517,19 +2279,50 @@ export function MenuPartyCardScreen(
   );
 }
 
+/** App version row + over-the-air update check. Most fixes arrive
+ * OTA on this build's channel; no store update needed. */
+function ReleaseCard() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | undefined>();
+  const [downloaded, setDownloaded] = useState(false);
+  return (
+    <Card>
+      <ListRow icon="information-circle" title="App version"
+        subtitle={`Version ${APP_VERSION} · `
+          + `${TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK}. `
+          + 'Most updates arrive automatically.'}
+        onPress={() => void (async () => {
+          setBusy(true); setMessage(undefined);
+          const result = await checkForOtaUpdate();
+          setMessage(result.message);
+          setDownloaded(result.kind === 'downloaded');
+          setBusy(false);
+        })()} />
+      {busy ? <Loading label="Checking for updates…" /> : null}
+      {downloaded ? (
+        <Button title="Restart now to apply update"
+          onPress={() => void restartForUpdate()} />
+      ) : null}
+      {message ? <Notice message={message} /> : null}
+    </Card>
+  );
+}
+
 /**
- * Profile split into Family / Shelters / History sections (one
- * screen, segmented) instead of a stack of equal buttons leading
- * to three more lists. Each section shows its summary inline and
- * has one gold primary action; account/organizer links are text.
+ * Profile = me + my family (Dec 28 IA): one scroll, grouped rows
+ * with live summaries, same layout for organizer and volunteer.
+ * Organizer adds only the view switch in the header; program and
+ * channel settings live in Manage > Setup, so volunteer view is
+ * exactly what volunteers see.
  */
 export function ProfilePrivacyScreen() {
   const navigation = useNav();
   const {
-    user, signOut, currentProgram, isSupervisor, isCoordinator,
-    isVolunteer, hasFamily, rolePrograms,
+    user, signOut, currentProgram, isVolunteer, hasFamily,
+    rolePrograms, viewMode, setViewMode, actualIsOrganizer,
+    refreshSession, setCurrentProgram,
   } = useAuth();
-  const [section, setSection] = useState<'family' | 'shelters' | 'history'>('family');
+  const [inviteOpen, setInviteOpen] = useState(false);
   const family = useAsync(
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
@@ -1545,6 +2338,7 @@ export function ProfilePrivacyScreen() {
     () => (slug && hasFamily
       ? api.myWhatsAppMessages(slug) : Promise.resolve(undefined)),
     [slug, hasFamily]);
+  const pushPrefs = useAsync(() => api.notificationPreferences(), []);
   // Returning from My shelters must show the shelter just joined.
   const mappingsLoaded = useRef(false);
   useEffect(() => {
@@ -1552,213 +2346,154 @@ export function ProfilePrivacyScreen() {
   }, [mappings.data]);
   useFocusEffect(useCallback(() => {
     if (mappingsLoaded.current) void mappings.reload();
+    void whatsapp.reload();
+    void pushPrefs.reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, isVolunteer]));
   const joined = (mappings.data ?? []).filter((m) => m.joined ?? m.is_active);
-  const mainMapping = joined.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
   const totals = history.data?.totals;
-  const recent = groupOffers((history.data?.programs ?? [])
-    .flatMap((p) => p.past_shifts)).slice(0, 3);
+  const members = family.data?.members ?? [];
+  const autoOn = Boolean(family.data?.auto_scheduling
+    ?.auto_scheduling_enabled);
+  const canInvite = hasFamily
+    && !members.some((m) => m.is_minor && m.phone && user?.phone
+      && m.phone.replace(/\D/g, '') === user.phone.replace(/\D/g, ''));
+  const headerSubtitle = [
+    user?.phone,
+    currentProgram
+      ? `${currentProgram.brand_name ?? currentProgram.name} · `
+        + organizerLabel(currentProgram)
+      : null,
+  ].filter(Boolean).join('\n');
 
   return (
     <Screen>
       <Text style={typography.title}>Profile</Text>
-      <Card>
-        <Text style={typography.body}>
-          {user?.name ?? 'Signed in'}{user?.phone ? ` · ${user.phone}` : ''}
-        </Text>
-        {currentProgram ? (
+      <OnboardingResumeCard />
+      <ProfilePictureCard compact
+        name={user?.name ?? 'Annalakshmi volunteer'}
+        pictureUrl={user?.profile_picture_url}
+        subtitle={headerSubtitle || undefined}
+        onChanged={refreshSession}>
+        {actualIsOrganizer ? (<>
           <Text style={typography.small}>
-            {currentProgram.brand_name ?? currentProgram.name} · {organizerLabel(currentProgram)}
+            {viewMode === 'volunteer'
+              ? 'You are seeing the simple volunteer view. '
+                + 'Your organizer access is unchanged.'
+              : 'See exactly what volunteers see, without '
+                + 'losing organizer access.'}
           </Text>
-        ) : null}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Chip label="Organizer view"
+              selected={viewMode === 'organizer'}
+              onPress={() => setViewMode('organizer')} />
+            <Chip label="Volunteer view"
+              selected={viewMode === 'volunteer'}
+              onPress={() => setViewMode('volunteer')} />
+          </View>
+        </>) : null}
         {rolePrograms.length > 1 ? (
-          <Text style={typography.small}>
-            Your roles elsewhere: {rolePrograms
-              .filter((p) => p.slug !== currentProgram?.slug)
-              .map((p) => `${p.brand_name ?? p.name} (${organizerLabel(p)})`)
-              .join(' · ')}
-          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {rolePrograms.map((p) => (
+              <Chip key={p.slug}
+                label={`${p.brand_name ?? p.name} (${organizerLabel(p)})`}
+                selected={p.slug === currentProgram?.slug}
+                onPress={() => setCurrentProgram(p)} />
+            ))}
+          </View>
         ) : null}
-      </Card>
-      {rolePrograms.length > 1 ? <ProgramSwitcher /> : null}
-      <FilterRow value={section} onChange={setSection} options={[
-        ['family', 'Family'], ['shelters', 'Shelters'], ['history', 'History'],
-      ]} />
-      {section === 'family' ? (
+      </ProfilePictureCard>
+
+      <Eyebrow>My family</Eyebrow>
+      {hasFamily ? (<>
+        <ListRow icon="people" title="Family members"
+          subtitle={family.loading ? 'Loading…'
+            : family.error ? `Family profile: ${family.error}`
+            : members.length
+              ? `${members.length} ${plural(members.length, 'member', 'members')} · `
+                + members.map((m) => m.name).join(', ')
+              : 'Add members, children under 18'}
+          onPress={() => navigation.navigate('FamilyProfile',
+            { section: 'members' })} />
+        <ListRow icon="home" title="Family details"
+          subtitle="Family name, home address, payment handles"
+          onPress={() => navigation.navigate('FamilyProfile',
+            { section: 'family' })} />
+        {canInvite ? (
+          <ListRow icon="person-add" title="Invite a family member"
+            subtitle="Share a link so they join your family group"
+            onPress={() => setInviteOpen((open) => !open)} />
+        ) : null}
+        {canInvite && inviteOpen ? <FamilyInviteShareCard /> : null}
+      </>) : (
         <Card>
-          <Text style={typography.heading}>Family</Text>
-          {hasFamily
-            ? (family.loading ? <Loading />
-              : family.error
-                ? <Text style={typography.small}>Family profile: {family.error}</Text>
-                : (<>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit ${family.data?.name ?? 'family'} profile`}
-                      onPress={() => navigation.navigate('FamilyProfile')}>
-                      <Text style={typography.body}>
-                        {family.data?.name ?? 'Family'} — Edit ›
-                        {family.data?.members?.length
-                          ? ` · ${family.data.members.length} ${plural(family.data.members.length, 'member', 'members')}` : ''}
-                      </Text>
-                    </Pressable>
-                    {(family.data?.members ?? []).map((m) => (
-                      <Text key={String(m.id ?? m.name)} style={typography.small}>
-                        {m.name}{m.is_primary ? ' · primary' : ''}
-                        {m.is_minor ? ' · under 18' : ''}
-                      </Text>
-                    ))}
-                    {[family.data?.city, family.data?.area].filter(Boolean).length ? (
-                      <Text style={typography.small}>
-                        {[family.data?.city, family.data?.area]
-                          .filter(Boolean).join(' · ')}
-                      </Text>
-                    ) : null}
-                  </>))
-            : (
-              <Text style={typography.small}>
-                No family profile on this account.
-                {' Add your family to volunteer.'}
-              </Text>
-            )}
-          {hasFamily ? (
-            <ListRow title="WhatsApp messages"
-              subtitle={whatsapp.loading ? 'Loading…'
-                : whatsapp.error ? "Couldn't load. Tap to check in family profile."
-                : whatsapp.data?.enabled
-                  ? 'On. Sign-in codes always arrive.'
-                  : 'Off. Sign-in codes still arrive.'}
-              onPress={() => navigation.navigate('FamilyProfile')} />
-          ) : null}
-          <Button title={hasFamily || isVolunteer
-            ? 'Edit family, members and privacy' : 'Add a family to volunteer'}
-            onPress={() => navigation.navigate(
-              hasFamily || isVolunteer ? 'FamilyProfile' : 'JoinProgram')} />
           <Text style={typography.small}>
-            Who sees what: your address and phone are visible only to
-            your lead and shelter organizers and that Sunday&apos;s
-            cooking and delivering families. Date of birth stays
-            private unless you turn sharing on. Children under 18 are
-            never shown publicly. A host family&apos;s address is
-            shared only after they accept a family who asked to join.
+            No family profile on this account. Add your family to
+            volunteer.
           </Text>
+          <Button title="Add a family to volunteer"
+            onPress={() => navigation.navigate('JoinProgram')} />
         </Card>
+      )}
+
+      <Eyebrow>My serving</Eyebrow>
+      <ListRow icon="home" title="My shelters"
+        subtitle={!isVolunteer
+          ? 'Add your family as volunteers first'
+          : mappings.loading ? 'Loading…'
+          : mappings.error ? mappings.error
+          : joined.length
+            ? `Shelters we serve: ${joined
+              .map((x) => x.shelter_name).join(', ')}`
+            : 'Select a nearby shelter'}
+        onPress={() => navigation.navigate(
+          isVolunteer ? 'MyShelters' : 'JoinProgram')} />
+      {isVolunteer ? (
+        <ListRow icon="repeat" title="Auto-scheduling"
+          subtitle={family.loading ? 'Loading…'
+            : autoOn
+              ? `On${joined.length ? ` · ${joined
+                .map((x) => x.shelter_name).join(', ')}` : ''}. `
+                + 'We invite you when a Signup needs a family.'
+              : 'Off. Turn on to get invites when a Signup '
+                + 'needs a family.'}
+          badgeCount={autoOn ? 1 : 0}
+          badgeLabel="Auto-scheduling on"
+          onPress={() => navigation.navigate('MyShelters')} />
       ) : null}
-      {section === 'shelters' ? (
-        <>
-          <Card>
-            <Text style={typography.heading}>Shelters</Text>
-            {!isVolunteer ? (
-              <Text style={typography.small}>
-                Add your family as volunteers first, then join
-                shelters to serve at.
-              </Text>
-            ) : mappings.loading ? <Loading />
-              : mappings.error
-                ? <Text style={typography.small}>{mappings.error}</Text>
-                : joined.length === 0
-                  ? <Text style={typography.small}>
-                      No shelter joined yet. Join one to serve
-                      there, or pick an open Sunday yourself. An
-                      organizer sets your main shelter; your
-                      family turns auto-scheduling on or off.
-                    </Text>
-                  : joined.map((m) => (
-                    <ListRow key={String(m.id)} title={m.shelter_name}
-                      onPress={() => navigation.navigate('Tabs', {
-                        screen: 'Shifts',
-                        params: { filter: 'upcoming',
-                          shelterId: String(m.shelter_id) },
-                      })}
-                      subtitle={[m.shelter_city, m.shelter_area]
-                        .filter(Boolean).join(' · ')
-                        + ((m.is_main_shelter || m.is_main
-                            || m.main_shelter)
-                          ? ' · main shelter (set by an organizer)'
-                          : '')} />
-                  ))}
-            <Button title={joined.length
-                ? 'Join or leave shelters' : 'Join a shelter'}
-              onPress={() => navigation.navigate(
-                isVolunteer ? 'MyShelters' : 'JoinProgram')} />
-            <TextLink title="Shelter waitlist"
-              onPress={() => navigation.navigate('Waitlist')} />
-          </Card>
-          {isVolunteer ? (
-            <AutoSchedulingStatusCard
-              info={family.data?.auto_scheduling}
-              mainShelterName={mainMapping?.shelter_name
-                ?? mainShelterOf(family.data?.auto_scheduling,
-                  family.data).name}
-              joinedShelterNames={joined.map((m) => m.shelter_name)}
-              lastCookingPartyDate={lastSuccessfulCookingPartyDate({
-                serviceRecords: (history.data?.programs ?? [])
-                  .flatMap((entry) => entry.service_records),
-                pastOffers: (history.data?.programs ?? [])
-                  .flatMap((entry) => entry.past_shifts),
-              })}
-              programSlug={slug}
-              onChanged={async () => {
-                await family.reload(); await mappings.reload();
-              }}
-              onJoinShelter={() => navigation.navigate('MyShelters')} />
-          ) : null}
-        </>
+      <ListRow icon="ribbon" title="Service history"
+        subtitle={!hasFamily
+          ? 'Appears here once your family serves'
+          : history.loading ? 'Loading…'
+          : history.error ? history.error
+          : totals
+            ? `${totals.service_records} `
+              + `${plural(totals.service_records, 'Signup', 'Signups')} served · `
+              + `${totals.meals_served} meals · `
+              + `${totals.services_last_12m} in the last 12 months`
+            : 'No history yet'}
+        onPress={() => navigation.navigate('MyHistory')} />
+
+      <Eyebrow>My settings</Eyebrow>
+      <ListRow icon="notifications" title="Notifications"
+        subtitle={`Push ${pushPrefs.loading ? '…'
+            : pushPrefs.data?.push_enabled ? 'on' : 'off'} · `
+          + `WhatsApp ${whatsapp.loading ? '…'
+            : whatsapp.data?.enabled ? 'on' : 'off'}. `
+          + 'Sign-in codes always arrive.'}
+        onPress={() => navigation.navigate('NotificationSettings')} />
+      {hasFamily ? (
+        <ListRow icon="lock-closed" title="My privacy choices"
+          subtitle="Hide my number, do not tag me. Only you can change these."
+          onPress={() => navigation.navigate('FamilyProfile',
+            { section: 'privacy' })} />
       ) : null}
-      {section === 'history' ? (
-        <Card>
-          <Text style={typography.heading}>History</Text>
-          {!hasFamily ? (
-            <Text style={typography.small}>
-              Service history appears here once your family serves.
-            </Text>
-          ) : history.loading ? <Loading />
-            : history.error
-              ? <Text style={typography.small}>{history.error}</Text>
-              : totals ? (<>
-                  <Text style={typography.body}>
-                    {totals.service_records}{' '}
-                    {plural(totals.service_records, 'Sunday', 'Sundays')} served ·{' '}
-                    {totals.meals_served} meals · {totals.services_last_12m} in
-                    the last 12 months · {totals.upcoming} upcoming
-                  </Text>
-                  {recent.map((group) => (
-                    <Text key={group.key} style={typography.small}>
-                      {formatDate(group.date)}
-                      {group.shelterNames.length
-                        ? ` · ${group.shelterNames.join(' + ')}` : ''}
-                      {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
-                      {group.roles.length
-                        ? ` · ${group.roles.map((role) => roleLabel(role)).join(' · ')}`
-                        : ''}
-                    </Text>
-                  ))}
-                </>)
-              : <Text style={typography.small}>No history yet.</Text>}
-          <Button title="See full service history"
-            onPress={() => navigation.navigate('MyHistory')} />
-          <TextLink title="My upcoming Sundays"
-            onPress={() => navigation.navigate('Tabs',
-              { screen: 'Shifts', params: { filter: 'mine' } })} />
-        </Card>
-      ) : null}
-      <TextLink title="Change phone number (WhatsApp verified)"
+      <ListRow icon="call" title="Change phone number"
+        subtitle="Verified with a WhatsApp code to the new number"
         onPress={() => navigation.navigate('PhoneChange')} />
-      {(isSupervisor || isCoordinator) ? (
-        <TextLink title="Manage shelters, Sundays and volunteers"
-          onPress={() => navigation.navigate('Tabs', { screen: 'Manage' })} />
-      ) : null}
-      {isSupervisor ? (<>
-        <TextLink title="Annalakshmi settings"
-          onPress={() => navigation.navigate('ProgramSettings')} />
-        <TextLink title="WhatsApp / Facebook / Instagram settings"
-          onPress={() => navigation.navigate('ChannelSettings')} />
-        <TextLink title="Add a shelter (setup)"
-          onPress={() => navigation.navigate('ShelterEdit', {})} />
-      </>) : null}
-      <TextLink danger title="Sign out" onPress={async () => {
+
+      <ReleaseCard />
+      <Button title="Sign out" variant="secondary" onPress={async () => {
         if (await confirmAction('Sign out?', 'You will need a WhatsApp code to sign in again.', 'Sign out')) {
           void signOut();
         }

@@ -229,28 +229,35 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         self.assertIn(resp.status_code, (200, 201), resp.data)
         self.assertTrue(ShelterVolunteer.objects.filter(
             shelter=self.shelter_a2, family=family, is_active=True).exists())
-        # Family profile + consents update (FB/IG no longer collected).
+        # Family profile + privacy opt-outs (FB/IG/DOB not collected).
+        # Legacy city/area/contact_email from old clients are
+        # ignored on PATCH, never stored or echoed back.
         resp = self.client.patch("/api/v1/families/me/", {
             "name": "Phone Only Family", "city": "Bothell",
+            "area": "Bothell",
             "contact_email": "family@example.org"}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["contact_email"], "family@example.org")
+        self.assertEqual(resp.data["name"], "Phone Only Family")
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, resp.data)
         resp = self.client.patch(
             f"/api/v1/families/me/members/{member.id}/", {
                 "facebook_id": "fb.phoneonly", "instagram_id": "@phoneonly",
-                "consents": {"social_tagging": True, "photo": True}},
+                "consents": {"hide_phone": True, "no_tagging": True,
+                             "photo": True, "birthday": True}},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertNotIn("facebook_id", resp.data)
         self.assertNotIn("instagram_id", resp.data)
         granted = {c["kind"] for c in resp.data["consents"] if c["granted"]}
-        self.assertEqual(granted, {"social_tagging", "photo"})
+        self.assertEqual(granted, {"hide_phone", "no_tagging"})
         resp = self.client.post(
             f"/api/v1/families/me/members/{member.id}/consents/",
-            {"birthday": True, "photo": False}, format="json")
+            {"hide_phone": False, "birthday": True, "photo": False},
+            format="json")
         self.assertEqual(resp.status_code, 200)
         granted = {c["kind"] for c in resp.data if c["granted"]}
-        self.assertEqual(granted, {"social_tagging", "birthday"})
+        self.assertEqual(granted, {"no_tagging"})
         # Direct member phone edit is refused: verified flow only.
         resp = self.client.patch(
             f"/api/v1/families/me/members/{member.id}/",
@@ -294,9 +301,9 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         self.assertEqual((log.old_phone, log.new_phone),
                          ("+14255553099", "+14255553098"))
         self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255553098", template="phone_change").exists())
+            phone="+14255553098", template="account_update").exists())
         self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255553099", template="phone_change").exists())
+            phone="+14255553099", template="account_update").exists())
         # Login with the new number: same account, same family/history.
         backdate_otp()
         resp = self.login_via_api("+14255553098")

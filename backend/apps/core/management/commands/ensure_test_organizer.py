@@ -22,7 +22,7 @@ class Command(BaseCommand):
     help = "Create/promote the 555-555-5555 test organizer (staging/local only)."
 
     def handle(self, *args, **options):
-        if getattr(settings, "APP_ENVIRONMENT", "") == "production":
+        if getattr(settings, "APP_ENVIRONMENT", "") in ("beta", "production"):
             raise CommandError(
                 "Refusing: test organizer must never exist in production.")
         from apps.accounts.models import User

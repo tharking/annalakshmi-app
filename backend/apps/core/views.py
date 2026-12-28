@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.families.models import Family
 from apps.recognition.services import award_rankings
 from apps.shelters.models import Shelter
-from apps.shifts.models import ServiceRecord, Shift, ShiftOffer, WaitlistEntry
+from apps.shifts.models import ServiceRecord, Shift, ShiftOffer
 from apps.shifts.services import rank_families
 
 
@@ -23,8 +23,6 @@ def dashboard(request):
         "family_count": Family.objects.filter(is_active=True).count(),
         "open_shifts": Shift.objects.filter(status=Shift.Status.OPEN, date__gte=today, primary_shift__isnull=True).count(),
         "pending_offers": ShiftOffer.objects.filter(status=ShiftOffer.Status.OFFERED).count(),
-        "waitlist_count": WaitlistEntry.objects.filter(
-            status=WaitlistEntry.Status.WAITING).count(),
         "services_12m": ServiceRecord.objects.filter(
             verified=True, service_date__gte=today.replace(year=today.year - 1)).count()
         if today.month != 2 or today.day != 29 else 0,
@@ -83,6 +81,15 @@ def privacy_policy(request):
 
 def terms_of_use(request):
     return render(request, "core/terms.html")
+
+
+def app_config(request):
+    """Public release/compatibility config (no user data): track,
+    beta invite-only, min/latest app version, feature flags.
+    The app checks this on launch; see docs/release-tracks.md."""
+    from .release import app_config_payload
+
+    return JsonResponse(app_config_payload())
 
 
 def healthz(request):

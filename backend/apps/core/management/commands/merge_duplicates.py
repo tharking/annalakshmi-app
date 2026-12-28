@@ -1,8 +1,8 @@
-"""Merge same-name volunteers; link same-Sunday cooks into parties.
+"""Merge same-name volunteers; link same-Signup cooks into parties.
 
 Kamal, Dec 20, 2026: too many volunteers share a name and are
 likely the same person, so merge them; and several people mapped
-to the same Sunday likely cooked together in a party that served
+to the same Signup likely cooked together in a party that served
 multiple shelters, so link them.
 
     python manage.py merge_duplicates [--program sewa-annalakshmi]
@@ -32,7 +32,7 @@ Party linking:
 - Each family's existing service record is linked to the party
   (shelter and meals unchanged), so party service counts for
   everyone and no history is duplicated. Shelters served that
-  Sunday are listed in the party notes.
+  Signup are listed in the party notes.
 - Records already linked to a real party are never stolen; a date
   whose records point at several different parties is left alone.
 
@@ -81,7 +81,7 @@ def merge_key(name):
 
 class Command(BaseCommand):
     help = ("Merge same-full-name volunteer families (multi-phone "
-            "kept + flagged for Core) and link same-Sunday cooks "
+            "kept + flagged for Core) and link same-Signup cooks "
             "into cooking parties. Counts only.")
 
     def add_arguments(self, parser):
@@ -215,7 +215,7 @@ class Command(BaseCommand):
                 member.delete()
                 self.counts["duplicate_members_folded"] += 1
 
-    # -- same-Sunday party linking ----------------------------------------
+    # -- same-Signup party linking ----------------------------------------
 
     def _organizer_family_ids(self, program):
         from apps.programs.models import ProgramSupervisor
@@ -281,7 +281,7 @@ class Command(BaseCommand):
                     date=date,
                     capacity_guests=max(8, len(family_ids) - 1),
                     status=CookingParty.Status.COMPLETED,
-                    notes=(f"{marker}. Same-Sunday cooks linked as one "
+                    notes=(f"{marker}. Same-Signup cooks linked as one "
                            f"party ({SOURCE}); shelters served: "
                            + ", ".join(shelters) + "."))
                 self.counts["parties_created"] += 1
