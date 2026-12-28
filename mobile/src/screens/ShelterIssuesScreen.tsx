@@ -17,6 +17,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { formatDate } from '../utils/format';
 import { shelterIssueGroup } from '../utils/feedLogic';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const plural = (n: number, one: string, many: string) =>
@@ -211,18 +212,26 @@ export function ShelterIssuesScreen() {
     }
     const needingMenu = coord?.party_host_pending.parties_needing_menu ?? 0;
     if (needingMenu > 0) {
+      const firstMenu = (coord?.party_host_pending.items ?? [])
+        .find((item) => item.needs_menu && item.shift_id);
       issues.push({
         key: 'menu',
         label: `${needingMenu} cook-together `
           + `${plural(needingMenu, 'Signup', 'Signups')} at `
-          + `${shelter.name} without a menu`,
-        onPress: () => navigation.navigate('Tabs', {
-          screen: 'Shifts',
-          params: {
-            filter: 'cook', role: 'together',
-            shelterId: String(shelter.id), resetAt: Date.now(),
-          },
-        }),
+          + `${shelter.name} without a menu`
+          + (firstMenu ? ` · first ${formatDate(firstMenu.date)}` : ''),
+        // One named Signup opens exact; a queue with no shift id
+        // in the payload falls back to the filtered list.
+        onPress: firstMenu
+          ? () => openSignup(navigation, firstMenu.shift_id,
+              firstMenu.date, 'Shelters')
+          : () => navigation.navigate('Tabs', {
+            screen: 'Shifts',
+            params: {
+              filter: 'cook', role: 'together',
+              shelterId: String(shelter.id), resetAt: Date.now(),
+            },
+          }),
       });
     }
     const needingPics = coord?.party_host_pending.parties_needing_photos ?? 0;

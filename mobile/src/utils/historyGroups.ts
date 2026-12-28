@@ -16,6 +16,8 @@ import type { Offer, ServiceRecord } from '../api/types';
 export interface OfferGroup {
   key: string;
   date?: string;
+  /** Primary Signup id, so the row opens that exact card. */
+  shiftId?: string;
   /** Shelter names, primary first, each once. */
   shelterNames: string[];
   /** Grouped total when the API sends one, else the sum over the
@@ -66,7 +68,10 @@ export function groupOffers(offers: Offer[]): OfferGroup[] {
     let group = groups.get(key);
     if (!group) {
       group = {
-        key, date, shelterNames: [], roles: [], statuses: [],
+        key, date,
+        shiftId: primaryId ?? shift?.id
+          ? String(primaryId ?? shift?.id) : undefined,
+        shelterNames: [], roles: [], statuses: [],
         offerCount: 0, mealByShift: new Map(),
       };
       groups.set(key, group);
@@ -112,6 +117,7 @@ export function groupOffers(offers: Offer[]): OfferGroup[] {
     return {
       key: group.key,
       date: group.date,
+      shiftId: group.shiftId,
       shelterNames: group.primaryName
         ? [group.primaryName,
           ...group.shelterNames.filter((n) => n !== group.primaryName)]
@@ -152,6 +158,8 @@ export function groupServiceRecords(
 export interface HistoryRow {
   key: string;
   date?: string;
+  /** Exact Signup when this row came from / matched an offer. */
+  shiftId?: string;
   shelterNames: string[];
   /** Plain source/role words, e.g. "Imported past service". */
   label: string;
@@ -200,6 +208,7 @@ export function mergePastHistory(
         || offer.shelterNames.some((name) =>
           row.shelterNames.includes(name))));
     if (match) {
+      if (!match.shiftId) match.shiftId = offer.shiftId;
       for (const name of offer.shelterNames) {
         if (!match.shelterNames.includes(name)) {
           match.shelterNames.push(name);
@@ -210,6 +219,7 @@ export function mergePastHistory(
     rows.push({
       key: `offer:${offer.key}`,
       date: offer.date,
+      shiftId: offer.shiftId,
       shelterNames: offer.shelterNames,
       label: offer.statuses.length
         ? offer.statuses.map((s) => s.charAt(0).toUpperCase()

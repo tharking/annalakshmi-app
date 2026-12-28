@@ -94,7 +94,9 @@ export type TabParamList = {
     date?: string; needs?: string; when?: string;
     /** Land on the first month with a match (Assign families). */
     firstMatch?: boolean;
-    shiftId?: string } | undefined;
+    shiftId?: string;
+    /** Source label for the highlighted card, e.g. 'Sewa Feed'. */
+    from?: string } | undefined;
   Manage: undefined; Profile: undefined;
 };
 

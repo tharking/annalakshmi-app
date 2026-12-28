@@ -119,6 +119,66 @@ def _actions_from_payload(payload):
     return actions
 
 
+# Reference types whose id is the Signup itself, and those whose
+# row points at one. View Signup must land on the exact card
+# (Kamal, Dec 28 2026), not a filtered list to hunt through.
+_SHIFT_ID_REFERENCES = {
+    "shift", "shift_menu", "shift_supplies", "shift_photo",
+    "delivery_run", "waiting_for_pics_nudge", "shift_unlinked",
+    "sunday_exception",
+}
+_SHIFT_ROW_REFERENCES = {
+    "shift_offer": ("ShiftOffer", "shift"),
+    "replacement_request": ("ReplacementRequest", "shift"),
+    "shift_application": ("ShiftApplication", "shift"),
+    "party_join_request": ("JoinRequest", "party__shift"),
+    "signup_invite_link": ("SignupInviteLink", "shift"),
+}
+
+
+def _resolve_shift(reference_type, reference_id):
+    """(shift_id, date) for a notification reference, or (None,
+    None). Never raises: a stale/invalid reference just lands on
+    the filtered list as before."""
+    if not reference_id:
+        return None, None
+    try:
+        from apps.shifts.models import Shift
+
+        if reference_type in _SHIFT_ID_REFERENCES:
+            shift = Shift.objects.filter(
+                pk=reference_id).only("id", "date").first()
+        elif reference_type in _SHIFT_ROW_REFERENCES:
+            from apps.shifts import models as shift_models
+
+            model_name, path = _SHIFT_ROW_REFERENCES[reference_type]
+            model = getattr(shift_models, model_name)
+            row = model.objects.filter(pk=reference_id).values(
+                f"{path}_id", f"{path}__date").first()
+            if not row or not row[f"{path}_id"]:
+                return None, None
+            return (str(row[f"{path}_id"]),
+                    row[f"{path}__date"].isoformat()
+                    if row[f"{path}__date"] else None)
+        else:
+            return None, None
+        if shift is None:
+            return None, None
+        return str(shift.id), shift.date.isoformat()
+    except Exception:
+        return None, None
+
+
+def _signup_link(filter_name, reference_type, reference_id):
+    params = {"filter": filter_name}
+    shift_id, date = _resolve_shift(reference_type, reference_id)
+    if shift_id:
+        params["shift_id"] = shift_id
+        if date:
+            params["date"] = date
+    return {"route": "signups", "params": params}
+
+
 def _deep_link(kind, reference_type, reference_id):
     if kind == "volunteer_claimed" or reference_type == "claim_event":
         return {"route": "volunteers",
@@ -126,13 +186,13 @@ def _deep_link(kind, reference_type, reference_id):
     if kind in ("offer", "signup_invite", "invite_expired",
                 "reminder_1month", "reminder_1week",
                 "replacement"):
-        return {"route": "signups", "params": {"filter": "needs"}}
+        return _signup_link("needs", reference_type, reference_id)
     if kind in ("confirmed", "service_completed", "signup_confirmed",
                 "signup_update", "signup_pics_needed",
                 "organizer_alert"):
-        return {"route": "signups", "params": {"filter": "mine"}}
+        return _signup_link("mine", reference_type, reference_id)
     if kind == "party_join":
-        return {"route": "signups", "params": {"filter": "mine"}}
+        return _signup_link("mine", reference_type, reference_id)
     if kind in ("family_invite", "family_join", "family_join_request",
                 "family_join_decision"):
         return {"route": "family_profile", "params": {}}

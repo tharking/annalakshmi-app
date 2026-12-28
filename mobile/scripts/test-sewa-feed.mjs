@@ -69,7 +69,7 @@ for (const needle of [
   'onChange(original)', 'event.can_delete', 'event.can_comment',
   'event.can_heart', 'comment.can_delete', 'PlainAvatar',
   "title={moreError ? 'Try loading more again' : 'Load more'}",
-  'all caught up', 'View Signup', 'shiftId: String(signup.shift_id)',
+  'all caught up', 'View Signup', 'openSignup(navigation, signup.shift_id',
 ]) assert.ok(feed.includes(needle), `SewaFeed missing ${needle}`);
 assert.ok(!feed.includes('ProfileCharacterAvatar'));
 assert.ok(!feed.includes('FamilyAvatar'));
@@ -98,7 +98,7 @@ const main = read('src/screens/MainScreens.tsx');
 for (const needle of [
   'route?.params?.shiftId', 'setNeedsSel([]); setMineSel([])',
   'api.shift(targetShiftId)', 'highlighted={isTarget(s)}',
-  'From Sewa Feed', 'scrollToOffset',
+  'Highlighted Signup', 'scrollToOffset',
 ]) assert.ok(main.includes(needle), `MainScreens missing ${needle}`);
 
 // Manage: one Shelters queue row for every organizer scope, no
