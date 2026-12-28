@@ -115,12 +115,13 @@ class PhoneOnlyVolunteerTests(AnnalakshmiAPITestCase):
         self.assertNotIn("+14255552011", body)
         resp = self.client.get(f"/party/{raw}/?download=1")
         self.assertIn("attachment", resp["Content-Disposition"])
-        # Approve join request via link.
+        # Host approval via link was removed (410); the legacy
+        # pending row is untouched until cleanup runs.
         resp = self.client.post(
             f"/party/{raw}/join-requests/{join.id}/accept/", {})
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 410)
         join.refresh_from_db()
-        self.assertEqual(join.status, "accepted")
+        self.assertEqual(join.status, "pending")
         # Upload a picture via link.
         with override_settings(MEDIA_ROOT="/tmp/annalakshmi-test-media"):
             resp = self.client.post(f"/party/{raw}/photos/", {

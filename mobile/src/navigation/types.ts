@@ -80,8 +80,7 @@ export type MainStackParamList = {
   // WhatsApp guardrails (supervisor)
   ShelterManage: { shelterId: Id; shelterName?: string;
     /** Deep link to the exact section the work lives in. */
-    section?: 'Signups' | 'asks to serve' | 'volunteers' | 'menus'
-      | 'closure' };
+    section?: 'Signups' | 'volunteers' | 'menus' | 'closure' };
   ShiftManage: { shiftId: Id };
   RecognitionQueue: { shelterId?: Id; shelterName?: string;
     /** Deep link to the exact queue tab / Signup card. */

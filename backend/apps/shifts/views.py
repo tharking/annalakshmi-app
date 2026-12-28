@@ -520,7 +520,7 @@ class WaitlistGoneView(APIView):
 
 class PartyListCreateView(APIView):
     serializer_class = CookingPartySerializer  # for OpenAPI schema
-    """GET/POST parties/ — cooking parties. Address hidden until accepted."""
+    """GET/POST parties/ — cooking parties. Address hidden until joined."""
 
     permission_classes = [IsAuthenticated]
 
@@ -597,7 +597,16 @@ class PartyListCreateView(APIView):
                         status=201)
 
 
+
 class PartyJoinRequestView(APIView):
+    """POST parties/{id}/join-requests/ — join as contributor,
+    confirmed instantly (no host approval). Creates an accepted
+    JoinRequest and, when the party has a Signup, a contributor
+    offer via confirm_self_signup. Host is notified the family
+    joined; the host address is shared with the team after
+    joining. Blocked 403; past/full (capacity or contributor cap
+    of 8) 409. Re-joining is idempotent (200)."""
+
     serializer_class = JoinRequestSerializer  # for OpenAPI schema
     permission_classes = [IsAuthenticated]
 
@@ -624,83 +633,45 @@ class PartyJoinRequestView(APIView):
         if party_program is not None and family_blocked(party_program, fam):
             return Response({"detail": BLOCKED_DETAIL,
                              "code": BLOCKED_CODE}, status=403)
-        if party.host_family_id == fam.id:
-            return Response({"detail": "You are the host of this party."}, status=400)
-        # Idempotent re-ask: an existing pending request stands even
-        # if the party has since filled.
-        existing = JoinRequest.objects.filter(
-            party=party, family=fam,
-            status=JoinRequest.Status.PENDING).first()
-        if existing is not None:
-            return Response({**JoinRequestSerializer(existing).data,
-                             "detail": "Request already sent. The host "
-                                       "must accept before the address "
-                                       "is shared."}, status=200)
-        if party.date < timezone.localdate():
-            return Response(
-                {"detail": "That cooking party has already happened, "
-                           "so it can no longer be joined.",
-                 "code": "party_past"}, status=409)
         try:
-            guest_count = int(request.data.get("guest_count") or 1)
-        except (TypeError, ValueError):
-            return Response({"detail": "guest_count must be a number."},
-                            status=400)
-        if guest_count < 1:
-            return Response({"detail": "guest_count must be at least 1."},
-                            status=400)
-        if party.status == CookingParty.Status.FULL or (
-                party.capacity_guests
-                and party.accepted_guest_count + guest_count
-                > party.capacity_guests):
-            return Response(
-                {"detail": "This cooking party is full. Try another "
-                           "host family, or pick an open signup.",
-                 "code": "party_full"}, status=409)
-        if party.status not in [CookingParty.Status.OPEN]:
-            return Response({"detail": "This party is not open for join requests."},
-                            status=400)
-        join, created = JoinRequest.objects.get_or_create(
-            party=party, family=fam, status=JoinRequest.Status.PENDING,
-            defaults={"guest_count": guest_count,
-                      "message": request.data.get("message", "")})
-        if created:
-            services.notify_family(
-                party.host_family,
-                f"{fam.name} asked to join your cooking group on "
-                f"Sunday {party.date:%b %d}. Open the app to accept "
-                "or decline.",
-                program=party_program, reference_id=join.id,
-                party=party, reference_type="party_join_request",
-                dedupe_key=f"party_join_request:{join.id}")
+            join, created = services.join_party_instantly(
+                party, fam,
+                guest_count=request.data.get("guest_count"),
+                message=request.data.get("message"),
+                actor=request.user)
+        except ValueError as exc:
+            code = getattr(exc, "code", "cannot_join")
+            status_code = 403 if code == BLOCKED_CODE else (
+                400 if code in ("invalid_guest_count", "party_host",
+                                "party_not_open", "join_closed")
+                else 409)
+            return Response({"detail": str(exc), "code": code},
+                            status=status_code)
+        detail = ("You are confirmed as a contributor. The host "
+                  "address is now visible to your family."
+                  if created else
+                  "You are already confirmed for this cooking "
+                  "group. The host address is visible to your "
+                  "family.")
         return Response({**JoinRequestSerializer(join).data,
-                         "detail": "Request sent. The host must accept before the "
-                                   "address is shared."},
+                         "detail": detail},
                         status=201 if created else 200)
 
 
 class JoinRequestActionView(APIView):
-    serializer_class = JoinRequestSerializer  # for OpenAPI schema
-    """Host accepts/declines. Accepting shares the address and, on the party
-    date, joining counts as a service (recorded at accept time for the
-    party date so awards/fairness see it; verified once date passes)."""
+    """POST join-requests/{id}/accept|decline/ — removed (410):
+    joining a cooking party confirms instantly, so the host does
+    not accept or decline anyone."""
 
+    serializer_class = JoinRequestSerializer  # for OpenAPI schema
     permission_classes = [IsAuthenticated]
     action = None
 
     def post(self, request, join_id):
-        fam, err = _require_family(request)
-        if err:
-            return err
-        join = get_object_or_404(JoinRequest, pk=join_id, party__host_family=fam)
-        try:
-            services.respond_to_join_request(join, accept=self.action == "accept")
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=400)
-        detail = ("Accepted. The party address is now visible to this family."
-                  if self.action == "accept" else "Declined.")
-        return Response({**JoinRequestSerializer(join).data, "detail": detail})
-
+        return Response(
+            {"detail": "Host approval is no longer available. "
+                       "Joining a cooking party confirms instantly.",
+             "code": "party_join_approval_removed"}, status=410)
 
 class MenuListView(APIView):
     """Shared library + this program's items.
@@ -1539,8 +1510,8 @@ class PhotoDetailView(APIView):
 
 
 class JoinRequestWithdrawView(APIView):
-    """POST join-requests/{id}/withdraw/ — guest family cancels its
-    own ask (pending or accepted); the host is notified."""
+    """POST join-requests/{id}/withdraw/ — guest family cancels
+    its own join; the host is notified."""
     serializer_class = JoinRequestSerializer
     permission_classes = [IsAuthenticated]
 
@@ -1556,7 +1527,7 @@ class JoinRequestWithdrawView(APIView):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         return Response({**JoinRequestSerializer(join).data,
-                         "detail": "Ask withdrawn. The host family "
+                         "detail": "Join cancelled. The host family "
                                    "has been told."})
 
 

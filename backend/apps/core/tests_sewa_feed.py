@@ -410,7 +410,7 @@ class FeedInstrumentationTests(FeedBase):
             shift=self.shift, title="Cooking", date=self.shift.date)
         join = JoinRequest.objects.create(
             party=party, family=self.other_family)
-        services.respond_to_join_request(join, accept=True)
+        services.accept_join_request(join)
         self.assertEqual(self.kinds().count("party_joined"), 1)
         card = FeedEvent.objects.get(kind="party_joined")
         self.assertEqual(card.actor_family_id, self.other_family.id)

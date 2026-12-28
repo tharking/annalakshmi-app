@@ -106,7 +106,7 @@ export function ShelterIssuesScreen() {
 
   const issuesFor = (row: ShelterRow): Issue[] => {
     const { shelter, sup, coord } = row;
-    const manage = (section?: 'Signups' | 'asks to serve'
+    const manage = (section?: 'Signups'
       | 'volunteers' | 'menus' | 'closure') => () =>
       navigation.navigate('ShelterManage', {
         shelterId: shelter.id, shelterName: shelter.name,
@@ -185,18 +185,6 @@ export function ShelterIssuesScreen() {
           }),
       });
     }
-    const asks = Math.max(
-      sup?.queue.applications_pending ?? 0,
-      coord?.queue.applications_pending ?? 0);
-    if (asks > 0) {
-      issues.push({
-        key: 'asks',
-        label: `${asks} ${plural(asks, 'family', 'families')} asked `
-          + `to serve at ${shelter.name} and `
-          + `${plural(asks, 'is', 'are')} waiting for your reply`,
-        onPress: manage('asks to serve'),
-      });
-    }
     if (coord?.recognition_pending_count) {
       const n = coord.recognition_pending_count;
       issues.push({
@@ -209,22 +197,9 @@ export function ShelterIssuesScreen() {
         }),
       });
     }
-    for (const item of coord?.party_host_pending.items ?? []) {
-      if (item.pending_join_requests > 0) {
-        issues.push({
-          key: `party-${item.party_id}`,
-          label: `${item.pending_join_requests} `
-            + `${plural(item.pending_join_requests, 'family', 'families')} `
-            + `waiting for ${item.host_family_name} to reply — `
-            + `${item.title}, ${formatDate(item.date)}`,
-          onPress: () => navigation.navigate('PartyDetail',
-            { partyId: item.party_id }),
-        });
-      }
-    }
-    const needingMenu = coord?.party_host_pending.parties_needing_menu ?? 0;
+    const needingMenu = coord?.party_host_pending?.parties_needing_menu ?? 0;
     if (needingMenu > 0) {
-      const firstMenu = (coord?.party_host_pending.items ?? [])
+      const firstMenu = (coord?.party_host_pending?.items ?? [])
         .find((item) => item.needs_menu && item.shift_id);
       issues.push({
         key: 'menu',
@@ -245,7 +220,7 @@ export function ShelterIssuesScreen() {
           }),
       });
     }
-    const needingPics = coord?.party_host_pending.parties_needing_photos ?? 0;
+    const needingPics = coord?.party_host_pending?.parties_needing_photos ?? 0;
     if (needingPics > 0) {
       issues.push({
         key: 'pics',

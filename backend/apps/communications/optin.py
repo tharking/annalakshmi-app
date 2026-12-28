@@ -497,7 +497,7 @@ def request_auto_scheduling(program, family, recorded_by=None):
     if record is None:
         record, _ = ensure_opt_in(
             program, family, status=WhatsAppOptIn.Status.CONFIRMED,
-            basis="Family asked to turn on auto-scheduling in the app",
+            basis="Family requested auto-scheduling in the app",
             source="family_self", recorded_by=recorded_by)
     if record.auto_scheduling_requested_at is None:
         record.auto_scheduling_requested_at = timezone.now()
@@ -509,7 +509,7 @@ def request_auto_scheduling(program, family, recorded_by=None):
             opt_in=record, kind=WhatsAppOptInEvent.Kind.SCHEDULING,
             from_status="manual_only",
             to_status="requested_auto_scheduling",
-            basis="Family asked to turn on auto-scheduling "
+            basis="Family requested auto-scheduling "
                   "before picking a nearby shelter",
             source="family_self", recorded_by=recorded_by)
     return record

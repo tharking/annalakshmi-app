@@ -8,8 +8,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type {
-  DeliveryRun, Offer, Party, Replacement, Shelter, Shift,
-  ShiftApplication, ShiftRole,
+  DeliveryRun, Offer, Party, Replacement, Shelter, Shift, ShiftRole,
 } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
@@ -112,17 +111,21 @@ export type SignupFilter = 'needs' | 'mine' | 'open' | 'cook' | 'upcoming' | 'al
 export type SignupRoleFilter = 'all' | 'cook' | 'delivery' | 'together';
 
 interface SignupExtras {
-  party?: Party; offer?: Offer; application?: ShiftApplication;
+  party?: Party; offer?: Offer;
   replacement?: Replacement; deliveryRun?: DeliveryRun;
 }
 
 /**
  * One Signup card in the one Signups list. Cook-together, offers,
- * asks, substitutes and delivery all fold into this card's detail;
- * there is no separate Cook / Open / Asked / Substitute list.
+ * substitutes and delivery all fold into this card's detail;
+ * there is no separate Cook / Open / Substitute list.
  * Exactly one gold primary action per card; the rest are text links.
  */
-export function GuestAskForm({ party, onDone }: {
+/** Join a cook-together as contributor: instant, no host
+ * approval. The host address is shared after joining. Only a
+ * joined (accepted) contributor can cancel their spot; a legacy
+ * pending row is treated as not joined yet. */
+export function JoinAsContributorForm({ party, onDone }: {
   party: Party; onDone: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -131,30 +134,26 @@ export function GuestAskForm({ party, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
-  if (party.my_join_status === 'pending'
-    || party.my_join_status === 'accepted') {
+  if (party.my_join_status === 'accepted') {
     return (<>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {party.my_join_request_id ? (
         <TextLink danger disabled={busy}
-          title={party.my_join_status === 'accepted'
-            ? 'Cancel our spot' : 'Withdraw our ask'}
+          title="Cancel our spot"
           onPress={() => void (async () => {
             if (!await confirmAction(
-              party.my_join_status === 'accepted'
-                ? 'Cancel your spot?' : 'Withdraw your ask?',
+              'Cancel your spot?',
               'The host family will be told right away.',
-              party.my_join_status === 'accepted'
-                ? 'Cancel spot' : 'Withdraw')) return;
+              'Cancel spot')) return;
             setBusy(true); setError(undefined);
             try {
-              await api.withdrawJoinRequest(party.my_join_request_id!);
+              await api.cancelContributorSpot(party.my_join_request_id!);
               setNotice('Done. The host family has been told.');
               await onDone();
             } catch (e) {
               setError(e instanceof Error ? e.message
-                : 'Could not withdraw the ask.');
+                : 'Could not cancel your spot.');
             } finally { setBusy(false); }
           })()} />
       ) : null}
@@ -163,15 +162,16 @@ export function GuestAskForm({ party, onDone }: {
   if (!open) {
     return (<>
       {notice ? <Notice message={notice} tone="success" /> : null}
-      <Button title="Join this signup" loading={busy}
+      <Button title="Join as contributor" loading={busy}
         onPress={() => setOpen(true)} />
     </>);
   }
   return (
     <View style={{ gap: 8 }}>
       <Text style={typography.small}>
-        How many of you are coming? The host replies first; their
-        address is shared only after they accept.
+        How many of you are coming? Joining is instant, no host
+        approval needed. The host address is shared with you
+        after joining.
       </Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Chip label="−" onPress={() => setCount(Math.max(1, count - 1))} />
@@ -184,18 +184,19 @@ export function GuestAskForm({ party, onDone }: {
         onChangeText={setMessage} multiline
         placeholder="e.g. We can bring dessert" />
       {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Send ask to host" loading={busy}
+      <Button title="Join as contributor" loading={busy}
         onPress={() => void (async () => {
           setBusy(true); setError(undefined);
           try {
-            await api.requestToJoinParty(
+            await api.joinPartyAsContributor(
               party.id, count, message.trim() || undefined);
-            setNotice('Asked to join. The host family replies first.');
+            setNotice('You are in as a contributor. '
+              + 'The host address is now shared with you.');
             setOpen(false);
             await onDone();
           } catch (e) {
             setError(e instanceof Error ? e.message
-              : 'Could not ask to join.');
+              : 'Could not join as contributor.');
           } finally { setBusy(false); }
         })()} />
       <TextLink title="Cancel" onPress={() => setOpen(false)} />
@@ -216,7 +217,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
-  const { party, offer, application, replacement, deliveryRun } = extras;
+  const { party, offer, replacement, deliveryRun } = extras;
   const actions = sundayActions(stageOf(s), String(s.date),
     localTodayISO(), Boolean(s.cook_family));
   const stage = actions.stage;
@@ -250,7 +251,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   // long form only opens when the host wants to correct something
   // (or must add the real family name).
   const [hostFormOpen, setHostFormOpen] = useState(false);
-  const [askRole, setAskRole] = useState<ShiftRole | undefined>();
+  const [signupRole, setSignupRole] = useState<ShiftRole | undefined>();
   const [alternates, setAlternates] = useState<Shift[]>(offer?.alternates ?? []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -316,11 +317,11 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   if (!s.cook_family) openRoles.push('cook');
   openRoles.push('contributor');
   if (!s.delivery_family) openRoles.push('delivery');
-  // Default ask is Cook, never cook+delivery by surprise.
-  const chosenAskRole = askRole && openRoles.includes(askRole)
-    ? askRole : openRoles.includes('cook') ? 'cook' : openRoles[0];
+  // Default signup role is Cook, never cook+delivery by surprise.
+  const chosenSignupRole = signupRole && openRoles.includes(signupRole)
+    ? signupRole : openRoles.includes('cook') ? 'cook' : openRoles[0];
   const confirmServe = async (
-    role: ShiftRole, action: 'accept' | 'ask') => {
+    role: ShiftRole, action: 'accept' | 'signup') => {
     setBusy(true); setError(undefined);
     let preview = s.nearby_group_preview;
     let detail: Shift | undefined;
@@ -375,15 +376,15 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         + 'Confirmation sent on WhatsApp.');
     }
   };
-  const canAsk = isVolunteer && !isHost && !isDelivery && !isPast
+  const canSignUp = isVolunteer && !isHost && !isDelivery && !isPast
     && stage !== 'completed' && stage !== 'cancelled'
-    && openRoles.length > 0 && application?.status !== 'pending'
+    && openRoles.length > 0
     && offer?.status !== 'offered' && offer?.status !== 'accepted';
   const spotsLeft = party?.capacity_guests !== undefined
     ? Math.max(0, party.capacity_guests - (party.accepted_guest_count ?? 0))
     : party?.invite_card?.spots_left;
   const canJoinParty = Boolean(party && isVolunteer && !isHost
-    && !party.my_join_status && !party.invite_card?.is_host
+    && party.my_join_status !== 'accepted' && !party.invite_card?.is_host
     && (spotsLeft === undefined || spotsLeft > 0) && !isPast);
   const replacementOpen = replacement?.status === 'open'
     && !replacement.is_mine && isVolunteer && !isPast;
@@ -401,9 +402,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
 
   // The one gold action, by urgency.
   let primary: React.ReactNode = null;
-  if (offer?.status === 'offered' && actions.ask) {
+  if (offer?.status === 'offered' && actions.signUp) {
     primary = <Button title="Accept invite" loading={busy}
-      onPress={() => void confirmServe(chosenAskRole, 'accept')} />;
+      onPress={() => void confirmServe(chosenSignupRole, 'accept')} />;
   } else if (hostSubmit && !(s.consented_photo_count ?? s.photo_count ?? 0)) {
     primary = <Button loading={busy} title="Add pics first"
       onPress={() => navigation.navigate('SignupDetail',
@@ -460,21 +461,18 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       </View>);
   } else if (canManage && !isPast && stage !== 'completed'
     && stage !== 'cancelled'
-    && ((s.pending_applications ?? 0) > 0 || !s.cook_family
-      || !s.delivery_family)) {
-    // Organizer primary is organizing; own ask/join live in Details.
+    && (!s.cook_family || !s.delivery_family)) {
+    // Organizer primary is organizing; own signup/join live in Details.
     primary = <Button loading={busy}
-      title={(s.pending_applications ?? 0) > 0
-        ? `Review ${s.pending_applications} ${plural(s.pending_applications!, 'ask', 'asks')}`
-        : 'Assign family'}
+      title="Assign family"
       onPress={() => navigation.navigate('SignupDetail',
         { shiftId: s.id, section: 'invites' })} />;
-  } else if (canAsk && chosenAskRole) {
+  } else if (canSignUp && chosenSignupRole) {
     primary = <Button loading={busy}
       title="Sign up"
-      onPress={() => void confirmServe(chosenAskRole, 'ask')} />;
+      onPress={() => void confirmServe(chosenSignupRole, 'signup')} />;
   } else if (canJoinParty && party) {
-    primary = <GuestAskForm party={party} onDone={onDone} />;
+    primary = <JoinAsContributorForm party={party} onDone={onDone} />;
   } else if (stage === 'confirmed' && !isPast && (isHost || canManage)) {
     primary = <Button title="Invite others" loading={busy}
       onPress={() => navigation.navigate('SignupDetail',
@@ -710,15 +708,11 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       </>) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {offer?.status === 'offered' ? <Chip label="Waiting for your reply" /> : null}
-        {application?.status === 'pending'
-          ? <Chip label="You asked — waiting for organizer" /> : null}
-        {party?.my_join_status
-          ? <Chip label={`Cook-together: ${statusLabel(party.my_join_status)}`} /> : null}
+        {party?.my_join_status === 'accepted'
+          ? <Chip label="Joined as contributor" /> : null}
         {replacement?.status === 'open'
           ? <Chip label={replacement.is_mine
             ? 'Looking for a substitute' : 'Substitute needed'} /> : null}
-        {canManage && (s.pending_applications ?? 0) > 0
-          ? <Chip label={`${s.pending_applications} ${plural(s.pending_applications!, 'family', 'families')} asked`} /> : null}
         {replacement?.status === 'claimed'
           ? <Chip label={replacement.is_claimed_by_me
             && !replacementClaimed
@@ -790,26 +784,26 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             onChangeText={(v) => { edited.current.meals = true; setMeals(v); }} keyboardType="numeric" />
         </>) : null}
       </>) : null}
-      {((canAsk && !canManage) || offer?.status === 'offered') && openRoles.length > 1 ? (
+      {((canSignUp && !canManage) || offer?.status === 'offered') && openRoles.length > 1 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {openRoles.map((role) => (
-            <Chip key={role} selected={chosenAskRole === role}
+            <Chip key={role} selected={chosenSignupRole === role}
               label={role === 'cook_delivery' ? 'Host + deliver'
                 : role === 'cook' ? 'Host'
                 : role === 'contributor' ? 'Contributor' : 'Deliver'}
-              onPress={() => setAskRole(role)} />
+              onPress={() => setSignupRole(role)} />
           ))}
         </View>
       ) : null}
       {primary}
-      {offer?.status === 'offered' && actions.ask ? (
+      {offer?.status === 'offered' && actions.signUp ? (
         <TextLink danger title="Skip this invite" disabled={busy}
           onPress={() => void confirmThen("Skip this invite?",
             'You will not be invited to this Signup again. Other dates are shown after skipping.',
             "Skip", () => api.declineOffer(offer.id),
             'Skipped. Choose another date below if you like.')} />
       ) : null}
-      {alternates.length && offer && actions.ask ? (
+      {alternates.length && offer && actions.signUp ? (
         <View style={{ gap: 4 }}>
           <Text style={typography.small}>Or choose another Signup:</Text>
           {alternates.slice(0, 3).map((alt) => (
@@ -868,26 +862,26 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             <Text style={typography.small}>
               Cook together with {displayName(party.host_family?.name, 'the host family')}
               {party.address ? ` · ${party.address}`
-                : ' · address shared after the host family accepts you.'}
+                : ' · address shared after joining as contributor.'}
             </Text>
-            <TextLink title="Invite card and who asked to join"
+            <TextLink title="Invite card and contributors"
               onPress={() => navigation.navigate('SignupDetail',
                 { shiftId: s.id, section: 'invites' })} />
-            {party && !party.my_join_status && !isHost && isPast ? (
+            {party && party.my_join_status !== 'accepted' && !isHost && isPast ? (
               <Text style={typography.small}>
-                This cook-together Signup has passed, so asking to join is closed.
+                This cook-together Signup has passed, so joining is closed.
               </Text>
-            ) : party && !party.my_join_status && !isHost
+            ) : party && party.my_join_status !== 'accepted' && !isHost
               && spotsLeft !== undefined && spotsLeft <= 0 ? (
               <Text style={typography.small}>
                 This cook-together is full — no guest spots are open.
               </Text>
             ) : null}
-            {canJoinParty && (canManage || canAsk) ? (
-              <GuestAskForm party={party} onDone={onDone} />
+            {canJoinParty && (canManage || canSignUp) ? (
+              <JoinAsContributorForm party={party} onDone={onDone} />
             ) : null}
-            {party.my_join_status ? (
-              <GuestAskForm party={party} onDone={onDone} />
+            {party.my_join_status === 'accepted' ? (
+              <JoinAsContributorForm party={party} onDone={onDone} />
             ) : null}
           </>) : isHost && !isPast ? (
             <Text style={typography.small}>
@@ -907,13 +901,6 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 'Find a substitute', () => api.requestReplacement(offer.id),
                 'We are looking for a substitute. You keep this Signup until another family confirms.')} />
           ) : null}
-          {application?.status === 'pending' ? (
-            <TextLink danger title="Withdraw my ask" disabled={busy}
-              onPress={() => void confirmThen('Withdraw this ask?',
-                'Your family will no longer be asking for this Signup. You can ask again any time.',
-                'Withdraw', () => api.withdrawApplication(application.id),
-                'Ask withdrawn.')} />
-          ) : null}
           {replacementClaimed && replacement ? (
             <TextLink danger title="Decline substitute" disabled={busy}
               onPress={() => void confirmThen('Decline this substitute?',
@@ -929,28 +916,28 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               onPress={() => void confirmThen('Cancel looking for a substitute?',
                 replacement.is_mine
                   ? 'Your family keeps this Signup.'
-                  : 'The family who asked keeps this Signup.',
+                  : 'The family who requested a substitute keeps this Signup.',
                 replacement.is_mine ? 'Keep our Signup' : 'Cancel request',
                 () => api.cancelReplacement(replacement.id),
                 replacement.is_mine
                   ? 'Cancelled. Your family keeps this Signup.'
                   : 'Substitute request cancelled.')} />
           ) : null}
-          {canAsk && canManage && chosenAskRole ? (<>
-            <Text style={typography.small}>Your family can also ask:</Text>
+          {canSignUp && canManage && chosenSignupRole ? (<>
+            <Text style={typography.small}>Your family can also sign up:</Text>
             {openRoles.length > 1 ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {openRoles.map((role) => (
-                  <Chip key={role} selected={chosenAskRole === role}
+                  <Chip key={role} selected={chosenSignupRole === role}
                     label={role === 'cook_delivery' ? 'Host (cook + deliver)'
                       : role === 'cook' ? 'Cook' : 'Deliver'}
-                    onPress={() => setAskRole(role)} />
+                    onPress={() => setSignupRole(role)} />
                 ))}
               </View>
             ) : null}
             <TextLink disabled={busy}
-              title={chosenAskRole === 'cook_delivery' ? 'Host this signup' : chosenAskRole === 'cook' ? 'Sign up as host' : chosenAskRole === 'contributor' ? 'Sign up as contributor' : 'Sign up to deliver'}
-              onPress={() => void confirmServe(chosenAskRole, 'ask')} />
+              title={chosenSignupRole === 'cook_delivery' ? 'Host this signup' : chosenSignupRole === 'cook' ? 'Sign up as host' : chosenSignupRole === 'contributor' ? 'Sign up as contributor' : 'Sign up to deliver'}
+              onPress={() => void confirmServe(chosenSignupRole, 'signup')} />
           </>) : null}
           {canManage ? (
             <TextLink title="Invite / assign families"
@@ -970,7 +957,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
 }
 
 /** Cook-together party with no Signup in the list (rare): same card
- * shape, ask-to-join is its one gold action. */
+ * shape, join-as-contributor is its one gold action. */
 function PartyOnlyCard({ party, isVolunteer, onDone }: {
   party: Party; isVolunteer: boolean; onDone: () => Promise<void>;
 }) {
@@ -994,26 +981,29 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
         Cook together
         {party.invite_card?.shelter ? ` · serving ${party.invite_card.shelter.name}` : ''}
         {spotsLeft !== undefined ? ` · ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}
-        {party.address ? ` · ${party.address}` : ' · address shared after the host family accepts you.'}
+        {party.address ? ` · ${party.address}` : ' · address shared after joining as contributor.'}
       </Text>
       <Text style={typography.small}>
         {partyMenuLine(party.invite_card?.menu)}
       </Text>
-      {party.my_join_status
-        ? <Chip label={`You asked to join: ${statusLabel(party.my_join_status)}`} selected /> : null}
+      {party.my_join_status === 'accepted'
+        ? <Chip label="Joined as contributor" selected /> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      {isVolunteer && !party.my_join_status && !party.invite_card?.is_host
+      {isVolunteer && party.my_join_status !== 'accepted'
+        && !party.invite_card?.is_host
         && String(party.date ?? '') < localTodayISO() ? (
-        <Notice message="This cook-together Signup has passed, so asking to join is closed." />
-      ) : isVolunteer && !party.my_join_status && !party.invite_card?.is_host
+        <Notice message="This cook-together Signup has passed, so joining is closed." />
+      ) : isVolunteer && party.my_join_status !== 'accepted'
+        && !party.invite_card?.is_host
         && spotsLeft !== undefined && spotsLeft <= 0 ? (
         <Notice message="This cook-together is full — no guest spots are open." />
-      ) : isVolunteer && !party.my_join_status && !party.invite_card?.is_host
+      ) : isVolunteer && party.my_join_status !== 'accepted'
+        && !party.invite_card?.is_host
         && (spotsLeft === undefined || spotsLeft > 0) ? (
-        <GuestAskForm party={party} onDone={onDone} />
-      ) : party.my_join_status ? (
-        <GuestAskForm party={party} onDone={onDone} />
+        <JoinAsContributorForm party={party} onDone={onDone} />
+      ) : party.my_join_status === 'accepted' ? (
+        <JoinAsContributorForm party={party} onDone={onDone} />
       ) : null}
       <TextLink title="Invite card, menu and photos"
         onPress={() => navigation.navigate('PartyDetail', { partyId: party.id })} />
@@ -1339,7 +1329,7 @@ export function ShiftsScreen({ route }: {
       from: monthFrom, to: monthTo, limit: 500,
     });
     const optional = await Promise.allSettled([
-      api.parties(slug), api.myOffers(), api.myApplications(),
+      api.parties(slug), api.myOffers(),
       api.replacements(slug, 'open'), api.replacements(slug, 'claimed'),
       api.myDeliveryRuns(),
       hasFamily ? api.myFamily() : Promise.resolve(undefined),
@@ -1348,7 +1338,7 @@ export function ShiftsScreen({ route }: {
       optional[i].status === 'fulfilled'
         ? (optional[i] as PromiseFulfilledResult<T>).value : fallback);
     const replacements = [
-      ...pick<Replacement[]>(3, []), ...pick<Replacement[]>(4, [])];
+      ...pick<Replacement[]>(2, []), ...pick<Replacement[]>(3, [])];
     // A live substitute request in the shown month must land on
     // its card even when its Signup was outside the month fetch
     // (opened on a linked shelter). Fetch those few directly.
@@ -1373,10 +1363,9 @@ export function ShiftsScreen({ route }: {
       shifts: [...shifts, ...fetched],
       parties: pick<Party[]>(0, []),
       offers: pick<Offer[]>(1, []),
-      applications: pick<ShiftApplication[]>(2, []),
       replacements,
-      deliveryRuns: pick<DeliveryRun[]>(5, []),
-      family: pick(6, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
+      deliveryRuns: pick<DeliveryRun[]>(4, []),
+      family: pick(5, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
     };
   }, [slug, hasFamily, monthKey], { pollMs: LIST_POLL_MS });
   const data = bundle.data;
@@ -1414,9 +1403,6 @@ export function ShiftsScreen({ route }: {
       && String(p.date ?? '').startsWith(monthKey));
   const offerByShift = new Map((data?.offers ?? [])
     .filter((o) => o.shift?.id).map((o) => [String(o.shift!.id), o]));
-  const applicationByShift = new Map((data?.applications ?? [])
-    .filter((a) => a.status === 'pending')
-    .map((a) => [String(a.shift), a]));
   const replacementRank = (r: Replacement) => (
     r.status === 'claimed' && r.can_confirm ? 0
       : r.status === 'open' && (r.is_mine || r.can_coordinate_shelter) ? 1
@@ -1440,7 +1426,6 @@ export function ShiftsScreen({ route }: {
       ?? (s.party_id ? (data?.parties ?? []).find(
         (p) => String(p.id) === String(s.party_id)) : undefined),
     offer: offerByShift.get(String(s.id)),
-    application: applicationByShift.get(String(s.id)),
     replacement: replacementByShift.get(String(s.id))
       ?? (s.linked_shifts ?? []).map(
         (g) => replacementByShift.get(String(g.shift_id)))
@@ -1453,7 +1438,6 @@ export function ShiftsScreen({ route }: {
   const isMineState = (s: Shift) => mine(s)
     || Boolean(user?.family_id && (s.contributor_family_ids ?? [])
       .map(String).includes(String(user.family_id)))
-    || Boolean(extrasFor(s).application)
     || extrasFor(s).offer?.status === 'offered'
     || Boolean(extrasFor(s).replacement?.is_mine)
     || Boolean(extrasFor(s).replacement?.is_claimed_by_me);

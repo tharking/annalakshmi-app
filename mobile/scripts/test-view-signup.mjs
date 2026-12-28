@@ -42,7 +42,6 @@ for (const [file, needles] of Object.entries({
   'src/screens/ShelterIssuesScreen.tsx': ['firstMenu.shift_id'],
   'src/screens/InviteLinkScreens.tsx': ['View this Signup', 'alt.shift_id'],
   'src/screens/CoordinatorScreens.tsx': [
-    'openSignup(navigation, application.shift',
     'openSignup(navigation, shift.id'],
   'src/screens/MainScreens.tsx': ['View Signup details'],
 })) {

@@ -84,7 +84,8 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
             host_family=self.other, program=self.program,
             title="Joined party", date=self.today + timedelta(days=250))
         JoinRequest.objects.create(
-            party=self.party_joined, family=self.family)
+            party=self.party_joined, family=self.family,
+            status="accepted")
         # Grouped future Signup: linked shelter filter finds primary.
         self.grouped = shift(280)
         self.linked = Shift.objects.create(
@@ -106,7 +107,8 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
     def test_mine_months(self):
         months = self.months("&mine=mine")
         self.assertIn(month(self.past_mine.date), months)
-        self.assertIn(month(self.future_open.date), months)  # application
+        # A legacy pending application is not Mine any more.
+        self.assertNotIn(month(self.future_open.date), months)
         self.assertIn(month(self.future_mine_delivery.date), months)
         self.assertIn(month(self.party_joined.date), months)
         # Contributor-only Signup is Mine too.
@@ -123,7 +125,7 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
         self.assertIn(month(self.future_hosted.date), delivery)
         self.assertNotIn(month(self.future_mine_delivery.date), delivery)
         both = self.months("&needs=needs_delivery&mine=mine&match=all")
-        self.assertEqual(both, [month(self.future_open.date)])
+        self.assertEqual(both, [])
         either = self.months("&needs=needs_host&mine=mine&match=any")
         self.assertIn(month(self.past_mine.date), either)
         self.assertIn(month(self.grouped.date), either)

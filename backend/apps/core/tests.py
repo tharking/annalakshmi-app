@@ -213,7 +213,7 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         for secret in ["@asha.example", "+14255550200", "1 Private Ln"]:
             self.assertNotIn(secret, blob)
 
-    def test_party_address_after_host_accepts_and_join_counts(self):
+    def test_party_address_after_instant_join_and_join_counts(self):
         join_program(self.family)
         join_program(self.other.family_member.family)
         party = CookingParty.objects.create(
@@ -224,10 +224,11 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
                                 {"guest_count": 2}, format="json")
         self.assertEqual(resp.status_code, 201)
         join_id = resp.data["id"]
-        # Host accepts.
+        self.assertEqual(resp.data["status"], "accepted")
+        # No host approval step any more.
         self.auth(self.user)
         resp = self.client.post(f"/api/v1/join-requests/{join_id}/accept/", {}, format="json")
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 410)
         self.assertTrue(ServiceRecord.objects.filter(
             kind=ServiceRecord.Kind.COOKING_PARTY_JOIN).exists())
         # Guest now sees the address.
