@@ -1471,11 +1471,27 @@ export function FamilyProfileScreen() {
               onChange={(v) => setConsent({ ...consent, [key]: v })} />
           ))}
           <Button title="Save" loading={busy}
-            onPress={() => void act(async () => {
-              await api.updateMemberConsents(consentMember.id!, consent);
-              setDiagnosticsOptedOut(consent.diagnostics_off);
-              return 'Privacy choices saved.';
-            }, 'privacy')} />
+            onPress={() => void (async () => {
+              // #159: success returns to Profile; failure stays
+              // here with the error and entered choices for retry.
+              setBusy(true); setError(undefined); setNotice(undefined);
+              setNoticeSection('privacy');
+              try {
+                await api.updateMemberConsents(consentMember.id!, consent);
+                setDiagnosticsOptedOut(consent.diagnostics_off);
+              } catch (e) {
+                setError(errText(e, 'That did not go through.'));
+                setBusy(false);
+                return;
+              }
+              setBusy(false);
+              if (only === 'privacy') {
+                navigation.navigate('Tabs', { screen: 'Profile' });
+              } else {
+                setNotice('Privacy choices saved.');
+                void family.reload(); void refreshSession();
+              }
+            })()} />
           {sectionNotice('privacy')}
         </Card>
         ) : (
