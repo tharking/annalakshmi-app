@@ -55,6 +55,13 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
         self.future_open = shift(40)
         ShiftApplication.objects.create(
             shift=self.future_open, family=self.family, role="cook")
+        self.contributor_only = shift(-40, status="completed")
+        ShiftOffer.objects.create(
+            shift=self.contributor_only, family=self.other, role="cook",
+            status="completed")
+        ShiftOffer.objects.create(
+            shift=self.contributor_only, family=self.family,
+            role="contributor", status="completed")
         self.future_hosted = shift(100)
         ShiftOffer.objects.create(
             shift=self.future_hosted, family=self.other, role="cook",
@@ -102,6 +109,8 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
         self.assertIn(month(self.future_open.date), months)  # application
         self.assertIn(month(self.future_mine_delivery.date), months)
         self.assertIn(month(self.party_joined.date), months)
+        # Contributor-only Signup is Mine too.
+        self.assertIn(month(self.contributor_only.date), months)
         self.assertNotIn(month(self.past_other.date), months)
         self.assertNotIn(month(self.party_only.date), months)
 

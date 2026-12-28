@@ -1157,16 +1157,36 @@ export function ShiftsScreen({ route }: {
   const nextTarget = matchingMonths
     ? matchingMonthTarget(matchingMonths, month, 1) : undefined;
   const monthsFailed = Boolean(monthsState.error) && !matchingMonths;
+  // A tap while the matching-months fetch is still in flight (or
+  // after it failed) must not be a dead arrow: queue the step,
+  // refetch, and apply it to the nearest matching month when the
+  // list lands. Calendar stepping is only the last resort after a
+  // failed refetch, so Sep + Mine + next lands on Dec, not Oct.
+  const [pendingStep, setPendingStep] = useState<-1 | 1 | null>(null);
   const stepMonth = (delta: -1 | 1) => {
     if (matchingMonths) {
       const target = delta < 0 ? prevTarget : nextTarget;
       if (target) setMonth(target);
-    } else if (monthsFailed) {
-      setMonth(stepCalendarMonth(month, delta));
+    } else {
+      setPendingStep(delta);
+      void monthsState.reload();
     }
   };
-  const prevDisabled = matchingMonths ? !prevTarget : !monthsFailed;
-  const nextDisabled = matchingMonths ? !nextTarget : !monthsFailed;
+  useEffect(() => {
+    if (!pendingStep) return;
+    if (matchingMonths) {
+      const target = matchingMonthTarget(
+        matchingMonths, month, pendingStep);
+      setPendingStep(null);
+      if (target) setMonth(target);
+    } else if (monthsFailed && !monthsState.refreshing) {
+      setPendingStep(null);
+      setMonth(stepCalendarMonth(month, pendingStep));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStep, matchingMonths, monthsFailed, monthsState.refreshing]);
+  const prevDisabled = matchingMonths ? !prevTarget : false;
+  const nextDisabled = matchingMonths ? !nextTarget : false;
   const monthLabel = (t: { y: number; m: number }) =>
     `${MONTH_NAMES[t.m]} ${t.y}`;
   const skipCaption = matchingMonths
@@ -1269,6 +1289,8 @@ export function ShiftsScreen({ route }: {
     || (id !== undefined && (coordinatorShelterIds.includes(String(id))
       || organizerShelterIds.includes(String(id))));
   const isMineState = (s: Shift) => mine(s)
+    || Boolean(user?.family_id && (s.contributor_family_ids ?? [])
+      .map(String).includes(String(user.family_id)))
     || Boolean(extrasFor(s).application)
     || extrasFor(s).offer?.status === 'offered'
     || Boolean(extrasFor(s).replacement?.is_mine)

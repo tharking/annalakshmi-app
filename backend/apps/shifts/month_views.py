@@ -11,8 +11,9 @@ the arrows never land on a month the list would render empty:
 - needs section: needs_host / needs_delivery / needs_menu /
   pending_pics / ready_to_post / completed (derived stage);
 - mine section: mine / my_hosting / my_delivering, where mine also
-  covers a pending application, an offered offer, or a live
-  replacement requested/claimed by the family;
+  covers an accepted/completed contributor, a pending application,
+  an offered offer, or a live replacement requested/claimed by
+  the family;
 - shelter section: primary or linked shelter (or the chosen live
   replacement's shelter);
 - cook_together section: a party hangs off the Signup;
@@ -203,8 +204,14 @@ class ShiftMonthsView(APIView):
             if key == "my_delivering":
                 return delivery_id == family_id
             replacement = replacement_by_shift.get(shift.id)
+            contributor = any(
+                offer.family_id == family_id
+                and offer.role == "contributor"
+                and offer.status in ("accepted", "completed")
+                for offer in shift.offers.all())
             return bool(
                 cook_id == family_id or delivery_id == family_id
+                or contributor
                 or shift.id in application_shift_ids
                 or shift.id in offered_shift_ids
                 or (replacement and (
