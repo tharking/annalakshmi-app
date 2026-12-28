@@ -1175,7 +1175,8 @@ export interface AppNotificationsResponse {
 export interface InviteStatusRow {
   id: Id; family_id: Id; family_name: string;
   status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired';
-  role?: string; accepted_role?: string | null;
+  role?: string; invited_role?: string;
+  accepted_role?: string | null;
   source?: string; invited_by?: string | null;
   offered_at?: string; expires_at?: string | null;
   reminders_sent?: number; terminal_reason?: string | null;
@@ -1192,11 +1193,15 @@ export interface ShiftInvitesPayload {
   shift_id: Id; date?: string; shelter_name?: string;
   invites: InviteStatusRow[];
   suggestions: InviteSuggestion[];
+  /** Next 3 auto-eligible families auto-scheduling would invite
+   * while the host job is open, stale-first. */
+  next_auto_candidates?: InviteSuggestion[];
   pending_count: number; pending_target: number;
   over_pending_target: boolean;
   created?: Id[]; created_count?: number;
   skipped?: { family_id: Id; family_name?: string; reason: string }[];
   warning?: string;
+  reminded_count?: number; reminder_skipped_count?: number;
 }
 
 /** Generic organizer invite link (Phase 4). */

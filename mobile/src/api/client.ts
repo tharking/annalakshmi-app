@@ -723,9 +723,16 @@ export const api = {
   shiftInvites: (id: Id) =>
     request<ShiftInvitesPayload>(`shifts/${id}/invites/`),
   /** Invite several families to one Signup at once. */
-  inviteFamilies: (id: Id, familyIds: Id[]) =>
+  inviteFamilies: (id: Id, familyIds: Id[], role?: ShiftRole,
+    overrideTerminal?: boolean) =>
     request<ShiftInvitesPayload>(`shifts/${id}/invites/`,
-      { method: 'POST', body: { family_ids: familyIds } }),
+      { method: 'POST', body: { family_ids: familyIds,
+        ...(role ? { role } : {}),
+        ...(overrideTerminal ? { override_terminal: true } : {}) } }),
+  /** Reminder to every pending invite (same-day guard server-side). */
+  remindPendingInvites: (id: Id) =>
+    request<ShiftInvitesPayload>(`shifts/${id}/invites/remind/`,
+      { method: 'POST', body: {} }),
   /** Generic invite links for one Signup (organizer only).
    * Create/rotate return the one-time token + share URLs. */
   shiftInviteLinks: (id: Id) =>
