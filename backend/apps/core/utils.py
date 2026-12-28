@@ -15,6 +15,41 @@ def public_media_url(url):
     return f"{base}/{url.lstrip('/')}" if base else url
 
 
+def adult_avatar_url(user):
+    """Uploaded profile picture of an adult login, else None.
+
+    Minors have no login; if the member row linked to this user
+    is flagged minor, never show a picture (privacy hard rule).
+    """
+    if user is None or not getattr(user, "profile_picture", None):
+        return None
+    member = getattr(user, "family_member", None)
+    if member is not None and getattr(member, "is_minor", False):
+        return None
+    return public_media_url(user.profile_picture.url)
+
+
+def family_avatar_url(family):
+    """Family bubble picture: primary adult's upload preferred,
+    else any adult member's upload. Minors never contribute."""
+    if family is None:
+        return None
+    cached = getattr(family, "_prefetched_objects_cache", {}).get(
+        "members")
+    if cached is not None:
+        members = list(cached)
+    else:
+        members = list(
+            family.members.select_related("user").all())
+    adults = [m for m in members if not m.is_minor]
+    adults.sort(key=lambda m: (not m.is_primary, m.name or ""))
+    for member in adults:
+        url = adult_avatar_url(getattr(member, "user", None))
+        if url:
+            return url
+    return None
+
+
 def photo_public_url(photo):
     """Display URL for a Photo: uploaded file first, else link."""
     if getattr(photo, "image", None):

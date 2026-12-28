@@ -160,14 +160,22 @@ change nothing.
 
 ## Profile picture
 
-- Optional, Profile page only, never asked at signup. Without an
+- Optional, added from Profile, never asked at signup. Without an
   upload, an animated Annalakshmi character is assigned from the
   person's name (deterministic, generated on device, no data
   leaves the phone).
-- An uploaded picture belongs to the signed-in adult, is shown
-  only on their own Profile, and is not shown in volunteer lists,
-  party cards, or thank-you posts. Change/remove deletes the old
-  file. Minors have no login and cannot have a profile picture.
+- Uploading is consent for in-app use, stated on the Profile card
+  before upload: the picture is the bubble beside the adult's
+  name/family for signed-in volunteers (Signups host/delivery/
+  contributor circles, Sewa Feed hearts/comments, onboarding
+  family bubbles, volunteer/family lists, Home needing-help).
+  Family bubble prefers the primary adult's upload, else any
+  adult member's. It is never on public/unauthenticated pages
+  (invite landing shows host family name only), share cards,
+  WhatsApp, or thank-you posts. Change/remove deletes the old
+  file and the character returns everywhere. Minors have no
+  login, cannot have a profile picture, and are never listed by
+  name or picture to other volunteers.
 
 ## Device permissions
 

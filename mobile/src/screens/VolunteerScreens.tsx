@@ -1358,10 +1358,14 @@ export function FamilyProfileScreen() {
             (all) => ({ ...all, [String(m.id)]: { ...edit, ...patch } }));
           return (
             <Card key={String(m.id)}>
-              <Text style={typography.body}>
-                {m.name}{m.is_primary ? ' · main contact' : ''}
-                {m.is_minor ? ' · child under 18, kept private' : ''}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <FamilyAvatar name={m.name}
+                  avatarUrl={m.is_minor ? null : m.avatar_url} size={36} />
+                <Text style={typography.body}>
+                  {m.name}{m.is_primary ? ' · main contact' : ''}
+                  {m.is_minor ? ' · child under 18, kept private' : ''}
+                </Text>
+              </View>
               {m.phone ? (
                 <Text style={typography.small}>
                   Mobile / WhatsApp: {m.phone}

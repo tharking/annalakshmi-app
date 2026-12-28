@@ -29,7 +29,7 @@ from rest_framework.views import APIView
 
 from apps.communications.models import WhatsAppOptIn
 from apps.core.permissions import get_user_family
-from apps.core.utils import photo_public_url
+from apps.core.utils import family_avatar_url, photo_public_url
 from apps.recognition.models import RecognitionPost
 from apps.recognition.services import award_rankings
 from apps.shelters.models import Shelter
@@ -107,6 +107,8 @@ def _shift_ref(shift, role=None, offer_id=None):
         and shift.menu_mode != "outside_app"
         and not shift.menu_items.all(),
         "host_family_name": (party.host_family.name if party else None),
+        "host_family_avatar_url": (
+            family_avatar_url(party.host_family) if party else None),
     }
 
 
@@ -118,7 +120,7 @@ def _upcoming_shifts(program, shelter_ids=None, today=None, days=HORIZON_DAYS):
                                primary_shift__isnull=True)
           .exclude(status=Shift.Status.CANCELLED)
           .select_related("shelter")
-          .prefetch_related("offers", "menu_items", "parties__host_family",
+          .prefetch_related("offers", "menu_items", "parties__host_family__members__user",
                             "linked_shifts__shelter")
           .order_by("date", "shelter__name"))
     if shelter_ids is not None:

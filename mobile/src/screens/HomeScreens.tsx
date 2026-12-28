@@ -478,6 +478,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
                     <FamilyAvatar name={x.host_family_name ?? x.shelter.name}
+                      avatarUrl={x.host_family_avatar_url}
                       size={Math.round(layout.buttonH * 0.72)} />
                     <View style={styles.flex}>
                       <Text style={typography.small}>{formatDate(x.date)}

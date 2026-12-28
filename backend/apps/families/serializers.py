@@ -57,6 +57,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
     is_minor = serializers.ReadOnlyField()
     profile_complete = serializers.ReadOnlyField()
     consents = ConsentSerializer(many=True, read_only=True)
+    avatar_url = serializers.SerializerMethodField()
     # Declared explicitly: the model defaults made phone required in
     # DRF even though it is labelled optional in the app, so a spouse
     # or child without a phone could not be added at all.
@@ -123,11 +124,19 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
                   "whatsapp_id",
                   "profile_details_source",
                   "is_primary", "is_minor", "is_minor_override",
-                  "profile_complete", "consents",
+                  "profile_complete", "consents", "avatar_url",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "family", "phone_verified",
-                            "profile_details_source",
+                            "profile_details_source", "avatar_url",
                             "created_at", "updated_at"]
+
+    def get_avatar_url(self, obj) -> str | None:
+        # Adult member's own upload for the family-member bubble.
+        # Minors never have/show a picture.
+        if obj.is_minor:
+            return None
+        from apps.core.utils import adult_avatar_url
+        return adult_avatar_url(getattr(obj, "user", None))
 
 
 class PublicFamilySerializer(serializers.ModelSerializer):
@@ -143,23 +152,12 @@ class PublicFamilySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_avatar_url(self, obj) -> str | None:
-        """Primary adult's uploaded profile picture, if any.
-
-        Shown beside the family on Signups (host/cook/delivery/
-        joiners). Minors never contribute a picture; with none the
-        app renders the family's animated character placeholder."""
-        from apps.core.utils import public_media_url
-        members = obj.members.select_related("user").order_by(
-            "-is_primary", "name")
-        for member in members:
-            if member.is_minor:
-                continue
-            user = member.user
-            if user is not None and user.profile_picture:
-                return public_media_url(user.profile_picture.url)
-            if member.is_primary:
-                break
-        return None
+        """Family bubble: primary adult's upload preferred, else
+        any adult member's. Shown beside the family to signed-in
+        volunteers (Signups, feed, lists); minors never contribute;
+        with none the app renders the character placeholder."""
+        from apps.core.utils import family_avatar_url
+        return family_avatar_url(obj)
 
     def get_name(self, obj) -> str:
         from apps.core.utils import display_name
