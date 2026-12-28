@@ -782,7 +782,7 @@ export interface Shift {
   /** What grouping nearby shelters would add if this Signup is
    * assigned cook+delivery with grouping on (shift detail). */
   nearby_group_preview?: NearbyGroupPreview | null;
-  pending_applications?: number; open_replacements?: number;
+  open_replacements?: number;
   /** Adult contributing people (host, delivery, accepted joiners);
    * minors never included. Capped at 12; count is the true total. */
   contributors?: { name: string; avatar_url?: string | null;
@@ -853,15 +853,6 @@ export interface Offer {
   primary_shift_id?: Id | null;
   alternates?: Shift[]; alternate_shifts?: Shift[];
 }
-export interface ShiftApplication {
-  id: Id; shift: Id; shift_date?: string; shelter_name?: string;
-  family?: PublicFamily; role: ShiftRole; status: string; message?: string;
-  rejection_reason?: string; created_at?: string;
-  /** Assign-time fairness on ask rows (nested; flat defensive). */
-  fairness?: Fairness;
-  services_last_12m?: number; last_served?: string | null;
-  fairness_note?: string;
-}
 export interface Replacement {
   id: Id; shift: Id; shift_date?: string; shelter?: Shelter;
   /** Grouped Signup card this folds onto (shift itself may be a
@@ -891,7 +882,10 @@ export interface InviteCard {
   accepted_guest_count?: number; spots_left?: number;
   address?: string | null; is_host?: boolean;
 }
-export interface JoinRequest {
+/** A family that joined a cook-together as contributor.
+ * Joining is instant (no host approval); only accepted rows are
+ * contributors, legacy pending rows are never shown. */
+export interface PartyContributor {
   id: Id; party: Id; family?: PublicFamily; status: string;
   guest_count?: number; message?: string; created_at?: string;
 }
@@ -906,9 +900,9 @@ export interface Party {
   accepted_guest_count?: number; status?: string; my_join_status?: string | null;
   my_join_request_id?: string | null;
   menu_items?: Menu[]; supplies_checklist?: SupplyLine[];
-  // Address is only sent by the API to host / accepted guests / coordinator.
+  // Address is only sent by the API to host / joined contributors / coordinator.
   address?: string | null; notes?: string;
-  invite_card?: InviteCard; join_requests?: JoinRequest[];
+  invite_card?: InviteCard; join_requests?: PartyContributor[];
 }
 export interface ActionLink {
   id: Id; family_id?: string; actions?: string[];
@@ -919,7 +913,7 @@ export interface ActionLink {
  * VolunteerActionToken.SimulationKind). Dead in production. */
 export type SimulationKind =
   | 'offer' | 'reminder' | 'replacement' | 'welcome'
-  | 'family_invite' | 'party_decision' | 'upload_pics' | 'otp';
+  | 'family_invite' | 'upload_pics' | 'otp';
 export interface SimulationLink {
   id: Id; kind: SimulationKind; kind_label?: string;
   simulation: boolean; environment?: string;
@@ -927,7 +921,7 @@ export interface SimulationLink {
   program_id?: string | null; program_slug?: string | null;
   shift_id?: string | null; offer_id?: string | null;
   replacement_id?: string | null; party_id?: string | null;
-  member_id?: string | null; join_request_id?: string | null;
+  member_id?: string | null;
   expires_at?: string; revoked_at?: string | null;
   use_count?: number; last_action?: string; last_result?: string;
   last_action_at?: string | null; created_at?: string;
@@ -938,7 +932,7 @@ export interface SimulationLinkCreate {
   kind: SimulationKind; program_slug?: string;
   family_id?: Id; shift_id?: Id; offer_id?: Id;
   replacement_id?: Id; party_id?: Id; member_id?: Id;
-  join_request_id?: Id; expires_in_hours?: number;
+  expires_in_hours?: number;
 }
 export interface Menu {
   id: Id; program?: Id | null; name?: string; description?: string; category?: string;
@@ -994,12 +988,12 @@ export interface HomeShiftRef {
   source?: string; expires_at?: string | null;
 }
 export interface HomePartyPending {
-  join_requests_pending: number; parties_needing_menu: number;
+  parties_needing_menu: number;
   parties_needing_photos: number;
   items: { party_id: string; title: string; date: string;
     host_family_name: string; shelter_name?: string | null;
     shift_id?: string | null;
-    pending_join_requests: number; needs_menu: boolean;
+    needs_menu: boolean;
     needs_photos: boolean }[];
 }
 export interface HomeVolunteer {
@@ -1013,10 +1007,7 @@ export interface HomeVolunteer {
     award_tier?: string | null; pending_post_services?: number;
     last_signup_date?: string | null;
     last_signup_shift_id?: string | null };
-  future_signups: { applications_pending: number;
-    applications: (HomeShiftRef & { application_id: string; status: string })[];
-    open_shifts: HomeShiftRef[] };
-  party_actions: HomePartyPending;
+  party_actions?: HomePartyPending;
   whatsapp_messages_enabled?: boolean;
   help_signups?: HomeShiftRef[]; joinable_signups?: HomeShiftRef[];
   waiting_for_pics_items?: { shift_id: string; date: string;
@@ -1025,9 +1016,9 @@ export interface HomeVolunteer {
     total_meals?: number }[];
 }
 export interface AttentionCounts {
-  applications_pending: number; ready_for_post: number;
+  ready_for_post: number;
   waiting_for_pics: number; recognition_drafts: number;
-  approved_unpublished: number; party_join_pending: number;
+  approved_unpublished: number;
   unfilled_14d: number;
   duplicate_reviews_open: number; auto_scheduling_requests: number;
   needs_name: number; inactive: number; claim_conflicts_open: number;
@@ -1035,8 +1026,7 @@ export interface AttentionCounts {
   total: number;
 }
 export interface HomeShelterQueue {
-  queue: { applications_pending: number;
-    mapped_volunteers: number; queued_volunteers: number };
+  queue: { mapped_volunteers: number; queued_volunteers: number };
   served: { families_served_last_12m: number; services_last_12m: number;
     meals_last_12m: number };
 }
@@ -1044,7 +1034,7 @@ export interface HomeCoordinatorShelter extends HomeShelterQueue {
   shelter: { id: string; name: string; city?: string; area?: string };
   next_available_slot: HomeShiftRef | null;
   upcoming_shifts: number; upcoming_unfilled_count: number;
-  party_host_pending: HomePartyPending;
+  party_host_pending?: HomePartyPending;
   recognition_pending_count: number;
   recognition_pending: { id: string; title: string; shelter_name: string }[];
 }

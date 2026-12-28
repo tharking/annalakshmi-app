@@ -714,7 +714,7 @@ export function VolunteersScreen({ route }: {
     needs_name: `Needs name (${needsNameCount})`,
     inactive: `No Signup in 3 months (${inactiveCount})`,
     auto_on: 'Auto-scheduling on',
-    auto_requested: `Asked for auto-scheduling (${countFor('auto_requested')})`,
+    auto_requested: `Requested auto-scheduling (${countFor('auto_requested')})`,
     organizers: 'Organizers',
     same_phone: `Same phone twice (${openDup.length})`,
     matched_check: `Matched record check (${matchedEvents.length})`,

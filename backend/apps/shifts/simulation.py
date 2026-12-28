@@ -9,7 +9,7 @@ buttons perform the same domain action the WhatsApp reply would
 (accept/decline an offer, confirm/substitute on a reminder, cover a
 replacement, YES/MANUAL/LEAVE/STOP/START via
 communications.optin.handle_inbound_keyword, confirm a family invite,
-decide party join requests, upload pictures, request/verify an OTP).
+upload pictures, request/verify an OTP).
 
 Security shape mirrors party action links: 256-bit token in the URL,
 only its SHA-256 hash stored (VolunteerActionToken with ``kind`` set
@@ -808,22 +808,11 @@ def _perform_action(token, action, data, files=None):
                           f"part of {family.name}."}
 
     if kind == Kind.PARTY_DECISION:
-        party = token.party
-        if party is None or family.pk != party.host_family_id:
-            raise SimulationActionError(
-                "Only the host family can decide join requests.")
-        join = JoinRequest.objects.filter(
-            pk=data.get("join_id") or "", party=party).first() \
-            if data.get("join_id") else None
-        if join is None:
-            raise SimulationActionError("This link is not valid.", status=404)
-        try:
-            services.respond_to_join_request(
-                join, accept=action == "accept_join")
-        except ValueError as exc:
-            raise SimulationActionError(str(exc)) from None
-        return {"result": f"Join request {join.status}."}
-
+        # Host approval was removed: joining a cooking party
+        # confirms instantly, so there is no decision to simulate.
+        raise SimulationActionError(
+            "Host approval is no longer available. Joining a "
+            "cooking party confirms instantly.", status=410)
     if kind == Kind.UPLOAD_PICS:
         image = files.get("image")
         consent = str(data.get("consent_confirmed") or "") in (

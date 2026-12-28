@@ -1,12 +1,14 @@
-"""Coordinator assignment + volunteer application/replacement endpoints.
+"""Coordinator assignment + volunteer signup/replacement endpoints.
 
 Permission shape (program-first):
-- Assign/unassign, add/delete shifts, approve applications: coordinator
-  of THIS shelter, program supervisor, or global admin. Coordinator of
-  another shelter in the same program: 403. Other program: 404.
+- Assign/unassign, add/delete shifts: coordinator of THIS shelter,
+  program supervisor, or global admin. Coordinator of another
+  shelter in the same program: 403. Other program: 404.
 - Apply/claim: volunteer family that is an active member of the
-  shift's program. Applying to an open slot instant-confirms
-  (issue #87); blocked numbers are refused before that.
+  shift's program. Signing up for an open slot instant-confirms
+  (issue #87); there is no approval queue, so the old application
+  list/approve/reject/withdraw endpoints return 410. Blocked
+  numbers are refused before confirmation.
 - Replacement confirm: original family or coordinator/supervisor.
 """
 import math
@@ -38,7 +40,6 @@ from .models import (
     MenuItem,
     ReplacementRequest,
     Shift,
-    ShiftApplication,
     ShiftOffer,
 )
 from .serializers import (
@@ -80,6 +81,16 @@ def _program_family(family_id, program):
         program_memberships__program=program,
         program_memberships__status=ProgramMembership.Status.ACTIVE,
     ).distinct().first()
+
+
+def _asks_gone():
+    """Asks to serve were removed: signing up confirms instantly,
+    so nobody approves, rejects, or withdraws an ask."""
+    return Response(
+        {"detail": "Asks to serve are no longer available. "
+                   "Signing up for an open Signup confirms "
+                   "instantly.",
+         "code": "asks_removed"}, status=410)
 
 
 class ShiftCreateView(APIView):
@@ -152,8 +163,6 @@ class ShiftDetailView(APIView):
             data["nearby_group_preview"] = \
                 services.nearby_group_preview(shift)
         if can_coordinate_shelter(request.user, shift.shelter):
-            data["pending_applications"] = shift.applications.filter(
-                status=ShiftApplication.Status.PENDING).count()
             data["open_replacements"] = shift.replacement_requests.filter(
                 status__in=["open", "claimed"]).count()
             from .serializers import ShiftOfferSerializer
@@ -394,28 +403,14 @@ class ShiftApplyView(APIView):
     for an open slot and is confirmed immediately (issue #87, Kamal
     Dec 25 2026): confirmation WhatsApp + inbox at once, organizers
     alerted in-app, filled slot is a clear 409. Blocked numbers get
-    403 and are never confirmed. GET lists applications
-    (coordinator/supervisor)."""
+    403 and are never confirmed. GET (the old applications list)
+    returns 410 asks_removed."""
 
     serializer_class = ShiftApplicationSerializer
     permission_classes = [IsAuthenticated]
 
     def get(self, request, shift_id):
-        shift = shift_or_404(request, shift_id)
-        err = require_coordinator(request, shift.shelter)
-        if err:
-            return err
-        qs = shift.applications.select_related("family", "shift__shelter")
-        if request.query_params.get("status"):
-            qs = qs.filter(status=request.query_params["status"])
-        rows = list(qs)
-        from .fairness import fairness_for_families
-
-        context = {"request": request, "fairness_by_family":
-                   fairness_for_families([r.family for r in rows],
-                                         shelter=shift.shelter)}
-        return Response(ShiftApplicationSerializer(
-            rows, many=True, context=context).data)
+        return _asks_gone()
 
     def post(self, request, shift_id):
         shift = shift_or_404(request, shift_id)
@@ -435,7 +430,7 @@ class ShiftApplyView(APIView):
         if shift.date < timezone.localdate():
             return Response(
                 {"detail": "That signup has passed, so you can no "
-                           "longer ask for it."}, status=409)
+                           "longer sign up for it."}, status=409)
         if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
             return Response({"detail": "This shift is no longer open."},
                             status=409)
@@ -462,136 +457,35 @@ class ShiftApplyView(APIView):
 
 
 class MyApplicationsView(APIView):
+    """GET applications/mine/ — removed with asks to serve (410)."""
+
     serializer_class = ShiftApplicationSerializer
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        family = get_user_family(request.user)
-        if family is None:
-            return Response([])
-        qs = family.shift_applications.select_related("shift__shelter")
-        rows = list(qs)
-        from .fairness import fairness_for_families
-
-        # Own fairness; prefers_this_shelter is per-Signup shelter
-        # and recomputed by the serializer against each row's
-        # shelter, so the bulk stats map is safe to reuse.
-        context = {"request": request, "fairness_by_family":
-                   fairness_for_families([family])}
-        return Response(ShiftApplicationSerializer(
-            rows, many=True, context=context).data)
+        return _asks_gone()
 
 
 class ApplicationActionView(APIView):
-    """POST applications/{id}/approve|reject/ (coordinator/supervisor)."""
+    """POST applications/{id}/approve|reject/ — removed (410):
+    signing up confirms instantly, nobody approves an ask."""
 
     serializer_class = ShiftApplicationSerializer
     permission_classes = [IsAuthenticated]
     action = None
 
     def post(self, request, application_id):
-        application = get_object_or_404(
-            ShiftApplication.objects.select_related(
-                "shift__shelter__program", "family"), pk=application_id)
-        shift = application.shift
-        if not can_access_program(request.user, shift.shelter.program):
-            raise Http404("Application not found.")
-        err = require_coordinator(request, shift.shelter)
-        if err:
-            return err
-        if application.status != ShiftApplication.Status.PENDING:
-            return Response({"detail": "This application was already reviewed."},
-                            status=409)
-        application.reviewed_by = request.user
-        application.reviewed_at = timezone.now()
-        if self.action == "approve":
-            if shift.date < timezone.localdate():
-                return Response(
-                    {"detail": "That Signup has passed, so this ask "
-                               "can no longer be confirmed."},
-                    status=409)
-            if not services.slot_open(shift, application.role):
-                return Response({"detail": "That slot is already filled."},
-                                status=409)
-            try:
-                services.assign_family(
-                    shift, application.family, application.role,
-                    actor=request.user,
-                    group_nearby=services.parse_group_nearby(request.data))
-            except ValueError as exc:
-                return Response({"detail": str(exc)}, status=409)
-            application.status = ShiftApplication.Status.APPROVED
-            application.save()
-            # Other pending applications for a now-filled slot close out.
-            for other in shift.applications.filter(
-                    status=ShiftApplication.Status.PENDING).exclude(
-                    pk=application.pk):
-                if not services.slot_open(shift, other.role):
-                    other.status = ShiftApplication.Status.REJECTED
-                    other.rejection_reason = "Slot filled by another family."
-                    other.reviewed_by = request.user
-                    other.reviewed_at = timezone.now()
-                    other.save()
-                    services.notify_family(
-                        other.family,
-                        f"Thank you for applying for {shift.shelter.name} "
-                        f"on {shift.date:%b %d}; that slot is now filled.",
-                        program=shift.shelter.program,
-                        reference_id=other.id, shift=shift)
-        else:
-            application.status = ShiftApplication.Status.REJECTED
-            application.rejection_reason = request.data.get("reason", "")
-            application.save()
-            services.notify_family(
-                application.family,
-                f"Thank you for applying for {shift.shelter.name} on "
-                f"{shift.date:%b %d}; the coordinator could not place "
-                f"your family this time.",
-                program=shift.shelter.program,
-                reference_id=application.id, shift=shift)
-        return Response(ShiftApplicationSerializer(application).data)
+        return _asks_gone()
 
 
 class ApplicationWithdrawView(APIView):
-    """POST applications/{id}/withdraw/ — own family withdraws a
-    pending ask to serve. Approved Signups are not withdrawn here
-    (find a substitute instead); withdrawing twice is idempotent."""
+    """POST applications/{id}/withdraw/ — removed (410)."""
 
     serializer_class = ShiftApplicationSerializer
     permission_classes = [IsAuthenticated]
 
     def post(self, request, application_id):
-        family = get_user_family(request.user)
-        if family is None:
-            return Response({"detail": "No family yet."}, status=404)
-        application = get_object_or_404(
-            ShiftApplication.objects.select_related("shift__shelter"),
-            pk=application_id, family=family)
-        if application.status == ShiftApplication.Status.WITHDRAWN:
-            return Response(ShiftApplicationSerializer(application).data)
-        if application.status == ShiftApplication.Status.APPROVED:
-            return Response(
-                {"detail": "This Signup is already confirmed for "
-                           "your family. Use Find a substitute "
-                           "instead of withdrawing.",
-                 "code": "already_approved"}, status=409)
-        if application.status != ShiftApplication.Status.PENDING:
-            return Response(
-                {"detail": "This ask is already closed.",
-                 "code": "application_closed"}, status=409)
-        application.status = ShiftApplication.Status.WITHDRAWN
-        application.save(update_fields=["status", "updated_at"])
-        services.notify_organizers(
-            application.shift.shelter.program,
-            f"{family.name} withdrew their ask to serve for "
-            f"{application.shift.shelter.name} on "
-            f"{application.shift.date:%b %d}.",
-            actor=request.user,
-            shelters=[application.shift.shelter],
-            reference_type="shift_application",
-            reference_id=application.id,
-            dedupe_prefix=f"application_withdrawn:{application.id}")
-        return Response(ShiftApplicationSerializer(application).data)
+        return _asks_gone()
 
 
 class ReplacementListView(APIView):
@@ -816,8 +710,9 @@ class PartyDetailView(APIView):
 
 
 class PartyJoinRequestsView(APIView):
-    """GET parties/{id}/join-requests/ — host/coordinator list.
-    (POST join lives in shifts.views.PartyJoinRequestView.)"""
+    """GET parties/{id}/join-requests/list/ — host/coordinator
+    list of joined families. (POST instant join lives in
+    shifts.views.PartyJoinRequestView.)"""
 
     serializer_class = JoinRequestSerializer
     permission_classes = [IsAuthenticated]
@@ -837,6 +732,6 @@ class PartyJoinRequestsView(APIView):
         if not (is_host or is_coord):
             return Response(
                 {"detail": "Only the host or an organizer can see "
-                           "join requests."}, status=403)
+                           "joined families."}, status=403)
         return Response(JoinRequestSerializer(
             party.join_requests.select_related("family"), many=True).data)

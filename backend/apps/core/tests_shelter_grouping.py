@@ -24,10 +24,10 @@ from apps.shifts.models import (
 )
 from apps.shifts.serializers import ShiftSerializer
 from apps.shifts.services import (
+    accept_join_request,
     accept_offer,
     assign_family,
     haversine_miles,
-    respond_to_join_request,
     shelter_group_basis,
 )
 
@@ -168,7 +168,7 @@ class ShelterGroupingTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
             shift=self.shifts["Base Shelter"])
         join = JoinRequest.objects.create(
             party=party, family=self.other, guest_count=2)
-        respond_to_join_request(join, accept=True)
+        accept_join_request(join)
         record = ServiceRecord.objects.get(family=self.other, party=party)
         self.assertEqual(record.meals_served, 75)
 
@@ -195,15 +195,16 @@ class ShelterGroupingTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
             near.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
             self.host)
 
-    def test_application_approve_groups_by_default(self):
+    def test_legacy_application_cleanup_groups_by_default(self):
         application = ShiftApplication.objects.create(
             shift=self.shifts["Base Shelter"], family=self.host,
             role="cook_delivery")
-        self.auth(self.organizer)
-        resp = self.client.post(
-            f"/api/v1/applications/{application.id}/approve/",
-            {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
+        from apps.shifts.services import cleanup_legacy_asks
+
+        counts = cleanup_legacy_asks(apply=True)
+        self.assertEqual(counts["applications_confirmed"], 1)
+        application.refresh_from_db()
+        self.assertEqual(application.status, "approved")
         near = Shift.objects.get(pk=self.shifts["Near Shelter"].pk)
         self.assertIsNotNone(near.primary_shift_id)
 
@@ -552,7 +553,7 @@ class HostUnlinkTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(party.total_meals, 85)
         join = JoinRequest.objects.create(
             party=party, family=self.other, guest_count=2)
-        respond_to_join_request(join, accept=True)
+        accept_join_request(join)
         # Stray records the unlink must adjust away.
         DeliveryRun.objects.create(shift=near, family=self.host)
         ServiceRecord.objects.create(
@@ -600,8 +601,13 @@ class HostUnlinkTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         # Primary + other linked + host unchanged.
         self.assertEqual(base.status, Shift.Status.ASSIGNED)
         self.assertEqual(
-            base.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            base.offers.get(status=ShiftOffer.Status.ACCEPTED,
+                            family=self.host).family,
             self.host)
+        # Joined guest is a contributor on the primary team.
+        self.assertTrue(base.offers.filter(
+            status=ShiftOffer.Status.ACCEPTED, family=self.other,
+            role="contributor").exists())
         self.assertEqual(near2.primary_shift_id, base.id)
         self.assertEqual(
             near2.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
@@ -751,7 +757,7 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(party.total_meals, 85)
         join = JoinRequest.objects.create(
             party=party, family=self.other, guest_count=2)
-        respond_to_join_request(join, accept=True)
+        accept_join_request(join)
         # Primary-only state the promoted Sunday must inherit.
         item = MenuItem.objects.create(name="Rajma (fictional)")
         base.menu_items.add(item)
@@ -821,8 +827,13 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertTrue(near.is_primary)
         self.assertEqual(near.status, Shift.Status.ASSIGNED)
         self.assertEqual(
-            near.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            near.offers.get(status=ShiftOffer.Status.ACCEPTED,
+                            family=self.host).family,
             self.host)
+        # Contributor team moved to the promoted primary.
+        self.assertTrue(near.offers.filter(
+            status=ShiftOffer.Status.ACCEPTED, family=self.other,
+            role="contributor").exists())
         self.assertEqual(near.host_attendees,
                          "Host Family (fictional)")
         self.assertEqual(near.host_meal, "Rajma and rice")

@@ -161,23 +161,19 @@ class PartyActionLinkView(View):
             VolunteerActionToken.Action.MANAGE_JOIN_REQUESTS)
         if err:
             return err
-        if token.party_id is None:
+        if token.party_id is None or not JoinRequest.objects.filter(
+                pk=join_id, party=token.party).exists():
             return _not_found(request)
-        join = JoinRequest.objects.filter(
-            pk=join_id, party=token.party).first()
-        if join is None:  # wrong party: same generic 404, no enumeration
-            return _not_found(request)
-        try:
-            services.respond_to_join_request(join, accept=action == "accept")
-        except ValueError as exc:
-            if _wants_json(request):
-                return JsonResponse({"detail": str(exc)}, status=409)
-            return redirect(f"/party/{raw_token}/?error=join")
-        record_use(token)
+        # Host approval was removed: joining confirms instantly,
+        # so old accept/decline links get a clear 410.
+        detail = ("Host approval is no longer available. Joining "
+                  "a cooking party confirms instantly.")
         if _wants_json(request):
-            return JsonResponse({"id": str(join.id), "status": join.status})
-        return redirect(f"/party/{raw_token}/?join={join.status}")
-
+            return JsonResponse(
+                {"detail": detail,
+                 "code": "party_join_approval_removed"}, status=410)
+        return HttpResponse(f"<h1>Not available</h1><p>{detail}</p>",
+                            status=410, content_type="text/html")
 
 class PartyActionLinksView(APIView):
     """GET/POST parties/{id}/action-links/ — host/coordinator/supervisor

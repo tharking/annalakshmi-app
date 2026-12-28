@@ -135,15 +135,16 @@ class NonUserJourneyTests(SelfServiceFixture):
                                 {"guest_count": 2}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         join = JoinRequest.objects.get(party=party, family=guest_family)
-        # Host acts with no login at all: invite card, join approval,
-        # photo upload.
+        # Guest join already confirmed instantly; host acts with
+        # no login at all: invite card, photo upload. Host join
+        # approval links are gone (410).
         self.client.credentials()
         resp = self.client.get(f"/party/{raw}/?download=1")
         self.assertEqual(resp.status_code, 200)
         self.assertIn("attachment", resp["Content-Disposition"])
         resp = self.client.post(
             f"/party/{raw}/join-requests/{join.id}/accept/", {})
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 410)
         join.refresh_from_db()
         self.assertEqual(join.status, "accepted")
         with override_settings(MEDIA_ROOT="/tmp/annalakshmi-test-media"):

@@ -12,9 +12,8 @@ the arrows never land on a month the list would render empty:
   pending_pics / ready_to_post / completed (derived stage);
 - when section: upcoming (date >= today) / past (date < today);
 - mine section: mine / my_hosting / my_delivering, where mine also
-  covers an accepted/completed contributor, a pending application,
-  an offered offer, or a live replacement requested/claimed by
-  the family;
+  covers an accepted/completed contributor, an offered offer, or a
+  live replacement requested/claimed by the family;
 - shelter section: primary or linked shelter (or the chosen live
   replacement's shelter);
 - cook_together section: a party hangs off the Signup;
@@ -22,7 +21,7 @@ the arrows never land on a month the list would render empty:
 - party-only cards (future open parties whose Signup is not a
   visible primary card that month) follow visibleParties: hidden
   when a needs filter is applied without cook_together, shelter
-  matches linked shelters only, mine matches a join request.
+  matches linked shelters only, mine matches an accepted join.
 """
 from django.db.models import Q
 from django.utils import timezone
@@ -38,7 +37,6 @@ from .models import (
     CookingParty,
     ReplacementRequest,
     Shift,
-    ShiftApplication,
     ShiftOffer,
 )
 
@@ -125,16 +123,10 @@ class ShiftMonthsView(APIView):
         shifts = list(shifts)
         visible_shift_ids = {s.id for s in shifts}
 
-        # Mine extras, keyed exactly like the mobile maps: pending
-        # application / offered offer by their own shift id, live
+        # Mine extras: offered offer by its own shift id, live
         # replacement folded onto primary or linked shift.
-        application_shift_ids = set()
         offered_shift_ids = set()
         if family_id:
-            application_shift_ids = set(ShiftApplication.objects.filter(
-                family_id=family_id,
-                status=ShiftApplication.Status.PENDING,
-            ).values_list("shift_id", flat=True))
             offered_shift_ids = set(ShiftOffer.objects.filter(
                 family_id=family_id, status=ShiftOffer.Status.OFFERED,
             ).values_list("shift_id", flat=True))
@@ -219,7 +211,6 @@ class ShiftMonthsView(APIView):
             return bool(
                 cook_id == family_id or delivery_id == family_id
                 or contributor
-                or shift.id in application_shift_ids
                 or shift.id in offered_shift_ids
                 or (replacement and (
                     replacement.requested_by_family_id == family_id
@@ -305,6 +296,7 @@ class ShiftMonthsView(APIView):
             if mine_keys:
                 joined = bool(family_id and any(
                     jr.family_id == family_id
+                    and jr.status == "accepted"
                     for jr in party.join_requests.all()))
                 if not joined:
                     continue

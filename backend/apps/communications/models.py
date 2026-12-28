@@ -96,7 +96,7 @@ class WhatsAppOptIn(TimeStampedUUIDModel):
     # Signup/login/YES never enable it.
     auto_scheduling_enabled = models.BooleanField(default=False,
                                                   db_index=True)
-    # Family asked to turn auto-scheduling on before an organizer
+    # Family requested auto-scheduling before an organizer
     # had set a main shelter. Organizers see this request; it
     # clears when auto-scheduling is turned on or the family
     # cancels/turns it off.

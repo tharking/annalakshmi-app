@@ -42,7 +42,7 @@ import {
   openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
   type PermissionKind,
 } from '../utils/permissions';
-import { GuestAskForm } from './MainScreens';
+import { JoinAsContributorForm } from './MainScreens';
 import { setDiagnosticsOptedOut } from '../utils/telemetry';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -54,23 +54,9 @@ const ROLE_LABEL: Record<ShiftRole, string> = {
 };
 const roleLabel = (role?: string | null) => (
   role && role in ROLE_LABEL ? ROLE_LABEL[role as ShiftRole] : '');
-const STATUS_LABELS: Record<string, string> = {
-  open: 'Needs a family', pending: 'Waiting', approved: 'Confirmed',
-  rejected: 'Not this time', accepted: 'Confirmed', declined: 'Declined',
-  claimed: 'Substitute found', confirmed: 'Confirmed', cancelled: 'Cancelled',
-  completed: 'Done', active: 'Active member', waiting: 'Waiting',
-  offered: 'Waiting for your reply', expired: 'Expired', none: 'No level yet',
-  withdrawn: 'Withdrawn',
-};
-const statusLabel = (status?: string | null) => (
-  status ? (STATUS_LABELS[status]
-    ?? status.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())) : '');
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-/** Same rule as Home: past Signups, and today once the service start
- * time has passed, are no longer open to ask for. */
-/** Volunteer: open Signups in the selected group, grouped by Signup
- * with shelter + month filters and one action per Signup. Asking
- * creates a waiting ask; the organizer confirms. */
+/** Volunteer shelters: join or leave shelters; the main shelter
+ * is where automatic Signup offers come from. */
 export function MySheltersScreen() {
   const navigation = useNav();
   const { currentProgram, isVolunteer, hasFamily } = useAuth();
@@ -262,9 +248,9 @@ export function MySheltersScreen() {
   );
 }
 
-/** Host invite card + families who asked to join + photo entry.
- * Host families see the asks first and never guest UI on their own
- * cook-together; organizers can create the no-app host link here. */
+/** Host invite card + contributors who joined + photo entry.
+ * Host families see contributors first and never join UI on their
+ * own cook-together; organizers can create the no-app host link. */
 export function PartyDetailScreen(
   { route }: { route: { params: { partyId: Id } } },
 ) {
@@ -292,7 +278,8 @@ export function PartyDetailScreen(
   const card = p.invite_card;
   const isHost = Boolean(card?.is_host);
   const menu: InviteMenuItem[] = card?.menu ?? (p.menu_items ?? []);
-  const joinRequests = p.join_requests ?? [];
+  const contributors = (p.join_requests ?? [])
+    .filter((j) => j.status === 'accepted');
   const spotsLeft = card?.spots_left
     ?? (p.capacity_guests !== undefined
       ? Math.max(0, p.capacity_guests - (p.accepted_guest_count ?? 0))
@@ -311,9 +298,9 @@ export function PartyDetailScreen(
       ? `${spotsLeft} ${plural(spotsLeft, 'guest spot', 'guest spots')} open` : '',
     // Privacy: share text never carries the street address, even
     // when this viewer can see it; the address is shared after
-    // the host accepts a family.
-    'Exact address is shared after the host family accepts you.',
-    'New here? Join Annalakshmi, then ask to cook together: '
+    // a family joins as contributor.
+    'Exact address is shared after you join as contributor.',
+    'New here? Join Annalakshmi, then join as contributor: '
       + absoluteSignupUrl(currentProgram?.signup_url,
           currentProgram?.slug),
   ].filter(Boolean).join('\n');
@@ -327,51 +314,27 @@ export function PartyDetailScreen(
     }
   };
 
-  const joinAsks = (isHost || isSupervisor || isCoordinator) ? (
+  const contributorList = (isHost || isSupervisor || isCoordinator) ? (
     <>
-      <Text style={typography.heading}>Families who asked to join</Text>
-      {joinRequests.length === 0
-        ? <EmptyState title="No family has asked to join yet"
-            message="Share the invite card below so families can ask to cook together."
+      <Text style={typography.heading}>Contributors who joined</Text>
+      {contributors.length === 0
+        ? <EmptyState title="No contributors have joined yet"
+            message="Share the invite card below so families can join as contributors."
             actionTitle="Share invite"
             onAction={() => void shareInvite()} />
-        : joinRequests.map((j) => (
+        : contributors.map((j) => (
           <Card key={String(j.id)}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <FamilyAvatar name={displayName(j.family?.name, 'Guest family')}
+              <FamilyAvatar name={displayName(j.family?.name, 'Contributor family')}
                 avatarUrl={j.family?.avatar_url} size={36} />
-              <Text style={typography.body}>{displayName(j.family?.name, 'Guest family')}</Text>
+              <Text style={typography.body}>{displayName(j.family?.name, 'Contributor family')}</Text>
             </View>
             <Text style={typography.small}>
               {j.guest_count
                 ? `${j.guest_count} ${plural(j.guest_count, 'guest', 'guests')} · ` : ''}
-              {statusLabel(j.status)}
+              Joined as contributor
             </Text>
             {j.message ? <Text style={typography.small}>“{j.message}”</Text> : null}
-            {j.status === 'pending' && isHost ? (
-              <>
-                <Button title="Accept (shares your address)" loading={busy}
-                  onPress={async () => {
-                    const ok = await confirmAction('Accept this family?',
-                      `Your home address will be shared with ${displayName(j.family?.name, 'this family')}.`,
-                      'Accept and share address');
-                    if (ok) void act(async () => {
-                      const r = await api.acceptJoinRequest(j.id);
-                      return r.detail ?? 'Accepted. Your address is now shared with them.';
-                    });
-                  }} />
-                <Button title="Decline" variant="danger" disabled={busy}
-                  onPress={async () => {
-                    const ok = await confirmAction('Decline this family?',
-                      'They will not be able to join this cook-together.',
-                      'Decline');
-                    if (ok) void act(async () => {
-                      const r = await api.declineJoinRequest(j.id);
-                      return r.detail ?? 'Declined.';
-                    });
-                  }} />
-              </>
-            ) : null}
           </Card>))}
       {!isHost ? (
         <Card>
@@ -411,7 +374,7 @@ export function PartyDetailScreen(
       <Text style={typography.title}>{p.title ?? 'Cook together'}</Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      {isHost ? joinAsks : null}
+      {isHost ? contributorList : null}
       <Card>
         <Text style={typography.heading}>Invite card</Text>
         <Text style={typography.body}>
@@ -442,20 +405,20 @@ export function PartyDetailScreen(
         {p.address
           ? <Text style={typography.body}>Address: {p.address}</Text>
           : <Text style={typography.small}>
-              Address is shared only after the host family accepts you.
+              Address is shared after you join as contributor.
             </Text>}
         {p.notes ? <Text style={typography.small}>{p.notes}</Text> : null}
         <Button title="Share invite (includes signup link)" variant="secondary"
           onPress={() => void shareInvite()} />
       </Card>
       {!isHost && isVolunteer ? (
-        p.my_join_status
-          ? <GuestAskForm party={p} onDone={party.reload} />
+        p.my_join_status === 'accepted'
+          ? <JoinAsContributorForm party={p} onDone={party.reload} />
           : isPastParty
-            ? <Notice message="This cook-together Signup has passed, so asking to join is closed. See Signups for the next one." />
+            ? <Notice message="This cook-together Signup has passed, so joining is closed. See Signups for the next one." />
             : isFullParty
               ? <Notice message="This cook-together is full — no guest spots are open. See Signups for another family to cook with." />
-              : <GuestAskForm party={p} onDone={party.reload} />
+              : <JoinAsContributorForm party={p} onDone={party.reload} />
       ) : null}
       {p.supplies_checklist?.length ? (
         <SuppliesChecklist lines={p.supplies_checklist}
@@ -473,7 +436,7 @@ export function PartyDetailScreen(
         ? <EmptyState title="Menu not chosen yet"
             message={isHost
               ? 'Choose the menu for this Signup; it will appear here and on the invite.'
-              : 'The host family will choose the menu before the Signup. Check back, or ask to join above.'}
+              : 'The host family will choose the menu before the Signup. Check back, or join as contributor above.'}
             actionTitle={isHost && p.shift ? 'Choose menu' : undefined}
             onAction={isHost && p.shift ? () => navigation.navigate(
               'MenuPartyCard', { shiftId: p.shift! }) : undefined} />
@@ -488,15 +451,15 @@ export function PartyDetailScreen(
           onPress={() => navigation.navigate('MenuPartyCard',
             { shiftId: p.shift! })} />
       ) : null}
-      {!isHost ? joinAsks : null}
+      {!isHost ? contributorList : null}
       {canUpload ? (
         <Button title="Upload cook-together photos" variant="secondary"
           onPress={() => navigation.navigate('PhotoUpload',
             { partyId, shiftId: p.shift ?? undefined })} />
       ) : (
         <Text style={typography.small}>
-          Photos are uploaded by the host family and families the host
-          accepted, so pictures only come from people who were there.
+          Photos are uploaded by the host family and contributors who
+          joined, so pictures only come from people who were there.
         </Text>
       )}
     </Screen>
@@ -1312,7 +1275,7 @@ export function FamilyProfileScreen() {
         <TextField required label="Your name" value={yourName}
           placeholder="e.g. Priya Sharma"
           onChangeText={setYourName} />
-        <TextField label="Home address (for hosting; shared only after you accept a family who asked to join)"
+        <TextField label="Home address (for hosting; shared with contributors after they join)"
           value={form.home_address}
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
         <Text style={typography.small}>

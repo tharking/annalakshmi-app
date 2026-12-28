@@ -85,6 +85,7 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
             f"/api/v1/parties/{open_party.id}/join-requests/",
             {"guest_count": 2}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["status"], "accepted")
 
     def test_program_join_with_shelter_slug_creates_no_mapping(self):
         # Signup never maps a family to a shelter; a legacy
@@ -186,33 +187,17 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
         entry.refresh_from_db()
         self.assertEqual(entry.status, WaitlistEntry.Status.WAITING)
 
-    def test_application_withdraw_own_pending_only(self):
+    def test_application_withdraw_endpoint_removed(self):
         shift = Shift.objects.create(
             shelter=self.shelter, date=self.today + timedelta(days=7))
         app = ShiftApplication.objects.create(
             shift=shift, family=self.my_family, status="pending")
         resp = self.client.post(
             f"/api/v1/applications/{app.id}/withdraw/", {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["status"], "withdrawn")
-        # Idempotent.
-        resp = self.client.post(
-            f"/api/v1/applications/{app.id}/withdraw/", {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        # Approved cannot withdraw here.
-        app2 = ShiftApplication.objects.create(
-            shift=shift, family=self.my_family, role="cook",
-            status="approved")
-        resp = self.client.post(
-            f"/api/v1/applications/{app2.id}/withdraw/", {}, format="json")
-        self.assertEqual(resp.status_code, 409, resp.data)
-        # Another family's application is invisible.
-        other, _ = make_family("Other Family", phone="+14255550610")
-        app3 = ShiftApplication.objects.create(
-            shift=shift, family=other, status="pending")
-        resp = self.client.post(
-            f"/api/v1/applications/{app3.id}/withdraw/", {}, format="json")
-        self.assertEqual(resp.status_code, 404, resp.data)
+        self.assertEqual(resp.status_code, 410, resp.data)
+        self.assertEqual(resp.data["code"], "asks_removed")
+        app.refresh_from_db()
+        self.assertEqual(app.status, "pending")
 
     @override_settings(APP_ENVIRONMENT="staging", DEBUG=False,
                        WHATSAPP_PROVIDER="console")

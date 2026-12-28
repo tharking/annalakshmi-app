@@ -250,7 +250,7 @@ class BoundaryTests(RoleFixture):
             {"family_id": str(self.fam1.id), "role": "cook"},
             format="json").status_code, 403)
         self.assertEqual(self.client.get(
-            f"/api/v1/shifts/{self.shift_a1.id}/applications/").status_code, 403)
+            f"/api/v1/shifts/{self.shift_a1.id}/applications/").status_code, 410)
         self.assertEqual(self.client.get(
             "/api/v1/recognition/queue/").status_code, 403)
         self.assertEqual(self.client.get(
@@ -666,19 +666,19 @@ class VolunteerFlowTests(RoleFixture):
         join_id = self.client.post(
             f"/api/v1/parties/{party.id}/join-requests/",
             {"guest_count": 1}, format="json").data["id"]
-        # Non-host cannot accept or list join requests.
+        # Joining confirmed instantly; host accept is gone (410)
+        # and a non-host cannot list joined families.
         self.assertEqual(self.client.post(
             f"/api/v1/join-requests/{join_id}/accept/", {},
-            format="json").status_code, 404)
+            format="json").status_code, 410)
         self.assertEqual(self.client.get(
             f"/api/v1/parties/{party.id}/join-requests/list/").status_code, 403)
-        # Host accepts; address now visible to guest.
+        # Address already visible to the joined guest.
         self.as_user(self.vol1)
         listing = self.client.get(
             f"/api/v1/parties/{party.id}/join-requests/list/").data
         self.assertEqual(len(listing), 1)
-        self.client.post(f"/api/v1/join-requests/{join_id}/accept/", {},
-                         format="json")
+        self.assertEqual(listing[0]["status"], "accepted")
         self.as_user(self.vol2)
         data = self.client.get(f"/api/v1/parties/{party.id}/").data
         self.assertEqual(data["invite_card"]["address"], "9 Host Home Ln")

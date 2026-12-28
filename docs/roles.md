@@ -150,7 +150,7 @@ carries only `claim_conflict: true`, never another family's details.
 | Approve/edit/reject FB/IG recognition posts | ✅ program-wide | ✅ own shelter | ❌ |
 | Publish approved posts via providers | ✅ | ✅ own shelter | ❌ |
 | Join/leave shelters, apply for open shifts/runs | only if also volunteer | only if also volunteer | ✅ |
-| Host party (invite card), accept/decline join requests | only if also volunteer | only if also volunteer | ✅ host |
+| Host party (invite card); guests join instantly as contributors | only if also volunteer | only if also volunteer | ✅ host |
 | Photo upload (party/run linked, consent) | ✅ | ✅ | ✅ |
 | Request replacement, claim open replacements | only if also volunteer | confirm for own shelter | ✅ |
 
@@ -169,11 +169,13 @@ wrong-role access inside your program returns `403`.
 
 ## Documented behaviors
 
-- **Applying for a shift never auto-assigns.** It creates a pending
-  application; the shelter coordinator (or supervisor) approves or
-  rejects. Approval assigns the slot and auto-rejects other pending
-  applications for a now-filled slot. This keeps fairness/coordinator
-  judgement in the loop instead of first-tap-wins.
+- **Signing up confirms instantly.** There are no asks to serve:
+  an open role confirms for the first family in, and joining a
+  cooking party as a contributor confirms instantly too (cap 8,
+  capacity, blocked/past/full guards; host notified, address
+  shared with the team after joining). Application
+  approve/reject/withdraw and host join accept/decline endpoints
+  return 410.
 - **Cook and delivery are separate slots**; one family may hold both
   (`cook_delivery`) or two families split them. Assignment syncs the
   offer, delivery run, cooking party (host = cook family), and shift

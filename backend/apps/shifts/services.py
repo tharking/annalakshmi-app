@@ -2153,6 +2153,17 @@ def detach_shift(shift):
     promoted.supply_checks = shift.supply_checks
     promoted.save()
     shift.supply_claims.update(shift=promoted)
+    # Contributors belong to the whole grouped Signup team (their
+    # offer lives only on the primary), so they move with the
+    # party to the promoted primary instead of being stranded on
+    # the removed shelter.
+    shift.offers.filter(
+        role=ShiftOffer.Role.CONTRIBUTOR,
+        status__in=[ShiftOffer.Status.OFFERED,
+                    ShiftOffer.Status.ACCEPTED]).update(shift=promoted)
+    shift.applications.filter(
+        role=ShiftOffer.Role.CONTRIBUTOR,
+        status=ShiftApplication.Status.APPROVED).update(shift=promoted)
     for other in rest:
         other.primary_shift = promoted
         other.save(update_fields=["primary_shift", "updated_at"])
@@ -2292,6 +2303,8 @@ def unlink_linked_shift(shift, actor=None, note=""):
     # when someone else unlinked.
     for offer in shift.offers.filter(status__in=[
             ShiftOffer.Status.OFFERED, ShiftOffer.Status.ACCEPTED]):
+        if was_primary and offer.role == ShiftOffer.Role.CONTRIBUTOR:
+            continue  # team contributor moves to promoted primary
         offer.status = ShiftOffer.Status.CANCELLED
         offer.responded_at = timezone.now()
         offer.replacement_requested_at = None
@@ -3059,7 +3072,8 @@ def confirm_self_signup(shift, family, role, actor=None, message="",
     application.status = ShiftApplication.Status.APPROVED
     application.reviewed_at = timezone.now()
     application.save(update_fields=["status", "reviewed_at", "updated_at"])
-    # Other pending asks for a now-filled slot close out, told why.
+    # Other legacy pending asks for a now-filled slot close
+    # out, told why (no new pending ask can be created).
     for other in locked.applications.filter(
             status=ShiftApplication.Status.PENDING).exclude(
             pk=application.pk):
@@ -3071,8 +3085,10 @@ def confirm_self_signup(shift, family, role, actor=None, message="",
                 "status", "rejection_reason", "reviewed_at", "updated_at"])
             notify_family(
                 other.family,
-                f"Thank you for applying for {locked.shelter.name} "
-                f"on {locked.date:%b %d}; that slot is now filled.",
+                f"Thank you for asking to serve at "
+                f"{locked.shelter.name} on {locked.date:%b %d}; "
+                "that slot is now filled. Please see other "
+                "Signups in the app.",
                 program=locked.shelter.program, reference_id=other.id,
                 shift=locked)
     _alert_organizers_signup(locked, family, role, actor=actor)
@@ -3231,58 +3247,426 @@ def confirm_replacement(req, actor=None):
     return req
 
 
-def respond_to_join_request(join, accept):
-    """Host accepts/declines a party join request (app or action link).
-    Accepting shares the address and records the join as service."""
+
+def _join_error(message, code):
+    err = ValueError(message)
+    err.code = code
+    return err
+
+
+@transaction.atomic
+def accept_join_request(join, actor=None):
+    """Instantly accept a cook-together join (no host approval).
+
+    The family becomes an accepted guest and, when the party hangs
+    off a Signup and the family is not already on its team, a
+    contributor via confirm_self_signup. Joining shares the host
+    address with the team (serializer). The host is notified that
+    the family joined; there is no accept/decline step. Guards:
+    blocked family, past party/Signup, party not open/full,
+    capacity_guests, and the contributor cap of 8 families (for a
+    party with no Signup, 8 accepted guest families).
+    """
+    join = (JoinRequest.objects.select_for_update(of=("self",))
+            .select_related("party__host_family", "party__program",
+                            "party__shift__shelter__program", "family")
+            .get(pk=join.pk))
+    if join.status == JoinRequest.Status.ACCEPTED:
+        return join
     if join.status != JoinRequest.Status.PENDING:
-        raise ValueError("This request was already answered.")
-    if accept:
-        party = join.party
-        program = party.program or (
-            party.shift.shelter.program if party.shift_id else None)
-        if program is not None:
-            from apps.programs.access import ensure_family_not_blocked
+        raise _join_error("This join is already closed.", "join_closed")
+    party = CookingParty.objects.select_for_update().get(pk=join.party_id)
+    join.party = party
+    if party.host_family_id == join.family_id:
+        raise _join_error("You are the host of this party.", "party_host")
+    program = party.program or (
+        party.shift.shelter.program if party.shift_id else None)
+    if program is not None:
+        from apps.programs.access import ensure_family_not_blocked
 
-            ensure_family_not_blocked(program, join.family)
-        if party.date < timezone.localdate():
-            raise ValueError(
-                "That cooking party has already happened.")
-        if party.capacity_guests and (
-                party.accepted_guest_count + join.guest_count
-                > party.capacity_guests):
-            raise ValueError("This cooking party is full.")
+        ensure_family_not_blocked(program, join.family)
+    if party.date < timezone.localdate():
+        raise _join_error(
+            "That cooking party has already happened, so it can no "
+            "longer be joined.", "party_past")
+    if party.status == CookingParty.Status.FULL:
+        raise _join_error(
+            "This cooking party is full. Try another host family, "
+            "or pick an open signup.", "party_full")
+    if party.status != CookingParty.Status.OPEN:
+        raise _join_error(
+            "This party is not open for joining.", "party_not_open")
+    if join.guest_count < 1:
+        raise _join_error("guest_count must be at least 1.",
+                          "invalid_guest_count")
+    if party.capacity_guests and (
+            party.accepted_guest_count + join.guest_count
+            > party.capacity_guests):
+        raise _join_error(
+            "This cooking party is full. Try another host family, "
+            "or pick an open signup.", "party_full")
+    on_team = bool(party.shift_id and join.family_id in {
+        f.id for f in team_families(party.shift)})
+    if party.shift_id:
+        shift = primary_of(party.shift)
+        if shift.date < timezone.localdate():
+            raise _join_error(
+                "That Signup has passed, so it can no longer be "
+                "joined.", "party_past")
+        if shift.status in (Shift.Status.COMPLETED,
+                            Shift.Status.CANCELLED):
+            raise _join_error("This Signup is no longer open.",
+                              "party_not_open")
+        if not on_team and contributor_count(shift) >= CONTRIBUTOR_CAP:
+            raise _join_error(
+                "This cooking party is full. Try another host "
+                "family, or pick an open signup.", "party_full")
+    elif party.join_requests.filter(
+            status=JoinRequest.Status.ACCEPTED).count() >= CONTRIBUTOR_CAP:
+        raise _join_error(
+            "This cooking party is full. Try another host family, "
+            "or pick an open signup.", "party_full")
+    if party.shift_id and not on_team:
+        # Contributor offer + approved application record +
+        # confirmation/organizer/team alerts, exactly like signing
+        # up as contributor on the Signup card.
+        confirm_self_signup(
+            party.shift, join.family, ShiftOffer.Role.CONTRIBUTOR,
+            actor=actor, message=join.message)
+        # confirm_self_signup may have re-synced the party row.
+        party.refresh_from_db()
+        join.party = party
+    join.status = JoinRequest.Status.ACCEPTED
     join.responded_at = timezone.now()
-    join.status = (JoinRequest.Status.ACCEPTED if accept
-                   else JoinRequest.Status.DECLINED)
     join.save(update_fields=["status", "responded_at", "updated_at"])
-    if accept:
-        record_service_credit(
-            join.family,
-            join.party.shift.shelter if join.party.shift else None,
-            join.party.date,
-            ServiceRecord.Kind.COOKING_PARTY_JOIN,
-            # One party cooks for the whole group: the guest's
-            # service covers its total meals.
-            join.party.total_meals or (
-                group_total_meals(join.party.shift)
-                if join.party.shift else 0),
-            party=join.party, source="cooking_party")
-        from . import feed
+    record_service_credit(
+        join.family,
+        party.shift.shelter if party.shift_id else None,
+        party.date,
+        ServiceRecord.Kind.COOKING_PARTY_JOIN,
+        # One party cooks for the whole group: the guest's
+        # service covers its total meals.
+        party.total_meals or (
+            group_total_meals(party.shift) if party.shift_id else 0),
+        party=party, source="cooking_party")
+    from . import feed
 
-        feed.emit_party_joined(join)
+    feed.emit_party_joined(join)
     try:
-        _notify_family(
-            join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
-            f"Update: your request to join the cooking group on "
-            f"Signup {join.party.date:%b %d} was "
-            f"{'accepted' if accept else 'not accepted'}.",
-            reference_id=join.id, program=join.party.program,
-            template_kind="party_join", party=join.party,
-            reference_type="party_join_request")
+        notify_family(
+            party.host_family,
+            f"{join.family.name} joined your cooking group on "
+            f"{party.date:%b %d}. They are confirmed as a "
+            "contributor and can now see the party address.",
+            program=program, reference_id=join.id, party=party,
+            reference_type="party_join_request",
+            dedupe_key=f"party_join_joined:{join.id}")
     except Exception:
-        pass  # notification failure never undoes the host decision
+        logger.exception("host joined notification failed")
+    if not party.shift_id:
+        # No Signup confirmation exists for a party-only join, so
+        # confirm to the guest directly (address now shared).
+        try:
+            _notify_family(
+                join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
+                f"You are confirmed to join the cooking group on "
+                f"{party.date:%b %d}. The host address is now "
+                "visible in the app.",
+                reference_id=join.id, program=program,
+                template_kind="party_join", party=party,
+                reference_type="party_join_request")
+        except Exception:
+            logger.exception("guest joined notification failed")
     return join
 
+
+@transaction.atomic
+def join_party_instantly(party, family, guest_count=None, message=None,
+                         actor=None):
+    """POST parties/{id}/join-requests/ core: join as contributor,
+    confirmed instantly. Returns (join, created). An existing
+    accepted join is idempotent; a legacy pending row converts to
+    accepted under the same guards instead of waiting for a host.
+    """
+    party = CookingParty.objects.select_for_update().get(pk=party.pk)
+    if party.host_family_id == family.id:
+        raise _join_error("You are the host of this party.", "party_host")
+    existing = (JoinRequest.objects.select_for_update()
+                .filter(party=party, family=family,
+                        status__in=[JoinRequest.Status.PENDING,
+                                    JoinRequest.Status.ACCEPTED])
+                .order_by("created_at").first())
+    if existing is not None and \
+            existing.status == JoinRequest.Status.ACCEPTED:
+        return existing, False
+    if guest_count is not None:
+        try:
+            guest_count = int(guest_count)
+        except (TypeError, ValueError):
+            raise _join_error("guest_count must be a number.",
+                              "invalid_guest_count") from None
+        if guest_count < 1:
+            raise _join_error("guest_count must be at least 1.",
+                              "invalid_guest_count")
+    if existing is not None:
+        updates = []
+        if guest_count is not None and existing.guest_count != guest_count:
+            existing.guest_count = guest_count
+            updates.append("guest_count")
+        if message is not None and existing.message != message:
+            existing.message = message
+            updates.append("message")
+        if updates:
+            existing.save(update_fields=[*updates, "updated_at"])
+        return accept_join_request(existing, actor=actor), False
+    join = JoinRequest.objects.create(
+        party=party, family=family, status=JoinRequest.Status.PENDING,
+        guest_count=guest_count or 1, message=message or "")
+    return accept_join_request(join, actor=actor), True
+
+
+def cleanup_legacy_asks(apply=False, today=None):
+    """One-time legacy pending-ask cleanup (Kamal, Dec 28 2026).
+
+    Dry-run by default: simulates the whole pass (including slot
+    fills caused by earlier confirmations) and changes/sends
+    nothing. With apply=True:
+
+    - ShiftApplications, earliest first: a future Signup with the
+      role still open confirms that family instantly (contributor
+      up to the cap of 8; cook/delivery slots singly). Later asks
+      for a slot filled by this cleanup close with a "slot is now
+      filled, see other Signups" notice. Past/cancelled Signups,
+      slots already filled before the cleanup, blocked families,
+      and families already on the team close quietly.
+    - JoinRequests, earliest first: a future party auto-accepts
+      (contributor offer included) while capacity and the cap of
+      8 allow; past/full/blocked/not-open rows close quietly.
+
+    Idempotent: no pending rows left means a second run is all
+    zeroes and sends nothing. Counts only; no names in the report.
+    """
+    from apps.programs.access import family_blocked
+
+    today = today or timezone.localdate()
+    counts = {
+        "dry_run": not apply,
+        "applications_pending": 0,
+        "applications_confirmed": 0,
+        "applications_closed_notified": 0,
+        "applications_closed_quietly": 0,
+        "join_requests_pending": 0,
+        "join_requests_accepted": 0,
+        "join_requests_closed": 0,
+    }
+    applications = list(
+        ShiftApplication.objects.filter(
+            status=ShiftApplication.Status.PENDING)
+        .select_related("shift__shelter__program", "family")
+        .order_by("created_at", "id"))
+    counts["applications_pending"] = len(applications)
+    processed = set()
+    shift_state = {}
+
+    def state_for(shift):
+        primary = primary_of(shift)
+        state = shift_state.get(primary.id)
+        if state is None:
+            cook = slot_family(primary, "cook")
+            delivery = slot_family(primary, "delivery")
+            contributors = {f.id for f in contributor_families(primary)}
+            state = {
+                "primary": primary,
+                "cook": cook.id if cook else None,
+                "delivery": delivery.id if delivery else None,
+                "contributors": set(contributors),
+                "team": {f.id for f in team_families(primary)},
+                "initial_cook": cook.id if cook else None,
+                "initial_delivery": delivery.id if delivery else None,
+                "initial_contributors": len(contributors),
+            }
+            shift_state[primary.id] = state
+        return state
+
+    def role_open(state, role, initial=False):
+        if role == ShiftOffer.Role.CONTRIBUTOR:
+            count = (state["initial_contributors"] if initial
+                     else len(state["contributors"]))
+            return count < CONTRIBUTOR_CAP
+        return all(
+            state[("initial_" if initial else "") + slot] is None
+            for slot in SLOTS if role_covers(role, slot))
+
+    def close_application(app, notified, reason):
+        processed.add(app.id)
+        key = ("applications_closed_notified" if notified
+               else "applications_closed_quietly")
+        counts[key] += 1
+        if not apply:
+            return
+        app.status = ShiftApplication.Status.REJECTED
+        app.rejection_reason = reason
+        app.reviewed_at = timezone.now()
+        app.save(update_fields=["status", "rejection_reason",
+                                "reviewed_at", "updated_at"])
+        if notified:
+            try:
+                notify_family(
+                    app.family,
+                    f"Thank you for asking to serve at "
+                    f"{app.shift.shelter.name} on "
+                    f"{app.shift.date:%b %d}; that slot is now "
+                    "filled. Please see other Signups in the app.",
+                    program=app.shift.shelter.program,
+                    reference_id=app.id, shift=app.shift,
+                    reference_type="shift_application",
+                    dedupe_key=f"legacy_ask_slot_filled:{app.id}")
+            except Exception:
+                logger.exception("legacy ask closure notice failed")
+
+    for app in applications:
+        if app.id in processed:
+            continue
+        shift, primary = app.shift, primary_of(app.shift)
+        state = state_for(shift)
+        if shift.date < today or primary.date < today or \
+                shift.status in (Shift.Status.COMPLETED,
+                                 Shift.Status.CANCELLED) or \
+                primary.status in (Shift.Status.COMPLETED,
+                                   Shift.Status.CANCELLED):
+            close_application(
+                app, notified=False,
+                reason="Legacy ask closed: Signup passed or cancelled.")
+            continue
+        if app.family_id in state["team"]:
+            close_application(
+                app, notified=False,
+                reason="Legacy ask closed: family already on the team.")
+            continue
+        if family_blocked(shift.shelter.program, app.family):
+            close_application(
+                app, notified=False,
+                reason="Legacy ask closed: family cannot sign up.")
+            continue
+        if not role_open(state, app.role):
+            # Filled before this cleanup closes quietly; filled by
+            # an earlier confirmation in this pass is told why.
+            close_application(
+                app, notified=role_open(state, app.role, initial=True),
+                reason="Slot filled by another family.")
+            continue
+        # Same family's other asks for this Signup are duplicates
+        # once this one confirms; close them quietly first so the
+        # confirmation does not tell the family its own slot filled.
+        for other in applications:
+            if other.id == app.id or other.id in processed:
+                continue
+            if other.family_id == app.family_id and \
+                    primary_of(other.shift).id == primary.id:
+                close_application(
+                    other, notified=False,
+                    reason="Legacy ask closed: family confirmed.")
+        if apply:
+            pending_before = set(shift.applications.filter(
+                status=ShiftApplication.Status.PENDING)
+                .values_list("id", flat=True))
+            try:
+                confirm_self_signup(shift, app.family, app.role,
+                                    message=app.message)
+            except ValueError:
+                close_application(
+                    app, notified=False,
+                    reason="Legacy ask closed: slot no longer open.")
+                continue
+            # confirm_self_signup already closed + notified other
+            # pending asks on this exact Signup whose role filled.
+            for other in applications:
+                if other.id in pending_before and \
+                        other.id not in processed and other.id != app.id:
+                    other.refresh_from_db(fields=["status"])
+                    if other.status != ShiftApplication.Status.PENDING:
+                        processed.add(other.id)
+                        counts["applications_closed_notified"] += 1
+        processed.add(app.id)
+        counts["applications_confirmed"] += 1
+        state["team"].add(app.family_id)
+        if app.role == ShiftOffer.Role.CONTRIBUTOR:
+            state["contributors"].add(app.family_id)
+        for slot in SLOTS:
+            if role_covers(app.role, slot):
+                state[slot] = app.family_id
+        if not apply:
+            # Simulate confirm_self_signup closing other pending
+            # asks on this exact Signup whose role just filled.
+            for other in applications:
+                if other.id in processed or other.shift_id != shift.id:
+                    continue
+                if not role_open(state, other.role):
+                    close_application(
+                        other, notified=True,
+                        reason="Slot filled by another family.")
+
+    joins = list(
+        JoinRequest.objects.filter(status=JoinRequest.Status.PENDING)
+        .select_related("party__host_family", "party__program",
+                        "party__shift__shelter__program", "family")
+        .order_by("created_at", "id"))
+    counts["join_requests_pending"] = len(joins)
+    party_state = {}
+    for join in joins:
+        party = join.party
+        state = party_state.get(party.id)
+        if state is None:
+            state = {
+                "guests": party.accepted_guest_count,
+                "accepted_families": party.join_requests.filter(
+                    status=JoinRequest.Status.ACCEPTED).count(),
+            }
+            party_state[party.id] = state
+        program = party.program or (
+            party.shift.shelter.program if party.shift_id else None)
+        shift_state_row = state_for(party.shift) if party.shift_id else None
+        on_team = bool(shift_state_row
+                       and join.family_id in shift_state_row["team"])
+        can_accept = (
+            party.date >= today
+            and party.status == CookingParty.Status.OPEN
+            and party.host_family_id != join.family_id
+            and join.guest_count >= 1
+            and not (program is not None
+                     and family_blocked(program, join.family))
+            and not (party.capacity_guests and
+                     state["guests"] + join.guest_count
+                     > party.capacity_guests)
+            and (on_team
+                 or (shift_state_row is not None and role_open(
+                     shift_state_row, ShiftOffer.Role.CONTRIBUTOR))
+                 or (shift_state_row is None and
+                     state["accepted_families"] < CONTRIBUTOR_CAP))
+            and not (party.shift_id and (
+                primary_of(party.shift).date < today
+                or primary_of(party.shift).status in (
+                    Shift.Status.COMPLETED, Shift.Status.CANCELLED))))
+        if can_accept and apply:
+            try:
+                accept_join_request(join)
+            except ValueError:
+                can_accept = False
+        if can_accept:
+            counts["join_requests_accepted"] += 1
+            state["guests"] += join.guest_count
+            state["accepted_families"] += 1
+            if shift_state_row is not None and not on_team:
+                shift_state_row["team"].add(join.family_id)
+                shift_state_row["contributors"].add(join.family_id)
+        else:
+            counts["join_requests_closed"] += 1
+            if apply:
+                join.status = JoinRequest.Status.CANCELLED
+                join.responded_at = timezone.now()
+                join.save(update_fields=["status", "responded_at",
+                                         "updated_at"])
+    return counts
 
 # --- Signup lifecycle: Pics/details needed -> Ready -> Completed ---
 
@@ -3905,12 +4289,12 @@ def nudge_offer(offer):
 
 
 def withdraw_join_request(join):
-    """Guest family withdraws/cancels its own ask; host is notified.
+    """Guest family cancels its own join; host is notified.
     An accepted guest cancelling also drops the service record made
     at accept time, so history/awards never count a no-show."""
     if join.status not in (JoinRequest.Status.PENDING,
                            JoinRequest.Status.ACCEPTED):
-        raise ValueError("This ask is already closed.")
+        raise ValueError("This join is already closed.")
     was_accepted = join.status == JoinRequest.Status.ACCEPTED
     join.status = JoinRequest.Status.CANCELLED
     join.responded_at = timezone.now()
@@ -3922,8 +4306,8 @@ def withdraw_join_request(join):
     try:
         notify_family(
             join.party.host_family,
-            f"Update: {join.family.name} withdrew their ask to join "
-            f"the cooking group on Sunday {join.party.date:%b %d}.",
+            f"Update: {join.family.name} cancelled joining "
+            f"the cooking group on {join.party.date:%b %d}.",
             reference_id=join.id, program=join.party.program,
             party=join.party,
             reference_type="party_join_request",

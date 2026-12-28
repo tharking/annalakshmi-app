@@ -22,7 +22,6 @@ const KINDS: { kind: SimulationKind; label: string; help: string }[] = [
   { kind: 'replacement', label: 'Replacement', help: 'Cover / decline a substitute ask. Pick the open replacement and the family being asked to cover.' },
   { kind: 'welcome', label: 'Welcome', help: 'YES / MANUAL / LEAVE / STOP / START replies for a volunteer family.' },
   { kind: 'family_invite', label: 'Family invite', help: 'The invited member confirms their number. Paste the member ID (from the family record).' },
-  { kind: 'party_decision', label: 'Party decision', help: 'Host accepts/declines join requests, or a guest family views its decision. Pick the party; leave family empty for the host view.' },
   { kind: 'upload_pics', label: 'Upload pics', help: 'Upload a picture with consent. Pick the party (or a Signup) and optionally the family.' },
   { kind: 'otp', label: 'Sign-in code', help: 'Request and verify a sign-in code. The code is shown on the preview page only.' },
 ];
@@ -69,7 +68,6 @@ export function SimulationLinksScreen() {
   const [partyId, setPartyId] = useState<string | undefined>();
   const [offerId, setOfferId] = useState('');
   const [memberId, setMemberId] = useState('');
-  const [joinRequestId, setJoinRequestId] = useState('');
   const [expiresHours, setExpiresHours] = useState('72');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -144,9 +142,6 @@ export function SimulationLinksScreen() {
       if (memberId.trim()) body.member_id = memberId.trim();
     } else if (kind === 'family_invite') {
       body.member_id = memberId.trim() || undefined;
-    } else if (kind === 'party_decision') {
-      body.party_id = partyId; body.family_id = familyId;
-      if (joinRequestId.trim()) body.join_request_id = joinRequestId.trim();
     } else if (kind === 'upload_pics') {
       if (partyId) body.party_id = partyId; else body.shift_id = shiftId;
       body.family_id = familyId;
@@ -216,13 +211,12 @@ export function SimulationLinksScreen() {
           <Picker label="Open replacement" options={replacementOptions}
             selected={replacementId} onSelect={setReplacementId} />
         ) : null}
-        {(kind === 'party_decision' || kind === 'upload_pics') ? (
+        {kind === 'upload_pics' ? (
           <Picker label="Cooking party" options={partyOptions}
             selected={partyId} onSelect={setPartyId} />
         ) : null}
         {kind !== 'family_invite' ? (
-          <Picker label={kind === 'party_decision'
-            ? 'Family (leave empty for host view)' : 'Family'}
+          <Picker label="Family"
             options={familyOptions} selected={familyId}
             onSelect={setFamilyId} />
         ) : null}
@@ -235,11 +229,6 @@ export function SimulationLinksScreen() {
           <TextField required={kind === 'family_invite'} label={kind === 'family_invite'
             ? 'Member ID' : 'Member ID (optional)'}
             value={memberId} onChangeText={setMemberId} autoCapitalize="none" />
-        ) : null}
-        {kind === 'party_decision' ? (
-          <TextField label="Join request ID (optional)"
-            value={joinRequestId} onChangeText={setJoinRequestId}
-            autoCapitalize="none" />
         ) : null}
         <TextField label="Expires in (hours, optional)" value={expiresHours}
           onChangeText={setExpiresHours} keyboardType="numeric"

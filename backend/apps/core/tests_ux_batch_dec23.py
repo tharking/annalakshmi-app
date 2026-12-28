@@ -189,7 +189,8 @@ class AttentionTests(Dec23Base):
             f"/api/v1/programs/{self.program.slug}/home-summary/")
         self.assertEqual(resp.status_code, 200, resp.data)
         att = resp.data["attention"]
-        self.assertEqual(att["applications_pending"], 1)
+        self.assertNotIn("applications_pending", att)
+        self.assertNotIn("party_join_pending", att)
         self.assertNotIn("waitlist_waiting", att)
         self.assertEqual(att["approved_unpublished"], 1)
         self.assertEqual(att["auto_scheduling_requests"], 1)

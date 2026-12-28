@@ -10,13 +10,13 @@ import type {
   IncomingFamilyJoinRequest,
   ImportConfirm, ImportPreview,
   HomeSummary, HostSubmitPrefill, NudgeResult, OrphanCleanupResult,
-  JoinRequest, Menu, MetaConnectChannel, MetaConnectSelectPayload,
+  PartyContributor, Menu, MetaConnectChannel, MetaConnectSelectPayload,
   MetaConnectSelectResult, MetaConnectSession, MetaConnectStart,
   MetaConnectStatus, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Party, Photo,
   Program, ProgramMembership, ProgramSupervisor, Recognition,
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterClosureResult,
-  ShelterMenuSelection, ShelterVolunteer, Shift, ShiftApplication, ShiftQueue, ShiftRole,
+  ShelterMenuSelection, ShelterVolunteer, Shift, ShiftQueue, ShiftRole,
   AppNotification, AppNotificationsResponse,
   AutoSchedulingInfo, OfferedSignup, SignupExceptionKind, SignupExceptionResult,
   SimulationLink, SimulationLinkCreate,
@@ -628,7 +628,7 @@ export const api = {
     request<unknown>(`shelters/${shelterId}/menus/${selectionId}/`,
       { method: 'DELETE' }),
 
-  // --- Shifts, offers, applications, replacements
+  // --- Shifts, offers, replacements
   shifts: (programSlug?: string, query?: {
     shelter?: Id; from?: string; to?: string; status?: string;
     limit?: number; offset?: number;
@@ -712,10 +712,11 @@ export const api = {
   unlinkLinkedShift: (linkedShiftId: Id) =>
     request<UnlinkShiftResult>(`shifts/${linkedShiftId}/unlink/`,
       { method: 'POST', body: {} }),
+  /** Instant confirm: first family in gets the open role. */
   applyForShift: (id: Id, role: ShiftRole, message?: string) => {
     trackEvent('signup_started', { role });
     return tracked(['signup_completed'], () =>
-      request<ShiftApplication>(`shifts/${id}/apply/`,
+      request<unknown>(`shifts/${id}/apply/`,
         { method: 'POST', body: { role, ...(message ? { message } : {}) } }),
       { role });
   },
@@ -764,18 +765,6 @@ export const api = {
         `invite-links/${encodeURIComponent(token)}/redeem/`,
         { method: 'POST', body: role ? { role } : {} }),
       { source: 'link', ...(role ? { role } : {}) }),
-  shiftApplications: (id: Id, status?: string) =>
-    list<ShiftApplication>(`shifts/${id}/applications/${qs({ status })}`),
-  myApplications: () => list<ShiftApplication>('applications/mine/'),
-  approveApplication: (id: Id) =>
-    request<ShiftApplication>(`applications/${id}/approve/`,
-      { method: 'POST', body: {} }),
-  rejectApplication: (id: Id, reason?: string) =>
-    request<ShiftApplication>(`applications/${id}/reject/`,
-      { method: 'POST', body: reason ? { reason } : {} }),
-  withdrawApplication: (id: Id) =>
-    request<ShiftApplication>(`applications/${id}/withdraw/`,
-      { method: 'POST', body: {} }),
   myOffers: () => list<Offer>('offers/mine/'),
   acceptOffer: (id: Id, role?: string) =>
     tracked(['invite_accepted', 'signup_completed'], () =>
@@ -807,22 +796,16 @@ export const api = {
   parties: (programSlug?: string) => list<Party>(
     `parties/${qs({ program: programSlug })}`),
   party: (id: Id) => request<Party>(`parties/${id}/`),
-  requestToJoinParty: (id: Id, guestCount?: number, message?: string) =>
-    request<JoinRequest & { detail?: string }>(`parties/${id}/join-requests/`, {
+  /** Join a cook-together as contributor: instant, no host
+   * approval; the host address is shared after joining. */
+  joinPartyAsContributor: (id: Id, guestCount?: number, message?: string) =>
+    request<PartyContributor & { detail?: string }>(`parties/${id}/join-requests/`, {
       method: 'POST',
       body: {
         ...(guestCount ? { guest_count: guestCount } : {}),
         ...(message ? { message } : {}),
       },
     }),
-  partyJoinRequests: (id: Id) =>
-    list<JoinRequest>(`parties/${id}/join-requests/list/`),
-  acceptJoinRequest: (id: Id) =>
-    request<JoinRequest & { detail?: string }>(`join-requests/${id}/accept/`,
-      { method: 'POST', body: {} }),
-  declineJoinRequest: (id: Id) =>
-    request<JoinRequest & { detail?: string }>(`join-requests/${id}/decline/`,
-      { method: 'POST', body: {} }),
   partyActionLinks: (id: Id) => list<ActionLink>(`parties/${id}/action-links/`),
   createPartyActionLink: (id: Id) =>
     request<ActionLink>(`parties/${id}/action-links/`, { method: 'POST', body: {} }),
@@ -870,8 +853,9 @@ export const api = {
       request<Photo>('photos/', { method: 'POST', formData })),
   deletePhoto: (id: Id) =>
     request<unknown>(`photos/${id}/`, { method: 'DELETE' }),
-  withdrawJoinRequest: (id: Id) =>
-    request<JoinRequest & { detail?: string }>(
+  /** Cancel a joined contributor spot (accepted rows only). */
+  cancelContributorSpot: (id: Id) =>
+    request<PartyContributor & { detail?: string }>(
       `join-requests/${id}/withdraw/`, { method: 'POST', body: {} }),
   nudgeOffer: (id: Id) =>
     request<Offer & { detail?: string; blocked_reason?: string | null }>(

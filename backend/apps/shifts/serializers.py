@@ -95,7 +95,6 @@ class ShiftSerializer(serializers.ModelSerializer):
     menu_items_detail = serializers.SerializerMethodField()
     menu_names = serializers.SerializerMethodField()
     supplies_checklist = serializers.SerializerMethodField()
-    pending_applications = serializers.SerializerMethodField()
     delivery_details = serializers.SerializerMethodField()
     contributors = serializers.SerializerMethodField()
     contributor_count = serializers.SerializerMethodField()
@@ -123,7 +122,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "assigned_family", "cook_family", "delivery_family",
                   "party_id", "primary_shift_id", "is_primary",
                   "is_linked", "linked_shifts", "group_basis", "group",
-                  "pending_applications", "delivery_details",
+                  "delivery_details",
                   "contributors", "contributor_count",
                   "contributor_family_ids",
                   "photo_thumbnails",
@@ -256,16 +255,6 @@ class ShiftSerializer(serializers.ModelSerializer):
     def get_total_meals(self, obj) -> int:
         return sum(g.meals_needed for g in self._grouped(obj))
 
-    def get_pending_applications(self, obj) -> int:
-        # Organizers only: families asked count is queue detail.
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        if not user or not user.is_authenticated:
-            return 0
-        if not is_coordinator(user, program=obj.shelter.program):
-            return 0
-        primary = self._primary(obj)
-        return primary.applications.filter(status="pending").count()
 
     def get_delivery_details(self, obj) -> dict | None:
         """Pickup + drop-off for the delivery family (and host /
@@ -545,7 +534,7 @@ class ShiftOfferSerializer(serializers.ModelSerializer):
 
 
 class CookingPartySerializer(serializers.ModelSerializer):
-    """Address only for host family, accepted guests, or a coordinator."""
+    """Address only for host, joined team/guests, or a coordinator."""
 
     host_family = PublicFamilySerializer(read_only=True)
     menu_items = MenuItemSerializer(many=True, read_only=True)
@@ -630,13 +619,18 @@ class CookingPartySerializer(serializers.ModelSerializer):
         fam = get_user_family(user)
         program = instance.program or (
             instance.shift.shelter.program if instance.shift_id else None)
+        from .services import is_team_member
+
         allowed = bool(user and user.is_authenticated and (
             is_coordinator(user, program=program)
             or (fam and fam.id == instance.host_family_id)
             or (fam and instance.join_requests.filter(
-                family=fam, status=JoinRequest.Status.ACCEPTED).exists())))
+                family=fam, status=JoinRequest.Status.ACCEPTED).exists())
+            # Instant join puts the family on the Signup team; the
+            # host address is shared with that team after joining.
+            or (instance.shift_id and is_team_member(user, instance.shift))))
         if not allowed:
-            data["address"] = None  # shared only after the host accepts
+            data["address"] = None  # shared only after joining the team
         # Invite card menu shows only for menu_mode=in_app; payment
         # handles are never on the party/share payload (Phase 3).
         if instance.shift_id:
