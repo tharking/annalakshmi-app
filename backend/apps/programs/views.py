@@ -26,7 +26,6 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import User
 from apps.core.permissions import get_user_family
 from apps.core.utils import normalize_phone
 from apps.families.models import Family, FamilyMember
@@ -158,16 +157,85 @@ class PublicProgramSignupView(APIView):
         return Response(PublicProgramSerializer(program).data)
 
 
+ACCESS_SETTINGS_ONLY = {
+    "detail": "Organizer access changes only in Profile > "
+              "Program settings.",
+    "code": "access_settings_only"}
+
+
+class ProgramAccessSettingsView(APIView):
+    """GET/POST programs/{slug}/access-settings/ (organizer only).
+
+    The ONLY in-app place organizer access or blocked numbers
+    change. POST {action, phone, name?} with action in
+    add_organizer | remove_organizer | block | unblock |
+    beta_add | beta_remove.
+    """
+
+    serializer_class = ProgramSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, slug):
+        from .access import access_settings_payload
+
+        program = _program_or_404(request, slug, manage=True)
+        return Response(access_settings_payload(program, request.user))
+
+    def post(self, request, slug):
+        from .access import (
+            access_settings_payload,
+            add_organizer,
+            beta_add,
+            beta_remove,
+            block_number,
+            remove_organizer,
+            unblock_number,
+        )
+
+        program = _program_or_404(request, slug, manage=True)
+        action = str(request.data.get("action") or "").strip()
+        phone = request.data.get("phone", "")
+        try:
+            if action == "add_organizer":
+                add_organizer(program, request.user, phone,
+                              name=str(request.data.get("name") or ""))
+            elif action == "remove_organizer":
+                remove_organizer(program, request.user, phone)
+            elif action == "block":
+                block_number(program, request.user, phone)
+            elif action == "unblock":
+                unblock_number(program, request.user, phone)
+            elif action == "beta_add":
+                beta_add(program, request.user, phone)
+            elif action == "beta_remove":
+                beta_remove(program, request.user, phone)
+            elif action in ("require_invite_on", "require_invite_off"):
+                program.requires_organizer_invite = (
+                    action == "require_invite_on")
+                program.save(update_fields=[
+                    "requires_organizer_invite", "updated_at"])
+            else:
+                return Response(
+                    {"detail": "Choose add_organizer, remove_organizer, "
+                               "block, unblock, beta_add, beta_remove, "
+                               "require_invite_on, or require_invite_off.",
+                     "code": "action_required"}, status=400)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        program.refresh_from_db()
+        return Response(access_settings_payload(program, request.user))
+
+
 class ProgramJoinView(APIView):
     """POST programs/{slug}/join/
 
     Joining via a signup link: my family becomes a member of this
     program only. Signup never maps the family to a shelter: a
     legacy shelter_id/shelter_slug in the body is accepted for
-    compatibility and ignored (no shelter mapping, no preferred
-    shelter change). An organizer sets the main shelter later when
-    switching the family to auto-scheduling; joining a shelter
-    explicitly stays available via shelters/{id}/join/.
+    compatibility and ignored (no shelter mapping). The family
+    picks a nearby shelter later (shelters/{id}/join/ or the
+    auto-scheduling turn-on), which maps its 10-mile neighbors
+    too.
     """
 
     serializer_class = ProgramMembershipSerializer
@@ -180,6 +248,20 @@ class ProgramJoinView(APIView):
             return Response(
                 {"detail": "Register your family first, then join Annalakshmi."},
                 status=400)
+        from .access import BLOCKED_CODE, BLOCKED_DETAIL, user_blocked
+
+        if user_blocked(program, request.user, family):
+            return Response({"detail": BLOCKED_DETAIL,
+                             "code": BLOCKED_CODE}, status=403)
+        if program.requires_organizer_invite and not (
+                ProgramMembership.objects.filter(
+                    program=program, family=family,
+                    status=ProgramMembership.Status.ACTIVE).exists()):
+            return Response(
+                {"detail": "This program is invite-only. Ask an "
+                           "organizer to invite your number, then "
+                           "open that invite link.",
+                 "code": "organizer_invite_required"}, status=403)
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -227,16 +309,26 @@ class ProgramMembersView(APIView):
             status=ProgramMembership.Status.ACTIVE)
         q = (request.query_params.get("q") or "").strip()
         if q:
-            qs = qs.filter(family__name__icontains=q)
-        qs = qs.select_related(
-            "family", "family__preferred_shelter", "program"
-        ).prefetch_related(
+            # Volunteer search: family name, member name, or a
+            # shelter the family is actively mapped to (there is
+            # no main shelter to search by).
+            from django.db.models import Q
+
+            qs = qs.filter(
+                Q(family__name__icontains=q)
+                | Q(family__members__name__icontains=q)
+                | Q(family__shelter_mappings__shelter__name__icontains=q,
+                    family__shelter_mappings__is_active=True,
+                    family__shelter_mappings__eligible=True,
+                    family__shelter_mappings__shelter__program=program)
+            ).distinct()
+        qs = qs.select_related("family", "program").prefetch_related(
             "family__members", "family__shelter_mappings__shelter",
             "family__whatsapp_opt_ins")
         rows = list(qs)
         # Assign pool fairness (bulk). ?shelter=<id> (a shelter in
-        # this program) adds the area/city distance proxy vs that
-        # shelter; without it distance is null.
+        # this program) sets mapped_here vs that shelter; without
+        # it that flag is false.
         shelter = None
         shelter_id = request.query_params.get("shelter")
         if shelter_id:
@@ -260,7 +352,7 @@ class ProgramMembersView(APIView):
         )
 
         family_ids = [r.family_id for r in rows]
-        # Bulk auto-scheduling eligibility + live offered Sunday.
+        # Bulk auto-scheduling eligibility + live offered Signup.
         offered_by_family = {}
         for offer in ShiftOffer.objects.filter(
                 family_id__in=family_ids,
@@ -311,9 +403,7 @@ class ProgramMembersView(APIView):
         `attest_whatsapp_opt_in: true` for the standard basis) records
         the supervisor's attestation that this existing volunteer
         agreed to WhatsApp coordination; without a basis the opt-in
-        stays unknown and no shift messages are sent. Optional
-        date_of_birth is supervisor-supplied
-        and stored UNVERIFIED until the person claims and confirms.
+        stays unknown and no shift messages are sent.
         """
         program = _program_or_404(request, slug, manage=True)
         family = None
@@ -332,30 +422,34 @@ class ProgramMembersView(APIView):
                                    "(no account needed), or ask them to sign "
                                    "up: " f"{program.signup_url()}"},
                         status=404)
+                # Legacy email/city/area params are ignored:
+                # families carry no contact email or location.
                 family = Family.objects.create(
-                    name=request.data.get("family_name") or name,
-                    contact_email=request.data.get("email", ""))
-                from datetime import date as _date
-
-                dob = None
-                if request.data.get("date_of_birth"):
-                    try:
-                        dob = _date.fromisoformat(
-                            str(request.data["date_of_birth"]))
-                    except ValueError:
-                        return Response(
-                            {"detail": "date_of_birth must be YYYY-MM-DD."},
-                            status=400)
+                    name=request.data.get("family_name") or name)
                 FamilyMember.objects.create(
                     family=family, user=None, name=name,
                     relationship=FamilyMember.Relationship.SELF,
-                    phone=phone, is_primary=True, date_of_birth=dob,
+                    phone=phone, is_primary=True,
                     profile_details_source="supervisor_create")
             else:
                 family = member.family
         else:
             return Response({"detail": "phone or family_id is required."},
                             status=400)
+        from .access import BLOCKED_CODE, BLOCKED_DETAIL, user_blocked
+
+        if user_blocked(program, request.user, family):
+            return Response({"detail": BLOCKED_DETAIL,
+                             "code": BLOCKED_CODE}, status=403)
+        if program.requires_organizer_invite and not (
+                ProgramMembership.objects.filter(
+                    program=program, family=family,
+                    status=ProgramMembership.Status.ACTIVE).exists()):
+            return Response(
+                {"detail": "This program is invite-only. Ask an "
+                           "organizer to invite your number, then "
+                           "open that invite link.",
+                 "code": "organizer_invite_required"}, status=403)
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -400,23 +494,7 @@ class ProgramSupervisorsView(APIView):
             program.supervisors.select_related("user"), many=True).data)
 
     def post(self, request, slug):
-        # Only global admin appoints supervisors (a supervisor cannot
-        # mint more supervisors for their program).
-        if not is_global_admin(request.user):
-            return Response(
-                {"detail": "Only a global admin can appoint an organizer with setup access."},
-                status=403)
-        program = get_object_or_404(Program, slug=slug)
-        phone = normalize_phone(request.data.get("phone", ""))
-        if len(phone) < 8:
-            return Response({"detail": "A valid phone is required."}, status=400)
-        user, _ = User.objects.get_or_create(
-            phone=phone, defaults={"name": request.data.get("name", "")})
-        supervisor, created = ProgramSupervisor.objects.update_or_create(
-            program=program, user=user,
-            defaults={"is_active": True, "added_by": request.user})
-        return Response(ProgramSupervisorSerializer(supervisor).data,
-                        status=201 if created else 200)
+        return Response(ACCESS_SETTINGS_ONLY, status=410)
 
 
 class ProgramChannelConfigView(APIView):
@@ -475,24 +553,4 @@ class ProgramSupervisorDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, slug, user_id):
-        if not is_global_admin(request.user):
-            return Response(
-                {"detail": "Only a global admin can remove an organizer with "
-                           "setup access."}, status=403)
-        program = get_object_or_404(Program, slug=slug)
-        supervisor = get_object_or_404(
-            ProgramSupervisor, program=program, user_id=user_id)
-        if supervisor.is_active and program.supervisors.filter(
-                is_active=True).count() <= 1:
-            return Response(
-                {"detail": "This is the program's last organizer with setup "
-                           "access. Appoint another one first."}, status=409)
-        # Any Remove takes away ALL organizer access in this
-        # program: setup access and every shelter grant together.
-        from apps.shelters.models import CoordinatorAssignment
-        CoordinatorAssignment.objects.filter(
-            user_id=user_id, shelter__program=program,
-            is_active=True).update(is_active=False)
-        supervisor.is_active = False
-        supervisor.save(update_fields=["is_active", "updated_at"])
-        return Response(status=204)
+        return Response(ACCESS_SETTINGS_ONLY, status=410)

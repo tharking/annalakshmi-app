@@ -9,7 +9,11 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
 from apps.accounts.models import User
-from apps.communications.models import WhatsAppOptIn
+from apps.communications.models import (
+    WhatsAppOptIn,
+    WhatsAppSendBatch,
+    WhatsAppSendBatchItem,
+)
 from apps.families.models import Consent
 from apps.programs.models import (
     Program,
@@ -83,8 +87,7 @@ class PrivacyDeliveryTests(Dec23Base):
         party = CookingParty.objects.create(
             host_family=self.host, program=self.program,
             date=self.today + timedelta(days=7),
-            address="42 Secret Street", city="Bellevue",
-            area="Bellevue", capacity_guests=10)
+            address="42 Secret Street", capacity_guests=10)
         auth(self.client, self.guest_user)
         resp = self.client.get(f"/api/v1/parties/{party.id}/")
         self.assertEqual(resp.status_code, 200, resp.data)
@@ -95,7 +98,7 @@ class PrivacyDeliveryTests(Dec23Base):
         resp = self.client.get(f"/api/v1/parties/{party.id}/")
         self.assertEqual(resp.data["address"], "42 Secret Street")
 
-    def test_delivery_details_consent_gated_contact(self):
+    def test_delivery_details_host_contact_default_visible_hide_optout(self):
         shift = self.sunday()
         assign_family(shift, self.host, "cook")
         assign_family(shift, self.driver, "delivery")
@@ -105,18 +108,22 @@ class PrivacyDeliveryTests(Dec23Base):
         details = resp.data["delivery_details"]
         self.assertEqual(details["pickup"]["address"],
                          "42 Secret Street")
-        self.assertIsNone(details["pickup"]["host_contact"])
+        self.assertNotIn("city", details["pickup"])
+        self.assertNotIn("area", details["pickup"])
+        # Default: host number visible to Signup team.
+        self.assertEqual(details["pickup"]["host_contact"]["phone"],
+                         self.host_user.phone)
         self.assertEqual(details["dropoffs"][0]["address"],
                          "100 Shelter Way")
         self.assertEqual(details["dropoffs"][0]["contact_name"],
                          "Sam Shelter")
         self.assertEqual(details["dropoffs"][0]["meals_needed"], 40)
         Consent.objects.create(
-            member=self.host_member, kind="contact_sharing",
+            member=self.host_member, kind="hide_phone",
             granted=True)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
-        contact = resp.data["delivery_details"]["pickup"]["host_contact"]
-        self.assertEqual(contact["phone"], self.host_user.phone)
+        self.assertIsNone(
+            resp.data["delivery_details"]["pickup"]["host_contact"])
         # A bystander family sees no delivery details at all.
         auth(self.client, self.guest_user)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
@@ -171,6 +178,10 @@ class AttentionTests(Dec23Base):
         WhatsAppOptIn.objects.create(
             program=self.program, family=self.guest,
             auto_scheduling_requested_at=timezone.now())
+        batch = WhatsAppSendBatch.objects.create(program=self.program)
+        WhatsAppSendBatchItem.objects.create(
+            batch=batch, family=self.guest, phone="+14255550460",
+            status=WhatsAppSendBatchItem.Status.QUEUED)
         placeholder, _ = make_family("My family", phone="+14255550450")
         join_program(placeholder, self.program)
         auth(self.client, self.organizer)
@@ -179,9 +190,10 @@ class AttentionTests(Dec23Base):
         self.assertEqual(resp.status_code, 200, resp.data)
         att = resp.data["attention"]
         self.assertEqual(att["applications_pending"], 1)
-        self.assertEqual(att["waitlist_waiting"], 1)
+        self.assertNotIn("waitlist_waiting", att)
         self.assertEqual(att["approved_unpublished"], 1)
         self.assertEqual(att["auto_scheduling_requests"], 1)
+        self.assertEqual(att["welcome_waiting"], 1)
         self.assertGreaterEqual(att["needs_name"], 1)
         self.assertGreaterEqual(att["unfilled_14d"], 1)
         self.assertGreaterEqual(att["inactive"], 1)
@@ -200,7 +212,7 @@ class AttentionTests(Dec23Base):
 
 
 class GrantsShelterTests(Dec23Base):
-    def test_coordinator_remove_takes_both_grants(self):
+    def test_old_grant_endpoints_point_to_program_settings(self):
         second = User.objects.create_user(
             phone="+14255550410", name="Second Organizer")
         ProgramSupervisor.objects.create(
@@ -208,36 +220,24 @@ class GrantsShelterTests(Dec23Base):
         CoordinatorAssignment.objects.create(
             user=second, shelter=self.shelter)
         auth(self.client, self.organizer)
-        resp = self.client.delete(
-            f"/api/v1/shelters/{self.shelter.id}/coordinators/{second.id}/")
-        self.assertEqual(resp.status_code, 204, resp.data)
-        self.assertFalse(ProgramSupervisor.objects.get(
+        for resp in (
+                self.client.delete(
+                    f"/api/v1/shelters/{self.shelter.id}/coordinators/"
+                    f"{second.id}/"),
+                self.client.post(
+                    f"/api/v1/shelters/{self.shelter.id}/coordinators/",
+                    {"phone": "+14255550414"}, format="json"),
+                self.client.delete(
+                    f"/api/v1/programs/{self.program.slug}/supervisors/"
+                    f"{second.id}/"),
+                self.client.post(
+                    f"/api/v1/programs/{self.program.slug}/supervisors/",
+                    {"phone": "+14255550414"}, format="json")):
+            self.assertEqual(resp.status_code, 410, resp.data)
+            self.assertEqual(resp.data["code"], "access_settings_only")
+        # Nothing changed through the old paths.
+        self.assertTrue(ProgramSupervisor.objects.get(
             program=self.program, user=second).is_active)
-        self.assertFalse(CoordinatorAssignment.objects.get(
-            shelter=self.shelter, user=second).is_active)
-
-    def test_supervisor_remove_takes_both_and_last_guard(self):
-        admin = User.objects.create_user(
-            phone="+14255550411", name="Admin", is_staff=True,
-            is_superuser=True)
-        auth(self.client, admin)
-        # Last setup organizer cannot be removed.
-        resp = self.client.delete(
-            f"/api/v1/programs/{self.program.slug}/supervisors/"
-            f"{self.organizer.id}/")
-        self.assertEqual(resp.status_code, 409)
-        second = User.objects.create_user(
-            phone="+14255550412", name="Second")
-        ProgramSupervisor.objects.create(
-            program=self.program, user=second)
-        CoordinatorAssignment.objects.create(
-            user=second, shelter=self.shelter)
-        resp = self.client.delete(
-            f"/api/v1/programs/{self.program.slug}/supervisors/"
-            f"{second.id}/")
-        self.assertEqual(resp.status_code, 204, resp.data)
-        self.assertFalse(CoordinatorAssignment.objects.get(
-            shelter=self.shelter, user=second).is_active)
 
     def test_new_shelter_auto_grants_current_organizers(self):
         coord_only = User.objects.create_user(
@@ -248,6 +248,7 @@ class GrantsShelterTests(Dec23Base):
         resp = self.client.post("/api/v1/shelters/", {
             "name": "New Shelter", "program_slug": self.program.slug,
             "city": "Kirkland", "area": "Kirkland",
+            "address": "1 Main St, Kirkland",
             "meals_needed": 30}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         granted = set(CoordinatorAssignment.objects.filter(
@@ -321,20 +322,16 @@ class QueueOfferWaitlistTests(Dec23Base):
         offer.refresh_from_db()
         self.assertEqual(offer.status, ShiftOffer.Status.CANCELLED)
 
-    def test_waitlist_offer_next(self):
-        shift = self.sunday()
+    def test_waitlist_offer_next_removed(self):
         entry = WaitlistEntry.objects.create(
             family=self.guest, shelter=self.shelter,
             program=self.program, status=WaitlistEntry.Status.WAITING)
         auth(self.client, self.organizer)
         resp = self.client.post(
             f"/api/v1/waitlist/{entry.id}/offer-next/", {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.status_code, 410, resp.data)
         entry.refresh_from_db()
-        self.assertEqual(entry.status, WaitlistEntry.Status.OFFERED)
-        self.assertTrue(ShiftOffer.objects.filter(
-            shift=shift, family=self.guest,
-            status=ShiftOffer.Status.OFFERED).exists())
+        self.assertEqual(entry.status, WaitlistEntry.Status.WAITING)
 
 
 class PhotoJoinMenuTests(Dec23Base):
@@ -420,3 +417,97 @@ class FamilyEditChildTests(Dec23Base):
         member.refresh_from_db()
         self.assertTrue(member.is_minor)
         self.assertFalse(member.phone)
+
+
+class SundayStageDateTests(Dec23Base):
+    """Actions are a strict function of stage + date: a future
+    Sunday never reads as waiting/ready/completed."""
+
+    def test_future_past_stages_read_confirmed(self):
+        for i, status in enumerate((Shift.Status.WAITING_FOR_PICS,
+                       Shift.Status.READY_FOR_POST,
+                       Shift.Status.COMPLETED)):
+            shift = self.sunday(days=7 + i, status=status)
+            self.assertEqual(shift.lifecycle_stage, "confirmed", status)
+            self.assertEqual(shift.lifecycle_label, "Confirmed")
+
+    def test_past_stages_still_read_past(self):
+        for i, (status, stage) in enumerate((
+                (Shift.Status.WAITING_FOR_PICS, "waiting_for_pics"),
+                (Shift.Status.READY_FOR_POST, "ready_for_post"),
+                (Shift.Status.COMPLETED, "completed"))):
+            shift = self.sunday(days=-7 - i, status=status)
+            self.assertEqual(shift.lifecycle_stage, stage, status)
+
+    def test_future_assigned_confirmed_past_assigned_waiting(self):
+        self.assertEqual(
+            self.sunday(days=7, status=Shift.Status.ASSIGNED)
+            .lifecycle_stage, "confirmed")
+        self.assertEqual(
+            self.sunday(days=-7, status=Shift.Status.ASSIGNED)
+            .lifecycle_stage, "waiting_for_pics")
+        self.assertEqual(
+            self.sunday(days=14).lifecycle_stage, "unassigned")
+
+
+class DefaultMenuSuppliesTests(Dec23Base):
+    def test_cook_confirmed_gets_default_menu_and_checklist(self):
+        # Phase 3: default menu only after host picks in_app.
+        from apps.shifts.models import MenuItem
+        for name, cat in (("Rajma Masala", "main"),
+                          ("Jeera Rice", "bread"),
+                          ("Mixed Vegetable Sabzi", "side")):
+            MenuItem.objects.update_or_create(
+                name=name, program=None, defaults={
+                    "category": cat, "serves": 50,
+                    "ingredients": "Rajma (kidney beans, dry) 4 kg",
+                    "supplies": "Large cooking pot 1"})
+        shift = self.sunday(days=7)
+        shift.meals_needed = 120
+        shift.save(update_fields=["meals_needed"])
+        assign_family(shift, self.host, "cook_delivery", notify=False)
+        shift.refresh_from_db()
+        self.assertEqual(shift.menu_mode, "unset")
+        self.assertFalse(shift.menu_items.exists())
+        auth(self.client, self.host_user)
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/menu/",
+            {"menu_mode": "in_app"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        shift.refresh_from_db()
+        self.assertEqual(
+            {m.name for m in shift.menu_items.all()},
+            {"Rajma Masala", "Jeera Rice", "Mixed Vegetable Sabzi"})
+        auth(self.client, self.host_user)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        lines = resp.data["supplies_checklist"]
+        labels = [line["label"] for line in lines]
+        # 120 meals / 50 per batch = 3 batches, quantities scale.
+        self.assertIn("Rajma (kidney beans, dry) 12 kg", labels)
+        # Packing scaled to meals.
+        self.assertIn("Bento boxes 120", labels)
+        self.assertIn("Foil trays 5", labels)
+        self.assertIn("Foil tray covers 5", labels)
+        self.assertIn("Napkins 120 (if shelter needs)", labels)
+        # Checkoff persists.
+        key = next(line["key"] for line in lines
+                   if line["label"] == "Bento boxes 120")
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/supplies/",
+            {"key": key, "checked": True}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        checked = {line["key"]: line["checked"]
+                   for line in resp.data["supplies_checklist"]}
+        self.assertTrue(checked[key])
+
+    def test_default_menu_never_overwrites_host_choice(self):
+        from apps.shifts.models import MenuItem
+        pizza, _ = MenuItem.objects.get_or_create(
+            name="Pizza (restaurant order)", program=None,
+            defaults={"category": "main", "serves": 50})
+        shift = self.sunday(days=7)
+        shift.menu_items.set([pizza])
+        assign_family(shift, self.host, "cook", notify=False)
+        self.assertEqual([m.name for m in shift.menu_items.all()],
+                         ["Pizza (restaurant order)"])

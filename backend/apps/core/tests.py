@@ -54,8 +54,8 @@ def join_program(family, program=None):
         program=program or get_default_program(), family=family)
 
 
-def make_family(name, area="Bellevue", phone=None, user=None, address="1 Private Ln"):
-    fam = Family.objects.create(name=name, area=area, city=area, home_address=address)
+def make_family(name, phone=None, user=None, address="1 Private Ln"):
+    fam = Family.objects.create(name=name, home_address=address)
     member = FamilyMember.objects.create(
         family=fam, user=user, name=f"{name} Parent", relationship="self",
         phone=phone or "", is_primary=True, phone_verified=bool(user))
@@ -178,12 +178,11 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         self.user = make_user("+14255550200", "Asha")
         self.family, self.member = make_family(
             "Demo Test Family", phone="+14255550200", user=self.user)
-        self.member.date_of_birth = date(1990, 5, 4)
         self.member.instagram_id = "@asha.example"
         self.member.save()
         self.child = FamilyMember.objects.create(
             family=self.family, name="Kid", relationship="child",
-            date_of_birth=date(timezone.localdate().year - 9, 1, 1))
+            is_minor_override=True)
         self.other = make_user("+14255550201", "Other")
         make_family("Other Family", phone="+14255550201", user=self.other)
 
@@ -204,14 +203,14 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         # Parties/offers expose families only via PublicFamilySerializer.
         party = CookingParty.objects.create(
             host_family=self.family, title="Cook", date=timezone.localdate() + timedelta(7),
-            address="1 Private Ln", city="Bellevue")
+            address="1 Private Ln")
         self.auth(self.other)
         resp = self.client.get("/api/v1/parties/")
         self.assertEqual(resp.status_code, 200)
         row = [p for p in resp.data if p["id"] == str(party.id)][0]
         self.assertIsNone(row["address"])  # not accepted yet
         blob = str(resp.data)
-        for secret in ["1990", "@asha.example", "+14255550200", "1 Private Ln"]:
+        for secret in ["@asha.example", "+14255550200", "1 Private Ln"]:
             self.assertNotIn(secret, blob)
 
     def test_party_address_after_host_accepts_and_join_counts(self):
@@ -219,7 +218,7 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         join_program(self.other.family_member.family)
         party = CookingParty.objects.create(
             host_family=self.family, title="Cook", date=timezone.localdate() + timedelta(7),
-            address="1 Private Ln", city="Bellevue")
+            address="1 Private Ln")
         self.auth(self.other)
         resp = self.client.post(f"/api/v1/parties/{party.id}/join-requests/",
                                 {"guest_count": 2}, format="json")
@@ -236,23 +235,34 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
         row = self.client.get("/api/v1/parties/").data[0]
         self.assertEqual(row["address"], "1 Private Ln")
 
-    def test_minor_cannot_be_invited_and_consents_stay_off(self):
+    def test_minor_cannot_be_invited_and_optouts_forced_on(self):
         self.auth(self.user)
         resp = self.client.post(
             f"/api/v1/families/me/members/{self.child.id}/invite/", {}, format="json")
         self.assertEqual(resp.status_code, 400)
         resp = self.client.patch(
             f"/api/v1/families/me/members/{self.child.id}/",
-            {"consents": {"birthday": True, "social_tagging": True}}, format="json")
+            {"consents": {"hide_phone": False, "no_tagging": False,
+                          "birthday": True, "photo": True}},
+            format="json")
         self.assertEqual(resp.status_code, 200)
-        self.assertTrue(all(not c["granted"] for c in resp.data["consents"]))
+        kinds = {c["kind"]: c["granted"] for c in resp.data["consents"]}
+        # Minors always opted out; old kinds ignored.
+        self.assertEqual(kinds, {"hide_phone": True, "no_tagging": True})
 
     def test_create_family_and_member_flow(self):
         solo = make_user("+14255550299", "Solo")
         self.auth(solo)
+        # Legacy city/area/contact_email from old clients are
+        # ignored, never stored or echoed back.
         resp = self.client.post("/api/v1/families/",
-                                {"name": "New Family", "area": "Bothell"}, format="json")
+                                {"name": "New Family", "area": "Bothell",
+                                 "city": "Bothell",
+                                 "contact_email": "new@example.org"},
+                                format="json")
         self.assertEqual(resp.status_code, 201)
+        for removed in ("city", "area", "contact_email"):
+            self.assertNotIn(removed, resp.data)
         self.assertEqual(len(resp.data["members"]), 1)  # primary auto-created
         resp = self.client.post("/api/v1/families/me/members/",
                                 {"name": "Partner", "relationship": "spouse",
@@ -306,10 +316,10 @@ class SchedulingTests(AnnalakshmiAPITestCase):
             with self.assertRaises(CommandError):
                 call_command("fix_demo_shift_dates")
 
-    def test_ranking_prefers_least_served_and_same_area(self):
-        busy, _ = make_family("Busy Family", area="Seattle")
-        fresh, _ = make_family("Fresh Family", area="Seattle")
-        far, _ = make_family("Far Family", area="Auburn")
+    def test_ranking_prefers_least_served(self):
+        busy, _ = make_family("Busy Family")
+        fresh, _ = make_family("Fresh Family")
+        far, _ = make_family("Other Family")
         for fam in (busy, fresh, far):
             join_program(fam, self.shelter.program)
         for i in range(3):
@@ -319,13 +329,18 @@ class SchedulingTests(AnnalakshmiAPITestCase):
                 kind=ServiceRecord.Kind.COOK_DELIVERY)
         ranked = rank_families(shelter=self.shelter)
         names = [r["family"].name for r in ranked]
-        self.assertEqual(names[0], "Fresh Family")       # never served, same area
-        self.assertLess(names.index("Far Family"), names.index("Busy Family"))
+        self.assertEqual(names[0], "Fresh Family")       # never served
+        self.assertLess(names.index("Other Family"), names.index("Busy Family"))
         self.assertTrue(all(r["reasons"] for r in ranked))
+        # No family-location signal in ranking any more.
+        self.assertFalse(any("same area" in reason
+                             for r in ranked for reason in r["reasons"]))
 
-    def test_decline_cooldown_penalizes(self):
-        fam, _ = make_family("Decliner", area="Seattle")
-        other, _ = make_family("Other", area="Seattle")
+    def test_decline_no_cooldown_penalty(self):
+        # Phase 2 deleted the decline cooldown / ranking penalty:
+        # decline is terminal for that Signup only.
+        fam, _ = make_family("Decliner")
+        other, _ = make_family("Other")
         join_program(fam, self.shelter.program)
         join_program(other, self.shelter.program)
         shift = Shift.objects.create(shelter=self.shelter,
@@ -333,7 +348,8 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         offer = ShiftOffer.objects.create(shift=shift, family=fam)
         decline_offer(offer, "away")
         ranked = {r["family"].name: r for r in rank_families(shelter=self.shelter)}
-        self.assertLess(ranked["Decliner"]["score"], ranked["Other"]["score"])
+        self.assertEqual(ranked["Decliner"]["score"],
+                         ranked["Other"]["score"])
 
     def test_decline_returns_three_alternates_via_api(self):
         user = make_user("+14255550300")
@@ -364,6 +380,9 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         accept_offer(offer)
         self.assertTrue(hasattr(shift, "delivery_run"))
         from apps.shifts.services import complete_delivery
+        # Delivery completes on/after the Signup date (#141).
+        Shift.objects.filter(pk=shift.pk).update(date=self.today)
+        shift.refresh_from_db()
         complete_delivery(shift.delivery_run, meals=55)
         record = ServiceRecord.objects.get(family=fam)
         self.assertEqual(record.meals_served, 55)
@@ -458,7 +477,8 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
         token, _ = Token.objects.get_or_create(user=coord)
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
         resp = self.client.post("/api/v1/shelters/",
-                                {"name": "New Shelter", "area": "Bothell"}, format="json")
+                                {"name": "New Shelter", "area": "Bothell",
+                                 "address": "1 Main St, Bothell"}, format="json")
         self.assertEqual(resp.status_code, 201)
 
     def test_shift_generate_and_filters(self):
@@ -475,7 +495,7 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
         self.assertTrue(all(date.fromisoformat(s["date"]).weekday() == 6
                             for s in resp.data))
 
-    def test_waitlist_and_menus_and_recognition(self):
+    def test_waitlist_removed_menus_and_recognition(self):
         user = make_user("+14255550520")
         wait_family, _ = make_family("Wait Family", phone="+14255550520", user=user)
         join_program(wait_family)
@@ -483,10 +503,8 @@ class ContractSmokeTests(AnnalakshmiAPITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
         resp = self.client.post("/api/v1/waitlist/", {"source": "social_link"},
                                 format="json")
-        self.assertEqual(resp.status_code, 201)
-        self.assertEqual(resp.data["position"], 1)
-        mine = self.client.get("/api/v1/waitlist/mine/")
-        self.assertEqual(len(mine.data), 1)
+        self.assertEqual(resp.status_code, 410)
+        self.assertEqual(resp.data["code"], "waitlist_removed")
         self.assertEqual(self.client.get("/api/v1/menus/").status_code, 200)
         self.assertEqual(self.client.get("/api/v1/recognition/").status_code, 200)
         self.assertEqual(self.client.get("/api/v1/offers/mine/").status_code, 200)
@@ -664,12 +682,13 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
         child = FamilyMember.objects.create(
             family=fam, name="Kid", relationship="child",
             facebook_id="fb.kid", is_minor_override=True)
-        Consent.objects.create(member=child, kind="social_tagging", granted=True)
+        Consent.objects.create(member=child, kind="no_tagging", granted=True)
         post = self._draft_post(family=fam)
-        # No consent from the adult yet; minor is never tagged.
+        # Tagging allowed by default; auto-tagging still never
+        # happens (FB/IG IDs no longer collected), minor never tagged.
         self.assertEqual(consented_tags(post, "facebook"), [])
-        Consent.objects.create(member=member, kind="social_tagging", granted=True)
-        self.assertEqual(consented_tags(post, "facebook"), [])  # FB/IG IDs no longer collected
+        Consent.objects.create(member=member, kind="no_tagging", granted=True)
+        self.assertEqual(consented_tags(post, "facebook"), [])
 
 
 class HealthzTests(AnnalakshmiAPITestCase):

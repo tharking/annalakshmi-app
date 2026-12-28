@@ -1,17 +1,26 @@
 """URL routing. API contract is versioned under /api/v1/ (see README)."""
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import path
+from django.urls import path, re_path
+from django.views.static import serve as media_serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.accounts.views import (
     MeView,
     MyHistoryView,
+    MyProfilePictureView,
     OTPRequestView,
     OTPVerifyView,
     PhoneChangeRequestView,
     PhoneChangeVerifyView,
+)
+from apps.communications.notification_views import (
+    MyNotificationActionView,
+    MyNotificationPreferencesView,
+    MyNotificationReadView,
+    MyNotificationsReadAllView,
+    MyNotificationsView,
+    MyPushDevicesView,
 )
 from apps.communications.views import WhatsAppWebhookView
 from apps.core import views as web
@@ -24,6 +33,11 @@ from apps.core.admin_views import (
     MergeDuplicatesView,
     NotificationLogsView,
 )
+from apps.core.telemetry_views import (
+    ClientErrorIngestView,
+    OrganizerHealthUsageView,
+    TelemetryEventIngestView,
+)
 from apps.families.join_views import (
     FamilyJoinRequestActionView,
     FamilyJoinRequestCreateView,
@@ -31,13 +45,27 @@ from apps.families.join_views import (
     FamilySearchView,
     MyFamilyJoinRequestsView,
 )
+from apps.families.onboarding_views import (
+    FamilyInviteCreateView,
+    FamilyInviteLandingView,
+    OnboardingConfirmView,
+    OnboardingContextView,
+    OnboardingFamilyCreateView,
+    OnboardingFamilySkipView,
+    OnboardingFamilySuggestionsView,
+    OnboardingNameView,
+    OnboardingProgramPickView,
+    OnboardingProgramSkipView,
+    OnboardingProgramsView,
+    OnboardingStateView,
+    ProgramOnboardingInviteCreateView,
+)
 from apps.families.organizer_views import FamilyMergeView, OrphanCleanupView
 from apps.families.views import (
     FamilyCreateView,
     FamilyMemberDetailView,
     FamilyMemberInviteView,
     FamilyMemberListCreateView,
-    MemberConfirmDetailsView,
     MemberConsentView,
     MyFamilyView,
 )
@@ -75,6 +103,7 @@ from apps.programs.role_views import (
 )
 from apps.programs.views import (
     MyProgramsView,
+    ProgramAccessSettingsView,
     ProgramChannelConfigView,
     ProgramDetailView,
     ProgramJoinView,
@@ -113,6 +142,23 @@ from apps.shifts.exception_views import (
     ShiftExceptionView,
     WaitingForPicsNudgeView,
 )
+from apps.shifts.feed_views import (
+    FeedCommentDeleteView,
+    FeedCommentsView,
+    FeedDetailView,
+    FeedHeartsView,
+    FeedHeartView,
+    FeedHideView,
+    FeedListView,
+)
+from apps.shifts.invite_link_views import (
+    InviteLinkActionView,
+    InviteLinkLandingView,
+    InviteLinkRedeemView,
+    ShiftInviteLinkShareView,
+    ShiftInviteLinksView,
+)
+from apps.shifts.month_views import ShiftMonthsView
 from apps.shifts.role_views import (
     ApplicationActionView,
     ApplicationWithdrawView,
@@ -125,6 +171,8 @@ from apps.shifts.role_views import (
     ShiftAssignView,
     ShiftCreateView,
     ShiftDetailView,
+    ShiftInviteRemindView,
+    ShiftInvitesView,
 )
 from apps.shifts.simulation_views import (
     SimulationLinkRevokeView,
@@ -148,15 +196,16 @@ from apps.shifts.views import (
     ShiftListView,
     ShiftQueueView,
     ShiftUnlinkView,
-    SundayHostSubmitView,
-    SundayMenuView,
-    SundayPostView,
-    WaitlistLeaveView,
-    WaitlistOfferNextView,
-    WaitlistView,
+    SignupHostSubmitView,
+    SignupMenuView,
+    SignupPostView,
+    SignupSuppliesView,
+    SignupSupplyClaimActionView,
+    SignupSupplyClaimsView,
+    WaitlistGoneView,
 )
 
-admin.site.site_header = "Annalakshmi — Sewa Seattle"
+admin.site.site_header = "Annalakshmi by Sewa Seattle"
 admin.site.site_title = "Annalakshmi admin"
 admin.site.index_title = "Coordinator admin"
 
@@ -191,6 +240,9 @@ api = [
          name="program-signup"),
     path("programs/<slug:slug>/join/", ProgramJoinView.as_view(),
          name="program-join"),
+    path("programs/<slug:slug>/access-settings/",
+         ProgramAccessSettingsView.as_view(),
+         name="program-access-settings"),
     path("programs/<slug:slug>/me/auto-scheduling/",
          MyAutoSchedulingView.as_view(),
          name="program-my-auto-scheduling"),
@@ -199,6 +251,22 @@ api = [
          name="program-my-whatsapp-messages"),
     path("programs/<slug:slug>/home-summary/",
          ProgramHomeSummaryView.as_view(), name="program-home-summary"),
+    # Sewa Feed: program activity timeline, hearts, comments.
+    path("programs/<slug:slug>/feed/", FeedListView.as_view(),
+         name="program-feed"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/",
+         FeedDetailView.as_view(), name="program-feed-detail"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/heart/",
+         FeedHeartView.as_view(), name="program-feed-heart"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/hearts/",
+         FeedHeartsView.as_view(), name="program-feed-hearts"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/comments/",
+         FeedCommentsView.as_view(), name="program-feed-comments"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/comments/"
+         "<uuid:comment_id>/", FeedCommentDeleteView.as_view(),
+         name="program-feed-comment-delete"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/hide/",
+         FeedHideView.as_view(), name="program-feed-hide"),
     path("programs/<slug:slug>/members/", ProgramMembersView.as_view(),
          name="program-members"),
     path("programs/<slug:slug>/members/<uuid:family_id>/",
@@ -236,6 +304,9 @@ api = [
     path("programs/<slug:slug>/duplicate-reviews/<uuid:review_id>/resolve/",
          DuplicateReviewResolveView.as_view(),
          name="program-duplicate-review-resolve"),
+    path("programs/<slug:slug>/onboarding-invites/",
+         ProgramOnboardingInviteCreateView.as_view(),
+         name="program-onboarding-invite-create"),
     path("programs/<slug:slug>/families/merge/",
          FamilyMergeView.as_view(), name="program-family-merge"),
     path("programs/<slug:slug>/families/orphan-cleanup/",
@@ -290,10 +361,35 @@ api = [
     # redirects here, we redirect on to the app deep link.
     path("meta/connect/callback/", MetaConnectCallbackView.as_view(),
          name="meta-connect-callback"),
+    # Telemetry Phase A ($0): scrubbed crash/event ingest (signed in,
+    # hashed family id, opt-out respected) + organizer dashboard.
+    path("telemetry/errors/", ClientErrorIngestView.as_view(),
+         name="telemetry-errors"),
+    path("telemetry/events/", TelemetryEventIngestView.as_view(),
+         name="telemetry-events"),
+    path("organizer/health-usage/", OrganizerHealthUsageView.as_view(),
+         name="organizer-health-usage"),
     path("auth/otp/request/", OTPRequestView.as_view(), name="otp-request"),
     path("auth/otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
+    path("me/profile-picture/", MyProfilePictureView.as_view(),
+         name="me-profile-picture"),
     path("me/history/", MyHistoryView.as_view(), name="me-history"),
+    path("me/notifications/", MyNotificationsView.as_view(),
+         name="me-notifications"),
+    path("me/notifications/read-all/",
+         MyNotificationsReadAllView.as_view(),
+         name="me-notifications-read-all"),
+    path("me/notifications/preferences/",
+         MyNotificationPreferencesView.as_view(),
+         name="me-notification-preferences"),
+    path("me/notifications/<uuid:notification_id>/read/",
+         MyNotificationReadView.as_view(), name="me-notification-read"),
+    path("me/notifications/<uuid:notification_id>/action/",
+         MyNotificationActionView.as_view(),
+         name="me-notification-action"),
+    path("me/push-devices/", MyPushDevicesView.as_view(),
+         name="me-push-devices"),
     path("me/shelter-mappings/", MyShelterMappingsView.as_view(),
          name="me-shelter-mappings"),
     path("me/phone-change/request/", PhoneChangeRequestView.as_view(),
@@ -323,6 +419,38 @@ api = [
     path("families/me/join-requests/",
          FamilyJoinRequestsForMeView.as_view(),
          name="family-join-requests-for-me"),
+    # Onboarding join-family (Dec 27 2026): state, name, program
+    # pick/auto, family suggestions/create/skip, link-context
+    # confirmation, family/organizer invite links.
+    path("onboarding/state/", OnboardingStateView.as_view(),
+         name="onboarding-state"),
+    path("onboarding/name/", OnboardingNameView.as_view(),
+         name="onboarding-name"),
+    path("onboarding/programs/", OnboardingProgramsView.as_view(),
+         name="onboarding-programs"),
+    path("onboarding/program/", OnboardingProgramPickView.as_view(),
+         name="onboarding-program-pick"),
+    path("onboarding/program/skip/",
+         OnboardingProgramSkipView.as_view(),
+         name="onboarding-program-skip"),
+    path("onboarding/family-suggestions/",
+         OnboardingFamilySuggestionsView.as_view(),
+         name="onboarding-family-suggestions"),
+    path("onboarding/family-search/", FamilySearchView.as_view(),
+         name="onboarding-family-search"),
+    path("onboarding/family/", OnboardingFamilyCreateView.as_view(),
+         name="onboarding-family-create"),
+    path("onboarding/family/skip/", OnboardingFamilySkipView.as_view(),
+         name="onboarding-family-skip"),
+    path("onboarding/context/", OnboardingContextView.as_view(),
+         name="onboarding-context"),
+    path("onboarding/confirm/", OnboardingConfirmView.as_view(),
+         name="onboarding-confirm"),
+    path("onboarding/invites/<str:raw_token>/",
+         FamilyInviteLandingView.as_view(),
+         name="onboarding-invite-landing"),
+    path("families/me/invites/", FamilyInviteCreateView.as_view(),
+         name="family-invite-create"),
     path("families/me/", MyFamilyView.as_view(), name="family-me"),
     path("families/me/members/", FamilyMemberListCreateView.as_view(), name="member-create"),
     path("families/me/members/<uuid:member_id>/", FamilyMemberDetailView.as_view(),
@@ -331,8 +459,6 @@ api = [
          FamilyMemberInviteView.as_view(), name="member-invite"),
     path("families/me/members/<uuid:member_id>/consents/",
          MemberConsentView.as_view(), name="member-consents"),
-    path("families/me/members/<uuid:member_id>/confirm-details/",
-         MemberConfirmDetailsView.as_view(), name="member-confirm-details"),
     path("shelters/", ShelterListCreateView.as_view(), name="shelter-list"),
     path("shelters/<uuid:shelter_id>/", ShelterDetailView.as_view(), name="shelter-detail"),
     path("shelters/<uuid:shelter_id>/volunteers/",
@@ -356,9 +482,32 @@ api = [
          name="shelter-coordinator-detail"),
     path("shifts/", ShiftListView.as_view(), name="shift-list"),
     path("shifts/queue/", ShiftQueueView.as_view(), name="shift-queue"),
+    path("shifts/months/", ShiftMonthsView.as_view(), name="shift-months"),
     path("shifts/generate/", ShiftGenerateView.as_view(), name="shift-generate"),
     path("shifts/create/", ShiftCreateView.as_view(), name="shift-create"),
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),
+    path("shifts/<uuid:shift_id>/invites/",
+         ShiftInvitesView.as_view(), name="shift-invites"),
+    path("shifts/<uuid:shift_id>/invites/remind/",
+         ShiftInviteRemindView.as_view(), name="shift-invite-remind"),
+    # Generic organizer invite links (Phase 4): coordinator CRUD
+    # per Signup, public landing, signed-in redemption.
+    path("shifts/<uuid:shift_id>/invite-links/",
+         ShiftInviteLinksView.as_view(), name="shift-invite-links"),
+    # One-tap shared link: create-or-reuse per primary Signup.
+    path("shifts/<uuid:shift_id>/invite-links/share/",
+         ShiftInviteLinkShareView.as_view(),
+         name="shift-invite-link-share"),
+    path("invite-links/<uuid:link_id>/revoke/",
+         InviteLinkActionView.as_view(action="revoke"),
+         name="invite-link-revoke"),
+    path("invite-links/<uuid:link_id>/rotate/",
+         InviteLinkActionView.as_view(action="rotate"),
+         name="invite-link-rotate"),
+    path("invite-links/<str:raw_token>/",
+         InviteLinkLandingView.as_view(), name="invite-link-landing"),
+    path("invite-links/<str:raw_token>/redeem/",
+         InviteLinkRedeemView.as_view(), name="invite-link-redeem"),
     path("shifts/<uuid:shift_id>/assign/",
          ShiftAssignView.as_view(action="assign"), name="shift-assign"),
     path("shifts/<uuid:shift_id>/unassign/",
@@ -368,15 +517,22 @@ api = [
     path("shifts/<uuid:shift_id>/apply/",
          ShiftApplyView.as_view(), name="shift-apply"),
     path("shifts/<uuid:shift_id>/menu/",
-         SundayMenuView.as_view(), name="sunday-menu"),
+         SignupMenuView.as_view(), name="sunday-menu"),
+    path("shifts/<uuid:shift_id>/supplies/",
+         SignupSuppliesView.as_view(), name="sunday-supplies"),
+    path("shifts/<uuid:shift_id>/supplies/claims/",
+         SignupSupplyClaimsView.as_view(), name="signup-supply-claims"),
+    path("shifts/<uuid:shift_id>/supplies/claims/<uuid:claim_id>/",
+         SignupSupplyClaimActionView.as_view(),
+         name="signup-supply-claim-action"),
     path("shifts/<uuid:shift_id>/nudge/",
          WaitingForPicsNudgeView.as_view(), name="shift-nudge"),
     path("shifts/<uuid:shift_id>/exception/",
          ShiftExceptionView.as_view(), name="shift-exception"),
     path("shifts/<uuid:shift_id>/host-submit/",
-         SundayHostSubmitView.as_view(), name="sunday-host-submit"),
+         SignupHostSubmitView.as_view(), name="sunday-host-submit"),
     path("shifts/<uuid:shift_id>/post/",
-         SundayPostView.as_view(), name="sunday-post"),
+         SignupPostView.as_view(), name="sunday-post"),
     path("shifts/<uuid:shift_id>/applications/",
          ShiftApplyView.as_view(), name="shift-applications"),
     path("applications/mine/", MyApplicationsView.as_view(),
@@ -416,12 +572,12 @@ api = [
     path("offers/<uuid:offer_id>/withdraw/",
          OrganizerOfferActionView.as_view(action="withdraw"),
          name="offer-withdraw"),
-    path("waitlist/", WaitlistView.as_view(), name="waitlist"),
-    path("waitlist/mine/", WaitlistView.as_view(mine_only=True), name="waitlist-mine"),
-    path("waitlist/<uuid:entry_id>/", WaitlistLeaveView.as_view(),
+    path("waitlist/", WaitlistGoneView.as_view(), name="waitlist"),
+    path("waitlist/mine/", WaitlistGoneView.as_view(), name="waitlist-mine"),
+    path("waitlist/<uuid:entry_id>/", WaitlistGoneView.as_view(),
          name="waitlist-leave"),
     path("waitlist/<uuid:entry_id>/offer-next/",
-         WaitlistOfferNextView.as_view(), name="waitlist-offer-next"),
+         WaitlistGoneView.as_view(), name="waitlist-offer-next"),
     path("parties/", PartyListCreateView.as_view(), name="party-list"),
     path("parties/<uuid:party_id>/", PartyDetailView.as_view(),
          name="party-detail"),
@@ -478,6 +634,7 @@ api = [
 
 urlpatterns = [
     path("healthz/", web.healthz, name="healthz"),
+    path("api/v1/app-config/", web.app_config, name="app-config"),
     path("privacy/", web.privacy_policy, name="privacy-policy"),
     path("privacy-policy/", web.privacy_policy),
     path("terms/", web.terms_of_use, name="terms-of-use"),
@@ -503,5 +660,17 @@ urlpatterns = [
     *[path(f"api/v1/{p.pattern}", p.callback, name=p.name) for p in api],
 ]
 
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+# Uploaded photos/profile pictures live on the local volume in
+# staging (S3 in production). Django's static() helper is DEBUG-only,
+# which left every uploaded image 404ing on staging. Serve local
+# media whenever storage is local; filenames are UUIDs (unguessable)
+# and API listings stay consent/permission gated.
+if getattr(settings, "MEDIA_STORAGE_BACKEND", "local") == "local" \
+        and settings.MEDIA_URL.startswith("/"):
+    def _serve_media(request, path):
+        return media_serve(request, path,
+                           document_root=settings.MEDIA_ROOT)
+
+    urlpatterns += [re_path(
+        rf"^{settings.MEDIA_URL.lstrip('/')}(?P<path>.*)$",
+        _serve_media)]

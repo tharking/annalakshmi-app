@@ -21,6 +21,19 @@ def _family_for_phone(phone):
 
 
 def handle_button_payload(phone, payload, program=None):
+    result = _handle_button_payload(phone, payload, program=program)
+    outcome = result.get("action", "")
+    if outcome and not outcome.startswith("ignored"):
+        # Cross-channel dedupe: the inbox copy of this message is
+        # resolved too, so its buttons become "already done".
+        from .app_notifications import mark_payload_actioned
+
+        mark_payload_actioned(phone, payload, channel="whatsapp",
+                              result=outcome)
+    return result
+
+
+def _handle_button_payload(phone, payload, program=None):
     parts = (payload or "").split(":", 4)
     if len(parts) != 5 or parts[0] != "annalakshmi" or parts[1] != "v1":
         return {"action": "ignored", "programs": []}
@@ -80,7 +93,8 @@ def handle_button_payload(phone, payload, program=None):
             return {"action": f"family_join_{exc.code}",
                     "programs": []}
         return {"action": f"family_join_{action}d", "programs": []}
-    if kind in ("offer", "reminder_1month", "reminder_1week"):
+    if kind in ("offer", "signup_invite", "reminder_1month",
+                "reminder_1week"):
         from apps.shifts import services
         from apps.shifts.models import ShiftOffer
 
@@ -90,21 +104,67 @@ def handle_button_payload(phone, payload, program=None):
         if offer is None:
             return {"action": "ignored", "programs": []}
         slug = offer.shift.shelter.program.slug
-        if kind == "offer" and action == "accept" and \
+        if kind in ("offer", "signup_invite") and action == "accept" and \
                 offer.status == ShiftOffer.Status.OFFERED:
-            services.accept_offer(offer)
+            try:
+                services.accept_offer(offer)
+            except ValueError as exc:
+                # Distinct replies (issue #142): a past Signup or a
+                # filled role is not a blocked number, and the
+                # family is told why instead of hearing nothing.
+                code = getattr(exc, "code", "")
+                if code == "number_blocked":
+                    return {"action": "number_blocked",
+                            "programs": [slug]}
+                action = {"signup_passed": "offer_signup_passed",
+                          "role_filled": "offer_role_filled",
+                          "offer_not_open": "offer_not_open"}.get(code)
+                if action:
+                    services.notify_family(
+                        family, f"Thank you for replying. {exc}",
+                        program=offer.shift.shelter.program,
+                        reference_id=offer.id, shift=offer.shift)
+                    return {"action": action, "programs": [slug]}
+                return {"action": "offer_accept_failed",
+                        "programs": [slug]}
             return {"action": "offer_accepted", "programs": [slug]}
-        if kind == "offer" and action == "decline" and \
+        if kind in ("offer", "signup_invite") and \
+                action in ("decline", "skip") and \
                 offer.status == ShiftOffer.Status.OFFERED:
-            services.decline_offer(offer, "Declined on WhatsApp")
+            services.decline_offer(
+                offer, "skip" if action == "skip"
+                else "Declined on WhatsApp")
             return {"action": "offer_declined", "programs": [slug]}
+        if kind == "signup_invite" and action == "other_date" and \
+                offer.status == ShiftOffer.Status.OFFERED:
+            # Not terminal: family picks an alternate date in the
+            # app/Home invite card (instant signup there).
+            services.notify_organizers(
+                offer.shift.shelter.program,
+                f"{family.name} asked for another date instead of "
+                f"{offer.shift.shelter.name} on "
+                f"{offer.shift.date:%b %d}. Their invite is still "
+                "open.",
+                shelters=[offer.shift.shelter],
+                reference_type="shift_offer", reference_id=offer.id,
+                dedupe_prefix=f"invite_other_date:{offer.id}")
+            return {"action": "offer_other_date", "programs": [slug]}
         if action == "confirm" and \
                 offer.status == ShiftOffer.Status.ACCEPTED:
             return {"action": "reminder_confirmed", "programs": [slug]}
         if action == "substitute" and \
                 offer.status == ShiftOffer.Status.ACCEPTED:
-            services.request_replacement(
+            req = services.request_replacement(
                 offer, note="Substitute requested on WhatsApp")
+            services.notify_organizers(
+                offer.shift.shelter.program,
+                f"{family.name} needs a substitute for "
+                f"{offer.shift.shelter.name} on "
+                f"{offer.shift.date:%b %d}.",
+                shelters=[offer.shift.shelter],
+                reference_type="replacement_request",
+                reference_id=req.id,
+                dedupe_prefix=f"substitute_requested:{req.id}")
             return {"action": "substitute_requested", "programs": [slug]}
         return {"action": "ignored_stale", "programs": [slug]}
     if kind == "replacement":
@@ -119,6 +179,10 @@ def handle_button_payload(phone, payload, program=None):
         slug = req.shift.shelter.program.slug
         if action == "cover" and \
                 req.status == ReplacementRequest.Status.OPEN:
+            from apps.programs.access import family_blocked
+
+            if family_blocked(req.shift.shelter.program, family):
+                return {"action": "number_blocked", "programs": [slug]}
             req.claimed_by_family = family
             from django.utils import timezone
 

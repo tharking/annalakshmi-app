@@ -20,6 +20,6 @@ class CoordinatorAssignmentAdmin(admin.ModelAdmin):
 
 @admin.register(ShelterVolunteer)
 class ShelterVolunteerAdmin(admin.ModelAdmin):
-    list_display = ["family", "shelter", "eligible", "preferred",
+    list_display = ["family", "shelter", "eligible",
                     "is_active", "source"]
-    list_filter = ["eligible", "preferred", "is_active", "source"]
+    list_filter = ["eligible", "is_active", "source"]

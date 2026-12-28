@@ -42,7 +42,7 @@ roles, so they are Organizers for all shelters with setup access.
   (`ProgramMembership`) of a **family** (the volunteering unit, linked
   to one or more users optionally via family members). Volunteer
   capabilities (apply for shifts, claim replacements, join shelters,
-  host/join cooking parties, waitlist) require active membership in
+  host/join cooking parties) require active membership in
   that program.
 - A **supervisor** may supervise a program while not being a volunteer
   there or anywhere; a **coordinator** likewise. They never appear in
@@ -145,7 +145,7 @@ carries only `claim_conflict: true`, never another family's details.
 | Shift assignments (assign/reassign/unassign cook & delivery) | ✅ | ✅ own shelter | ❌ |
 | Add/delete single shifts | ✅ | ✅ own shelter | ❌ |
 | Shelter-volunteer mapping for scheduling | ✅ program-wide | ✅ own shelter | join/leave self |
-| Program volunteer list (`GET /programs/<slug>/members/`) | ✅ | ✅ own program, read-only, privacy-safe (family id/name, membership status, shelter mappings; no phone/email/DOB/social/address) | ❌ (`403` in own program, `404` other program) |
+| Program volunteer list (`GET /programs/<slug>/members/`) | ✅ | ✅ own program, read-only, privacy-safe (family id/name, membership status, shelter mappings; no phone/email/social/address) | ❌ (`403` in own program, `404` other program) |
 | Shelter menus/recipes (selection from global library) | ✅ | ✅ own shelter | read |
 | Approve/edit/reject FB/IG recognition posts | ✅ program-wide | ✅ own shelter | ❌ |
 | Publish approved posts via providers | ✅ | ✅ own shelter | ❌ |
@@ -156,7 +156,7 @@ carries only `claim_conflict: true`, never another family's details.
 
 A coordinator listing program volunteers is read-only: adding, editing,
 importing, or removing volunteers stays supervisor-only. The list never
-carries phone/email/DOB/social/address; a coordinator who needs a
+carries phone/email/social/address; a coordinator who needs a
 family's phone for their own shelter uses that shelter's
 volunteer-mapping endpoint, where it is already allowed. A volunteer
 reads their own shelter join state via `GET /me/shelter-mappings/`
@@ -195,7 +195,7 @@ wrong-role access inside your program returns `403`.
   dedupe by phone re-checked at confirm). Columns: `name, phone,
   email?, shelter?` (shelter name/slug in this program; also maps
   the family to that shelter), `whatsapp_opt_in_basis?`,
-  `date_of_birth?/facebook_id?/instagram_id?` (unverified, below).
+  A `date_of_birth` column, if present, is ignored.
   Reports created/queued/errors; duplicate phones queue for merge
   review (below), never silent skip/merge.
 - **Deleting a volunteer** soft-removes the membership by default;
@@ -221,7 +221,7 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   membership stays; on is its own re-opt-in and clears even a
   STOP). STOP/LEAVE protection is unchanged. Volunteer list rows
   show only family (tap name to edit profile), member names, days
-  since last Sunday, Sundays in the last 12 months, and main
+  since last Sunday, Signups in the last 12 months, and main
   shelter if any.
 - **Opt-in record per family per program** (`WhatsAppOptIn`):
   `unknown | attested | confirmed | opted_out`, with basis/source,
@@ -303,14 +303,21 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   counts as the introduction: the first shift message does not
   repeat it.
 - **Auto-scheduling off by default** (Kamal, Dec 22 2026): every
-  volunteer starts with auto-scheduling off. An organizer
-  (whatsapp-opt-in `auto` + main shelter, basis recorded) or the
-  family itself (`POST programs/<slug>/me/auto-scheduling/`
-  `{enabled: true}`) explicitly enables it; only then are
-  Sundays offered automatically. The family can turn it off any
-  time. Turning it on requires an organizer-set main shelter:
-  without one, the family's request is recorded for organizers
-  (`auto_scheduling_requested`) and it stays off. Signup, login,
+  volunteer starts with auto-scheduling off. There is no main
+  shelter (Dec 28 2026): selecting a nearby shelter maps the
+  family to it plus every active shelter within a direct
+  10-mile radius, and a new shelter auto-attaches families
+  serving nearby shelters. An organizer (whatsapp-opt-in `auto`,
+  basis recorded) or the family itself (`POST
+  programs/<slug>/me/auto-scheduling/` `{enabled: true}`)
+  explicitly enables it, with at least one mapped shelter;
+  only then are Signups offered automatically, earliest open
+  Signup across all mapped shelters. The family can turn it
+  off any time. No organizer approval (Dec 25 2026): with no
+  mapped shelter yet the family picks a nearby shelter in the
+  same flow (`nearby_shelter_id`). Leaving a shelter is
+  per-shelter and sticky. Blocked families get no offers and
+  cannot sign up. Signup, login,
   shelter joining, YES and START never enable it.
 - **Two-level opt-out.** (1) **Auto-scheduling opt-out**
   (MANUAL / manual-only, and the default off state): no
@@ -347,13 +354,7 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   shelter mapping + attestation applied to the existing family;
   memberships/history preserved, nothing deleted),
   `create_separate`, or `discard` — audit-logged on the row.
-- **Unverified supervisor-supplied details.** DOB and FB/IG IDs from
-  CSV/supervisor create are stored with `*_verified=false` and
-  `profile_details_source`; recognition tagging and birthday logic
-  skip unverified values. Claiming via OTP verifies the phone only;
-  DOB/social stay unverified until the person confirms their own
-  details (`POST families/me/members/<id>/confirm-details/`, or a
-  self edit — editing someone else never verifies theirs).
+- **Privacy opt-outs.** Phone visible to Signup team and organizers and tagging allowed by default; `hide_phone` / `no_tagging` opt-outs (both OFF) are honored. No DOB, birthday, or standing photo setting.
 - **Claim review.** Every claim writes a `VolunteerClaimEvent`
   (name-mismatch vs signup `name`, sensitive-history flag) visible
   to supervisors (`GET programs/<slug>/claim-events/`), who are
@@ -367,13 +368,26 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   messages route to the adult primary/parent contact, and block
   (logged) when no adult has a phone.
 
-## Auto-scheduling configuration
+## Invite engine (Phase 2)
 
-Organizers set program defaults in Setup → Annalakshmi settings →
-Auto-scheduling: program on/off, gap days after a cook (default 7),
-max cooks per family per quarter (0 = no limit), confirmation wait
-days before an offer expires (default 3), and reminder cadence days
-for a waiting offer (0 = never). A family's own numbers, set on its
-volunteer page (blank = program default), override the defaults.
-The daily `run_auto_scheduling` cron respects all of it; program off
-pauses offers without changing any family's on/off state.
+One invite engine, three triggers: manual signup, organizer invite,
+and shelter-driven daily auto. Organizers invite multiple families
+to a Signup from its manage screen (stale-first suggestions: never
+served first, then days since last Signup) and see every invited
+family's status there: pending, accepted with role, declined,
+cancelled/expired. Families who declined/skipped/expired for a
+Signup are never suggested or invited again for it. Organizer
+invites may go beyond 3 pending (the app warns).
+
+Daily auto (`run_auto_scheduling` cron): expire day-3 invites
+(organizers notified in-app/push), send day-1 and day-2 reminders,
+then top every future no-host Signup up to 3 pending invites from
+auto-ON families, stale-first, one pending auto invite per family.
+Eligibility excludes blocked, shelter-ineligible, same-date
+accepted, team members and terminal invites. WhatsApp opt-out
+skips only WhatsApp; push/Home/inbox still carry the invite.
+
+There are no gap/cap/wait/cadence knobs and no decline cooldown or
+ranking boosts. The only auto setting is the program kill switch
+(Setup → Annalakshmi settings → Auto-scheduling on/off); off pauses
+auto invites without changing any family's on/off state.

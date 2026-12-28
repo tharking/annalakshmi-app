@@ -107,10 +107,20 @@ def approve_import(batch):
             meals = int(float(record.raw_data.get("meals") or 0))
         except ValueError:
             meals = 0
-        _, created = ServiceRecord.objects.get_or_create(
+        # One credit per family+shelter+date (issue #13): service
+        # already recorded in-app is not credited a second time by
+        # a later import approval.
+        already = ServiceRecord.objects.filter(
             family=record.matched_family, shelter=record.matched_shelter,
-            service_date=record.service_date, kind=ServiceRecord.Kind.IMPORTED,
-            defaults={"meals_served": meals, "source": "import"})
+            service_date=record.service_date).exists()
+        created = False
+        if not already:
+            _, created = ServiceRecord.objects.get_or_create(
+                family=record.matched_family,
+                shelter=record.matched_shelter,
+                service_date=record.service_date,
+                kind=ServiceRecord.Kind.IMPORTED,
+                defaults={"meals_served": meals, "source": "import"})
         record.status = (ImportRecord.Status.IMPORTED if created
                          else ImportRecord.Status.DUPLICATE)
         record.save(update_fields=["status", "updated_at"])

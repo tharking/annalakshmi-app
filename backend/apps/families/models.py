@@ -1,6 +1,5 @@
 from django.conf import settings
 from django.db import models
-from django.utils import timezone
 
 from apps.core.models import TimeStampedUUIDModel
 
@@ -14,18 +13,27 @@ class Family(TimeStampedUUIDModel):
                                    on_delete=models.SET_NULL, related_name="created_families")
     home_address = models.CharField(max_length=255, blank=True,
                                     help_text="Private: coordinator + same-shift helpers only.")
-    # Optional contact email (supervisor CSV upload / family profile).
-    # Private like phone: own family + program supervisor/coordinator.
-    contact_email = models.EmailField(blank=True)
-    city = models.CharField(max_length=80, blank=True)
-    area = models.CharField(max_length=80, blank=True, db_index=True,
-                            help_text="Area proxy for distance in fair scheduling.")
+    # Coarse home ZIP only (Phase 5): closest-shelter matching when
+    # no shelters picked. Never geocode home_address, never expose
+    # ZIP to other volunteers.
+    home_zip = models.CharField(max_length=5, blank=True)
+    # Retired main-shelter storage: families map to nearby shelters
+    # via ShelterVolunteer rows instead. Kept (always null, cleared
+    # by the nearby backfill migration) for one release; drop in a
+    # follow-up migration. Nothing reads or writes it any more.
     preferred_shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
                                           on_delete=models.SET_NULL, related_name="preferred_by")
     target_services_per_year = models.PositiveSmallIntegerField(default=3)
     is_demo = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True, db_index=True)
     notes = models.TextField(blank=True)
+    # Payment handles for supply contributions (Phase 3). Private:
+    # shown only to the Signup team + organizers (serializer-gated),
+    # never in share cards, WhatsApp, or public payloads.
+    zelle_handle = models.CharField(max_length=160, blank=True)
+    venmo_handle = models.CharField(max_length=160, blank=True)
+    paypal_handle = models.CharField(max_length=160, blank=True)
+    payment_display_name = models.CharField(max_length=160, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -52,13 +60,12 @@ class FamilyMember(TimeStampedUUIDModel):
                                     default=Relationship.SELF)
     phone = models.CharField(max_length=20, blank=True, db_index=True)
     phone_verified = models.BooleanField(default=False)
-    # DOB is finish-later and consent-gated (see Consent).
-    # facebook/instagram columns are deprecated (Dec 21, 2026): no
-    # longer collected or exposed; kept to avoid data-loss migration.
-    # Supervisor-supplied values (CSV upload / supervisor create) are
-    # UNVERIFIED until the person claims the record and confirms their
-    # own details; recognition tagging and birthday logic skip
-    # unverified values. Claiming via OTP verifies the phone only.
+    # date_of_birth / facebook / instagram columns are deprecated
+    # (DOB removed Dec 25, 2026; FB/IG Dec 21): no longer collected,
+    # exposed, or read. Kept one release to avoid a data-loss
+    # migration; dropped in a follow-up. Minor status is the
+    # explicit is_minor_override flag only (migration backfilled it
+    # from stored DOB before this change).
     date_of_birth = models.DateField(null=True, blank=True)
     date_of_birth_verified = models.BooleanField(default=False)
     facebook_id = models.CharField(max_length=120, blank=True)
@@ -70,8 +77,9 @@ class FamilyMember(TimeStampedUUIDModel):
     profile_details_source = models.CharField(max_length=40, blank=True)
     whatsapp_id = models.CharField(max_length=120, blank=True)
     is_primary = models.BooleanField(default=False)
-    is_minor_override = models.BooleanField(null=True, blank=True,
-                                            help_text="Set when DOB is not yet provided.")
+    is_minor_override = models.BooleanField(
+        null=True, blank=True,
+        help_text="True for a child under 18 (kept private).")
 
     class Meta:
         ordering = ["-is_primary", "name"]
@@ -84,15 +92,6 @@ class FamilyMember(TimeStampedUUIDModel):
 
     @property
     def is_minor(self) -> bool:
-        # An explicit minor flag is never cleared by an unverified,
-        # supervisor-supplied DOB that claims adulthood.
-        if self.is_minor_override:
-            return True
-        if self.date_of_birth:
-            today = timezone.localdate()
-            age = today.year - self.date_of_birth.year - (
-                (today.month, today.day) < (self.date_of_birth.month, self.date_of_birth.day))
-            return age < 18
         return bool(self.is_minor_override)
 
     def save(self, *args, **kwargs):
@@ -103,20 +102,24 @@ class FamilyMember(TimeStampedUUIDModel):
 
     @property
     def profile_complete(self) -> bool:
-        return bool(self.date_of_birth)
+        return bool(self.name and (self.phone or self.is_minor))
 
     def __str__(self):
         return f"{self.name} ({self.family.name})"
 
 
 class Consent(TimeStampedUUIDModel):
-    """Explicit, revocable consent. Defaults are all OFF."""
+    """Privacy opt-outs (Kamal, Dec 25, 2026). Both default OFF:
+    phone is visible to the Signup team and organizers, and tagging
+    in thank-you posts is allowed, unless the member turns the
+    matching opt-out ON (granted=True means opted out)."""
 
     class Kind(models.TextChoices):
-        BIRTHDAY = "birthday", "Birthday wishes (month/day only, never year)"
-        SOCIAL_TAGGING = "social_tagging", "Tag me in recognition posts"
-        PHOTO = "photo", "Use my photo in posts"
-        CONTACT_SHARING = "contact_sharing", "Share my phone with my shift team"
+        HIDE_PHONE = "hide_phone", "Hide my number from other volunteers in my Signups"
+        NO_TAGGING = "no_tagging", "Do not tag me in thank-you posts"
+        # Telemetry Phase A: granted=True means diagnostics OFF.
+        # Server drops client errors/events for this member's family.
+        DIAGNOSTICS_OFF = "diagnostics_off", "Do not send app diagnostics"
 
     member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE, related_name="consents")
     kind = models.CharField(max_length=30, choices=Kind.choices)
@@ -148,6 +151,11 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
         APPROVED = "approved", "Approved"
         DECLINED = "declined", "Declined"
         WITHDRAWN = "withdrawn", "Withdrawn"
+        EXPIRED = "expired", "Expired"
+
+    # Kamal, Dec 27 2026: an unanswered join request expires after
+    # 14 days (lazy expiry on read/decide; no cron needed).
+    EXPIRY_DAYS = 14
 
     class DecidedVia(models.TextChoices):
         APP = "app", "In the app"
@@ -167,6 +175,10 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
     # Snapshots for display/audit; never a phone number.
     requester_name = models.CharField(max_length=120, blank=True)
     requester_family_name = models.CharField(max_length=160, blank=True)
+    # Approver marked the requester as under 18 on approval
+    # (Kamal, Dec 27 2026): member record becomes minor, phone
+    # cleared, never messaged/shown publicly.
+    marked_minor = models.BooleanField(default=False)
     # How the requester is related to the family (spouse/parent/...),
     # applied to their member record on approval when given.
     relationship = models.CharField(
@@ -185,6 +197,7 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
     decided_via = models.CharField(
         max_length=20, blank=True, choices=DecidedVia.choices)
     decided_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -205,3 +218,158 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
     def __str__(self):
         return (f"{self.requester_name or self.requester_user_id} -> "
                 f"{self.target_family.name} ({self.status})")
+
+
+class FamilyInvite(TimeStampedUUIDModel):
+    """Single-use 1-year invite link (Kamal, Dec 27 2026).
+
+    Two flavours, one token shape (hash only, raw shown once):
+    - family invite: an adult member invites someone into THEIR
+      family; redeeming adds the person directly, no approval.
+    - organizer invite: family is null, program is set; an organizer
+      adding a volunteer by link. Redeeming joins that program;
+      family setup then runs as normal onboarding.
+    invited_phone_hash, when set, binds the link to that number:
+    only a login with that number redeems it. A different number
+    (forwarded invite) ignores the invite entirely and onboards
+    as a fresh download. Only the hash is stored, never the number.
+    """
+
+    EXPIRY_DAYS = 365
+
+    family = models.ForeignKey(
+        Family, null=True, blank=True, on_delete=models.CASCADE,
+        related_name="invites")
+    program = models.ForeignKey(
+        "programs.Program", null=True, blank=True,
+        on_delete=models.CASCADE, related_name="onboarding_invites")
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    invited_name = models.CharField(max_length=120, blank=True)
+    # Legacy plain number: cleared by migration 0012, no longer
+    # written. Kept one release; invited_phone_hash is the binding.
+    invited_phone = models.CharField(max_length=20, blank=True)
+    invited_phone_hash = models.CharField(max_length=64, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="family_invites_created")
+    expires_at = models.DateTimeField(db_index=True)
+    redeemed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="family_invites_redeemed")
+    redeemed_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["family", "expires_at"],
+                         name="family_invite_family_exp_idx"),
+            # Server-side number matching after OTP: find live
+            # invites bound to the signed-in number's hash.
+            models.Index(fields=["invited_phone_hash", "expires_at"],
+                         name="family_invite_phone_hash_idx"),
+        ]
+
+    @property
+    def status(self):
+        from django.utils import timezone
+
+        if self.revoked_at is not None:
+            return "revoked"
+        if self.redeemed_at is not None:
+            return "redeemed"
+        if timezone.now() >= self.expires_at:
+            return "expired"
+        return "active"
+
+    @property
+    def is_active(self):
+        return self.status == "active"
+
+    def save(self, *args, **kwargs):
+        if self.invited_phone and not self.invited_phone_hash:
+            from apps.core.utils import phone_hash
+            self.invited_phone_hash = phone_hash(self.invited_phone)
+            self.invited_phone = ""
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        target = self.family.name if self.family_id else (
+            self.program.name if self.program_id else "invite")
+        return f"Invite to {target} ({self.status})"
+
+
+class OnboardingState(TimeStampedUUIDModel):
+    """Server-side onboarding progress for one login (Dec 27 2026).
+
+    Persisted so incomplete onboarding reprompts on every launch and
+    skipped steps resume from the Home alert / Profile, on any
+    device. Step completion is explicit here; the service layer
+    (onboarding.py) also derives completion for pre-existing
+    families (claimed record, named multi-member family) so long-time
+    volunteers are never pushed back into the wizard.
+
+    Link context (program / family invite / Signup invite) is stored
+    as row references, never raw tokens, and is only acted on at the
+    post-auth confirmation step.
+    """
+
+    class Source(models.TextChoices):
+        APP = "app", "Downloaded the app"
+        PROGRAM_LINK = "program_link", "Program signup link"
+        ORGANIZER_INVITE = "organizer_invite", "Organizer invite"
+        FAMILY_INVITE = "family_invite", "Family invite"
+        SIGNUP_INVITE = "signup_invite", "Signup host invite"
+        SOCIAL_LINK = "social_link", "Facebook/Instagram/WhatsApp link"
+
+    class FamilyMode(models.TextChoices):
+        NONE = "", "Not set up yet"
+        CREATED = "created", "Created a new family group"
+        SKIPPED_DEFAULT = "skipped_default", "Skipped; one-member family"
+        JOIN_PENDING = "join_pending", "Waiting for family approval"
+        JOINED_EXISTING = "joined_existing", "Joined an existing family"
+        FAMILY_INVITE = "family_invite", "Added by family invite"
+        EXISTING_NUMBER = "existing_number", "Number already in a family"
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="onboarding_state")
+    first_name = models.CharField(max_length=80, blank=True)
+    last_name = models.CharField(max_length=80, blank=True)
+    name_completed_at = models.DateTimeField(null=True, blank=True)
+    program_completed_at = models.DateTimeField(null=True, blank=True)
+    program_skipped_at = models.DateTimeField(null=True, blank=True)
+    family_completed_at = models.DateTimeField(null=True, blank=True)
+    family_skipped_at = models.DateTimeField(null=True, blank=True)
+    family_mode = models.CharField(
+        max_length=30, blank=True, choices=FamilyMode.choices)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    # Link context awaiting post-auth confirmation.
+    source = models.CharField(
+        max_length=30, blank=True, choices=Source.choices)
+    context_program = models.ForeignKey(
+        "programs.Program", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="onboarding_contexts")
+    context_family = models.ForeignKey(
+        Family, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="onboarding_contexts")
+    context_family_invite = models.ForeignKey(
+        FamilyInvite, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="onboarding_contexts")
+    context_signup_invite = models.ForeignKey(
+        "shifts.SignupInviteLink", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="onboarding_contexts")
+    context_role = models.CharField(max_length=30, blank=True)
+    # How the context arrived: "link" (token carried by a deep
+    # link) or "number" (server matched a live invite bound to
+    # the signed-in number's hash after OTP; no paste, no token
+    # needed on the device).
+    context_matched_by = models.CharField(max_length=10, blank=True)
+    context_set_at = models.DateTimeField(null=True, blank=True)
+    context_confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Onboarding for {self.user_id} ({self.family_mode or 'new'})"

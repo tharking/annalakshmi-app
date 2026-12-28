@@ -28,8 +28,13 @@ from .serializers import (
 )
 from .views import _program_or_404
 
-EDITABLE_FIELDS = {"name", "city", "area", "contact_email",
-                   "preferred_shelter_id", "primary_name", "primary_phone"}
+EDITABLE_FIELDS = {"name", "nearby_shelter_id", "primary_name",
+                   "primary_phone"}
+# Deprecated alias for nearby_shelter_id, one release.
+LEGACY_NEARBY_ALIASES = {"preferred_shelter_id", "main_shelter_id"}
+# Removed family fields old clients may still send on PATCH:
+# accepted and ignored, never stored or echoed back.
+LEGACY_IGNORED_FIELDS = {"city", "area", "contact_email", "email"}
 
 
 def _rows_from_request(request):
@@ -75,7 +80,7 @@ class VolunteerImportView(APIView):
             return Response(
                 {"detail": "Upload a CSV as `file`, or send JSON "
                            "{rows: [...]} / {csv: \"...\"}. Columns: "
-                           "name, phone, email?, shelter?."}, status=400)
+                           "name, phone, shelter?."}, status=400)
         from apps.communications.optin import DEFAULT_ATTESTATION_BASIS
 
         default_basis = str(
@@ -116,7 +121,8 @@ class ProgramMemberDetailView(APIView):
 
     def patch(self, request, slug, family_id):
         program, family, _ = self._family(request, slug, family_id)
-        unknown = set(request.data) - EDITABLE_FIELDS
+        unknown = (set(request.data) - EDITABLE_FIELDS
+                   - LEGACY_IGNORED_FIELDS - LEGACY_NEARBY_ALIASES)
         if unknown:
             return Response(
                 {"detail": f"Fields not editable here: "
@@ -129,13 +135,30 @@ class ProgramMemberDetailView(APIView):
                 return Response(
                     {"detail": "Enter the family's real name, not "
                                "a placeholder."}, status=400)
-        for field in ("name", "city", "area", "contact_email"):
-            if field in request.data:
-                setattr(family, field, str(request.data[field]).strip())
-        if "preferred_shelter_id" in request.data:
-            shelter_id = request.data["preferred_shelter_id"]
-            family.preferred_shelter = get_object_or_404(
-                Shelter, pk=shelter_id, program=program) if shelter_id else None
+        if "name" in request.data:
+            family.name = str(request.data["name"]).strip()
+        # Selecting a nearby shelter maps the family to it plus
+        # its direct 10-mile neighbors. Null clears nothing: there
+        # is no main shelter to clear, and unmapping is per-shelter
+        # leave/remove. Applied after family.save() below.
+        nearby_shelter = None
+        nearby_id = (request.data.get("nearby_shelter_id")
+                     or request.data.get("preferred_shelter_id")
+                     or request.data.get("main_shelter_id"))
+        if nearby_id:
+            from django.core.exceptions import ValidationError
+
+            try:
+                nearby_shelter = Shelter.objects.filter(
+                    pk=nearby_id, program=program,
+                    is_active=True).first()
+            except (ValidationError, ValueError, TypeError):
+                nearby_shelter = None
+            if nearby_shelter is None:
+                return Response(
+                    {"detail": "nearby_shelter_id must be an active "
+                               "shelter in this program.",
+                     "code": "invalid_nearby_shelter"}, status=400)
         primary = family.members.filter(is_primary=True).first() \
             or family.members.order_by("created_at").first()
         if primary is not None and "primary_name" in request.data:
@@ -143,19 +166,52 @@ class ProgramMemberDetailView(APIView):
         if primary is not None and "primary_phone" in request.data:
             phone = normalize_phone(request.data["primary_phone"])
             if len(phone) < 11:
-                return Response({"detail": "primary_phone is not valid."},
-                                status=400)
+                return Response({"detail": "primary_phone is not valid.",
+                                 "code": "invalid_phone"}, status=400)
+            if primary.user_id is not None and phone != primary.phone:
+                # The primary's number is their sign-in identity.
+                # Editing only the contact record here would leave
+                # sign-in on the old number and strand the volunteer
+                # in a new, empty account on the new one (#143).
+                # Nothing is saved: the whole PATCH is refused.
+                return Response(
+                    {"detail": "This volunteer already signs in with "
+                               "that number, so it cannot be changed "
+                               "here. Ask them to sign in with their "
+                               "current number, then use Profile > "
+                               "Change phone number (WhatsApp "
+                               "verified) to move their account to "
+                               "the new number.",
+                     "code": "use_phone_change"}, status=400)
             clash = FamilyMember.objects.filter(phone=phone).exclude(
                 pk=primary.pk).exists()
             if clash:
                 return Response(
                     {"detail": "That phone already belongs to another "
                                "volunteer family."}, status=409)
-            primary.phone = phone
-            primary.phone_verified = False
+            if phone != primary.phone:
+                from apps.accounts.models import User
+
+                if User.objects.filter(phone=phone).exists():
+                    return Response(
+                        {"detail": "That number already has an "
+                                   "Annalakshmi login. One number "
+                                   "belongs to exactly one family, "
+                                   "so it was not saved here.",
+                         "code": "phone_taken_by_user"}, status=409)
+                primary.phone = phone
+                primary.phone_verified = False
         family.save()
         if primary is not None:
             primary.save()
+        if nearby_shelter is not None:
+            from apps.shelters.models import ShelterVolunteer
+            from apps.shelters.nearby import map_family_to_nearby
+
+            map_family_to_nearby(
+                family, nearby_shelter, actor=request.user,
+                source=ShelterVolunteer.Source.SUPERVISOR,
+                picked_eligible=True)
         return Response(services.supervisor_family_payload(family, program))
 
     def delete(self, request, slug, family_id):
@@ -174,7 +230,7 @@ class ProgramMemberDetailView(APIView):
                            + "; ".join(blockers)
                            + ". Soft-remove the membership instead.",
                  "blockers": blockers}, status=409)
-        # No history: pending offers/waitlist/mappings cascade with the
+        # No history: pending offers/mappings cascade with the
         # family. The login user is kept (identity), just unlinked.
         family.delete()
         return Response(status=204)
@@ -460,69 +516,12 @@ class ProgramFamilyMemberOrganizerView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, slug, family_id, member_id):
-        from django.contrib.auth import get_user_model
-        from django.db import transaction
-
-        from apps.shelters.models import CoordinatorAssignment
-
-        from .models import ProgramSupervisor
-
-        program = _program_or_404(request, slug, manage=True)
-        membership = get_object_or_404(
-            ProgramMembership.objects.select_related("family"),
-            program=program, family_id=family_id)
-        member = get_object_or_404(
-            FamilyMember, pk=member_id, family=membership.family)
-        action = str(request.data.get("action") or "").strip().lower()
-        if action not in ("promote", "demote"):
-            return Response(
-                {"detail": "Send action promote or demote.",
-                 "code": "action_required"}, status=400)
-        phone = normalize_phone(member.phone)
-        if member.is_minor or not phone:
-            return Response(
-                {"detail": "Only an adult family member with a "
-                           "mobile number can be an organizer.",
-                 "code": "number_required"}, status=400)
-        User = get_user_model()
-        user = member.user or User.objects.filter(phone=phone).first()
-        if action == "demote":
-            if user is None:
-                return Response(_organizer_member_payload(member, program))
-            if user.id == request.user.id:
-                return Response(
-                    {"detail": "You cannot demote yourself. Ask "
-                               "another organizer.",
-                     "code": "self_demote"}, status=400)
-            active = ProgramSupervisor.objects.filter(
-                program=program, is_active=True)
-            if (active.filter(user=user).exists()
-                    and active.values("user").distinct().count() <= 1):
-                return Response(
-                    {"detail": "This is the last organizer, so they "
-                               "cannot be demoted.",
-                     "code": "last_organizer"}, status=400)
-            with transaction.atomic():
-                active.filter(user=user).update(is_active=False)
-                CoordinatorAssignment.objects.filter(
-                    user=user, is_active=True,
-                    shelter__program=program).update(is_active=False)
-            return Response(_organizer_member_payload(member, program))
-        with transaction.atomic():
-            if user is None:
-                user = User.objects.create(phone=phone, name=member.name)
-            if member.user_id is None:
-                member.user = user
-                member.save(update_fields=["user", "updated_at"])
-            ProgramSupervisor.objects.update_or_create(
-                program=program, user=user,
-                defaults={"is_active": True, "added_by": request.user})
-            for shelter in Shelter.objects.filter(
-                    program=program, is_active=True):
-                CoordinatorAssignment.objects.update_or_create(
-                    user=user, shelter=shelter,
-                    defaults={"is_active": True})
-        return Response(_organizer_member_payload(member, program))
+        # Organizer access changes only in Profile > Program
+        # settings (programs/{slug}/access-settings/).
+        return Response(
+            {"detail": "Organizer access changes only in Profile > "
+                       "Program settings.",
+             "code": "access_settings_only"}, status=410)
 
 
 class ProgramRosterView(APIView):
@@ -707,47 +706,50 @@ class DuplicateReviewResolveView(APIView):
         return Response(DuplicatePhoneReviewSerializer(review).data)
 
 
-def _set_main_shelter(program, family, shelter, actor):
-    """Organizer-set main shelter for auto-scheduling, stored in the
-    existing compatible fields: family.preferred_shelter plus the
-    preferred (eligible, active) shelter mapping. Other preferred
-    mappings in this program are demoted, never deleted."""
+def _pick_nearby_shelter(program, family, shelter, actor, source=None):
+    """Select a nearby shelter for a family: map it to that shelter
+    plus every active shelter within a direct 10-mile radius
+    (sticky leaves respected). Returns (mapping, added_shelters).
+    There is no main shelter to set."""
     from apps.shelters.models import ShelterVolunteer
+    from apps.shelters.nearby import map_family_to_nearby
 
-    ShelterVolunteer.objects.filter(
-        family=family, shelter__program=program, preferred=True,
-    ).exclude(shelter=shelter).update(preferred=False)
-    mapping, _ = ShelterVolunteer.objects.update_or_create(
-        shelter=shelter, family=family,
-        defaults={"is_active": True, "eligible": True,
-                  "preferred": True,
-                  "source": ShelterVolunteer.Source.SUPERVISOR,
-                  "added_by": actor})
-    if family.preferred_shelter_id != shelter.id:
-        family.preferred_shelter = shelter
-        family.save(update_fields=["preferred_shelter", "updated_at"])
-    return mapping
+    result = map_family_to_nearby(
+        family, shelter, actor=actor,
+        source=source or ShelterVolunteer.Source.SUPERVISOR,
+        picked_eligible=True)
+    return result["mapping"], result["added_shelters"]
+
+
+def _chosen_nearby_id(request):
+    """nearby_shelter_id, with main/preferred/shelter ids accepted
+    as deprecated aliases for one release."""
+    return (request.data.get("nearby_shelter_id")
+            or request.data.get("main_shelter_id")
+            or request.data.get("preferred_shelter_id")
+            or request.data.get("shelter_id"))
 
 
 class MemberWhatsAppOptInView(APIView):
     """POST programs/{slug}/members/{family_id}/whatsapp-opt-in/
     {status: attested|confirmed|opted_out|manual_only|auto, basis,
-     main_shelter_id} (supervisor).
+     nearby_shelter_id?} (supervisor).
 
     Records an attestation or a volunteer-confirmed opt-in with a
     mandatory basis and audit event. manual_only/auto record the
-    auto-scheduling level. Choosing auto requires main_shelter_id:
-    it becomes the family's preferred/main shelter mapping, and the
-    next open Sunday at that shelter (never before one week after
-    the last successful cooking party, WhatsApp opt-in checked) is
-    offered to the family; accepting it groups nearby unassigned
-    shelters that Sunday through the existing accept path.
-    main_shelter_id may also be sent with manual_only to update the
-    main shelter without offering. A STOP opt-out can never be
-    overridden here (409): only the volunteer re-opts-in (START
-    reply, confirm link, or claim + explicit consent). A LEAVE
-    program opt-out may be reversed by supervisor re-add with
-    attestation, reactivating the membership.
+    auto-scheduling level. There is no main shelter: choosing auto
+    needs at least one mapped shelter -- either the family already
+    has mapped shelters, or nearby_shelter_id picks one in the
+    same flow (mapping the family to it plus its direct 10-mile
+    neighbors). The earliest open Signup across all mapped
+    shelters is offered. nearby_shelter_id may also be sent with
+    manual_only to update the family's shelters without offering.
+    main_shelter_id / preferred_shelter_id / shelter_id are
+    accepted as deprecated aliases for nearby_shelter_id. A STOP
+    opt-out can never be overridden here (409): only the volunteer
+    re-opts-in (START reply, confirm link, or claim + explicit
+    consent). A LEAVE program opt-out may be reversed by
+    supervisor re-add with attestation, reactivating membership.
     """
 
     serializer_class = ProgramMembershipSerializer
@@ -762,6 +764,7 @@ class MemberWhatsAppOptInView(APIView):
             opt_in_payload,
             record_supervisor_opt_in,
         )
+        from apps.shelters.nearby import mapped_shelters
         from apps.shifts.services import (
             auto_scheduling_payload,
             offered_sunday_payload,
@@ -774,69 +777,51 @@ class MemberWhatsAppOptInView(APIView):
         family = membership.family
         status_value = str(request.data.get("status", ""))
         basis = str(request.data.get("basis", ""))
-        main_shelter = None
+        nearby_shelter = None
         mapping = None
+        added = []
         offer_result = None
         try:
             if status_value == "config":
-                # Family overrides of program auto-scheduling
-                # defaults. Null clears back to the program default.
-                from apps.communications.models import WhatsAppOptIn
-                record, _ = WhatsAppOptIn.objects.get_or_create(
-                    program=program, family=family)
-                fields = {
-                    "gap_days": "auto_gap_days",
-                    "max_cooks_per_quarter":
-                        "auto_max_cooks_per_quarter",
-                    "confirmation_wait_days":
-                        "auto_confirmation_wait_days",
-                    "reminder_cadence_days":
-                        "auto_reminder_cadence_days",
-                }
-                changed = []
-                for key, field in fields.items():
-                    if key not in request.data:
-                        continue
-                    value = request.data.get(key)
-                    if value is not None:
-                        try:
-                            value = int(value)
-                        except (TypeError, ValueError):
-                            raise OptInError(
-                                f"{key} must be a whole number or null.",
-                                code="invalid_config") from None
-                        if value < 0 or value > 365:
-                            raise OptInError(
-                                f"{key} must be between 0 and 365.",
-                                code="invalid_config")
-                    setattr(record, field, value)
-                    changed.append(field)
-                if changed:
-                    record.save(update_fields=changed + ["updated_at"])
+                # Phase 2 deleted gap/cap/wait/cadence knobs and
+                # family overrides; only the program kill switch
+                # remains. Old clients get a plain error.
+                raise OptInError(
+                    "Auto-scheduling settings were removed. Invites "
+                    "expire in 3 days with reminders on day 1 and "
+                    "day 2; only the program on/off switch remains.",
+                    code="config_removed")
             elif status_value in ("manual_only", "auto"):
                 if not basis.strip():
                     raise OptInError("A basis is required.",
                                      code="basis_required")
-                main_shelter_id = (
-                    request.data.get("main_shelter_id")
-                    or request.data.get("preferred_shelter_id")
-                    or request.data.get("shelter_id"))
-                if status_value == "auto" and not main_shelter_id:
-                    raise OptInError(
-                        "Choose the main shelter for auto-scheduling.",
-                        code="main_shelter_required")
-                if main_shelter_id:
+                nearby_id = _chosen_nearby_id(request)
+                if status_value == "auto":
+                    from .access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
+
+                    if family_blocked(program, family):
+                        raise OptInError(BLOCKED_DETAIL, code=BLOCKED_CODE,
+                                         status=403)
+                if nearby_id:
                     try:
-                        main_shelter = Shelter.objects.filter(
-                            pk=main_shelter_id, program=program,
+                        nearby_shelter = Shelter.objects.filter(
+                            pk=nearby_id, program=program,
                             is_active=True).first()
                     except (ValidationError, ValueError, TypeError):
-                        main_shelter = None
-                    if main_shelter is None:
+                        nearby_shelter = None
+                    if nearby_shelter is None:
                         raise OptInError(
-                            "main_shelter_id must be an active shelter "
-                            "in this program.",
-                            code="invalid_main_shelter")
+                            "nearby_shelter_id must be an active "
+                            "shelter in this program.",
+                            code="invalid_nearby_shelter")
+                if status_value == "auto" and nearby_shelter is None \
+                        and not mapped_shelters(program, family):
+                    raise OptInError(
+                        "Select a nearby shelter for "
+                        "auto-scheduling. The family will also be "
+                        "mapped to other nearby shelters within "
+                        "10 miles.",
+                        code="nearby_shelter_required")
                 from apps.communications.optin import (
                     set_auto_scheduling_opt_out,
                 )
@@ -847,17 +832,17 @@ class MemberWhatsAppOptInView(APIView):
                         status_value == "manual_only",
                         "supervisor_record", recorded_by=request.user,
                         basis=basis.strip())
-                    if main_shelter is not None:
-                        mapping = _set_main_shelter(
-                            program, family, main_shelter, request.user)
+                    if nearby_shelter is not None:
+                        mapping, added = _pick_nearby_shelter(
+                            program, family, nearby_shelter,
+                            request.user)
                     if status_value == "auto":
                         from apps.shifts.services import (
                             offer_next_open_sunday_to_family,
                         )
 
                         offer_result = offer_next_open_sunday_to_family(
-                            program, family, main_shelter,
-                            actor=request.user)
+                            program, family, actor=request.user)
             else:
                 record_supervisor_opt_in(
                     program, family, status_value, basis, request.user)
@@ -871,8 +856,8 @@ class MemberWhatsAppOptInView(APIView):
         auto = auto_scheduling_payload(program, family)
         offer = offer_result["offer"] if offer_result else None
         if status_value == "auto":
-            # The Sunday this action offered (or already had live at
-            # the main shelter); null when none could be offered.
+            # The Signup this action offered (or already had live);
+            # null when none could be offered.
             offered = offered_sunday_payload(offer)
             auto["offered_sunday"] = offered
             auto["next_offered_sunday"] = offered
@@ -884,18 +869,23 @@ class MemberWhatsAppOptInView(APIView):
             "family_id": str(membership.family_id),
             "whatsapp_opt_in": opt_in_payload(program, family),
             "auto_scheduling": auto,
-            "main_shelter_id": auto["main_shelter_id"],
-            "main_shelter_name": auto["main_shelter_name"],
-            "main_shelter": auto["main_shelter"],
-            "preferred_shelter_id": auto["main_shelter_id"],
+            "mapped_shelter_ids": auto["mapped_shelter_ids"],
+            "mapped_shelter_names": auto["mapped_shelter_names"],
+            "added_shelter_ids": [str(s.id) for s in added],
+            "added_shelter_names": [s.name for s in added],
+            # Deprecated main-shelter fields, one release: nulls.
+            "main_shelter_id": None,
+            "main_shelter_name": None,
+            "main_shelter": None,
+            "preferred_shelter_id": None,
             "shelter_mapping": ({
                 "id": str(mapping.id),
                 "shelter_id": str(mapping.shelter_id),
-                "shelter_name": main_shelter.name,
+                "shelter_name": nearby_shelter.name,
                 "eligible": mapping.eligible,
-                "preferred": mapping.preferred,
-                "is_main_shelter": True,
-                "is_main": True,
+                "preferred": False,
+                "is_main_shelter": False,
+                "is_main": False,
                 "is_active": mapping.is_active,
                 "source": mapping.source,
             } if mapping is not None else None),
@@ -915,16 +905,21 @@ class MemberWhatsAppOptInView(APIView):
 
 
 class MyAutoSchedulingView(APIView):
-    """POST programs/{slug}/me/auto-scheduling/ {enabled: bool}
+    """POST programs/{slug}/me/auto-scheduling/
+    {enabled: bool, nearby_shelter_id?}
 
-    The family turns its own auto-scheduling on or off. Turning
-    off always works. Turning on requires an organizer-set main
-    shelter (preferred, eligible, active mapping the family did
-    not create by self-joining); without one, the request is
-    recorded for organizers and auto-scheduling stays off.
-    Turning on offers the next open Sunday at the main shelter,
-    subject to the one-week eligibility and WhatsApp opt-in
-    rules. A WhatsApp program opt-out cannot be overridden here.
+    The family turns its own auto-scheduling on or off, no
+    organizer approval (Kamal, Dec 25 2026). There is no main
+    shelter: turning on needs at least one mapped shelter -- the
+    family picks a nearby shelter in the same flow via
+    nearby_shelter_id (mapped to it plus its direct 10-mile
+    neighbors), or it already has mapped shelters. Blocked
+    families get no offers and cannot turn it on. Turning on
+    offers the earliest open Signup across all mapped shelters
+    (invite engine top-up; no gap/cap/cooldown). A WhatsApp
+    program opt-out cannot be overridden here.
+    main_shelter_id / preferred_shelter_id / shelter_id are
+    accepted as deprecated aliases for nearby_shelter_id.
     """
 
     permission_classes = [IsAuthenticated]
@@ -935,10 +930,10 @@ class MyAutoSchedulingView(APIView):
         from apps.communications.models import WhatsAppOptIn
         from apps.communications.optin import (
             get_opt_in,
-            request_auto_scheduling,
             set_auto_scheduling_opt_out,
         )
         from apps.shelters.models import ShelterVolunteer
+        from apps.shelters.nearby import mapped_shelters
         from apps.shifts.services import (
             auto_scheduling_payload,
             offered_sunday_payload,
@@ -961,6 +956,12 @@ class MyAutoSchedulingView(APIView):
                 {"detail": "Send enabled as true or false.",
                  "code": "enabled_required"}, status=400)
 
+        if enabled:
+            from .access import BLOCKED_CODE, BLOCKED_DETAIL, user_blocked
+
+            if user_blocked(program, request.user, family):
+                return Response({"detail": BLOCKED_DETAIL,
+                                 "code": BLOCKED_CODE}, status=403)
         record = get_opt_in(program, family)
         if enabled and record is not None and (
                 record.status == WhatsAppOptIn.Status.OPTED_OUT):
@@ -970,16 +971,32 @@ class MyAutoSchedulingView(APIView):
                            "Reply START on WhatsApp first.",
                  "code": "whatsapp_opted_out"}, status=409)
 
-        mapping = (ShelterVolunteer.objects.filter(
-            family=family, shelter__program=program,
-            shelter__is_active=True, is_active=True, eligible=True,
-            preferred=True).exclude(
-                source=ShelterVolunteer.Source.SELF)
-            .select_related("shelter")
-            .order_by("-updated_at").first())
-        main_shelter = mapping.shelter if mapping else None
+        chosen = None
+        chosen_id = _chosen_nearby_id(request)
+        if enabled and chosen_id:
+            from django.core.exceptions import ValidationError
+            try:
+                chosen = Shelter.objects.filter(
+                    pk=chosen_id, program=program,
+                    is_active=True).first()
+            except (ValidationError, ValueError, TypeError):
+                chosen = None
+            if chosen is None:
+                return Response(
+                    {"detail": "Select an active shelter in this "
+                               "program as your nearby shelter.",
+                     "code": "invalid_nearby_shelter"}, status=400)
+        if enabled and chosen is None \
+                and not mapped_shelters(program, family):
+            return Response(
+                {"detail": "Select a nearby shelter to turn on "
+                           "auto-scheduling. Your family will also "
+                           "be mapped to other nearby shelters "
+                           "within 10 miles.",
+                 "code": "nearby_shelter_required"}, status=400)
         offer_result = None
         request_pending = False
+        added = []
         with transaction.atomic():
             if not enabled:
                 set_auto_scheduling_opt_out(
@@ -987,24 +1004,24 @@ class MyAutoSchedulingView(APIView):
                     recorded_by=request.user,
                     basis="Family turned off auto-scheduling "
                           "in the app")
-            elif main_shelter is None:
-                request_auto_scheduling(
-                    program, family, recorded_by=request.user)
-                request_pending = True
             else:
+                if chosen is not None:
+                    _mapping, added = _pick_nearby_shelter(
+                        program, family, chosen, request.user,
+                        source=ShelterVolunteer.Source.SELF)
                 set_auto_scheduling_opt_out(
                     program, family, False, "family_self",
                     recorded_by=request.user,
                     basis="Family turned on auto-scheduling "
-                          f"in the app (main shelter: "
-                          f"{main_shelter.name})")
+                          "in the app"
+                          + (f" (nearby shelter: {chosen.name})"
+                             if chosen is not None else ""))
                 from apps.shifts.services import (
                     offer_next_open_sunday_to_family,
                 )
 
                 offer_result = offer_next_open_sunday_to_family(
-                    program, family, main_shelter,
-                    actor=request.user)
+                    program, family, actor=request.user)
 
         family.refresh_from_db()
         auto = auto_scheduling_payload(program, family)
@@ -1016,24 +1033,27 @@ class MyAutoSchedulingView(APIView):
             auto["next_offered_sunday"] = offered
         detail = (
             "Auto-scheduling is off. Your family can still pick "
-            "Sundays itself." if not enabled else
-            "Request sent to an organizer to set your main "
-            "shelter. Auto-scheduling stays off until then."
-            if request_pending else
-            f"Auto-scheduling is on for {main_shelter.name}.")
+            "Signups itself." if not enabled else
+            "Auto-scheduling is on. Offers can come from your "
+            "mapped shelters: "
+            + ", ".join(auto["mapped_shelter_names"]) + ".")
         return Response({
             "detail": detail,
             "family_id": str(family.id),
             "auto_scheduling": auto,
-            "main_shelter_id": auto["main_shelter_id"],
-            "main_shelter_name": auto["main_shelter_name"],
-            "main_shelter": auto["main_shelter"],
+            "mapped_shelter_ids": auto["mapped_shelter_ids"],
+            "mapped_shelter_names": auto["mapped_shelter_names"],
+            "added_shelter_ids": [str(s.id) for s in added],
+            "added_shelter_names": [s.name for s in added],
+            # Deprecated main-shelter fields, one release: nulls.
+            "main_shelter_id": None,
+            "main_shelter_name": None,
+            "main_shelter": None,
             "offered_sunday": offered,
             "next_offered_sunday": offered,
             "offer_created": bool(
                 offer_result and offer_result["created"]),
             "offer_reason": (
-                "main_shelter_required" if request_pending else
                 offer_result["reason"] if offer_result else None),
             "request_pending": request_pending,
             "last_successful_cooking_party_date":
@@ -1049,7 +1069,7 @@ class MyWhatsAppMessagesView(APIView):
 
     The family profile toggle. On by default (sign-in and
     welcome-no-opt-out both mean opted in). Turning off stops all
-    program WhatsApp messages (membership and manual Sunday
+    program WhatsApp messages (membership and manual Signup
     picking stay; auto-scheduling turns off). Turning on is the
     family's own re-opt-in and clears even a STOP suppression.
     Organizers have no consent controls.
@@ -1092,7 +1112,7 @@ class MyWhatsAppMessagesView(APIView):
             "enabled": whatsapp_messages_enabled(program, family),
             "detail": ("WhatsApp messages are on." if enabled else
                        "WhatsApp messages are off. You can still "
-                       "pick Sundays in the app and turn messages "
+                       "pick Signups in the app and turn messages "
                        "back on any time.")})
 
 

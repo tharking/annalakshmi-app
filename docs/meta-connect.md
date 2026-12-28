@@ -174,7 +174,7 @@ Instagram:
 
 A successful test proves the stored token and IDs work. It does not
 prove templates are approved, the display name is approved, or
-messaging limits are high enough for a full Sunday offer burst —
+messaging limits are high enough for a full Signup offer burst —
 check those in Meta's WhatsApp Manager / Business settings.
 
 ### Disconnect / revoke
@@ -423,7 +423,7 @@ other organisations:
   sending works outside the 24-hour window.
 - **Messaging limits and quality** are per phone number/WABA:
   new numbers start at a low daily unique-recipient tier that rises
-  with quality rating, volume, and verification. Stagger Sunday
+  with quality rating, volume, and verification. Stagger Signup
   offer bursts, honour opt-outs immediately, and watch quality
   rating in WhatsApp Manager — connecting a number does not raise
   its limits.

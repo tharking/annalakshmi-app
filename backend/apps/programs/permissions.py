@@ -6,7 +6,7 @@ Access model (backend permission model, unchanged):
 - Shelter coordinator: the program(s) of their shelter(s).
 - Volunteer family: programs they joined (ProgramMembership).
 - A signed-in user with no program ties yet (new signup, legacy data)
-  is scoped to the default Sewa Annalakshmi program only, which keeps
+  is scoped to the default Annalakshmi by Sewa Seattle only, which keeps
   single-program behavior unchanged and never leaks other programs.
 
 Presentation model (what users see): two levels only. A supervisor

@@ -1,5 +1,6 @@
 from django.conf import settings
 from rest_framework import status
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,7 +17,9 @@ from .services import (
 
 
 def staging_code_shown(program=None):
-    """True only in staging while no real WhatsApp provider sends.
+    """True only in staging with WHATSAPP_PROVIDER=console set
+    explicitly (issue #144: an unresolved per-program provider in
+    staging fails the send instead of showing a code).
 
     Kamal, Dec 20, 2026: while WhatsApp was not connected, staging
     showed/prefilled the login code for every user. Once the cloud
@@ -31,6 +34,18 @@ def staging_code_shown(program=None):
     from apps.communications.resolution import resolve_whatsapp
 
     return resolve_whatsapp(program).source == "console"
+
+
+def _otp_throttled(request, phone):
+    from .throttle import otp_rate_limited
+
+    if otp_rate_limited(request, phone):
+        return Response(
+            {"detail": "Too many code requests. Please wait and try again.",
+             "code": "otp_rate_limited",
+             "retry_after": settings.OTP_IP_THROTTLE_WINDOW_SECONDS},
+            status=429)
+    return None
 
 
 def _otp_error_response(exc):
@@ -57,6 +72,15 @@ class OTPRequestView(APIView):
 
             program = Program.objects.filter(
                 slug=request.data["program_slug"], is_active=True).first()
+        from apps.core.release import beta_gate_error
+
+        gate = beta_gate_error(phone, program)
+        if gate:
+            return Response({"detail": gate[0], "code": gate[1]},
+                            status=403)
+        throttled = _otp_throttled(request, phone)
+        if throttled:
+            return throttled
         try:
             challenge, code = request_otp(phone, program=program)
         except OTPError as exc:
@@ -111,6 +135,15 @@ class OTPVerifyView(APIView):
             if program is None:
                 return Response({"detail": "Unknown program.",
                                  "code": "unknown_program"}, status=400)
+        from apps.core.release import beta_gate_error
+
+        gate = beta_gate_error(phone, program)
+        if gate:
+            return Response({"detail": gate[0], "code": gate[1]},
+                            status=403)
+        throttled = _otp_throttled(request, phone)
+        if throttled:
+            return throttled
         try:
             result = verify_otp_detailed(
                 phone, code, program=program,
@@ -122,7 +155,8 @@ class OTPVerifyView(APIView):
             return _otp_error_response(exc)
         return Response({
             "token": result["token"].key,
-            "user": UserSerializer(result["user"]).data,
+            "user": UserSerializer(result["user"],
+                           context={"request": request}).data,
             "is_new_user": result["created"],
             "claimed_volunteer_record": result["claimed_volunteer_record"],
             "claim_conflict": result["claim_conflict"],
@@ -136,7 +170,8 @@ class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        return Response(UserSerializer(request.user,
+                           context={"request": request}).data)
 
     def patch(self, request):
         name = request.data.get("name")
@@ -150,7 +185,83 @@ class MeView(APIView):
                     status=400)
             request.user.name = str(name).strip()[:120]
             request.user.save(update_fields=["name", "updated_at"])
-        return Response(UserSerializer(request.user).data)
+        return Response(UserSerializer(request.user,
+                           context={"request": request}).data)
+
+
+
+class MyProfilePictureView(APIView):
+    """POST/DELETE me/profile-picture/ — optional adult upload,
+    shown as the in-app bubble to signed-in volunteers.
+
+    Never asked at signup. The picture is serialized only back to
+    the signed-in adult themself (auth/me); it is not in volunteer
+    lists, party cards, or thank-you posts. Minors have no login;
+    if a linked member record is a minor, refuse. Replacing or
+    removing deletes the old file so no orphan copies linger.
+    """
+
+    serializer_class = UserSerializer  # for OpenAPI schema
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+    MAX_BYTES = 5 * 1024 * 1024
+    ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+    def _minor_blocked(self, request):
+        member = getattr(request.user, "family_member", None)
+        return bool(member is not None and member.is_minor)
+
+    def post(self, request):
+        if self._minor_blocked(request):
+            return Response(
+                {"detail": "Profile pictures are for adult accounts.",
+                 "code": "minor_profile_picture"}, status=403)
+        upload = request.FILES.get("image")
+        if upload is None:
+            return Response(
+                {"detail": "Pick a picture first."}, status=400)
+        if upload.size > self.MAX_BYTES:
+            return Response(
+                {"detail": "That picture is over 5 MB. "
+                           "Pick a smaller one."}, status=400)
+        if upload.content_type not in self.ALLOWED_TYPES:
+            return Response(
+                {"detail": "Pick a JPG, PNG or WebP picture."},
+                status=400)
+        # Verify it really is an image, not just named like one.
+        try:
+            from PIL import Image
+
+            image = Image.open(upload)
+            image.verify()
+            upload.seek(0)
+        except Exception:
+            return Response(
+                {"detail": "That file is not a readable picture."},
+                status=400)
+        old_name = request.user.profile_picture.name \
+            if request.user.profile_picture else ""
+        request.user.profile_picture = upload
+        request.user.save(update_fields=["profile_picture", "updated_at"])
+        if old_name and old_name != request.user.profile_picture.name:
+            request.user.profile_picture.storage.delete(old_name)
+        return Response(
+            UserSerializer(request.user,
+                           context={"request": request}).data)
+
+    def delete(self, request):
+        old_name = request.user.profile_picture.name \
+            if request.user.profile_picture else ""
+        if old_name:
+            request.user.profile_picture = None
+            request.user.save(
+                update_fields=["profile_picture", "updated_at"])
+            from django.core.files.storage import default_storage
+
+            default_storage.delete(old_name)
+        return Response(
+            UserSerializer(request.user,
+                           context={"request": request}).data)
 
 
 class MyHistoryView(APIView):
@@ -244,5 +355,6 @@ class PhoneChangeVerifyView(APIView):
             "old_phone": result["old_phone"],
             "phone": result["new_phone"],
             "revoked_action_links": result["revoked_action_links"],
-            "user": UserSerializer(request.user).data,
+            "user": UserSerializer(request.user,
+                           context={"request": request}).data,
         })

@@ -1,7 +1,7 @@
 """Programs: the multi-program tenancy unit.
 
 Design decisions (Kamal, Dec 20 2026):
-- A Program (e.g. Sewa Annalakshmi) owns its shelters, volunteer
+- A Program (e.g. Annalakshmi by Sewa Seattle) owns its shelters, volunteer
   families, and its own WhatsApp / Facebook / Instagram channels,
   editable in-app by its Program Supervisor(s). The Program is the
   isolation boundary, NOT the city: one city can have several
@@ -55,22 +55,14 @@ class Program(TimeStampedUUIDModel):
     is_active = models.BooleanField(default=True, db_index=True)
     is_default = models.BooleanField(
         default=False, help_text="Fallback program for legacy links/rows.")
-    # Organizer auto-scheduling defaults. Family overrides live on
-    # WhatsAppOptIn (null = use these). Program off pauses all
-    # auto-offers; families stay enabled for when it resumes.
+    # Program auto-scheduling kill switch (Phase 2: the only auto
+    # knob left; gap/cap/wait/cadence deleted). Off pauses all
+    # auto invites; organizer invites and manual signup still work.
     auto_scheduling_enabled = models.BooleanField(default=True)
-    auto_gap_days = models.PositiveSmallIntegerField(
-        default=7, help_text="Days after a cooking party before the "
-        "next auto-offer.")
-    auto_max_cooks_per_quarter = models.PositiveSmallIntegerField(
-        default=0, help_text="Max auto-scheduled cooks per family "
-        "per calendar quarter (0 = no limit).")
-    auto_confirmation_wait_days = models.PositiveSmallIntegerField(
-        default=3, help_text="Days an offer waits for a reply before "
-        "expiring.")
-    auto_reminder_cadence_days = models.PositiveSmallIntegerField(
-        default=1, help_text="Remind about a waiting offer every N "
-        "days (0 = no reminders).")
+    # Kamal, Dec 27 2026: when ON, new volunteers can only join via
+    # an organizer/family/Signup invite. Default OFF: anyone who
+    # downloads the app may join. Existing members unaffected.
+    requires_organizer_invite = models.BooleanField(default=False)
     # Organizer-controlled test numbers: prefilled sign-in code, no
     # WhatsApp sent. In production ONLY numbers on this explicit
     # list get that treatment; staging/local also accept the
@@ -80,6 +72,16 @@ class Program(TimeStampedUUIDModel):
     test_phone_numbers = models.JSONField(
         default=default_test_phone_numbers, blank=True,
         help_text="Explicit test numbers, e.g. [+15555555555].")
+    # Organizer-managed block list (E.164 numbers). A blocked number
+    # (and its family, so another family number cannot bypass it)
+    # cannot sign up to host, join, or deliver, and is never
+    # auto-scheduled. Sign-in, history, and profile stay available.
+    blocked_phone_numbers = models.JSONField(default=list, blank=True)
+    # Beta track invite list (E.164 numbers), organizer-managed in
+    # Program settings. Only consulted when APP_ENVIRONMENT=beta;
+    # alpha is internal and production is open to everyone.
+    beta_allowlist_phone_numbers = models.JSONField(
+        default=list, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -110,7 +112,7 @@ class Program(TimeStampedUUIDModel):
 
 
 def get_default_program():
-    """The seeded Sewa Annalakshmi program, created on first use.
+    """The seeded Annalakshmi by Sewa Seattle, created on first use.
 
     Used by the data migration, seed_demo, legacy shelter-only signup
     links, and any pre-program rows, so existing behavior keeps
@@ -134,7 +136,7 @@ def get_default_program():
                 program = Program.objects.create(
                 name=DEFAULT_PROGRAM_NAME, slug=slug,
                 brand_name="Annalakshmi", tagline="Together We Serve Better",
-                description="Sewa Seattle's Sunday food cooking, pickup and "
+                description="Sewa Seattle's Signup food cooking, pickup and "
                             "delivery program for homeless shelters.",
                     city="Seattle", region="Puget Sound", is_default=True)
         except Exception:
@@ -252,6 +254,10 @@ class ProgramChannelConfig(TimeStampedUUIDModel):
     # Template names are per WhatsApp account; blank = env/default name.
     whatsapp_otp_template = models.CharField(max_length=120, blank=True)
     whatsapp_offer_template = models.CharField(max_length=120, blank=True)
+    # signup_invite Utility template name, set only once Meta
+    # approves it; blank = fall back to the offer template.
+    whatsapp_signup_invite_template = models.CharField(
+        max_length=120, blank=True)
     whatsapp_confirmed_template = models.CharField(max_length=120, blank=True)
     whatsapp_reminder_1month_template = models.CharField(max_length=120, blank=True)
     whatsapp_reminder_1week_template = models.CharField(max_length=120, blank=True)
@@ -265,6 +271,18 @@ class ProgramChannelConfig(TimeStampedUUIDModel):
     whatsapp_replacement_template = models.CharField(
         max_length=120, blank=True)
     whatsapp_party_join_template = models.CharField(
+        max_length=120, blank=True)
+    # Config-gated generic templates: blank until Meta approves
+    # (blank = inbox+push only for that kind).
+    whatsapp_signup_update_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_organizer_alert_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_account_update_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_family_join_decision_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_signup_pics_needed_template = models.CharField(
         max_length=120, blank=True)
     # WhatsApp opt-in strictness for this program (supervisor-editable
     # in channel settings; see communications/optin.py).
@@ -390,10 +408,9 @@ class DuplicatePhoneReview(TimeStampedUUIDModel):
     reason = models.CharField(max_length=30, choices=Reason.choices)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
-    # The uploaded row, as supplied (name/email/shelter/basis/...).
+    # The uploaded row, as supplied (name/shelter/basis/...).
     incoming_name = models.CharField(max_length=120, blank=True)
     incoming_family_name = models.CharField(max_length=160, blank=True)
-    incoming_email = models.EmailField(blank=True)
     incoming_shelter = models.ForeignKey(
         "shelters.Shelter", null=True, blank=True,
         on_delete=models.SET_NULL, related_name="duplicate_phone_reviews")
@@ -507,3 +524,34 @@ class MetaConnectSession(TimeStampedUUIDModel):
     def __str__(self):
         return (f"Meta connect ({self.channel}, {self.status}) "
                 f"for {self.program.name}")
+
+
+class ProgramAccessAuditLog(TimeStampedUUIDModel):
+    """Append-only audit for organizer-access and blocked-number
+    changes made from Organizer profile > Program settings, the
+    only in-app place either list can change."""
+
+    class Action(models.TextChoices):
+        ORGANIZER_ADDED = "organizer_added", "Organizer added"
+        ORGANIZER_REMOVED = "organizer_removed", "Organizer removed"
+        NUMBER_BLOCKED = "number_blocked", "Number blocked"
+        NUMBER_UNBLOCKED = "number_unblocked", "Number unblocked"
+        BETA_ADDED = "beta_added", "Beta invite added"
+        BETA_REMOVED = "beta_removed", "Beta invite removed"
+
+    program = models.ForeignKey(
+        Program, on_delete=models.CASCADE, related_name="access_audit")
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="program_access_changes")
+    action = models.CharField(max_length=30, choices=Action.choices)
+    phone = models.CharField(max_length=20)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(
+            fields=["program", "-created_at"],
+            name="prog_access_audit_idx")]
+
+    def __str__(self):
+        return f"{self.program.name}: {self.action} {self.phone}"

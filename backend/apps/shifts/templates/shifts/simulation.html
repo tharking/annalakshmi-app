@@ -58,13 +58,13 @@
     {% endfor %}
 
     {% if alternates %}
-    <h2>Other Sundays</h2>
+    <h2>Other Signups</h2>
     {% for shift in alternates %}
     <form method="post">
       {% csrf_token %}
       <input type="hidden" name="action" value="choose_alternate">
       <input type="hidden" name="shift_id" value="{{ shift.id }}">
-      <button type="submit">Choose {{ shift.shelter.name }} — Sunday {{ shift.date }}</button>
+      <button type="submit">Choose {{ shift.shelter.name }} — Signup {{ shift.date }}</button>
     </form>
     {% endfor %}
     {% endif %}

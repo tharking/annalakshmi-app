@@ -21,7 +21,7 @@ class Command(BaseCommand):
     help = "Seed demo data + create admin (staging only, env-driven)."
 
     def handle(self, *args, **options):
-        if getattr(settings, "APP_ENVIRONMENT", "") == "production":
+        if getattr(settings, "APP_ENVIRONMENT", "") in ("beta", "production"):
             raise CommandError(
                 "bootstrap_staging refuses to run in production.")
         call_command("seed_demo")

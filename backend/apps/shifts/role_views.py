@@ -5,7 +5,8 @@ Permission shape (program-first):
   of THIS shelter, program supervisor, or global admin. Coordinator of
   another shelter in the same program: 403. Other program: 404.
 - Apply/claim: volunteer family that is an active member of the
-  shift's program. Applying never auto-assigns (coordinator approves).
+  shift's program. Applying to an open slot instant-confirms
+  (issue #87); blocked numbers are refused before that.
 - Replacement confirm: original family or coordinator/supervisor.
 """
 import math
@@ -110,11 +111,16 @@ class ShiftCreateView(APIView):
             notes=request.data.get("notes", ""))
         menu_ids = request.data.get("menu_item_ids") or []
         if menu_ids:
+            # Explicit menu = in_app. No auto-default menu from the
+            # shelter selection until the host chooses in_app.
+            shift.menu_mode = "in_app"
+            shift.save(update_fields=["menu_mode", "updated_at"])
             shift.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
-        elif shelter.menu_selections.filter(is_active=True).exists():
-            shift.menu_items.set(
-                [s.menu_item for s in shelter.menu_selections.filter(
-                    is_active=True).select_related("menu_item")])
+        from . import feed
+
+        if menu_ids:
+            feed.emit_menu(shift, actor=request.user,
+                           before_names=[], before_mode="unset")
         return Response(ShiftSerializer(shift, context={"request": request}).data,
                         status=201)
 
@@ -130,10 +136,11 @@ class ShiftDetailView(APIView):
     def get(self, request, shift_id):
         shift = shift_or_404(request, shift_id)
         data = ShiftSerializer(shift, context={"request": request}).data
-        # Bundle preview for anyone deciding on this Sunday:
+        # Bundle preview for anyone deciding on this Signup:
         # organizer assigning, or a family accepting an offer /
-        # asking for an open Sunday. An already-assigned host does
-        # not get the coordinator preview. Names + meals only.
+        # asking for an open Signup. An already-assigned host does
+        # not get the coordinator preview. Shelter name/meals/address/
+        # notes only (signed-in visible per #73); never host address.
         from apps.core.permissions import get_user_family
         fam = get_user_family(request.user)
         deciding = bool(
@@ -154,6 +161,7 @@ class ShiftDetailView(APIView):
                 shift.offers.filter(status="offered")
                 .select_related("family").order_by("offered_at"),
                 many=True, context={"request": request}).data
+            data["invites"] = services.invite_status_rows(shift)
         return Response(data)
 
     def delete(self, request, shift_id):
@@ -187,7 +195,7 @@ class ShiftDetailView(APIView):
                     offer.family,
                     f"The {shift.shelter.name} shift on {shift.date:%b %d} "
                     f"has been cancelled. Thank you for being willing.",
-                    program=program, reference_id=shift.id)
+                    program=program, reference_id=shift.id, shift=shift)
                 notified.add(offer.family_id)
         for party in shift.parties.all():
             party.join_requests.filter(status__in=["pending", "accepted"]).update(
@@ -197,6 +205,143 @@ class ShiftDetailView(APIView):
             party.save(update_fields=["status", "shift", "updated_at"])
         shift.delete()  # cascades offers/applications/runs/replacements
         return Response(status=204)
+
+
+class ShiftInvitesView(APIView):
+    """Organizer invite dashboard for one Signup (Phase 2).
+
+    GET shifts/{id}/invites/ -> {invites: status rows for every
+    invited family (pending/accepted+role/declined/cancelled/
+    expired), suggestions: stale-first eligible families (terminal
+    invites, blocked, ineligible, same-date accepted and team
+    members excluded), pending_count, pending_target: 3,
+    over_pending_target: bool}
+    POST shifts/{id}/invites/ {family_ids: [...], role?} invites
+    multiple families at once. Organizer may invite beyond 3
+    pending; the response warns via over_pending_target.
+    Coordinator of this shelter / supervisor only.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _payload(self, shift):
+        primary = services.primary_of(shift)
+        pending = services.pending_invite_count(primary)
+
+        def row(cand):
+            fam = cand["family"]
+            return {
+                "family_id": str(fam.id),
+                "family_name": fam.name,
+                "days_since_last_signup":
+                    cand["days_since_last_signup"],
+                "never_served": cand["never_served"],
+                "services_last_12m": cand["services_last_12m"],
+                "last_served": (cand["last_served"].isoformat()
+                                if cand["last_served"] else None),
+                "auto_scheduling_on": cand["auto_on"],
+            }
+
+        suggestions = [row(c) for c in
+                       services.invite_candidates(primary, auto=False)]
+        # Next families auto-scheduling would invite (host still
+        # open) once pending invites expire/decline: auto-eligible,
+        # stale-first, same order the daily top-up uses.
+        host_open = services.slot_family(primary, "cook") is None
+        next_auto = ([row(c) for c in
+                      services.invite_candidates(primary, auto=True)[:3]]
+                     if host_open else [])
+        return {
+            "shift_id": str(primary.id),
+            "date": primary.date.isoformat(),
+            "shelter_name": primary.shelter.name,
+            "invites": services.invite_status_rows(primary),
+            "suggestions": suggestions,
+            "next_auto_candidates": next_auto,
+            "pending_count": pending,
+            "pending_target": services.AUTO_PENDING_TARGET,
+            "over_pending_target":
+                pending > services.AUTO_PENDING_TARGET,
+        }
+
+    def get(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        return Response(self._payload(shift))
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        primary = services.primary_of(shift)
+        if primary.date < timezone.localdate():
+            return Response(
+                {"detail": "That Signup has passed, so families "
+                           "can no longer be invited."}, status=409)
+        family_ids = request.data.get("family_ids") or []
+        if not isinstance(family_ids, list) or not family_ids:
+            return Response(
+                {"detail": "family_ids must be a non-empty list."},
+                status=400)
+        role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
+        if role not in ShiftOffer.Role.values:
+            return Response(
+                {"detail": f"role must be one of "
+                           f"{ShiftOffer.Role.values}."}, status=400)
+        families, skipped = [], []
+        for family_id in family_ids:
+            family = _program_family(family_id, primary.shelter.program)
+            if family is None:
+                skipped.append({"family_id": str(family_id),
+                                "reason": "membership_not_active"})
+            else:
+                families.append(family)
+        created, invite_skipped = services.invite_families(
+            primary, families, source=ShiftOffer.Source.ORGANIZER,
+            invited_by=request.user, role=role,
+            # Explicit organizer lookup/add may re-invite a family
+            # whose earlier invite declined/expired; suggestions
+            # and auto invites still never do.
+            override_terminal=bool(
+                request.data.get("override_terminal")))
+        payload = self._payload(primary)
+        payload["created"] = [str(o.id) for o in created]
+        payload["created_count"] = len(created)
+        payload["skipped"] = skipped + invite_skipped
+        if payload["over_pending_target"]:
+            payload["warning"] = (
+                f"{payload['pending_count']} families now have a "
+                f"pending invite for this Signup (auto target is "
+                f"{services.AUTO_PENDING_TARGET}).")
+        return Response(payload, status=201 if created else 200)
+
+
+class ShiftInviteRemindView(APIView):
+    """POST shifts/{id}/invites/remind/ — organizer reminder to
+    every pending invite for this Signup (same-day guard in
+    services.remind_pending_invites)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        primary = services.primary_of(shift)
+        if primary.date < timezone.localdate():
+            return Response(
+                {"detail": "That Signup has passed, so pending "
+                           "invites can no longer be reminded."},
+                status=409)
+        sent, skipped = services.remind_pending_invites(primary)
+        payload = ShiftInvitesView()._payload(primary)
+        payload["reminded_count"] = sent
+        payload["reminder_skipped_count"] = skipped
+        return Response(payload)
 
 
 class ShiftAssignView(APIView):
@@ -219,7 +364,7 @@ class ShiftAssignView(APIView):
                 status=400)
         if self.action == "assign" and shift.date < timezone.localdate():
             return Response(
-                {"detail": "That Sunday has passed, so it can no "
+                {"detail": "That Signup has passed, so it can no "
                            "longer be assigned."}, status=409)
         try:
             if self.action == "assign":
@@ -245,9 +390,12 @@ class ShiftAssignView(APIView):
 
 
 class ShiftApplyView(APIView):
-    """POST shifts/{id}/apply/ {role, message?} — volunteer applies for
-    an open slot. Pending until the coordinator approves (documented:
-    no auto-assign). GET lists applications (coordinator/supervisor)."""
+    """POST shifts/{id}/apply/ {role, message?} — volunteer signs up
+    for an open slot and is confirmed immediately (issue #87, Kamal
+    Dec 25 2026): confirmation WhatsApp + inbox at once, organizers
+    alerted in-app, filled slot is a clear 409. Blocked numbers get
+    403 and are never confirmed. GET lists applications
+    (coordinator/supervisor)."""
 
     serializer_class = ShiftApplicationSerializer
     permission_classes = [IsAuthenticated]
@@ -274,6 +422,11 @@ class ShiftApplyView(APIView):
         family, err = _member_family(request, shift.shelter.program)
         if err:
             return err
+        from apps.programs.access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
+
+        if family_blocked(shift.shelter.program, family):
+            return Response({"detail": BLOCKED_DETAIL,
+                             "code": BLOCKED_CODE}, status=403)
         role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
         if role not in ShiftOffer.Role.values:
             return Response(
@@ -281,25 +434,31 @@ class ShiftApplyView(APIView):
                 status=400)
         if shift.date < timezone.localdate():
             return Response(
-                {"detail": "That Sunday has passed, so you can no "
+                {"detail": "That signup has passed, so you can no "
                            "longer ask for it."}, status=409)
         if shift.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
             return Response({"detail": "This shift is no longer open."},
                             status=409)
-        if services.slot_family(shift, "cook") is not None and \
-                services.slot_family(shift, "cook").id == family.id:
-            return Response({"detail": "Your family already holds this shift."},
+        if family.id in {f.id for f in services.team_families(shift)}:
+            return Response({"detail": "Your family is already on this Signup team."},
                             status=409)
         if not services.slot_open(shift, role):
             return Response(
                 {"detail": "That slot is already filled. Watch the "
                            "replacement list for openings."}, status=409)
-        application, created = ShiftApplication.objects.get_or_create(
-            shift=shift, family=family, role=role,
-            status=ShiftApplication.Status.PENDING,
-            defaults={"message": request.data.get("message", "")})
+        try:
+            application = services.confirm_self_signup(
+                shift, family, role, actor=request.user,
+                message=request.data.get("message", ""))
+        except ValueError as exc:
+            # BlockedNumberError is a ValueError with the blocked
+            # code; keep its 403 instead of a generic 409.
+            if getattr(exc, "code", None) == BLOCKED_CODE:
+                return Response({"detail": BLOCKED_DETAIL,
+                                 "code": BLOCKED_CODE}, status=403)
+            return Response({"detail": str(exc)}, status=409)
         return Response(ShiftApplicationSerializer(application).data,
-                        status=201 if created else 200)
+                        status=201)
 
 
 class MyApplicationsView(APIView):
@@ -314,9 +473,9 @@ class MyApplicationsView(APIView):
         rows = list(qs)
         from .fairness import fairness_for_families
 
-        # Own fairness; distance is per-Sunday shelter, so the bulk
-        # map (one shelter) is not reused across shelters — the
-        # serializer recomputes when the shelter differs.
+        # Own fairness; mapped_here is per-Signup shelter
+        # and recomputed by the serializer against each row's
+        # shelter, so the bulk stats map is safe to reuse.
         context = {"request": request, "fairness_by_family":
                    fairness_for_families([family])}
         return Response(ShiftApplicationSerializer(
@@ -348,7 +507,7 @@ class ApplicationActionView(APIView):
         if self.action == "approve":
             if shift.date < timezone.localdate():
                 return Response(
-                    {"detail": "That Sunday has passed, so this ask "
+                    {"detail": "That Signup has passed, so this ask "
                                "can no longer be confirmed."},
                     status=409)
             if not services.slot_open(shift, application.role):
@@ -378,7 +537,7 @@ class ApplicationActionView(APIView):
                         f"Thank you for applying for {shift.shelter.name} "
                         f"on {shift.date:%b %d}; that slot is now filled.",
                         program=shift.shelter.program,
-                        reference_id=other.id)
+                        reference_id=other.id, shift=shift)
         else:
             application.status = ShiftApplication.Status.REJECTED
             application.rejection_reason = request.data.get("reason", "")
@@ -388,13 +547,14 @@ class ApplicationActionView(APIView):
                 f"Thank you for applying for {shift.shelter.name} on "
                 f"{shift.date:%b %d}; the coordinator could not place "
                 f"your family this time.",
-                program=shift.shelter.program, reference_id=application.id)
+                program=shift.shelter.program,
+                reference_id=application.id, shift=shift)
         return Response(ShiftApplicationSerializer(application).data)
 
 
 class ApplicationWithdrawView(APIView):
     """POST applications/{id}/withdraw/ — own family withdraws a
-    pending ask to serve. Approved Sundays are not withdrawn here
+    pending ask to serve. Approved Signups are not withdrawn here
     (find a substitute instead); withdrawing twice is idempotent."""
 
     serializer_class = ShiftApplicationSerializer
@@ -411,7 +571,7 @@ class ApplicationWithdrawView(APIView):
             return Response(ShiftApplicationSerializer(application).data)
         if application.status == ShiftApplication.Status.APPROVED:
             return Response(
-                {"detail": "This Sunday is already confirmed for "
+                {"detail": "This Signup is already confirmed for "
                            "your family. Use Find a substitute "
                            "instead of withdrawing.",
                  "code": "already_approved"}, status=409)
@@ -421,6 +581,16 @@ class ApplicationWithdrawView(APIView):
                  "code": "application_closed"}, status=409)
         application.status = ShiftApplication.Status.WITHDRAWN
         application.save(update_fields=["status", "updated_at"])
+        services.notify_organizers(
+            application.shift.shelter.program,
+            f"{family.name} withdrew their ask to serve for "
+            f"{application.shift.shelter.name} on "
+            f"{application.shift.date:%b %d}.",
+            actor=request.user,
+            shelters=[application.shift.shelter],
+            reference_type="shift_application",
+            reference_id=application.id,
+            dedupe_prefix=f"application_withdrawn:{application.id}")
         return Response(ShiftApplicationSerializer(application).data)
 
 
@@ -484,6 +654,11 @@ class ReplacementActionView(APIView):
             family, err = _member_family(request, program)
             if err:
                 return err
+            from apps.programs.access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
+
+            if family_blocked(program, family):
+                return Response({"detail": BLOCKED_DETAIL,
+                                 "code": BLOCKED_CODE}, status=403)
             if family.id == req.requested_by_family_id:
                 return Response(
                     {"detail": "Your family is the one asking for a "
@@ -505,7 +680,7 @@ class ReplacementActionView(APIView):
                 req.requested_by_family,
                 f"{family.name} offered to take your {req.shift.shelter.name} "
                 f"shift on {req.shift.date:%b %d}. Please confirm in the app.",
-                program=program, reference_id=req.id)
+                program=program, reference_id=req.id, shift=req.shift)
         elif self.action == "confirm":
             if not self._is_original_or_coordinator(request, req):
                 return Response(
@@ -534,7 +709,7 @@ class ReplacementActionView(APIView):
                     f"Thank you for offering; the {req.shift.shelter.name} "
                     f"replacement on {req.shift.date:%b %d} is still open "
                     f"for another family.",
-                    program=program, reference_id=req.id)
+                    program=program, reference_id=req.id, shift=req.shift)
         elif self.action == "cancel":
             if not self._is_original_or_coordinator(request, req):
                 return Response(
@@ -543,8 +718,35 @@ class ReplacementActionView(APIView):
             if req.status in (ReplacementRequest.Status.CONFIRMED,
                               ReplacementRequest.Status.CANCELLED):
                 return Response({"detail": "Already closed."}, status=409)
+            claimant = req.claimed_by_family
             req.status = ReplacementRequest.Status.CANCELLED
             req.save(update_fields=["status", "updated_at"])
+            actor_family = get_user_family(request.user)
+            for fam in {req.requested_by_family_id:
+                        req.requested_by_family,
+                        getattr(claimant, "id", None): claimant}.values():
+                if fam is None or (actor_family
+                                   and fam.id == actor_family.id):
+                    continue
+                services.notify_family(
+                    fam,
+                    f"The replacement request for "
+                    f"{req.shift.shelter.name} on "
+                    f"{req.shift.date:%b %d} was cancelled.",
+                    program=program, reference_id=req.id,
+                    shift=req.shift,
+                    reference_type="replacement_request",
+                    dedupe_key=f"replacement_cancelled:{req.id}:"
+                               f"{fam.id}")
+            services.notify_organizers(
+                program,
+                f"The replacement request for "
+                f"{req.shift.shelter.name} on {req.shift.date:%b %d} "
+                "was cancelled.",
+                actor=request.user, shelters=[req.shift.shelter],
+                reference_type="replacement_request",
+                reference_id=req.id,
+                dedupe_prefix=f"replacement_cancelled_org:{req.id}")
         return Response(ReplacementRequestSerializer(
             req, context={"request": request}).data)
 
@@ -572,7 +774,10 @@ class PartyDetailView(APIView):
             party.shift.meals_needed if party.shift_id else None)
         menu = []
         party_menu = list(party.menu_items.all())
-        if not party_menu and party.shift_id:
+        if party.shift_id and services.primary_of(
+                party.shift).menu_mode != "in_app":
+            party_menu = []
+        elif not party_menu and party.shift_id:
             party_menu = list(party.shift.menu_items.all())
         for item in party_menu:
             entry = MenuItemSerializer(item).data
@@ -601,8 +806,7 @@ class PartyDetailView(APIView):
                               - party.accepted_guest_count, 0),
             # Serializer already nulls address unless host/accepted/
             # coordinator-of-program; invite card mirrors that exactly.
-            "address": data["address"], "city": party.city,
-            "area": party.area, "is_host": is_host,
+            "address": data["address"], "is_host": is_host,
         }
         if is_host or (party.shift_id and can_coordinate_shelter(
                 request.user, party.shift.shelter)):
