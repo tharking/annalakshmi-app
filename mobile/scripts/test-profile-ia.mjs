@@ -38,7 +38,10 @@ assert.ok(setup.includes("navigate('ChannelSettings')"));
 assert.ok(notif.includes('export function NotificationSettingsScreen'));
 assert.ok(notif.includes('<PushNotificationsCard />'));
 assert.ok(notif.includes('api.setMyWhatsAppMessages'));
-// Picture copy: bubbles everywhere, no stale only-you copy.
-assert.ok(pic.includes('beside your name'));
+// Picture: no description, edit badge bottom-right (Kamal, Dec 28).
+assert.ok(!pic.includes('Tap your picture'));
+assert.ok(!pic.includes('Signed-in volunteers see'));
 assert.ok(!pic.includes('Only you see'));
+assert.ok(pic.includes('styles.editBadge'));
+assert.ok(pic.includes('name="pencil"'));
 console.log('profile IA tests passed');
