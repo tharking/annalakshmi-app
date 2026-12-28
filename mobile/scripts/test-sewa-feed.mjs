@@ -66,13 +66,15 @@ const feed = read('src/components/SewaFeed.tsx');
 for (const needle of [
   'api.feed(slug)', 'api.feed(slug, pageCursor)', 'mergeFeedPage',
   'seq.current !== mySeq', 'toggleHeart(event)',
-  'onChange(original)', 'event.can_hide', 'event.can_comment',
+  'onChange(original)', 'event.can_delete', 'event.can_comment',
   'event.can_heart', 'comment.can_delete', 'PlainAvatar',
   "title={moreError ? 'Try loading more again' : 'Load more'}",
   'all caught up', 'View Signup', 'shiftId: String(signup.shift_id)',
 ]) assert.ok(feed.includes(needle), `SewaFeed missing ${needle}`);
 assert.ok(!feed.includes('ProfileCharacterAvatar'));
 assert.ok(!feed.includes('FamilyAvatar'));
+assert.ok(feed.includes('api.deleteFeedEvent(slug, event.id)'));
+assert.ok(!feed.includes('hideFeedEvent'));
 
 // Detail: full hearts/comments pagination, composer, delete.
 const detail = read('src/screens/SewaFeedScreens.tsx');
@@ -86,7 +88,7 @@ for (const needle of [
 // API client covers the whole backend contract.
 const client = read('src/api/client.ts');
 for (const needle of [
-  '/feed/', '/heart/', '/hearts/', '/comments/', '/hide/',
+  '/feed/', '/heart/', '/hearts/', '/comments/', 'deleteFeedEvent',
   "method: 'PUT'", 'page_size: pageSize',
 ]) assert.ok(client.includes(needle), `client missing ${needle}`);
 

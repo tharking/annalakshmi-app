@@ -224,7 +224,9 @@ change nothing.
 - Hearts/comments show family display names (and an adult's
   uploaded profile picture when present). Comments refuse phone
   numbers, email addresses and links; authors can delete their own
-  comments, organizers can delete any comment or hide a card.
+  comments. Organizers, the Signup host, and people/families in
+  an activity can delete its card; organizers can delete any
+  comment. Signup creation itself never appears in the feed.
 - Simulation links and seed/demo activity never emit feed cards,
   and demo families are excluded from backfill.
 

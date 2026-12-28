@@ -134,6 +134,10 @@ class FeedAccessTests(FeedBase):
         self.assertEqual(
             self.client.post(f"{self.feed_url}{event.id}/hide/")
             .status_code, 403)
+        self.assertFalse(card["can_delete"])
+        self.assertEqual(
+            self.client.delete(f"{self.feed_url}{event.id}/")
+            .status_code, 403)
 
 
 class FeedHeartsCommentsTests(FeedBase):
@@ -222,6 +226,43 @@ class FeedHeartsCommentsTests(FeedBase):
             404)
         self.assertEqual(
             self.client.get(self.feed_url).data["results"], [])
+
+    def test_delete_organizer_host_and_activity_person_only(self):
+        # Actor is River; host is Meadow. Both may delete, plus an
+        # organizer. An unrelated volunteer may not.
+        ShiftOffer.objects.create(
+            shift=self.shift, family=self.other_family,
+            status="accepted", role="cook", accepted_role="cook")
+        event = self.make_event()
+        third_user, _third_family = make_person(
+            self.program, "Third Family")
+        auth(self.client, third_user)
+        resp = self.client.get(f"{self.feed_url}{event.id}/")
+        self.assertFalse(resp.data["can_delete"])
+        self.assertEqual(
+            self.client.delete(f"{self.feed_url}{event.id}/")
+            .status_code, 403)
+
+        for user in (self.user, self.other_user, self.organizer):
+            auth(self.client, user)
+            resp = self.client.get(f"{self.feed_url}{event.id}/")
+            self.assertTrue(resp.data["can_delete"], user.phone)
+        auth(self.client, self.other_user)
+        self.assertEqual(
+            self.client.delete(f"{self.feed_url}{event.id}/")
+            .status_code, 204)
+        self.assertEqual(
+            self.client.get(f"{self.feed_url}{event.id}/")
+            .status_code, 404)
+        # Idempotent for an authorized deleter; still forbidden
+        # for an unrelated volunteer.
+        self.assertEqual(
+            self.client.delete(f"{self.feed_url}{event.id}/")
+            .status_code, 204)
+        auth(self.client, third_user)
+        self.assertEqual(
+            self.client.delete(f"{self.feed_url}{event.id}/")
+            .status_code, 403)
 
     def test_feed_keyset_pagination_and_bad_cursor(self):
         moment = timezone.now()
@@ -319,15 +360,12 @@ class FeedInstrumentationTests(FeedBase):
         return list(FeedEvent.objects.filter(program=self.program)
                     .values_list("kind", flat=True))
 
-    def test_bulk_generate_coalesced_and_retry_silent(self):
+    def test_bulk_generate_creates_no_feed_event(self):
         created = services.generate_shifts(self.shelter, weeks=4)
         self.assertGreaterEqual(len(created), 3)
-        cards = FeedEvent.objects.filter(
-            program=self.program, kind="signup_created")
-        self.assertEqual(cards.count(), 1)
-        self.assertEqual(cards.first().payload["count"], len(created))
+        self.assertEqual(FeedEvent.objects.count(), 0)
         services.generate_shifts(self.shelter, weeks=4)
-        self.assertEqual(cards.count(), 1)
+        self.assertEqual(FeedEvent.objects.count(), 0)
 
     def test_assign_grouped_linked_retry_unassign_unlink(self):
         linked_shelter = Shelter.objects.create(
@@ -473,21 +511,21 @@ class FeedInstrumentationTests(FeedBase):
         services.confirm_sunday_posted(today_shift, self.organizer)
         self.assertIn("thank_you_posted", self.kinds())
 
-    def test_single_signup_create_and_demo_simulation_suppression(self):
+    def test_single_signup_create_no_feed_and_demo_suppression(self):
         auth(self.client, self.organizer)
         date = timezone.localdate() + timedelta(days=14)
         resp = self.client.post("/api/v1/shifts/create/", {
             "shelter_id": str(self.shelter.id),
             "date": date.isoformat()}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(self.kinds().count("signup_created"), 1)
+        self.assertEqual(FeedEvent.objects.count(), 0)
 
         with feed.feed_suppressed():
             self.assertIsNone(feed.emit_event(
                 self.program, FeedEvent.Kind.MENU_SET, "Nope",
                 shift=self.shift, actor_family=self.family))
             services.generate_shifts(self.shelter, weeks=2)
-        self.assertEqual(self.kinds().count("signup_created"), 1)
+        self.assertEqual(FeedEvent.objects.count(), 0)
 
         demo_user, demo_family = make_person(
             self.program, "Demo Feed Family")
@@ -560,8 +598,9 @@ class FeedBackfillTests(FeedBase):
         resp = self.client.get(f"{self.feed_url}?page_size=50")
         self.assertEqual(resp.status_code, 200, resp.data)
         kinds = {r["kind"] for r in resp.data["results"]}
+        self.assertNotIn("signup_created", kinds)
         self.assertTrue({
-            "signup_created", "host_joined", "menu_set",
+            "host_joined", "menu_set",
             "supplies_opened", "contributions_opened",
             "supply_claimed", "photos_uploaded", "delivered",
             "thank_you_ready", "thank_you_posted",
@@ -581,3 +620,17 @@ class FeedBackfillTests(FeedBase):
         resp = self.client.get(f"{self.feed_url}?page_size=50")
         self.assertEqual(FeedEvent.objects.count(), count)
         self.assertEqual(len(resp.data["results"]), count)
+
+    def test_legacy_signup_created_card_never_shows(self):
+        legacy = FeedEvent.objects.create(
+            program=self.program, shift=self.shift,
+            kind="signup_created", headline="New Signup")
+        visible = self.make_event()
+        auth(self.client, self.user)
+        resp = self.client.get(f"{self.feed_url}?page_size=50")
+        self.assertEqual(
+            [r["id"] for r in resp.data["results"]],
+            [str(visible.id)])
+        self.assertEqual(
+            self.client.get(f"{self.feed_url}{legacy.id}/")
+            .status_code, 404)

@@ -223,7 +223,7 @@ export function SewaFeedDetailScreen({ route }: {
                 setHeartsCursor(page.next_cursor);
               }).catch(() => { /* list refresh is best-effort */ });
             }}
-            onHidden={() => navigation.goBack()} />
+            onRemoved={() => navigation.goBack()} />
           <Text accessibilityRole="header" style={{
             fontFamily: fonts.bold, color: colors.text,
             fontSize: layout.title,

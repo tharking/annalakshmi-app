@@ -449,7 +449,8 @@ stateDiagram-v2
   backfill never duplicate), `coalesce_key` (photos, supply
   claims, menu edits and slot reopenings fold into the recent
   card, bumping `last_activity_at`), `hidden_at`/`hidden_by`
-  (organizer hide), and a many-to-many to consented `Photo` rows
+  (soft delete by organizer, Signup host, or person/family in
+  the activity), and a many-to-many to consented `Photo` rows
   (consent and Signup rechecked on every read).
 - `FeedHeart` — one per `(event, user)`; optional `family` for the
   family display name/avatar in previews.
@@ -460,10 +461,11 @@ stateDiagram-v2
 Feed ordering is keyset on `(-last_activity_at, -id)`; hearts on
 `(-created_at, -id)`, comments on `(created_at, id)`. Backfill is
 lazy and idempotent: the first feed fetch for a program with no
-cards derives capped recent cards (primary Signups, accepted
-joins, menu/supplies/contributions open, supply claims, consented
+cards derives capped recent cards (accepted joins,
+menu/supplies/contributions open, supply claims, consented
 photos, delivered, thank-you ready/posted) from source timestamps,
-using the same dedupe/coalesce keys as live emission.
+using the same dedupe/coalesce keys as live emission. Signup
+creation is never a feed event.
 
 ## Invariants worth testing
 
