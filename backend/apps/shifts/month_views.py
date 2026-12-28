@@ -10,6 +10,7 @@ the arrows never land on a month the list would render empty:
   open/offered/cancelled excluded like the default list;
 - needs section: needs_host / needs_delivery / needs_menu /
   pending_pics / ready_to_post / completed (derived stage);
+- when section: upcoming (date >= today) / past (date < today);
 - mine section: mine / my_hosting / my_delivering, where mine also
   covers an accepted/completed contributor, a pending application,
   an offered offer, or a live replacement requested/claimed by
@@ -46,6 +47,7 @@ NEEDS_KEYS = {
     "pending_pics", "ready_to_post", "completed",
 }
 MINE_KEYS = {"mine", "my_hosting", "my_delivering"}
+WHEN_KEYS = {"upcoming", "past"}
 PAST_STAGES = {"waiting_for_pics", "ready_to_post", "completed"}
 
 
@@ -71,7 +73,7 @@ def _effective_stage(shift, today, cook_id):
 
 
 class ShiftMonthsView(APIView):
-    """GET shifts/months/?program&needs&mine&shelter&cook_together&match
+    """GET shifts/months/?program&needs&mine&when&shelter&cook_together&match
 
     Returns {"months": ["2026-09", ...]} sorted ascending: every
     month with at least one Signup card matching the filters.
@@ -82,6 +84,7 @@ class ShiftMonthsView(APIView):
     def get(self, request):
         needs = _csv(request, "needs")
         mine_keys = _csv(request, "mine")
+        when_keys = _csv(request, "when")
         shelters = _csv(request, "shelter")
         cook_together = request.query_params.get(
             "cook_together", "").lower() in ("1", "true", "yes")
@@ -93,6 +96,10 @@ class ShiftMonthsView(APIView):
         if set(mine_keys) - MINE_KEYS:
             return Response(
                 {"detail": f"mine must be from {sorted(MINE_KEYS)}."},
+                status=400)
+        if set(when_keys) - WHEN_KEYS:
+            return Response(
+                {"detail": f"when must be from {sorted(WHEN_KEYS)}."},
                 status=400)
         if match not in ("all", "any"):
             return Response({"detail": "match must be all or any."},
@@ -242,6 +249,10 @@ class ShiftMonthsView(APIView):
                 sections.append(any(
                     mine_pred(shift, k, cook_id, delivery_id)
                     for k in mine_keys))
+            if when_keys:
+                sections.append(any(
+                    (shift.date >= today) == (k == "upcoming")
+                    for k in when_keys))
             if shelters:
                 sections.append(shelter_pred(shift))
             if cook_together:
@@ -272,6 +283,10 @@ class ShiftMonthsView(APIView):
                     and shift.date.strftime("%Y-%m") == \
                     party.date.strftime("%Y-%m"):
                 continue  # rides on its Signup card, not party-only
+            if when_keys and not any(
+                    (party.date >= today) == (k == "upcoming")
+                    for k in when_keys):
+                continue
             if needs and not cook_together:
                 continue
             if shelters:

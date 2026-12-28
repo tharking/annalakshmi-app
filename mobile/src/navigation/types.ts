@@ -87,7 +87,8 @@ export type TabParamList = {
     shelterId?: string; resetAt?: number;
     /** Exact Signup landing: its month + exact need keys, or the
      * exact Signup card (Sewa Feed View Signup) expanded/highlighted. */
-    date?: string; needs?: string; shiftId?: string } | undefined;
+    date?: string; needs?: string; when?: string;
+    shiftId?: string } | undefined;
   Manage: undefined; Profile: undefined;
 };
 

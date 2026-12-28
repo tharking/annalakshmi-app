@@ -137,8 +137,28 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
         self.assertIn(month(self.party_only.date), together)
         self.assertNotIn(month(self.future_open.date), together)
 
+    def test_when_past_upcoming_months(self):
+        upcoming = self.months("&when=upcoming")
+        self.assertIn(month(self.future_open.date), upcoming)
+        self.assertIn(month(self.party_only.date), upcoming)
+        self.assertNotIn(month(self.past_mine.date), upcoming)
+        past = self.months("&when=past")
+        self.assertIn(month(self.past_mine.date), past)
+        self.assertIn(month(self.contributor_only.date), past)
+        self.assertNotIn(month(self.future_open.date), past)
+        self.assertNotIn(month(self.party_only.date), past)
+        # Assign-families preset: upcoming + needs host/delivery.
+        assign = self.months(
+            "&when=upcoming&needs=needs_host,needs_delivery")
+        self.assertIn(month(self.future_open.date), assign)
+        self.assertIn(month(self.future_hosted.date), assign)
+        self.assertNotIn(month(self.past_mine.date), assign)
+        self.assertNotIn(month(self.future_mine_delivery.date), assign)
+
     def test_invalid_filter_400(self):
         resp = self.client.get("/api/v1/shifts/months/?needs=bogus")
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.get("/api/v1/shifts/months/?when=bogus")
         self.assertEqual(resp.status_code, 400)
 
 

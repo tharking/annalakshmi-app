@@ -1015,7 +1015,8 @@ function PartyOnlyCard({ party, isVolunteer, onDone }: {
  * The one Signups list, by month (Kamal, Dec 25): ‹ Month Year ›
  * pager forward/back into history, Plus / Filter top-right like
  * Manage Volunteers, multiple filters (needs/status, mine,
- * shelter) with only applied filters shown as ×-out chips, and
+ * shelter, past/upcoming) with only applied filters shown as
+ * ×-out chips, and
  * sorting. Deep links from Home / Manage / Profile land here with
  * a preset that maps onto the same filter system.
  */
@@ -1026,6 +1027,7 @@ const MONTH_SHORT = MONTH_NAMES.map((m) => m.slice(0, 3));
 type NeedsKey = 'needs_host' | 'needs_delivery' | 'needs_menu'
   | 'pending_pics' | 'ready_to_post' | 'completed';
 type MineKey = 'mine' | 'my_hosting' | 'my_delivering';
+type WhenKey = 'upcoming' | 'past';
 type SortKey = 'date' | 'shelter' | 'meals' | 'status';
 const NEEDS_OPTIONS: [NeedsKey, string][] = [
   ['needs_host', 'Needs host'],
@@ -1034,6 +1036,10 @@ const NEEDS_OPTIONS: [NeedsKey, string][] = [
   ['pending_pics', 'Needs pics / details'],
   ['ready_to_post', 'Ready to post'],
   ['completed', '✓ Completed'],
+];
+const WHEN_OPTIONS: [WhenKey, string][] = [
+  ['upcoming', 'Upcoming'],
+  ['past', 'Past'],
 ];
 const MINE_OPTIONS: [MineKey, string][] = [
   ['mine', 'Mine'],
@@ -1048,7 +1054,8 @@ const SORT_OPTIONS: [SortKey, string][] = [
 export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
     shelterId?: string; resetAt?: number;
-    date?: string; needs?: string; shiftId?: string } };
+    date?: string; needs?: string; when?: string;
+    shiftId?: string } };
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
@@ -1072,7 +1079,7 @@ export function ShiftsScreen({ route }: {
   const isPastMonth = monthKey < today.slice(0, 7);
 
   const preset = (f?: SignupFilter, role?: SignupRoleFilter,
-    shelterId?: string, needsParam?: string) => {
+    shelterId?: string, needsParam?: string, whenParam?: string) => {
     const exact = (needsParam ?? '').split(',')
       .filter((k): k is NeedsKey => NEEDS_OPTIONS
         .some(([v]) => v === k));
@@ -1088,19 +1095,25 @@ export function ShiftsScreen({ route }: {
     if (role === 'delivery' && !needs.includes('needs_delivery')) {
       needs.push('needs_delivery');
     }
+    const whenSel = (whenParam ?? '').split(',')
+      .filter((k): k is WhenKey => WHEN_OPTIONS
+        .some(([v]) => v === k));
     return {
-      needs, mineSel,
+      needs, mineSel, whenSel,
       shelters: shelterId && shelterId !== 'all' ? [shelterId] : [],
       cookTogether: f === 'cook' || role === 'together',
     };
   };
   const initial = route?.params?.shiftId
     ? { needs: [] as NeedsKey[], mineSel: [] as MineKey[],
+        whenSel: [] as WhenKey[],
         shelters: [] as string[], cookTogether: false }
     : preset(route?.params?.filter, route?.params?.role,
-      route?.params?.shelterId, route?.params?.needs);
+      route?.params?.shelterId, route?.params?.needs,
+      route?.params?.when);
   const [needsSel, setNeedsSel] = useState<NeedsKey[]>(initial.needs);
   const [mineSel, setMineSel] = useState<MineKey[]>(initial.mineSel);
+  const [whenSel, setWhenSel] = useState<WhenKey[]>(initial.whenSel);
   const [shelterSel, setShelterSel] = useState<string[]>(initial.shelters);
   const [cookTogether, setCookTogether] = useState(initial.cookTogether);
   const [matchMode, setMatchMode] = useState<'all' | 'any'>('all');
@@ -1128,18 +1141,20 @@ export function ShiftsScreen({ route }: {
       setTargetShiftId(route.params.shiftId);
       setTargetCard(undefined); setTargetError(undefined);
       scrolledFor.current = undefined;
-      setNeedsSel([]); setMineSel([]); setShelterSel([]);
+      setNeedsSel([]); setMineSel([]); setWhenSel([]); setShelterSel([]);
       setCookTogether(false); setMatchMode('all');
       setSortKey('date'); setSortDir('asc');
       const [dy, dm] = (route.params.date ?? '').split('-').map(Number);
       if (dy && dm) setMonth({ y: dy, m: dm - 1 });
     } else if (route?.params?.filter || route?.params?.role
       || route?.params?.shelterId || route?.params?.date
-      || route?.params?.needs) {
+      || route?.params?.needs || route?.params?.when) {
       setTargetShiftId(undefined); setTargetCard(undefined);
       const p = preset(route.params.filter, route.params.role,
-        route.params.shelterId, route.params.needs);
+        route.params.shelterId, route.params.needs,
+        route.params.when);
       setNeedsSel(p.needs); setMineSel(p.mineSel);
+      setWhenSel(p.whenSel);
       setShelterSel(p.shelters); setCookTogether(p.cookTogether);
       setMatchMode('all');
       // Exact Signup links land in that Signup's month, not
@@ -1152,7 +1167,8 @@ export function ShiftsScreen({ route }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route?.params?.filter, route?.params?.role,
     route?.params?.shelterId, route?.params?.date,
-    route?.params?.needs, route?.params?.shiftId,
+    route?.params?.needs, route?.params?.when,
+    route?.params?.shiftId,
     route?.params?.resetAt]);
   useEffect(() => {
     if (!targetShiftId) return;
@@ -1179,29 +1195,32 @@ export function ShiftsScreen({ route }: {
     return () => { live = false; };
   }, [targetShiftId, route?.params?.resetAt]);
   const filtersKey = [needsSel.join(','), mineSel.join(','),
-    shelterSel.join(','), cookTogether, matchMode, sortKey,
+    whenSel.join(','), shelterSel.join(','), cookTogether,
+    matchMode, sortKey,
     sortDir].join('|');
   useEffect(() => { setShowCount(30); }, [monthKey, filtersKey]);
   const toggleIn = <T,>(list: T[], value: T,
     set: (v: T[]) => void) => set(list.includes(value)
     ? list.filter((x) => x !== value) : [...list, value]);
   const clearFilters = () => {
-    setNeedsSel([]); setMineSel([]); setShelterSel([]);
+    setNeedsSel([]); setMineSel([]); setWhenSel([]); setShelterSel([]);
     setCookTogether(false);
   };
   const appliedCount = needsSel.length + mineSel.length
-    + shelterSel.length + (cookTogether ? 1 : 0);
+    + whenSel.length + shelterSel.length + (cookTogether ? 1 : 0);
 
   // Issue #79: arrows skip months with no matching Signup. The
   // months endpoint replicates the list predicates for the applied
   // filters; on failure the pager falls back to calendar stepping.
   const monthsKey = [slug ?? '', needsSel.join(','), mineSel.join(','),
-    shelterSel.join(','), cookTogether, matchMode].join('|');
+    whenSel.join(','), shelterSel.join(','), cookTogether,
+    matchMode].join('|');
   const monthsState = useAsync(async () => ({
     key: monthsKey,
     months: (await api.shiftMonths(slug, {
       needs: needsSel.join(',') || undefined,
       mine: mineSel.join(',') || undefined,
+      when: whenSel.join(',') || undefined,
       shelter: shelterSel.join(',') || undefined,
       cook_together: cookTogether || undefined,
       match: matchMode,
@@ -1395,6 +1414,8 @@ export function ShiftsScreen({ route }: {
       case 'completed': return st === 'completed';
     }
   };
+  const whenPred = (date: string, key: WhenKey) => (
+    key === 'upcoming' ? date >= today : date < today);
   const minePred = (s: Shift, key: MineKey) => (
     key === 'mine' ? isMineState(s)
       : key === 'my_hosting'
@@ -1420,6 +1441,9 @@ export function ShiftsScreen({ route }: {
     }
     if (mineSel.length) {
       sections.push(mineSel.some((k) => minePred(s, k)));
+    }
+    if (whenSel.length) {
+      sections.push(whenSel.some((k) => whenPred(String(s.date), k)));
     }
     if (shelterSel.length) sections.push(shelterPred(s));
     if (cookTogether) {
@@ -1454,6 +1478,8 @@ export function ShiftsScreen({ route }: {
       || String(a.date).localeCompare(String(b.date));
   });
   const visibleParties = partyOnly.filter((p) => {
+    if (whenSel.length && !whenSel.some(
+      (k) => whenPred(String(p.date ?? ''), k))) return false;
     if (needsSel.length && !cookTogether) return false;
     if (shelterSel.length && !shelterSel.some((id) =>
       String(p.invite_card?.shelter?.id ?? '') === id
@@ -1479,6 +1505,11 @@ export function ShiftsScreen({ route }: {
       key: `mine-${k}`,
       label: MINE_OPTIONS.find(([v]) => v === k)?.[1] ?? k,
       remove: () => setMineSel(mineSel.filter((x) => x !== k)),
+    })),
+    ...whenSel.map((k) => ({
+      key: `when-${k}`,
+      label: WHEN_OPTIONS.find(([v]) => v === k)?.[1] ?? k,
+      remove: () => setWhenSel(whenSel.filter((x) => x !== k)),
     })),
     ...shelterSel.map((id) => ({
       key: `shelter-${id}`,
@@ -1781,6 +1812,9 @@ export function ShiftsScreen({ route }: {
           {sectionLabel('Mine')}
           {chipRow(MINE_OPTIONS, mineSel,
             (v) => toggleIn(mineSel, v as MineKey, setMineSel))}
+          {sectionLabel('When')}
+          {chipRow(WHEN_OPTIONS, whenSel,
+            (v) => toggleIn(whenSel, v as WhenKey, setWhenSel))}
           {shelters.length > 1 ? (<>
             {sectionLabel('Shelter')}
             {chipRow(shelters, shelterSel,

@@ -62,4 +62,15 @@ assert.ok(main.includes('Updating matching months'));
 const ui = readFileSync(
   new URL('../src/components/ui.tsx', import.meta.url), 'utf8');
 assert.ok(ui.includes('accessibilityRole="progressbar"'));
+// Assign families (Kamal): only upcoming needs host/delivery,
+// never the broader needs preset (menu/pics/ready). Past/upcoming
+// is its own filter section, in list, chips, sheet, and months.
+assert.ok(home.includes(
+  "sundays(navigation, 'open', undefined,\n"
+  + "                    undefined, { when: 'upcoming' })"));
+assert.ok(main.includes("['upcoming', 'Upcoming']"));
+assert.ok(main.includes("['past', 'Past']"));
+assert.ok(main.includes("{sectionLabel('When')}"));
+assert.ok(main.includes('when: whenSel.join'));
+assert.ok(main.includes('whenPred(String(s.date), k)'));
 console.log('signup months tests passed');
