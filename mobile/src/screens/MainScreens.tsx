@@ -406,8 +406,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       onPress={() => void confirmServe(chosenAskRole, 'accept')} />;
   } else if (hostSubmit && !(s.consented_photo_count ?? s.photo_count ?? 0)) {
     primary = <Button loading={busy} title="Add pics first"
-      onPress={() => navigation.navigate('PhotoUpload',
-        { shiftId: s.id, partyId: s.party_id ?? undefined })} />;
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'photos' })} />;
   } else if (hostSubmit) {
     primary = <Button loading={busy} disabled={prefillLoading}
       title={prefillLoading ? 'Loading who attended…'
@@ -424,9 +424,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         }), 'Thank you. This Signup is ready for its thank-you post.');
       }} />;
   } else if (readyManage) {
-    primary = <Button title="Review in Thank-you posts" loading={busy}
-      onPress={() => navigation.navigate('RecognitionQueue',
-        { tab: 'ready' })} />;
+    primary = <Button title="Review thank-you post" loading={busy}
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'post' })} />;
   } else if (replacementClaimed && replacement) {
     primary = <Button title="Confirm substitute" loading={busy}
       onPress={() => void confirmThen('Confirm this substitute?',
@@ -467,7 +467,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       title={(s.pending_applications ?? 0) > 0
         ? `Review ${s.pending_applications} ${plural(s.pending_applications!, 'ask', 'asks')}`
         : 'Assign family'}
-      onPress={() => navigation.navigate('ShiftManage', { shiftId: s.id })} />;
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'invites' })} />;
   } else if (canAsk && chosenAskRole) {
     primary = <Button loading={busy}
       title="Sign up"
@@ -476,9 +477,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     primary = <GuestAskForm party={party} onDone={onDone} />;
   } else if (stage === 'confirmed' && !isPast && (isHost || canManage)) {
     primary = <Button title="Invite others" loading={busy}
-      onPress={() => party
-        ? navigation.navigate('PartyDetail', { partyId: party.id })
-        : navigation.navigate('MenuPartyCard', { shiftId: s.id })} />;
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id, section: 'invites' })} />;
   } else {
     primary = null;
   }
@@ -507,8 +507,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   return (
     <Card accent={accent}>
       <Pressable accessibilityRole="button"
-        accessibilityLabel={`${detailOpen ? 'Hide' : 'View'} signup details, ${s.shelter?.name ?? 'Signup'}, ${formatDate(s.date)}`}
-        onPress={() => setDetailOpen(!detailOpen)}
+        accessibilityLabel={`View Signup, ${s.shelter?.name ?? 'Signup'}, ${formatDate(s.date)}`}
+        onPress={() => navigation.navigate('SignupDetail',
+          { shiftId: s.id })}
         style={{ gap: layout.gap * 1.2 }}>
       <View style={{ gap: layout.gap }}>
         <View style={{ gap: layout.gap * 0.6 }}>
@@ -517,7 +518,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             textTransform: 'uppercase' }}>
             {formatDate(s.date)}
             {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-            {mealsText ? ` · ${mealsText}` : ''} {detailOpen ? '⌃' : '›'}
+            {mealsText ? ` · ${mealsText}` : ''} {'›'}
           </Text>
           <Text style={{ fontFamily: fonts.bold, color: colors.text,
             fontSize: layout.title,
@@ -629,8 +630,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="View signup photos"
-          onPress={() => navigation.navigate('PhotoUpload',
-            { shiftId: s.id, partyId: s.party_id ?? undefined })}
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'photos' })}
           style={{ flexDirection: 'row', gap: layout.gap }}>
           {s.photo_thumbnails.slice(0, 4).map((uri, i) => (
             <Image key={`${uri}-${i}`} source={{ uri }}
@@ -821,20 +822,28 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           surface it on the card, not behind the Details toggle. */}
       {(isHost || canManage) && actions.uploadPics ? (
         <TextLink title={`Upload pics${s.consented_photo_count ? ` (${s.consented_photo_count} shared)` : ''}`}
-          onPress={() => navigation.navigate('PhotoUpload',
-            { shiftId: s.id, partyId: s.party_id ?? undefined })} />
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'photos' })} />
       ) : null}
       {/* State secondary actions */}
       {stage === 'confirmed' && !isPast
         && (isHost || canManage || s.is_team_member
           || s.contribute_cta) ? (
         <TextLink title="Menu & supplies"
-          onPress={() => navigation.navigate('MenuPartyCard',
-            { shiftId: s.id })} />) : null}
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'menu' })} />) : null}
       {!isPast && stage === 'confirmed'
         && (isDelivery || isHost || canManage) ? (
-        <TextLink title="Delivery route"
-          onPress={() => setDetailOpen(true)} />) : null}
+        <TextLink title="Delivery"
+          onPress={() => navigation.navigate('SignupDetail',
+            { shiftId: s.id, section: 'delivery' })} />) : null}
+      <TextLink title="View Signup details"
+        onPress={() => navigation.navigate('SignupDetail',
+          { shiftId: s.id })} />
+      {!detailOpen ? (
+        <TextLink title="More actions on this card"
+          onPress={() => setDetailOpen(true)} />
+      ) : null}
       {detailOpen ? (
         <View style={{ gap: 4 }}>
           {[{ name: s.shelter?.name, address: s.shelter?.address,
@@ -859,8 +868,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 : ' · address shared after the host family accepts you.'}
             </Text>
             <TextLink title="Invite card and who asked to join"
-              onPress={() => navigation.navigate('PartyDetail',
-                { partyId: party.id })} />
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: s.id, section: 'invites' })} />
             {party && !party.my_join_status && !isHost && isPast ? (
               <Text style={typography.small}>
                 This cook-together Signup has passed, so asking to join is closed.
@@ -885,8 +894,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ) : null}
           {(isHost || canManage) && s.cook_family && actions.menu ? (
             <TextLink title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
-              onPress={() => navigation.navigate('MenuPartyCard',
-                { shiftId: s.id })} />
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: s.id, section: 'menu' })} />
           ) : null}
           {offer?.status === 'accepted' && !replacement && actions.substitute ? (
             <TextLink title="Can't make it? Find a substitute" disabled={busy}
@@ -941,9 +950,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               onPress={() => void confirmServe(chosenAskRole, 'ask')} />
           </>) : null}
           {canManage ? (
-            <TextLink title="Assign / manage this Signup"
-              onPress={() => navigation.navigate('ShiftManage',
-                { shiftId: s.id })} />
+            <TextLink title="Invite / assign families"
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: s.id, section: 'invites' })} />
           ) : null}
           {readyManage ? (
             <Text style={typography.small}>
@@ -1942,9 +1951,11 @@ export function ShiftsScreen({ route }: {
 }
 
 export function MenuPartyCardScreen(
-  { route }: { route: { params?: { shiftId?: string | number } } },
+  { route }: { route: { params?: { shiftId?: string | number;
+    section?: 'menu' | 'supplies' | 'contributions' } } },
 ) {
   const shiftId = route.params?.shiftId;
+  const section = route.params?.section;
   const menus = useAsync(() => api.menus(shiftId), [shiftId]);
   const shift = useAsync(
     () => (shiftId ? api.shift(shiftId) : Promise.resolve(undefined)),
@@ -2067,7 +2078,12 @@ export function MenuPartyCardScreen(
       {error ? <Notice message={error} tone="error" /> : null}
       {shift.data && shiftId ? (
         <Card>
-          <Text style={typography.heading}>Menu and supplies</Text>
+          <Text style={typography.heading}>Menu and supplies{section === 'supplies' ? ' · supplies below' : section === 'contributions' ? ' · contributions' : ''}</Text>
+          {section && section !== 'menu' ? (
+            <Notice message={section === 'supplies'
+              ? 'You opened supplies for this Signup. Claim lines under Claim supplies below.'
+              : 'You opened contributions for this Signup. Payment details are in this card when shared with the team.'} />
+          ) : null}
           <Text style={typography.small}>
             {shift.data.menu_mode === 'in_app'
               ? 'Menu and supplies are set in the app. Contributors can claim supplies below.'

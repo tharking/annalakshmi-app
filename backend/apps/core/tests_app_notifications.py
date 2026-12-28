@@ -79,24 +79,11 @@ class AppNotificationTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["unread_count"], 1)
         item = resp.data["notifications"][0]
-        self.assertEqual(item["deep_link"]["route"], "signups")
-        # View Signup lands on the exact card, not a filtered list.
-        self.assertEqual(item["deep_link"]["params"]["shift_id"],
-                         str(self.offer.shift_id))
-        self.assertEqual(item["deep_link"]["params"]["date"],
-                         self.offer.shift.date.isoformat())
+        self.assertEqual(item["deep_link"], {
+            "route": "signup_detail",
+            "params": {"shift_id": str(self.shift.id),
+                       "section": "invites"}})
         self.assertNotIn("payload", str(item))
-
-    def test_old_inbox_row_without_shift_id_is_enriched_on_read(self):
-        self._send_offer()
-        row = AppNotification.objects.get()
-        row.deep_link = {"route": "signups",
-                         "params": {"filter": "needs"}}
-        row.save(update_fields=["deep_link"])
-        resp = self.client.get("/api/v1/me/notifications/")
-        item = resp.data["notifications"][0]
-        self.assertEqual(item["deep_link"]["params"]["shift_id"],
-                         str(self.offer.shift_id))
 
     def test_volunteer_cleanup_alerts_land_on_volunteers_filtered(self):
         # Cleanup queues are Volunteers filters, like Signup alerts
@@ -107,9 +94,23 @@ class AppNotificationTests(AnnalakshmiAPITestCase):
                 _deep_link(kind, ref, "x"),
                 {"route": "volunteers",
                  "params": {"filter": "matched_check"}})
-        # Signup organizer alerts still land on Signups Mine.
+        # Signup organizer alerts land on the exact Signup.
         self.assertEqual(
-            _deep_link("organizer_alert", "shift", "x")["route"],
+            _deep_link("organizer_alert", "shift", str(self.shift.id)),
+            {"route": "signup_detail",
+             "params": {"shift_id": str(self.shift.id),
+                        "section": "overview"}})
+        # Section follows the action named by the reference.
+        self.assertEqual(
+            _deep_link("signup_update", "shift_menu",
+                       str(self.shift.id))["params"]["section"], "menu")
+        self.assertEqual(
+            _deep_link("signup_pics_needed", "shift",
+                       str(self.shift.id))["params"]["section"], "photos")
+        # Unknown/deleted reference keeps the list fallback.
+        self.assertEqual(
+            _deep_link("offer", "shift_offer",
+                       "00000000-0000-0000-0000-000000000000")["route"],
             "signups")
 
     def test_otp_never_mirrored(self):

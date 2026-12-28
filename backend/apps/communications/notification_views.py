@@ -16,8 +16,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .app_notifications import (
-    _deep_link,
     perform_action,
+    resolved_deep_link,
     visible_notifications,
 )
 from .models import AppNotificationPreference, PushDevice
@@ -38,14 +38,6 @@ class NotificationPreferenceSerializer(serializers.Serializer):
 
 
 def serialize(notification):
-    # Rows stored before exact Signup links carry only a filter;
-    # recompute so View Signup lands on the card, not the list.
-    deep_link = notification.deep_link or {}
-    if (deep_link.get("route") == "signups"
-            and not (deep_link.get("params") or {}).get("shift_id")):
-        deep_link = _deep_link(notification.kind,
-                               notification.reference_type,
-                               notification.reference_id)
     return {
         "id": str(notification.id),
         "kind": notification.kind,
@@ -54,7 +46,7 @@ def serialize(notification):
         "actions": [
             {"action": a.get("action"), "label": a.get("label")}
             for a in notification.actions or []],
-        "deep_link": deep_link,
+        "deep_link": resolved_deep_link(notification),
         "program_slug": (notification.program.slug
                          if notification.program_id else None),
         "read": notification.read_at is not None,

@@ -360,7 +360,7 @@ def send_whatsapp(phone, template="", body="", payload=None, user=None,
                   reference_type="", reference_id="", program=None,
                   template_kind=None, family=None, dedupe_key="",
                   inbox_actions=None, whatsapp_kind=None,
-                  whatsapp_block_reason=""):
+                  whatsapp_block_reason="", deep_link=None):
     """Central notification dispatch: inbox+push decoupled from
     WhatsApp.
 
@@ -449,5 +449,5 @@ def send_whatsapp(phone, template="", body="", payload=None, user=None,
         payload=payload, user=user, reference_type=reference_type,
         reference_id=reference_id, program=program,
         template_kind=kind, family=family, dedupe_key=dedupe_key,
-        inbox_actions=inbox_actions)
+        inbox_actions=inbox_actions, deep_link=deep_link)
     return log

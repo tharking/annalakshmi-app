@@ -162,8 +162,8 @@ export function ShelterIssuesScreen() {
           + 'still need a family in the next 8 weeks'
           + (nextSlot ? ` · next ${formatDate(nextSlot.date)}` : ''),
         onPress: nextSlot
-          ? () => navigation.navigate('ShiftManage',
-            { shiftId: nextSlot.shift_id })
+          ? () => navigation.navigate('SignupDetail',
+            { shiftId: nextSlot.shift_id, section: 'invites' })
           : () => navigation.navigate('Tabs', {
             screen: 'Shifts',
             params: {
@@ -223,8 +223,7 @@ export function ShelterIssuesScreen() {
         // One named Signup opens exact; a queue with no shift id
         // in the payload falls back to the filtered list.
         onPress: firstMenu
-          ? () => openSignup(navigation, firstMenu.shift_id,
-              firstMenu.date, 'Shelters')
+          ? () => openSignup(navigation, firstMenu.shift_id, 'menu')
           : () => navigation.navigate('Tabs', {
             screen: 'Shifts',
             params: {

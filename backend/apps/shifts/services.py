@@ -1066,13 +1066,18 @@ def _notify_family(family, template, body, reference_id="", program=None,
              if m.user_id and not m.is_minor
              and m.relationship != "child"), None)
         if adult_login is not None:
+            from apps.communications.app_notifications import _deep_link
+
             return send_whatsapp(
                 "", template, body=body, user=adult_login.user,
                 reference_type=reference_type,
                 reference_id=reference_id, program=program,
                 template_kind=template_kind, family=family,
                 dedupe_key=dedupe_key,
-                whatsapp_block_reason="no_adult_phone")
+                whatsapp_block_reason="no_adult_phone",
+                deep_link=_deep_link(
+                    template_kind or "", reference_type, reference_id,
+                    shift_id=shift.id if shift is not None else None))
         return _blocked_log(
             family, template or template_kind or "", body,
             minor_only.phone if minor_only else "",
@@ -1184,6 +1189,8 @@ def _notify_family(family, template, body, reference_id="", program=None,
         payload["button_payloads"] = [
             button_payload(whatsapp_kind, a, reference_id)
             for a in wa_actions]
+    from apps.communications.app_notifications import _deep_link
+
     return send_whatsapp(
         member.phone, template, body=body, payload=payload,
         user=member.user, reference_type=reference_type,
@@ -1191,7 +1198,10 @@ def _notify_family(family, template, body, reference_id="", program=None,
         template_kind=template_kind, family=family,
         dedupe_key=dedupe_key, inbox_actions=inbox_actions,
         whatsapp_kind=whatsapp_kind,
-        whatsapp_block_reason=whatsapp_block_reason)
+        whatsapp_block_reason=whatsapp_block_reason,
+        deep_link=_deep_link(
+            template_kind or "", reference_type, reference_id,
+            shift_id=shift.id if shift is not None else None))
 
 
 def notify_family(family, body, program=None, reference_id="",
@@ -1265,10 +1275,12 @@ def organizer_recipients(program, shelters=()):
 
 def notify_organizers(program, body, actor=None, shelters=(),
                       reference_type="organizer_alert",
-                      reference_id="", dedupe_prefix=""):
+                      reference_id="", dedupe_prefix="",
+                      shift=None, section=None):
     """Organizer alert: inbox+push always, WhatsApp only when the
     organizer_alert template is configured and the organizer is
     eligible. Actor excluded, recipients deduped. Returns count."""
+    from apps.communications.app_notifications import _deep_link
     from apps.communications.providers import template_param_text
 
     sent = 0
@@ -1285,7 +1297,12 @@ def notify_organizers(program, body, actor=None, shelters=(),
                 reference_id=reference_id, program=program,
                 template_kind="organizer_alert",
                 dedupe_key=(f"{dedupe_prefix}:{user.id}"
-                            if dedupe_prefix else ""))
+                            if dedupe_prefix else ""),
+                deep_link=_deep_link(
+                    "organizer_alert", reference_type, reference_id,
+                    shift_id=(primary_of(shift).id
+                              if shift is not None else None),
+                    section=section))
             sent += 1
         except Exception:
             logger.exception("organizer notification failed")

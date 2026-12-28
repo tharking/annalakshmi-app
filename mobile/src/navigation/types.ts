@@ -11,6 +11,11 @@ export type VolunteerFilter = 'needs_name' | 'inactive'
   | 'same_phone' | 'matched_check' | 'possible_duplicates'
   | 'no_phone' | 'welcome_waiting' | 'welcome_stop'
   | 'marked_cleanup';
+/** Exact Signup action a deep link lands on. The landing page
+ * opens the matching subpage; back returns to the landing. */
+export type SignupSection = 'overview' | 'people' | 'menu'
+  | 'supplies' | 'contributions' | 'invites' | 'delivery'
+  | 'photos' | 'post';
 export type SignupParams = {
   programSlug?: string; shelterId?: string; shelterSlug?: string;
 };
@@ -45,9 +50,18 @@ export type MainStackParamList = {
   FamilyInviteLanding: { token: string };
   ProgramSelect: undefined;
   PartyDetail: { partyId: Id };
+  /** One Signup landing: summary + rows to its subpages. Every
+   * View Signup link (Feed, alerts, push, shelter, history,
+   * volunteer, Home) lands here for the exact Signup; a section
+   * deep link opens that action subpage directly. */
+  SignupDetail: { shiftId: Id; section?: SignupSection };
+  SignupPeople: { shiftId: Id };
+  SignupDelivery: { shiftId: Id };
+  SignupContributions: { shiftId: Id };
   Notifications: undefined;
   NotificationSettings: undefined;
-  MenuPartyCard: { shiftId?: Id } | undefined;
+  MenuPartyCard: { shiftId?: Id;
+    section?: 'menu' | 'supplies' | 'contributions' } | undefined;
   AddMembers: undefined;
   FamilyProfile: { section?: 'privacy' | 'whatsapp' | 'family'
     | 'members' } | undefined;
@@ -70,8 +84,9 @@ export type MainStackParamList = {
       | 'closure' };
   ShiftManage: { shiftId: Id };
   RecognitionQueue: { shelterId?: Id; shelterName?: string;
-    /** Deep link to the exact queue tab. */
-    tab?: 'ready' | 'waiting' | 'approve' } | undefined;
+    /** Deep link to the exact queue tab / Signup card. */
+    tab?: 'ready' | 'waiting' | 'approve';
+    shiftId?: Id } | undefined;
   ProgramSettings: undefined;
   ChannelSettings: undefined;
   SetupHub: undefined;

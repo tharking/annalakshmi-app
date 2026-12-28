@@ -119,86 +119,147 @@ def _actions_from_payload(payload):
     return actions
 
 
-# Reference types whose id is the Signup itself, and those whose
-# row points at one. View Signup must land on the exact card
-# (Kamal, Dec 28 2026), not a filtered list to hunt through.
-_SHIFT_ID_REFERENCES = {
-    "shift", "shift_menu", "shift_supplies", "shift_photo",
-    "delivery_run", "waiting_for_pics_nudge", "shift_unlinked",
-    "sunday_exception",
-}
-_SHIFT_ROW_REFERENCES = {
-    "shift_offer": ("ShiftOffer", "shift"),
-    "replacement_request": ("ReplacementRequest", "shift"),
-    "shift_application": ("ShiftApplication", "shift"),
-    "party_join_request": ("JoinRequest", "party__shift"),
-    "signup_invite_link": ("SignupInviteLink", "shift"),
+SIGNUP_SECTIONS = {
+    "overview", "people", "menu", "supplies", "contributions",
+    "invites", "delivery", "photos", "post",
 }
 
 
-def _resolve_shift(reference_type, reference_id):
-    """(shift_id, date) for a notification reference, or (None,
-    None). Never raises: a stale/invalid reference just lands on
-    the filtered list as before."""
+def signup_deep_link(shift_id, section="overview"):
+    """Exact Signup landing (never a filtered list guess)."""
+    if not shift_id:
+        return None
+    if section not in SIGNUP_SECTIONS:
+        section = "overview"
+    return {"route": "signup_detail",
+            "params": {"shift_id": str(shift_id), "section": section}}
+
+
+def _section_for(kind, reference_type):
+    if reference_type == "shift_menu":
+        return "menu"
+    if reference_type == "shift_supplies":
+        return "supplies"
+    if reference_type in ("shift_photo", "waiting_for_pics_nudge") \
+            or kind == "signup_pics_needed":
+        return "photos"
+    if reference_type == "delivery_run":
+        return "delivery"
+    if reference_type in ("party_join_request", "shift_application",
+                          "signup_invite_link") or kind in (
+            "offer", "signup_invite", "invite_expired", "party_join"):
+        return "invites"
+    if kind == "service_completed":
+        return "post"
+    if kind in ("replacement", "confirmed", "signup_confirmed",
+                "reminder_1month", "reminder_1week"):
+        return "people"
+    return "overview"
+
+
+def _resolve_shift_id(reference_type, reference_id):
+    """Reference row -> primary Signup id, when it names one.
+
+    References are historical: offers/applications/replacements/
+    join requests/invite links resolve through their Signup;
+    shift-shaped references carry the Signup id directly (linked
+    shelters resolve to the primary). Deleted/unknown rows return
+    None and the caller falls back to the old list route.
+    """
     if not reference_id:
-        return None, None
+        return None
     try:
-        from apps.shifts.models import Shift
+        from apps.shifts.models import (
+            DeliveryRun,
+            JoinRequest,
+            ReplacementRequest,
+            Shift,
+            ShiftApplication,
+            ShiftOffer,
+            SignupInviteLink,
+        )
 
-        if reference_type in _SHIFT_ID_REFERENCES:
-            shift = Shift.objects.filter(
-                pk=reference_id).only("id", "date").first()
-        elif reference_type in _SHIFT_ROW_REFERENCES:
-            from apps.shifts import models as shift_models
+        def primary(shift):
+            if shift is None:
+                return None
+            return str(shift.primary_shift_id or shift.id)
 
-            model_name, path = _SHIFT_ROW_REFERENCES[reference_type]
-            model = getattr(shift_models, model_name)
-            row = model.objects.filter(pk=reference_id).values(
-                f"{path}_id", f"{path}__date").first()
-            if not row or not row[f"{path}_id"]:
-                return None, None
-            return (str(row[f"{path}_id"]),
-                    row[f"{path}__date"].isoformat()
-                    if row[f"{path}__date"] else None)
-        else:
-            return None, None
-        if shift is None:
-            return None, None
-        return str(shift.id), shift.date.isoformat()
-    except Exception:
-        return None, None
+        if reference_type in (
+                "shift", "shift_menu", "shift_supplies", "shift_photo",
+                "shift_unlinked", "waiting_for_pics_nudge",
+                "sunday_exception", "organizer_alert"):
+            shift = Shift.objects.filter(pk=reference_id).first()
+            return primary(shift)
+        if reference_type == "shift_offer":
+            offer = (ShiftOffer.objects.filter(pk=reference_id)
+                     .select_related("shift").first())
+            return primary(offer.shift if offer else None)
+        if reference_type == "shift_application":
+            row = (ShiftApplication.objects.filter(pk=reference_id)
+                   .select_related("shift").first())
+            return primary(row.shift if row else None)
+        if reference_type == "replacement_request":
+            row = (ReplacementRequest.objects.filter(pk=reference_id)
+                   .select_related("shift").first())
+            return primary(row.shift if row else None)
+        if reference_type == "party_join_request":
+            row = (JoinRequest.objects.filter(pk=reference_id)
+                   .select_related("party__shift").first())
+            return primary(row.party.shift if row and row.party_id else None)
+        if reference_type == "signup_invite_link":
+            row = (SignupInviteLink.objects.filter(pk=reference_id)
+                   .select_related("shift").first())
+            return primary(row.shift if row else None)
+        if reference_type == "delivery_run":
+            # Callers pass the primary Signup id for delivery
+            # notices; accept a run id too.
+            shift = Shift.objects.filter(pk=reference_id).first()
+            if shift is not None:
+                return primary(shift)
+            run = (DeliveryRun.objects.filter(pk=reference_id)
+                   .select_related("shift").first())
+            return primary(run.shift if run else None)
+    except Exception:  # bad uuid / deleted row: list fallback
+        return None
+    return None
 
 
-def _signup_link(filter_name, reference_type, reference_id):
-    params = {"filter": filter_name}
-    shift_id, date = _resolve_shift(reference_type, reference_id)
-    if shift_id:
-        params["shift_id"] = shift_id
-        if date:
-            params["date"] = date
-    return {"route": "signups", "params": params}
-
-
-def _deep_link(kind, reference_type, reference_id):
+def _deep_link(kind, reference_type, reference_id, shift_id=None,
+               section=None):
     if kind == "volunteer_claimed" or reference_type == "claim_event":
         return {"route": "volunteers",
                 "params": {"filter": "matched_check"}}
+    exact = signup_deep_link(
+        shift_id or _resolve_shift_id(reference_type, reference_id),
+        section or _section_for(kind, reference_type))
+    if exact:
+        return exact
     if kind in ("offer", "signup_invite", "invite_expired",
                 "reminder_1month", "reminder_1week",
                 "replacement"):
-        return _signup_link("needs", reference_type, reference_id)
+        return {"route": "signups", "params": {"filter": "needs"}}
     if kind in ("confirmed", "service_completed", "signup_confirmed",
                 "signup_update", "signup_pics_needed",
-                "organizer_alert"):
-        return _signup_link("mine", reference_type, reference_id)
-    if kind == "party_join":
-        return _signup_link("mine", reference_type, reference_id)
+                "organizer_alert", "party_join"):
+        return {"route": "signups", "params": {"filter": "mine"}}
     if kind in ("family_invite", "family_join", "family_join_request",
                 "family_join_decision"):
         return {"route": "family_profile", "params": {}}
     if kind in ("intro", "phone_change", "account_update"):
         return {"route": "profile", "params": {}}
     return {"route": "notifications", "params": {}}
+
+
+def resolved_deep_link(notification):
+    """Stored link, upgraded for rows written before exact Signup
+    landings existed (their reference still names the Signup)."""
+    stored = notification.deep_link or {}
+    if stored.get("route") == "signup_detail":
+        return stored
+    upgraded = _deep_link(
+        notification.kind, notification.reference_type,
+        notification.reference_id)
+    return upgraded if upgraded.get("route") == "signup_detail" else stored
 
 
 def _recipient(phone, user):
@@ -223,7 +284,8 @@ def mirror_whatsapp_send(log, *, phone, template="", body="",
                          payload=None, user=None, reference_type="",
                          reference_id="", program=None,
                          template_kind=None, family=None,
-                         dedupe_key="", inbox_actions=None):
+                         dedupe_key="", inbox_actions=None,
+                         deep_link=None):
     """Create the inbox row (+push) for one notice, whatever the
     WhatsApp outcome was. Never raises: a notification failure
     must not break the dispatch. A dedupe_key makes repeats a
@@ -271,8 +333,8 @@ def mirror_whatsapp_send(log, *, phone, template="", body="",
                             if inbox_actions is not None
                             else _actions_from_payload(payload)),
                 "dedupe_key": dedupe_key or "",
-                "deep_link": _deep_link(kind, reference_type,
-                                        reference_id),
+                "deep_link": deep_link or _deep_link(
+                    kind, reference_type, reference_id),
                 "reference_type": reference_type or "",
                 "reference_id": str(reference_id or ""),
             })
@@ -542,7 +604,7 @@ def send_push(notification):
             "priority": "high",
             "data": {
                 "notification_id": str(notification.id),
-                "deep_link": notification.deep_link,
+                "deep_link": resolved_deep_link(notification),
             },
         } for device in devices]
         ok = False

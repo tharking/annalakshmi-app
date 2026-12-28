@@ -36,7 +36,6 @@ import {
   groupOffers, HOW_SERVICE_IS_COUNTED, mergePastHistory,
 } from '../utils/historyGroups';
 import { absoluteSignupUrl } from '../utils/signupLink';
-import { openSignup } from '../utils/openSignup';
 import { partyMenuLine } from '../utils/menuDisplay';
 import {
   ensureCameraPermission, ensurePhotoPermission, isPermissionError,
@@ -606,10 +605,9 @@ export function PhotoUploadScreen(
   ] : [];
   const missing = checklist.filter((item) => !item.done);
   const goToMine = () => shiftId
-    ? openSignup(navigation, shiftId, undefined, 'your Signup')
+    ? navigation.navigate('SignupDetail', { shiftId })
     : navigation.navigate('Tabs',
-      { screen: 'Shifts',
-        params: { filter: 'mine', resetAt: Date.now() } });
+      { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
 
   const addAssets = (picked: ImagePicker.ImagePickerAsset[]) => {
     setAssets((current) => [...current, ...picked].slice(0, 8));
@@ -733,8 +731,8 @@ export function PhotoUploadScreen(
             ))}
             <Text style={typography.small}>
               {missing.length === 0
-                ? 'Everything is here. Confirm in Signups (Mine) and this Signup is ready for its thank-you post.'
-                : 'Who attended, the meal, meals and family name are checked and confirmed in Signups (Mine).'}
+                ? 'Everything is here. Go back to this Signup and confirm it is ready for its thank-you post.'
+                : 'Who attended, the meal, meals and family name are checked on this Signup.'}
             </Text>
           </>)}
         </Card>
@@ -747,11 +745,11 @@ export function PhotoUploadScreen(
           <Text style={typography.body}>
             {shiftId
               ? missing.length === 0
-                ? 'Pics and details are complete. Go to Signups (Mine) and confirm this Signup is ready for its thank-you post.'
-                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} in Signups (Mine), then confirm ready for post.`
-              : 'Your photo is saved. See your Signups in Signups (Mine).'}
+                ? 'Pics and details are complete. Go back to this Signup and confirm it is ready for its thank-you post.'
+                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} on this Signup, then confirm ready for post.`
+              : 'Your photo is saved.'}
           </Text>
-          <Button title="Go to Signups — Mine" onPress={goToMine} />
+          <Button title={shiftId ? "Back to this Signup" : "Go to Signups — Mine"} onPress={goToMine} />
           <TextLink title="Upload another photo"
             onPress={() => setJustUploaded(false)} />
         </Card>
@@ -862,14 +860,13 @@ export function MyHistoryScreen() {
   // meals totalled once, linked shelters never listed twice.
   const offerCards = (offers: Offer[]) => groupOffers(offers).map((group) => (
     <Pressable key={group.key} accessibilityRole="button"
-      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. See this Signup in Signups, Mine.`}
+      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. View Signup.`}
       onPress={() => group.shiftId
-        ? openSignup(navigation, group.shiftId, group.date,
-            'your history')
+        ? navigation.navigate('SignupDetail',
+          { shiftId: group.shiftId })
         : navigation.navigate('Tabs',
           { screen: 'Shifts',
-            params: { filter: 'mine', date: group.date,
-              resetAt: Date.now() } })}>
+            params: { filter: 'mine', resetAt: Date.now() } })}>
       <Card>
         <Text style={typography.body}>
           {formatDate(group.date)}
@@ -956,18 +953,7 @@ export function MyHistoryScreen() {
                               No past Signups.
                             </Text>
                           : merged.served.map((row) => (
-                            <Pressable key={row.key}
-                              accessibilityRole={row.shiftId
-                                ? 'button' : undefined}
-                              accessibilityLabel={row.shiftId
-                                ? `${formatDate(row.date)} at ${row.shelterNames.join(' and ') || 'a shelter'}. View Signup`
-                                : undefined}
-                              onPress={row.shiftId
-                                ? () => openSignup(navigation,
-                                    row.shiftId, row.date,
-                                    'your history')
-                                : undefined}>
-                            <Card>
+                            <Card key={row.key}>
                               <Text style={typography.body}>
                                 {formatDate(row.date)}
                                 {row.shelterNames.length
@@ -984,26 +970,20 @@ export function MyHistoryScreen() {
                                   meals combined.
                                 </Text>
                               ) : null}
-                            </Card>
-                            </Pressable>))}
+                              {row.shiftId ? (
+                                <TextLink title="View Signup"
+                                  onPress={() => navigation.navigate(
+                                    'SignupDetail',
+                                    { shiftId: row.shiftId! })} />
+                              ) : null}
+                            </Card>))}
                         {merged.declined.length ? (
                           <>
                             <Text style={typography.body}>
                               Declined or cancelled
                             </Text>
                             {merged.declined.map((group) => (
-                              <Pressable key={group.key}
-                                accessibilityRole={group.shiftId
-                                  ? 'button' : undefined}
-                                accessibilityLabel={group.shiftId
-                                  ? `${formatDate(group.date)}. View Signup`
-                                  : undefined}
-                                onPress={group.shiftId
-                                  ? () => openSignup(navigation,
-                                      group.shiftId, group.date,
-                                      'your history')
-                                  : undefined}>
-                              <Card>
+                              <Card key={group.key}>
                                 <Text style={typography.body}>
                                   {formatDate(group.date)}
                                   {group.shelterNames.length
@@ -1015,8 +995,7 @@ export function MyHistoryScreen() {
                                     plainStatusLabel(status))
                                     .filter(Boolean).join(' · ')}
                                 </Text>
-                              </Card>
-                              </Pressable>))}
+                              </Card>))}
                           </>
                         ) : null}
                       </>
