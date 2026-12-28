@@ -574,7 +574,8 @@ open conflict instead of spamming new ones.
   `beta_add` / `beta_remove`.
 - `POST /api/v1/me/profile-picture/` (multipart `picture`,
   JPEG/PNG/WebP, max 5 MB) and `DELETE` same path: own optional
-  profile picture, Profile page only. Minors: `403`.
+  profile picture (in-app bubble for signed-in volunteers;
+  see privacy.md). Minors: `403`.
 
 
 ## Telemetry Phase A (diagnostics, usage, organizer dashboard)

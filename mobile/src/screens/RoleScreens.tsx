@@ -20,6 +20,7 @@ import {
   Loading, LogoHeader, Notice, Screen, ScreenHeader, ShelterPicker, TextField, ToggleRow,
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
+import { FamilyAvatar } from '../components/ProfilePicture';
 import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -858,9 +859,14 @@ export function VolunteersScreen({ route }: {
                 {/* Row shows only: family, member names, days
                     since last Signup, Signups in last 12 months,
                     main shelter if any (Kamal, Dec 23 2026). */}
-                <Text style={typography.body}>
-                  {displayName(m.family_name ?? m.family?.name)} — Edit ›
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <FamilyAvatar
+                    name={displayName(m.family_name ?? m.family?.name)}
+                    avatarUrl={m.family?.avatar_url} size={36} />
+                  <Text style={typography.body}>
+                    {displayName(m.family_name ?? m.family?.name)} — Edit ›
+                  </Text>
+                </View>
                 {(m.member_names ?? []).length ? (
                   <IconLabel icon="people"
                     label={(m.member_names ?? []).join(', ')} />

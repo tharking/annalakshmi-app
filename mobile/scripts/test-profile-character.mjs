@@ -1,6 +1,7 @@
 // Unit tests: deterministic ~100 profile character variants.
 // Run: npm run test:profile-character
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   PROFILE_CHARACTER_VARIANTS, profileCharacter,
   profileCharacterVariant,
@@ -37,4 +38,18 @@ for (const name of ['Asha Rao', 'Ravi Menon', '']) {
   assert.ok(['diya', 'lotus', 'pot', 'leaf', 'none']
     .includes(c.accessory));
 }
+// Bubbles everywhere a picture is available (Kamal, Dec 28):
+// Home needing-help, Manage volunteers, family members all pass
+// avatarUrl; Profile copy states in-app visibility (consent),
+// never the old "only you see this" promise.
+const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+assert.ok(read('../src/screens/HomeScreens.tsx')
+  .includes('avatarUrl={x.host_family_avatar_url}'));
+assert.ok(read('../src/screens/RoleScreens.tsx')
+  .includes('avatarUrl={m.family?.avatar_url}'));
+assert.ok(read('../src/screens/VolunteerScreens.tsx')
+  .includes('avatarUrl={m.is_minor ? null : m.avatar_url}'));
+const card = read('../src/components/ProfilePicture.tsx');
+assert.ok(card.includes('Signed-in volunteers see this'));
+assert.ok(!card.includes('Only you see this'));
 console.log(`profile character: all tests passed (${seen.size}/100 variants seen)`);

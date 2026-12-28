@@ -60,7 +60,7 @@ export interface User {
   programs?: Program[]; supervised_program_slugs?: string[];
   program_roles?: ProgramRoleEntry[];
   volunteer_program_slugs?: string[];
-  /** Optional, Profile page only; null = character default. */
+  /** Optional upload shown in in-app bubbles; null = character. */
   profile_picture_url?: string | null;
 }
 
@@ -637,6 +637,8 @@ export interface FamilyMember {
   is_primary?: boolean; phone_verified?: boolean; profile_complete?: boolean;
   profile_details_source?: string;
   consents?: Consent[];
+  /** Adult member upload; always null for minors. */
+  avatar_url?: string | null;
 }
 /** Privacy-safe family search result: name/adult first names
  * only. Never a phone, address, email, or a child's name. */
@@ -987,6 +989,7 @@ export interface HomeShiftRef {
   menu?: string[]; party_id?: string | null; party_title?: string | null;
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
   needs_menu?: boolean; host_family_name?: string | null;
+  host_family_avatar_url?: string | null;
   contributor_open?: boolean; contributor_count?: number;
   source?: string; expires_at?: string | null;
 }

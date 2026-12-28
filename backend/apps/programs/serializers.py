@@ -248,6 +248,8 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         members = cached if cached is not None else obj.family.members.all()
         names = []
         for member in members:
+            if member.is_minor:
+                continue  # minors are never listed by name
             # No fallback: a phone-as-name member has no name to
             # show or search, not a shared "Volunteer family" label
             # (that made 175 staging families match one search).

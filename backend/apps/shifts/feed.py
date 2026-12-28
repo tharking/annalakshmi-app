@@ -99,25 +99,13 @@ def family_display(family):
 
 
 def _avatar_url(user):
-    """Uploaded profile picture of an adult login, else None.
-
-    Minors have no login; if a member row linked to this user is
-    flagged minor, never show a picture.
-    """
-    if user is None or not getattr(user, "profile_picture", None):
-        return None
-    member = getattr(user, "family_member", None)
-    if member is not None and getattr(member, "is_minor", False):
-        return None
-    try:
-        return public_media_url(user.profile_picture.url)
-    except Exception:
-        return None
+    from apps.core.utils import adult_avatar_url
+    return adult_avatar_url(user)
 
 
 def _family_avatar_url(family):
-    if family is None:
-        return None
+    from apps.core.utils import family_avatar_url
+    return family_avatar_url(family)
     members = getattr(family, "_prefetched_objects_cache", {}).get(
         "members")
     if members is None:

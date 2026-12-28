@@ -152,9 +152,11 @@ export function ProfileCharacterAvatar({ name, size = 96 }: {
   );
 }
 
-/** Optional profile picture, Profile page only. Never asked at
+/** Optional profile picture, added from Profile. Never asked at
  * signup. Default is the person's animated character; an uploaded
- * picture is shown only here, never in lists or thank-you posts. */
+ * picture is the bubble beside their name/family for signed-in
+ * volunteers (Signups, Sewa Feed, lists), never public or in
+ * thank-you posts. Copy below says so before upload (consent). */
 export function ProfilePictureCard({ name, pictureUrl, onChanged }: {
   name: string;
   pictureUrl?: string | null;
@@ -184,7 +186,7 @@ export function ProfilePictureCard({ name, pictureUrl, onChanged }: {
       }
       await api.uploadProfilePicture(form);
       await onChanged();
-      setNotice('Profile picture saved. Only you see it here.');
+      setNotice('Profile picture saved. Signed-in volunteers now see it beside your name and family in the app.');
     } catch (e) {
       setError(e instanceof Error ? e.message
         : 'Could not save that picture. Please try again.');
@@ -265,11 +267,14 @@ export function ProfilePictureCard({ name, pictureUrl, onChanged }: {
           <Text style={typography.body}>{name}</Text>
           <Text style={typography.small}>
             {pictureUrl
-              ? 'Only you see this, here on your Profile. It is '
-                + 'never used in lists or thank-you posts.'
+              ? 'Signed-in volunteers see this beside your name '
+                + 'and family in the app (Signups, Sewa Feed, lists). '
+                + 'It is never public or in thank-you posts. '
+                + 'Remove it any time.'
               : 'This is your Annalakshmi character, picked from '
                 + 'your name. Add a picture only if you like; '
-                + 'it stays only here on your Profile.'}
+                + 'signed-in volunteers will see it beside your name '
+                + 'and family in the app, never publicly.'}
           </Text>
         </View>
       </View>
@@ -321,7 +326,7 @@ const styles = StyleSheet.create({
 });
 
 /** Family avatar for Signups: uploaded profile picture when the
- * primary adult set one, else the animated character placeholder
+ * an adult set one (primary preferred), else the character
  * picked from the family name. Minors never have a picture. */
 export function FamilyAvatar({ name, avatarUrl, size = 36 }: {
   name?: string | null; avatarUrl?: string | null; size?: number;

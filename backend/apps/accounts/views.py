@@ -191,7 +191,8 @@ class MeView(APIView):
 
 
 class MyProfilePictureView(APIView):
-    """POST/DELETE me/profile-picture/ — optional, Profile page only.
+    """POST/DELETE me/profile-picture/ — optional adult upload,
+    shown as the in-app bubble to signed-in volunteers.
 
     Never asked at signup. The picture is serialized only back to
     the signed-in adult themself (auth/me); it is not in volunteer
