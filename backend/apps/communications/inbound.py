@@ -116,14 +116,15 @@ def _handle_button_payload(phone, payload, program=None):
                 if code == "number_blocked":
                     return {"action": "number_blocked",
                             "programs": [slug]}
-                if code in ("signup_passed", "role_filled",
-                            "offer_not_open"):
+                action = {"signup_passed": "offer_signup_passed",
+                          "role_filled": "offer_role_filled",
+                          "offer_not_open": "offer_not_open"}.get(code)
+                if action:
                     services.notify_family(
                         family, f"Thank you for replying. {exc}",
                         program=offer.shift.shelter.program,
                         reference_id=offer.id, shift=offer.shift)
-                    return {"action": f"offer_{code}",
-                            "programs": [slug]}
+                    return {"action": action, "programs": [slug]}
                 return {"action": "offer_accept_failed",
                         "programs": [slug]}
             return {"action": "offer_accepted", "programs": [slug]}
