@@ -786,6 +786,7 @@ export interface Shift {
   contributors?: { name: string; avatar_url?: string | null;
     role?: string; family_name?: string }[];
   contributor_count?: number;
+  contributor_family_ids?: string[];
   /** Uploaded photo URLs (max 4); empty/absent = show no strip. */
   photo_thumbnails?: string[];
   /** Organizer-only on shift detail: waiting offers. */

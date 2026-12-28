@@ -22,6 +22,10 @@ assert.deepEqual(
 // Ends disable.
 assert.equal(matchingMonthTarget(months, { y: 2026, m: 8 }, -1), null);
 assert.equal(matchingMonthTarget(months, { y: 2027, m: 0 }, 1), null);
+// Kamal's case: Sep, Mine, nothing Sep-Nov, next lands Dec.
+assert.deepEqual(
+  matchingMonthTarget(['2026-08', '2026-12'], { y: 2026, m: 8 }, 1),
+  { y: 2026, m: 11 });
 assert.equal(skipsMonth({ y: 2026, m: 10 }, { y: 2026, m: 8 }), true);
 assert.equal(skipsMonth({ y: 2026, m: 10 }, { y: 2026, m: 9 }), false);
 assert.deepEqual(stepCalendarMonth({ y: 2026, m: 11 }, 1),
@@ -42,4 +46,7 @@ const main = readFileSync(
 assert.ok(main.includes('api.shiftMonths'));
 assert.ok(main.includes('arrows skip months with no match'));
 assert.ok(main.includes('accessibilityState={{ disabled: prevDisabled }}'));
+// Tap while months load queues instead of dead arrow / Oct step.
+assert.ok(main.includes('setPendingStep(delta)'));
+assert.ok(main.includes('contributor_family_ids'));
 console.log('signup months tests passed');
