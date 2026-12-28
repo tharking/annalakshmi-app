@@ -16,8 +16,11 @@ assert.ok(manage.includes('badgeCount={att?.ready_for_post ?? 0}'));
 // Setup slimmed of duplicates; occasional jobs stay.
 for (const t of ['Upload volunteers','Volunteers needing attention','Add shelter'])
   assert.ok(!setup.includes(`title="${t}"`), t);
-for (const t of ['Program settings','WhatsApp / Facebook / Instagram','Import past meals','Family cleanup','Welcome messages','Same phone number twice','Matched records'])
+for (const t of ['Program settings','WhatsApp / Facebook / Instagram','Import past meals'])
   assert.ok(setup.includes(`title="${t}"`), t);
+// Volunteer cleanup moved to Volunteers filters (Dec 28).
+for (const t of ['Family cleanup','Welcome messages','Same phone number twice','Matched records'])
+  assert.ok(!setup.includes(`title="${t}"`), t);
 // Signups + does Add/Generate in place, never bounces to Manage.
 assert.ok(main.includes("setPlusMode('add')"));
 assert.ok(main.includes("setPlusMode('generate')"));

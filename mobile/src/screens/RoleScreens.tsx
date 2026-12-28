@@ -7,9 +7,13 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { api, ApiError, IS_SIMULATION_ENV } from '../api/client';
 import type {
-  Id, ImportConfirm, ImportPreview, PastCookPhoto, Shelter,
-  SupervisorFamilyMember,
+  ClaimEvent, DuplicatePhoneReview, FamilyMergeResult, Id,
+  ImportConfirm, ImportPreview, OrphanCleanupResult, PastCookPhoto,
+  Shelter, SupervisorFamilyMember, WhatsAppSendBatch,
 } from '../api/types';
+import {
+  ClaimEventCard, DuplicateReviewCard, WelcomeBatchCard,
+} from './GuardrailScreens';
 import {
   autoSchedulingEligibleFrom, BatchSummary, eligibilityText,
   lastSuccessfulCookingPartyDate, mainShelterOf, offeredSignupOf,
@@ -24,7 +28,9 @@ import { FamilyAvatar } from '../components/ProfilePicture';
 import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
-import type { MainStackParamList } from '../navigation/types';
+import type {
+  MainStackParamList, VolunteerFilter,
+} from '../navigation/types';
 import { colors, radius, spacing, typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
 import {
@@ -297,9 +303,12 @@ export function ManageHubScreen() {
       <ScreenHeader eyebrow="Organizer home" title="Manage"
         subtitle={`${currentProgram.brand_name ?? currentProgram.name} · ${roleSummary(currentProgram)}`} />
       <ListRow tone="purple" icon="people" title="Volunteers"
-        subtitle="Families, names to fix, auto-scheduling"
+        subtitle="Families, cleanup filters, auto-scheduling"
         badgeCount={(att?.auto_scheduling_requests ?? 0)
-          + (att?.needs_name ?? 0)}
+          + (att?.needs_name ?? 0)
+          + (att?.duplicate_reviews_open ?? 0)
+          + (att?.claim_conflicts_open ?? 0)
+          + (att?.welcome_waiting ?? 0)}
         onPress={() => navigation.navigate('Volunteers')} />
       <ListRow tone="gold" icon="heart" title="Thank-you posts"
         subtitle="Ready to post, needs pics/details, drafts to approve"
@@ -313,9 +322,7 @@ export function ManageHubScreen() {
         onPress={() => navigation.navigate('HealthUsage')} />
       {isSupervisor ? (
         <ListRow tone="green" icon="settings" title="Setup"
-          subtitle="Program settings, channels, imports, cleanup"
-          badgeCount={(att?.duplicate_reviews_open ?? 0)
-            + (att?.claim_conflicts_open ?? 0)}
+          subtitle="Program settings, channels, import past meals"
           onPress={() => navigation.navigate('SetupHub')} />
       ) : null}
     </Screen>
@@ -326,17 +333,10 @@ export function ManageHubScreen() {
 /** Setup: everything that is not day-to-day, one level down. */
 export function SetupHubScreen() {
   const navigation = useNav();
-  const { currentProgram } = useAuth();
-  const slug = currentProgram?.slug;
-  const waiting = useAsync(async () => {
-    if (!slug) return undefined;
-    return (await api.homeSummary(slug)).attention ?? undefined;
-  }, [slug]);
-  const att = waiting.data;
   return (
     <Screen>
       <ScreenHeader eyebrow="Organizer" title="Setup"
-        subtitle="Occasional jobs, kept out of day-to-day Manage." />
+        subtitle="Program settings, channels and imports. Volunteer cleanup lives as filters on Volunteers." />
       <ListRow icon="settings" title="Program settings"
         subtitle="Organizer access, blocked numbers, signup link, branding"
         onPress={() => navigation.navigate('ProgramSettings')} />
@@ -347,25 +347,11 @@ export function SetupHubScreen() {
       <ListRow icon="cloud-upload" title="Import past meals"
         subtitle="Signups served before this app"
         onPress={() => navigation.navigate('HistoryImport')} />
-      <ListRow icon="people" title="Family cleanup"
-        subtitle="Merge duplicates, remove name-only records"
-        onPress={() => navigation.navigate('FamilyCleanup')} />
-      <ListRow icon="logo-whatsapp" title="Welcome messages"
-        subtitle="First WhatsApp messages, sent in small groups"
-        onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
       {IS_SIMULATION_ENV ? (
         <ListRow icon="flask" title="WhatsApp preview links"
           subtitle="Preview only — see replies without sending"
           onPress={() => navigation.navigate('SimulationLinks')} />
       ) : null}
-      <ListRow icon="copy" title="Same phone number twice"
-        subtitle="Uploads that need your decision"
-        badgeCount={att?.duplicate_reviews_open ?? 0}
-        onPress={() => navigation.navigate('DuplicateReviews')} />
-      <ListRow icon="link" title="Matched records"
-        subtitle="Volunteers who signed in and matched their old record"
-        badgeCount={att?.claim_conflicts_open ?? 0}
-        onPress={() => navigation.navigate('ClaimEvents')} />
     </Screen>
   );
 }
@@ -507,19 +493,27 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
   );
 }
 
-/** Organizer: volunteer list, add phone-only volunteer, CSV entry. */
+/** Organizer: volunteer list. Cleanup queues are Show filters on
+ * this one list (Kamal, Dec 28 2026), like Signup alerts land on
+ * Signups filtered: same-phone and matched-record decision cards
+ * inject above the rows, welcome batch control banners the
+ * welcome-waiting filter, merge/orphan/welcome bulk actions run
+ * in place. Supervisor-only filters stay hidden from coordinators
+ * (phones/decisions are setup access). Setup keeps only program
+ * settings, channels and Import past meals. */
+const SUPERVISOR_FILTERS: VolunteerFilter[] = [
+  'same_phone', 'matched_check', 'possible_duplicates', 'no_phone',
+  'welcome_waiting', 'welcome_stop', 'marked_cleanup',
+];
 export function VolunteersScreen({ route }: {
-  route?: { params?: { filter?: 'needs_name' | 'inactive'
-    | 'auto_requested' | 'auto_on' | 'organizers' } };
+  route?: { params?: { filter?: VolunteerFilter } };
 } = {}) {
   const navigation = useNav();
-  const { currentProgram } = useAuth();
+  const { currentProgram, isSupervisor } = useAuth();
   const slug = currentProgram?.slug;
   const members = useAsync(
     () => (slug ? api.programMembers(slug) : Promise.resolve([])), [slug],
     { pollMs: LIST_POLL_MS });
-  // Returning from a volunteer detail (soft-remove, rename) must
-  // not show the stale list: refetch on focus after first load.
   const membersLoaded = useRef(false);
   useEffect(() => {
     if (members.data) membersLoaded.current = true;
@@ -528,6 +522,37 @@ export function VolunteersScreen({ route }: {
     if (membersLoaded.current) void members.reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]));
+  // Cleanup queues (supervisor only; endpoints enforce it too).
+  const dupAsync = useAsync(
+    () => (slug && isSupervisor
+      ? api.duplicateReviews(slug, 'open') : Promise.resolve([])),
+    [slug, isSupervisor]);
+  const claimAsync = useAsync(
+    () => (slug && isSupervisor
+      ? api.claimEvents(slug) : Promise.resolve([])),
+    [slug, isSupervisor]);
+  const batchAsync = useAsync(
+    () => (slug && isSupervisor
+      ? api.whatsappSendBatches(slug) : Promise.resolve([])),
+    [slug, isSupervisor]);
+  const [dupReviews, setDupReviews] =
+    useState<DuplicatePhoneReview[]>([]);
+  const [claimEvents, setClaimEvents] = useState<ClaimEvent[]>([]);
+  const [batches, setBatches] = useState<WhatsAppSendBatch[]>([]);
+  useEffect(() => {
+    if (dupAsync.data) setDupReviews(dupAsync.data);
+  }, [dupAsync.data]);
+  useEffect(() => {
+    if (claimAsync.data) setClaimEvents(claimAsync.data);
+  }, [claimAsync.data]);
+  useEffect(() => {
+    if (batchAsync.data) setBatches(batchAsync.data);
+  }, [batchAsync.data]);
+  const reloadQueues = () => {
+    void dupAsync.reload(); void claimAsync.reload();
+    void batchAsync.reload(); void members.reload();
+  };
+
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -536,42 +561,44 @@ export function VolunteersScreen({ route }: {
   const [error, setError] = useState<string | undefined>();
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
-  // No filter tabs (Kamal, Dec 23 2026): top alerts tap into a
-  // removable filter chip by the search box.
-  type ShowFilter = 'needs_name' | 'inactive' | 'auto_requested'
-    | 'auto_on' | 'organizers';
+  type ShowFilter = VolunteerFilter;
+  const allowed = (f?: VolunteerFilter) => Boolean(f)
+    && (isSupervisor || !SUPERVISOR_FILTERS.includes(f!));
   const [showFilters, setShowFilters] = useState<ShowFilter[]>(
-    route?.params?.filter ? [route.params.filter] : []);
-  const [sortBy, setSortBy] = useState<
-    'longest' | 'name' | 'most'>('longest');
+    allowed(route?.params?.filter) ? [route!.params!.filter!] : []);
+  const [sortBy, setSortBy] = useState<'longest' | 'name' | 'most'>(
+    'longest');
   const [mainShelterFilters, setMainShelterFilters] =
     useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   useEffect(() => {
-    if (route?.params?.filter) {
-      setShowFilters((f) => f.includes(route.params!.filter!)
-        ? f : [...f, route.params!.filter!]);
+    const f = route?.params?.filter;
+    if (allowed(f)) {
+      setShowFilters((cur) => cur.includes(f!) ? cur : [...cur, f!]);
     }
-  }, [route?.params?.filter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.params?.filter, isSupervisor]);
   const toggleShow = (f: ShowFilter) => {
     setShowFilters((cur) => cur.includes(f)
       ? cur.filter((x) => x !== f) : [...cur, f]);
     setShowAll(false);
   };
-  const toggleShelter = (name: string) => {
-    setMainShelterFilters((cur) => cur.includes(name)
-      ? cur.filter((x) => x !== name) : [...cur, name]);
+  const toggleShelter = (shelterName: string) => {
+    setMainShelterFilters((cur) => cur.includes(shelterName)
+      ? cur.filter((x) => x !== shelterName) : [...cur, shelterName]);
     setShowAll(false);
   };
+
   const allMembers = members.data ?? [];
-  const memberName = (m: (typeof allMembers)[number]) =>
-    m.family_name ?? m.family?.name;
+  type Member = (typeof allMembers)[number];
+  const memberName = (m: Member) => m.family_name ?? m.family?.name;
+  const familyIdOf = (m: Member) =>
+    String(m.family_id ?? m.family?.id ?? '');
   const needsNameCount = allMembers.filter(
     (m) => isUnnamed(memberName(m))).length;
-  // No scheduled Signup and none in the last 3 months.
-  const isInactive = (m: (typeof allMembers)[number]) => {
+  const isInactive = (m: Member) => {
     const scheduled = m.fairness?.has_upcoming_accepted_shift
       || m.offered_sunday || m.auto_scheduling?.offered_sunday;
     const days = m.fairness?.days_since_last_served;
@@ -579,12 +606,68 @@ export function VolunteersScreen({ route }: {
       || days > 90);
   };
   const inactiveCount = allMembers.filter(isInactive).length;
-  const mainShelterName = (m: (typeof allMembers)[number]) =>
+  const mainShelterName = (m: Member) =>
     mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name;
-  const matchesQuery = (m: (typeof allMembers)[number]) => {
-    // Every word must match somewhere (family, member, shelter,
-    // or phone digits), so "Sharma Priya" finds the family, not
-    // only exact phrases.
+
+  // Cleanup predicates.
+  const openDup = dupReviews.filter((r) => r.status === 'open');
+  const dupFamilyIds = new Set(openDup.map(
+    (r) => String(r.existing_family ?? '')).filter(Boolean));
+  const matchedEvents = claimEvents.filter((e) => e.needs_review);
+  const matchedFamilyIds = new Set(matchedEvents.map(
+    (e) => String(e.family_id ?? '')).filter(Boolean));
+  const welcomeByFamily = new Map<string, {
+    batchId: string; status: string; outcome?: string;
+    cleanup_marked?: boolean;
+  }[]>();
+  for (const batch of batches) {
+    for (const item of batch.items ?? []) {
+      const list = welcomeByFamily.get(item.family_id) ?? [];
+      list.push({ batchId: batch.id, status: item.status,
+        outcome: item.outcome, cleanup_marked: item.cleanup_marked });
+      welcomeByFamily.set(item.family_id, list);
+    }
+  }
+  const welcomeHas = (m: Member,
+    pred: (i: { status: string; outcome?: string;
+      cleanup_marked?: boolean }) => boolean) =>
+    (welcomeByFamily.get(familyIdOf(m)) ?? []).some(pred);
+  const nameKey = (m: Member) => (memberName(m) ?? '')
+    .toLowerCase().replace(/\bfamily\b/g, '').replace(/[^a-z]/g, '');
+  const nameCounts = new Map<string, number>();
+  for (const m of allMembers) {
+    const key = nameKey(m);
+    if (key && !isUnnamed(memberName(m))) {
+      nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+    }
+  }
+  const isPossibleDuplicate = (m: Member) =>
+    (nameCounts.get(nameKey(m)) ?? 0) > 1;
+  const hasNoPhone = (m: Member) =>
+    !(m.member_phones ?? []).length;
+  const matchesShow = (m: Member, f: ShowFilter) => (
+    f === 'needs_name' ? isUnnamed(memberName(m))
+      : f === 'inactive' ? isInactive(m)
+      : f === 'auto_requested' ? Boolean(m.auto_scheduling_requested)
+      : f === 'auto_on' ? Boolean(m.auto_scheduling_on)
+      : f === 'organizers' ? Boolean(m.is_organizer)
+      : f === 'same_phone' ? dupFamilyIds.has(familyIdOf(m))
+      : f === 'matched_check' ? matchedFamilyIds.has(familyIdOf(m))
+      : f === 'possible_duplicates' ? isPossibleDuplicate(m)
+      : f === 'no_phone' ? hasNoPhone(m)
+      : f === 'welcome_waiting'
+        ? welcomeHas(m, (i) => i.status === 'queued')
+      : f === 'welcome_stop'
+        ? welcomeHas(m, (i) => i.outcome === 'stop'
+          || i.outcome === 'program_opt_out'
+          || i.outcome === 'block_report')
+      : welcomeHas(m, (i) => Boolean(i.cleanup_marked)));
+  const countFor = (f: ShowFilter) => (
+    f === 'same_phone' ? openDup.length
+      : f === 'matched_check' ? matchedEvents.length
+      : allMembers.filter((m) => matchesShow(m, f)).length);
+
+  const matchesQuery = (m: Member) => {
     const tokens = query.trim().toLowerCase().split(/\s+/)
       .filter(Boolean);
     if (!tokens.length) return true;
@@ -593,8 +676,6 @@ export function VolunteersScreen({ route }: {
       .map((value) => (value ?? '').toLowerCase());
     const phones = (m.member_phones ?? [])
       .map((p) => p.replace(/\D/g, ''));
-    // A formatted phone ("+1 425 555 0123") is one number, not
-    // separate words: match its digits as a whole.
     const allDigits = query.replace(/\D/g, '');
     if (allDigits.length >= 3
       && /^[\d\s+().-]+$/.test(query.trim())) {
@@ -611,15 +692,7 @@ export function VolunteersScreen({ route }: {
   const mainShelters = [...new Set(allMembers
     .map(mainShelterName).filter(Boolean))] as string[];
   const visibleMembers = [...allMembers]
-    // Several filters at once: every Show filter must match;
-    // main shelters are any-of (a family has one main shelter).
-    .filter((m) => showFilters.every((f) => (
-      f === 'needs_name' ? isUnnamed(memberName(m))
-        : f === 'inactive' ? isInactive(m)
-        : f === 'auto_requested'
-          ? Boolean(m.auto_scheduling_requested)
-          : f === 'auto_on' ? Boolean(m.auto_scheduling_on)
-          : Boolean(m.is_organizer))))
+    .filter((m) => showFilters.every((f) => matchesShow(m, f)))
     .filter((m) => mainShelterFilters.length === 0
       || mainShelterFilters.includes(mainShelterName(m) ?? ''))
     .filter(matchesQuery)
@@ -641,9 +714,20 @@ export function VolunteersScreen({ route }: {
     needs_name: `Needs name (${needsNameCount})`,
     inactive: `No Signup in 3 months (${inactiveCount})`,
     auto_on: 'Auto-scheduling on',
-    auto_requested: 'Asked for auto-scheduling',
+    auto_requested: `Asked for auto-scheduling (${countFor('auto_requested')})`,
     organizers: 'Organizers',
+    same_phone: `Same phone twice (${openDup.length})`,
+    matched_check: `Matched record check (${matchedEvents.length})`,
+    possible_duplicates:
+      `Possible duplicates (${countFor('possible_duplicates')})`,
+    no_phone: `No phone / name-only (${countFor('no_phone')})`,
+    welcome_waiting: `Welcome waiting (${countFor('welcome_waiting')})`,
+    welcome_stop: `Welcome STOP / left (${countFor('welcome_stop')})`,
+    marked_cleanup: `Marked cleanup (${countFor('marked_cleanup')})`,
   };
+  const visibleFilterKeys = (Object.keys(showLabels) as ShowFilter[])
+    .filter((f) => isSupervisor
+      || !SUPERVISOR_FILTERS.includes(f));
   const sortLabels = { longest: 'Longest since serving',
     name: 'Name', most: 'Most in 12 months' } as const;
   const activeCount = showFilters.length + mainShelterFilters.length
@@ -657,12 +741,11 @@ export function VolunteersScreen({ route }: {
     if (!looksLikePhone(phone)) { setError('Enter a valid mobile number with country code.'); return; }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      const added = await api.addProgramMember(slug, {
+      await api.addProgramMember(slug, {
         phone: phone.trim(),
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(email.trim() ? { email: email.trim() } : {}),
       });
-      void added;
       setNotice(name.trim()
         ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Signups and party links reach them on WhatsApp, no app needed.`
         : 'Family added.');
@@ -672,8 +755,139 @@ export function VolunteersScreen({ route }: {
     finally { setBusy(false); }
   };
 
+  // Welcome bulk mark/remove across batches (preview = selection
+  // names in the confirm; nothing auto-selects on filter landing).
+  const welcomeFilterOn = showFilters.some((f) => f === 'welcome_waiting'
+    || f === 'welcome_stop' || f === 'marked_cleanup');
+  const [welcomeSelected, setWelcomeSelected] = useState<string[]>([]);
+  const runWelcomeBulk = async (action: 'mark' | 'remove') => {
+    if (!slug || !welcomeSelected.length) return;
+    const names = allMembers
+      .filter((m) => welcomeSelected.includes(familyIdOf(m)))
+      .map((m) => displayName(memberName(m)));
+    const ok = await confirmAction(
+      action === 'remove'
+        ? `Remove ${welcomeSelected.length} from the program?`
+        : `Mark ${welcomeSelected.length} for cleanup review?`,
+      `${names.join(', ')} will be `
+      + (action === 'remove'
+        ? 'removed from this program and any queued welcome cancelled.'
+        : 'marked for cleanup review. Nobody is removed.'),
+      action === 'remove' ? 'Remove' : 'Mark');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const byBatch = new Map<string, string[]>();
+      for (const fid of welcomeSelected) {
+        for (const item of welcomeByFamily.get(fid) ?? []) {
+          const list = byBatch.get(item.batchId) ?? [];
+          if (!list.includes(fid)) list.push(fid);
+          byBatch.set(item.batchId, list);
+        }
+      }
+      let affected = 0;
+      for (const [batchId, fids] of byBatch) {
+        const updated = await api.cleanupWhatsAppBatch(
+          slug, batchId, fids, action);
+        affected += updated.cleanup_affected_family_ids?.length ?? 0;
+        setBatches((all) => all.map(
+          (b) => (b.id === updated.id ? updated : b)));
+      }
+      setNotice(`${affected} ${affected === 1 ? 'volunteer' : 'volunteers'} `
+        + (action === 'remove'
+          ? 'removed from the program; queued welcomes cancelled.'
+          : 'marked for cleanup review.'));
+      setWelcomeSelected([]);
+      reloadQueues();
+    } catch (e) {
+      setError(errText(e, 'Cleanup did not go through. Nothing was changed.'));
+    } finally { setBusy(false); }
+  };
+
+  // Merge in place: row Merge… keeps that family, pick duplicate.
+  const [mergeKeepId, setMergeKeepId] = useState<string | undefined>();
+  const [mergePickId, setMergePickId] = useState<string | undefined>();
+  const [mergeQuery, setMergeQuery] = useState('');
+  const [mergePreview, setMergePreview] =
+    useState<FamilyMergeResult | undefined>();
+  const mergeKeep = allMembers.find(
+    (m) => familyIdOf(m) === mergeKeepId);
+  const mergeChoices = allMembers.filter((m) => {
+    const fid = familyIdOf(m);
+    if (!fid || fid === mergeKeepId) return false;
+    const q = mergeQuery.trim().toLowerCase();
+    return !q || (memberName(m) ?? '').toLowerCase().includes(q)
+      || (m.member_names ?? []).join(' ').toLowerCase().includes(q);
+  }).sort((a, b) => Number(
+    nameKey(b) === nameKey(mergeKeep ?? b))
+    - Number(nameKey(a) === nameKey(mergeKeep ?? a)));
+  const runMerge = async (confirm: boolean) => {
+    if (!slug || !mergeKeepId || !mergePickId) return;
+    if (confirm) {
+      const gone = allMembers.find(
+        (m) => familyIdOf(m) === mergePickId);
+      const ok = await confirmAction(
+        `Merge ${displayName(memberName(gone ?? mergeKeep!))} into ${displayName(memberName(mergeKeep!))}?`,
+        'Members, history, Signups and memberships move into the '
+        + 'kept family. The duplicate record is deleted. This '
+        + 'cannot be undone from the app.',
+        'Merge families');
+      if (!ok) return;
+    }
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.familyMerge(
+        slug, mergeKeepId, mergePickId, confirm);
+      setMergePreview(result);
+      if (confirm) {
+        setNotice(`Merged. ${result.surviving.family_name} now has `
+          + `${result.surviving_after?.members ?? '?'} member(s) and `
+          + `${result.surviving_after?.service_records ?? '?'} `
+          + 'service record(s).');
+        setMergeKeepId(undefined); setMergePickId(undefined);
+        setMergePreview(undefined);
+        reloadQueues();
+      }
+    } catch (e) {
+      setError(errText(e, 'Merge did not go through. Nothing changed.'));
+    } finally { setBusy(false); }
+  };
+
+  // Name-only orphan cleanup under the no-phone filter.
+  const [orphan, setOrphan] =
+    useState<OrphanCleanupResult | undefined>();
+  const runOrphan = async (mode: 'dry-run' | 'run') => {
+    if (!slug) return;
+    if (mode === 'run') {
+      const ok = await confirmAction(
+        'Remove name-only families?',
+        'Families with no phone number and no login in this program '
+        + 'will be deleted, including any service records counted in '
+        + 'the preview. Families used by another program are kept.',
+        'Remove them');
+      if (!ok) return;
+    }
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.orphanCleanup(slug, mode);
+      setOrphan(result);
+      if (mode === 'run') {
+        setNotice(`Removed ${result.counts.families_removed} `
+          + 'name-only family record(s).');
+        reloadQueues();
+      }
+    } catch (e) {
+      setError(errText(e, 'Cleanup did not go through. Nothing changed.'));
+    } finally { setBusy(false); }
+  };
+
+  const queueCards = (
+    (showFilters.includes('same_phone') && openDup.length > 0)
+    || (showFilters.includes('matched_check')
+      && matchedEvents.length > 0));
+
   return (
-    <Screen onRefresh={() => void members.reload()}
+    <Screen onRefresh={reloadQueues}
       refreshing={members.refreshing}>
       <View style={{ flexDirection: 'row', alignItems: 'center',
         justifyContent: 'space-between' }}>
@@ -726,6 +940,12 @@ export function VolunteersScreen({ route }: {
       ) : null}
       {!addOpen && notice ? <Notice message={notice} tone="success" /> : null}
       {!addOpen && error ? <Notice message={error} tone="error" /> : null}
+      {isSupervisor && (dupAsync.error || claimAsync.error
+        || batchAsync.error) ? (
+        <Notice tone="error" message={
+          'Cleanup queues could not load: '
+          + (dupAsync.error ?? claimAsync.error ?? batchAsync.error)} />
+      ) : null}
       {addOpen ? (
         <Card>
           <Text style={typography.heading}>Add a volunteer by phone</Text>
@@ -761,9 +981,11 @@ export function VolunteersScreen({ route }: {
           <Text style={typography.heading}>Show</Text>
           <Text style={typography.small}>
             Pick as many as you like. A family must match all of them.
+            Cleanup queues are filters here, with their actions in
+            place.
           </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {(Object.keys(showLabels) as ShowFilter[]).map((f) => (
+            {visibleFilterKeys.map((f) => (
               <Chip key={f} label={showLabels[f]}
                 selected={showFilters.includes(f)}
                 onPress={() => toggleShow(f)} />
@@ -772,10 +994,10 @@ export function VolunteersScreen({ route }: {
           {mainShelters.length ? (<>
             <Text style={typography.heading}>Main shelter</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {mainShelters.map((name) => (
-                <Chip key={name} label={name}
-                  selected={mainShelterFilters.includes(name)}
-                  onPress={() => toggleShelter(name)} />
+              {mainShelters.map((shelterName) => (
+                <Chip key={shelterName} label={shelterName}
+                  selected={mainShelterFilters.includes(shelterName)}
+                  onPress={() => toggleShelter(shelterName)} />
               ))}
             </View>
           </>) : null}
@@ -811,9 +1033,9 @@ export function VolunteersScreen({ route }: {
               <Chip key={f} label={`${showLabels[f]} ✕`} selected
                 onPress={() => toggleShow(f)} />
             ))}
-            {mainShelterFilters.map((name) => (
-              <Chip key={name} label={`${name} ✕`} selected
-                onPress={() => toggleShelter(name)} />
+            {mainShelterFilters.map((shelterName) => (
+              <Chip key={shelterName} label={`${shelterName} ✕`} selected
+                onPress={() => toggleShelter(shelterName)} />
             ))}
             {query.trim() ? (
               <Chip label={`Search: ${query.trim()} ✕`} selected
@@ -827,6 +1049,176 @@ export function VolunteersScreen({ route }: {
           </View>
         </View>
       ) : null}
+
+      {/* Decision cards for the queue filters. */}
+      {showFilters.includes('same_phone') && slug ? (<>
+        <Text style={typography.heading}>
+          Same phone number twice — your decision
+        </Text>
+        <Text style={typography.small}>
+          Uploaded rows whose phone already belongs to a volunteer.
+          They are never skipped, merged, or duplicated on their own.
+        </Text>
+        {openDup.length === 0 ? (
+          <Text style={typography.body}>
+            Nothing waiting here.
+          </Text>) : openDup.map((review) => (
+          <DuplicateReviewCard key={review.id} slug={slug}
+            review={review}
+            onResolved={(updated, message) => {
+              setNotice(message);
+              setDupReviews((all) => all.filter(
+                (r) => r.id !== updated.id));
+              void members.reload();
+            }} />
+        ))}
+      </>) : null}
+      {showFilters.includes('matched_check') && slug ? (<>
+        <Text style={typography.heading}>
+          Matched records — check these
+        </Text>
+        <Text style={typography.small}>
+          Signed in with their phone and matched an old record. The
+          WhatsApp code proves they hold the phone; only check a
+          name that does not match or past service to look at.
+        </Text>
+        {matchedEvents.length === 0 ? (
+          <Text style={typography.body}>
+            Nothing needs a check.
+          </Text>) : matchedEvents.map((event) => (
+          <ClaimEventCard key={event.id} slug={slug} event={event}
+            onUpdated={(updated, message) => {
+              setNotice(message);
+              setClaimEvents((all) => all.map(
+                (e) => (e.id === updated.id ? updated : e)));
+            }} />
+        ))}
+      </>) : null}
+      {showFilters.includes('welcome_waiting') && slug ? (<>
+        <Text style={typography.heading}>Welcome message groups</Text>
+        <Text style={typography.small}>
+          Welcomes send in small groups: the first group sends, then
+          sending pauses while you check replies. The next group
+          never sends on its own.
+        </Text>
+        {batches.filter((b) => b.status !== 'completed').length === 0
+          ? <Text style={typography.body}>
+              No welcome group is waiting on you.
+            </Text>
+          : batches.filter((b) => b.status !== 'completed')
+            .map((batch) => (
+              <WelcomeBatchCard key={batch.id} slug={slug}
+                batch={batch} members={allMembers}
+                onBatch={(updated) => setBatches((all) => all.map(
+                  (b) => (b.id === updated.id ? updated : b)))}
+                onRefresh={() => void batchAsync.reload()} />
+            ))}
+      </>) : null}
+      {showFilters.includes('no_phone') && isSupervisor ? (
+        <Card>
+          <Text style={typography.heading}>Name-only families</Text>
+          <Text style={typography.body}>
+            Every family needs at least one phone number. Preview
+            counts records here with no phone and no login; families
+            another group still uses are never removed here.
+          </Text>
+          <Button title="Preview (deletes nothing)" variant="secondary"
+            loading={busy} onPress={() => void runOrphan('dry-run')} />
+          {orphan ? (<>
+            <Text style={typography.body}>
+              {orphan.counts.orphan_families} name-only family{' '}
+              {orphan.counts.orphan_families === 1 ? 'record' : 'records'},{' '}
+              {orphan.counts.members_removed}{' '}
+              {orphan.counts.members_removed === 1 ? 'member' : 'members'},{' '}
+              {orphan.counts.service_records_removed} service{' '}
+              {orphan.counts.service_records_removed === 1
+                ? 'record' : 'records'} would be removed
+              {orphan.mode === 'run'
+                ? ` · ${orphan.counts.families_removed} removed` : ''}.
+            </Text>
+            {orphan.family_names.length ? (
+              <Text style={typography.small}>
+                {orphan.family_names.join(', ')}
+              </Text>) : null}
+            {orphan.mode === 'dry-run'
+              && orphan.counts.orphan_families > 0 ? (
+                <Button title="Remove name-only families"
+                  variant="danger" loading={busy}
+                  onPress={() => void runOrphan('run')} />
+              ) : null}
+          </>) : null}
+        </Card>
+      ) : null}
+      {mergeKeep && isSupervisor ? (
+        <Card>
+          <Text style={typography.heading}>
+            Merge a duplicate into{' '}
+            {displayName(memberName(mergeKeep))}
+          </Text>
+          <Text style={typography.small}>
+            Pick the duplicate record. Preview first; nothing changes
+            until you confirm.
+          </Text>
+          <TextField label="Search families" value={mergeQuery}
+            onChangeText={setMergeQuery} placeholder="Type a name"
+            autoCapitalize="none" />
+          {mergeChoices.slice(0, 15).map((m) => (
+            <CheckboxRow key={familyIdOf(m)}
+              label={displayName(memberName(m))}
+              description={(m.member_names ?? []).join(', ')
+                || undefined}
+              value={mergePickId === familyIdOf(m)}
+              onChange={() => {
+                setMergePickId(familyIdOf(m));
+                setMergePreview(undefined);
+              }} />
+          ))}
+          <Button title={mergePickId
+              ? 'Preview merge' : 'Pick the duplicate above'}
+            variant="secondary" loading={busy}
+            disabled={!mergePickId}
+            onPress={() => void runMerge(false)} />
+          {mergePreview ? (<>
+            <Text style={typography.body}>
+              Keep {mergePreview.surviving.family_name}:{' '}
+              {mergePreview.surviving.members} members,{' '}
+              {mergePreview.surviving.service_records} services.
+              Merge in {mergePreview.absorbed.family_name}:{' '}
+              {mergePreview.absorbed.members} members,{' '}
+              {mergePreview.absorbed.service_records} services.
+            </Text>
+            {mergePreview.mode === 'preview' ? (
+              <Button title="Confirm merge" loading={busy}
+                onPress={() => void runMerge(true)} />
+            ) : null}
+          </>) : null}
+          <Button title="Cancel merge" variant="ghost"
+            onPress={() => {
+              setMergeKeepId(undefined); setMergePickId(undefined);
+              setMergePreview(undefined);
+            }} />
+        </Card>
+      ) : null}
+      {welcomeFilterOn && isSupervisor ? (
+        <Card>
+          <Text style={typography.heading}>Welcome cleanup</Text>
+          <Text style={typography.small}>
+            Tick families below, then mark for cleanup review or
+            remove them. Nothing is selected for you.
+            {welcomeSelected.length
+              ? ` ${welcomeSelected.length} selected.` : ''}
+          </Text>
+          <Button title={`Mark ${welcomeSelected.length} for cleanup review`}
+            variant="secondary" loading={busy}
+            disabled={!welcomeSelected.length}
+            onPress={() => void runWelcomeBulk('mark')} />
+          <Button title={`Remove ${welcomeSelected.length} from program`}
+            variant="danger" loading={busy}
+            disabled={!welcomeSelected.length}
+            onPress={() => void runWelcomeBulk('remove')} />
+        </Card>
+      ) : null}
+
       {members.data ? <Text style={typography.small}>
         {visibleMembers.length} of {allMembers.length} families
       </Text> : null}
@@ -850,54 +1242,80 @@ export function VolunteersScreen({ route }: {
               <Button title="Upload volunteers" variant="secondary"
                 onPress={() => navigation.navigate('VolunteerImport')} />
             </>)
-          : visibleMembers.length === 0
+          : visibleMembers.length === 0 && !queueCards
             ? <EmptyState
                 title="No volunteers match"
                 message="Clear a filter above, or clear all, to see everyone."
                 actionTitle="Clear all filters"
                 onAction={clearAllFilters} />
-            : visibleMembers.slice(0, showAll ? undefined : 50).map((m) => (
-            <Pressable key={String(m.id)}
-              accessibilityRole="button"
-              accessibilityLabel={`Edit ${displayName(m.family_name ?? m.family?.name)} profile`}
-              onPress={() => (m.family_id ?? m.family?.id) && navigation.navigate(
-                'VolunteerDetail', { familyId: (m.family_id ?? m.family!.id) })}>
-              <Card>
-                {/* Row shows only: family, member names, days
-                    since last Signup, Signups in last 12 months,
-                    main shelter if any (Kamal, Dec 23 2026). */}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <FamilyAvatar
-                    name={displayName(m.family_name ?? m.family?.name)}
-                    avatarUrl={m.family?.avatar_url} size={36} />
-                  <Text style={typography.body}>
-                    {displayName(m.family_name ?? m.family?.name)} — Edit ›
-                  </Text>
-                </View>
-                {(m.member_names ?? []).length ? (
-                  <IconLabel icon="people"
-                    label={(m.member_names ?? []).join(', ')} />
-                ) : null}
-                <View style={{ flexDirection: 'row',
-                  flexWrap: 'wrap', gap: 14 }}>
-                  <IconLabel icon="time-outline"
-                    label={`◷ ${m.fairness?.days_since_last_served !== null
-                      && m.fairness?.days_since_last_served !== undefined
-                      ? `${m.fairness.days_since_last_served}d ago`
-                      : 'never'}`} />
-                  <IconLabel icon="restaurant-outline"
-                    label={`🍽 ${m.fairness?.services_last_12m
-                      ?? m.fairness?.services_12m ?? 0} · 12 mo`} />
-                  {mainShelterOf(m.auto_scheduling,
-                    m.whatsapp_opt_in, m).name ? (
-                    <IconLabel icon="home-outline"
-                      label={`⌂ ${mainShelterOf(m.auto_scheduling,
-                        m.whatsapp_opt_in, m).name!}`} />
+            : visibleMembers.slice(0, showAll ? undefined : 50).map((m) => {
+              const fid = familyIdOf(m);
+              return (
+              <Card key={String(m.id)}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${displayName(memberName(m))} profile`}
+                  onPress={() => fid && navigation.navigate(
+                    'VolunteerDetail', { familyId: fid })}>
+                  <View style={{ flexDirection: 'row',
+                    alignItems: 'center', gap: 8 }}>
+                    <FamilyAvatar
+                      name={displayName(memberName(m))}
+                      avatarUrl={m.family?.avatar_url} size={36} />
+                    <Text style={typography.body}>
+                      {displayName(memberName(m))} — Edit ›
+                    </Text>
+                  </View>
+                  {(m.member_names ?? []).length ? (
+                    <IconLabel icon="people"
+                      label={(m.member_names ?? []).join(', ')} />
                   ) : null}
-                </View>
-                <PastCookPhotos photos={m.past_cook_photos} />
-              </Card>
-            </Pressable>))}
+                  <View style={{ flexDirection: 'row',
+                    flexWrap: 'wrap', gap: 14 }}>
+                    <IconLabel icon="time-outline"
+                      label={`◷ ${m.fairness?.days_since_last_served !== null
+                        && m.fairness?.days_since_last_served !== undefined
+                        ? `${m.fairness.days_since_last_served}d ago`
+                        : 'never'}`} />
+                    <IconLabel icon="restaurant-outline"
+                      label={`🍽 ${m.fairness?.services_last_12m
+                        ?? m.fairness?.services_12m ?? 0} · 12 mo`} />
+                    {mainShelterName(m) ? (
+                      <IconLabel icon="home-outline"
+                        label={`⌂ ${mainShelterName(m)!}`} />
+                    ) : null}
+                  </View>
+                  <PastCookPhotos photos={m.past_cook_photos} />
+                </Pressable>
+                {welcomeFilterOn && isSupervisor && fid ? (
+                  <CheckboxRow
+                    label={`Select ${displayName(memberName(m))} for welcome cleanup`}
+                    value={welcomeSelected.includes(fid)}
+                    onChange={(v) => setWelcomeSelected((cur) => (v
+                      ? [...cur, fid]
+                      : cur.filter((x) => x !== fid)))} />
+                ) : null}
+                {showFilters.includes('auto_requested')
+                  && m.auto_scheduling_requested && fid ? (
+                  <Button title="Review & turn on auto-scheduling"
+                    variant="secondary"
+                    onPress={() => navigation.navigate(
+                      'VolunteerDetail', { familyId: fid })} />
+                ) : null}
+                {isSupervisor && fid
+                  && (showFilters.includes('possible_duplicates')
+                    || isPossibleDuplicate(m)) ? (
+                  <Button title="Merge a duplicate into this family…"
+                    variant="secondary"
+                    onPress={() => {
+                      setMergeKeepId(fid);
+                      setMergePickId(undefined);
+                      setMergePreview(undefined);
+                      setMergeQuery('');
+                    }} />
+                ) : null}
+              </Card>);
+            })}
       {!showAll && visibleMembers.length > 50 ? (
         <Button title={`Show all ${visibleMembers.length} shown here`}
           variant="secondary"
@@ -1732,7 +2150,8 @@ export function VolunteerImportScreen() {
           {result.errors.map(rowLine)}
           {result.summary.queued > 0 ? (
             <Button title="Review duplicate phones" variant="secondary"
-              onPress={() => navigation.navigate('DuplicateReviews')} />
+              onPress={() => navigation.navigate('Volunteers',
+                { filter: 'same_phone' })} />
           ) : null}
           <Text style={typography.heading}>Welcome message group</Text>
           {result.whatsapp_send_batch ? (
@@ -1744,7 +2163,8 @@ export function VolunteerImportScreen() {
                 auto-sends.
               </Text>
               <Button title="Review welcome message group" variant="secondary"
-                onPress={() => navigation.navigate('WhatsAppTrialBatches')} />
+                onPress={() => navigation.navigate('Volunteers',
+                { filter: 'welcome_waiting' })} />
             </>
           ) : (
             <Text style={typography.body}>

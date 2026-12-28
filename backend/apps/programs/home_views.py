@@ -27,7 +27,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.communications.models import WhatsAppOptIn
+from apps.communications.models import WhatsAppOptIn, WhatsAppSendBatchItem
 from apps.core.permissions import get_user_family
 from apps.core.utils import family_avatar_url, photo_public_url
 from apps.recognition.models import RecognitionPost
@@ -744,6 +744,7 @@ def _attention_counts(program, shelter_ids, today):
         "needs_name": 0,
         "inactive": 0,
         "claim_conflicts_open": 0,
+        "welcome_waiting": 0,
     }
     if shelter_ids is None:
         counts["auto_scheduling_requests"] = WhatsAppOptIn.objects.filter(
@@ -753,6 +754,9 @@ def _attention_counts(program, shelter_ids, today):
         memberships = ProgramMembership.objects.filter(
             program=program, status=ProgramMembership.Status.ACTIVE
         ).select_related("family")
+        counts["welcome_waiting"] = WhatsAppSendBatchItem.objects.filter(
+            batch__program=program,
+            status=WhatsAppSendBatchItem.Status.QUEUED).count()
         counts["needs_name"] = sum(
             1 for m in memberships
             if is_placeholder_family_name(m.family.name))

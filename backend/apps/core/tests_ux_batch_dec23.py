@@ -9,7 +9,11 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
 from apps.accounts.models import User
-from apps.communications.models import WhatsAppOptIn
+from apps.communications.models import (
+    WhatsAppOptIn,
+    WhatsAppSendBatch,
+    WhatsAppSendBatchItem,
+)
 from apps.families.models import Consent
 from apps.programs.models import (
     Program,
@@ -174,6 +178,10 @@ class AttentionTests(Dec23Base):
         WhatsAppOptIn.objects.create(
             program=self.program, family=self.guest,
             auto_scheduling_requested_at=timezone.now())
+        batch = WhatsAppSendBatch.objects.create(program=self.program)
+        WhatsAppSendBatchItem.objects.create(
+            batch=batch, family=self.guest, phone="+14255550460",
+            status=WhatsAppSendBatchItem.Status.QUEUED)
         placeholder, _ = make_family("My family", phone="+14255550450")
         join_program(placeholder, self.program)
         auth(self.client, self.organizer)
@@ -185,6 +193,7 @@ class AttentionTests(Dec23Base):
         self.assertNotIn("waitlist_waiting", att)
         self.assertEqual(att["approved_unpublished"], 1)
         self.assertEqual(att["auto_scheduling_requests"], 1)
+        self.assertEqual(att["welcome_waiting"], 1)
         self.assertGreaterEqual(att["needs_name"], 1)
         self.assertGreaterEqual(att["unfilled_14d"], 1)
         self.assertGreaterEqual(att["inactive"], 1)

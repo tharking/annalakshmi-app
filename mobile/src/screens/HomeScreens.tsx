@@ -868,7 +868,7 @@ export function HomeScreen() {
                 {(att?.duplicate_reviews_open
                   ?? sup?.pending.duplicate_reviews_open ?? 0) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate(
-                    'DuplicateReviews')}>
+                    'Volunteers', { filter: 'same_phone' })}>
                     {att?.duplicate_reviews_open
                       ?? sup?.pending.duplicate_reviews_open} same phone
                     number{' '}
@@ -883,6 +883,24 @@ export function HomeScreen() {
                     {att!.needs_name}{' '}
                     {plural(att!.needs_name, 'family needs', 'families need')}{' '}
                     a real family name.
+                  </AttentionLine>
+                ) : null}
+                {(att?.auto_scheduling_requests ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'Volunteers', { filter: 'auto_requested' })}>
+                    {att!.auto_scheduling_requests}{' '}
+                    {plural(att!.auto_scheduling_requests,
+                      'family asked', 'families asked')} for
+                    auto-scheduling.
+                  </AttentionLine>
+                ) : null}
+                {(att?.welcome_waiting ?? 0) > 0 ? (
+                  <AttentionLine onPress={() => navigation.navigate(
+                    'Volunteers', { filter: 'welcome_waiting' })}>
+                    {att!.welcome_waiting} welcome{' '}
+                    {plural(att!.welcome_waiting ?? 0,
+                      'message is', 'messages are')} still queued —
+                    review before the next group sends.
                   </AttentionLine>
                 ) : null}
                 {(att?.inactive ?? 0) > 0 ? (
@@ -911,7 +929,7 @@ export function HomeScreen() {
                 ) : null}
                 {(att?.claim_conflicts_open ?? 0) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate(
-                    'ClaimEvents')}>
+                    'Volunteers', { filter: 'matched_check' })}>
                     {att!.claim_conflicts_open} matched{' '}
                     {plural(att!.claim_conflicts_open, 'record', 'records')}{' '}
                     to check.
