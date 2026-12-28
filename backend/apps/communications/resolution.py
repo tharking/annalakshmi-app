@@ -7,8 +7,12 @@ For any send/post, config resolves in this order:
 2. Deployment environment config (WHATSAPP_* / FACEBOOK_* /
    INSTAGRAM_* env vars) — the pre-program behavior, kept as the
    fallback for the default program and local development.
-3. Console/dry-run: nothing real is sent. This is the default until
-   a supervisor or operator deliberately enables a live channel.
+3. Console/dry-run: nothing real is sent. Only when explicitly
+   configured (WHATSAPP_PROVIDER=console) outside beta/production,
+   or as the local-dev fallback. Everywhere else an unresolved
+   provider is a failed send, never a silent console "success"
+   (issue #144): sign-in must not say "Code sent" when nothing
+   was sent.
 
 OTP special case: login happens before program context for returning
 users. Signup-link joins carry the program slug, so OTP request can
@@ -59,7 +63,7 @@ def _config(program):
 
 @dataclass
 class WhatsAppConfig:
-    source: str  # program | env | console
+    source: str  # program | env | console | unresolved
     access_token: str = ""
     phone_number_id: str = ""
     api_version: str = "v21.0"
@@ -83,16 +87,37 @@ def resolve_whatsapp(program=None):
         # program's/env account — surface as a failed send instead.
         return WhatsAppConfig(source="program",
                               incomplete_program_config=True)
-    if settings.WHATSAPP_PROVIDER == "cloud" and \
+    provider = (settings.WHATSAPP_PROVIDER or "").strip().lower()
+    environment = (getattr(settings, "APP_ENVIRONMENT", "local")
+                   or "local").strip().lower()
+    if provider == "cloud" and \
             settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID:
         return WhatsAppConfig(
             source="env", access_token=settings.WHATSAPP_ACCESS_TOKEN,
             phone_number_id=settings.WHATSAPP_PHONE_NUMBER_ID,
             api_version=settings.WHATSAPP_API_VERSION,
             template_language=settings.WHATSAPP_TEMPLATE_LANGUAGE)
-    if settings.WHATSAPP_PROVIDER == "cloud":
+    if provider == "cloud":
         return WhatsAppConfig(source="env", incomplete_program_config=True)
-    return WhatsAppConfig(source="console")
+    # Console only when explicitly chosen, and never in
+    # beta/production (production boot already refuses it; a
+    # misconfigured runtime still fails loudly at send time).
+    # Staging therefore shows codes only with an explicit
+    # WHATSAPP_PROVIDER=console. Local dev keeps the console
+    # fallback for an unresolved per-program provider.
+    if provider == "console" and environment not in ("beta", "production"):
+        return WhatsAppConfig(source="console")
+    if environment == "local":
+        return WhatsAppConfig(source="console")
+    # WHATSAPP_PROVIDER=program with no program context (normal
+    # sign-in), a program with WhatsApp not enabled, an unknown
+    # provider value, or console in beta/production: unresolved.
+    # The env account is not silently substituted under
+    # provider=program (it could send from the wrong number);
+    # configure the program, use provider=cloud with env
+    # credentials, or the send fails and the user is told.
+    return WhatsAppConfig(source="unresolved",
+                          incomplete_program_config=True)
 
 
 def resolve_template(program, kind, fallback=""):

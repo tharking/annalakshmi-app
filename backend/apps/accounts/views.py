@@ -17,7 +17,9 @@ from .services import (
 
 
 def staging_code_shown(program=None):
-    """True only in staging while no real WhatsApp provider sends.
+    """True only in staging with WHATSAPP_PROVIDER=console set
+    explicitly (issue #144: an unresolved per-program provider in
+    staging fails the send instead of showing a code).
 
     Kamal, Dec 20, 2026: while WhatsApp was not connected, staging
     showed/prefilled the login code for every user. Once the cloud

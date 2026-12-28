@@ -144,6 +144,9 @@ class WhatsAppCloudProvider:
             log.error = ("Program WhatsApp enabled but access token / "
                          "phone number ID not configured"
                          if config.source == "program" else
+                         "WhatsApp provider is not configured for this "
+                         "environment/program; message not sent"
+                         if config.source == "unresolved" else
                          "WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID "
                          "not configured")
             log.save(update_fields=["status", "error", "updated_at"])
@@ -198,7 +201,10 @@ class WhatsAppCloudProvider:
 
 def get_provider(program=None, config=None):
     """Provider for a program: its own WhatsApp account first, then
-    the env account, then console. See resolution.py for the order."""
+    the env account, then explicit console (local/staging only).
+    An unresolved config goes to the cloud provider, which records
+    a failed send instead of silently logging success. See
+    resolution.py for the order."""
     from .resolution import resolve_whatsapp
 
     config = config or resolve_whatsapp(program)

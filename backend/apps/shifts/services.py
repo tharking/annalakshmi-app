@@ -593,6 +593,41 @@ def alternate_shifts(offer, limit=3):
     return same[:limit]
 
 
+class DeliveryCompletionError(ValueError):
+    """Delivery completion refused; `code` says why
+    (delivery_before_date, invalid_meals_delivered,
+    meals_over_limit) so the app can tell the family the real
+    reason instead of guessing."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+def validate_meals_delivered(meals, planned_total,
+                             organizer_override=False):
+    """Meals delivered must be a positive whole number, at most
+    twice the Signup's planned total (grouped shelters summed).
+    An organizer/coordinator may override the cap (never the
+    positive-whole-number rule) when a genuinely larger delivery
+    happened. Returns the validated count (None stays None)."""
+    if meals is None:
+        return None
+    if isinstance(meals, bool) or not isinstance(meals, int) \
+            or meals <= 0:
+        raise DeliveryCompletionError(
+            "Meals delivered must be a positive whole number.",
+            code="invalid_meals_delivered")
+    limit = planned_total * 2
+    if meals > limit and not organizer_override:
+        raise DeliveryCompletionError(
+            f"Meals delivered ({meals}) is more than twice the "
+            f"planned total ({planned_total}). Ask an organizer "
+            "to confirm a larger delivery.",
+            code="meals_over_limit")
+    return meals
+
+
 class AcceptOfferError(ValueError):
     """Invite accept refused; `code` says why (signup_passed,
     role_filled, offer_not_open) so app and WhatsApp replies can
@@ -718,13 +753,21 @@ def record_service_credit(family, shelter, service_date, kind,
 
 
 @transaction.atomic
-def complete_delivery(run, meals=None):
+def complete_delivery(run, meals=None, organizer_override=False,
+                      today=None):
     """Mark the primary delivery delivered; record verified service.
 
     Grouped: one run on the primary, stage propagates to linked,
     offers complete on every grouped shift, and a service record
     lands per shelter with that shelter's own meals (per-shelter
-    meals preserved; a solo Signup uses meals_delivered)."""
+    meals preserved; a solo Signup uses meals_delivered).
+
+    Integrity (issue #141): a delivery cannot be completed before
+    the Signup date (for anyone, organizers included — a future
+    verified service record would feed meal totals and awards),
+    and the meal count (supplied now or preset on the run) must be
+    a positive whole number within twice the planned total,
+    unless an organizer overrides the cap."""
     primary = primary_of(run.shift)
     if run.shift_id != primary.pk:
         existing = DeliveryRun.objects.filter(shift=primary).first()
@@ -732,12 +775,23 @@ def complete_delivery(run, meals=None):
             run = existing
         else:
             run.shift = primary
+    grouped = grouped_shifts(primary)
+    if primary.date > (today or timezone.localdate()):
+        raise DeliveryCompletionError(
+            f"This Signup is on {primary.date:%b %d}; delivery can "
+            "be marked delivered on or after that date.",
+            code="delivery_before_date")
+    effective_meals = meals if meals is not None \
+        else run.meals_delivered
+    validate_meals_delivered(
+        effective_meals,
+        sum(g.meals_needed for g in grouped),
+        organizer_override=organizer_override)
     run.status = DeliveryRun.Status.DELIVERED
     run.delivered_at = timezone.now()
     if meals is not None:
         run.meals_delivered = meals
     run.save()
-    grouped = grouped_shifts(primary)
     # Lifecycle: delivered Signup waits for host pics/details, then
     # organizer post, only then Completed.
     primary.status = Shift.Status.WAITING_FOR_PICS
@@ -766,7 +820,10 @@ def complete_delivery(run, meals=None):
 def send_due_reminders(today=None):
     """1-month and 1-week reminders for accepted offers. Returns count sent.
 
-    Run daily from cron / a management command in production.
+    Only the nearest window fires (issue #139): a family joining
+    within 7 days gets the 1-week reminder only, never both at
+    once; the 1-month window is 8-30 days out. Run daily from
+    cron / a management command in production.
     """
     today = today or timezone.localdate()
     sent = 0
@@ -776,24 +833,9 @@ def send_due_reminders(today=None):
         "shift", "shift__shelter", "family")
     for offer in offers:
         days = (offer.shift.date - today).days
-        if days <= 30 and offer.reminder_1month_sent_at is None:
-            log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1MONTH_TEMPLATE,
-                           f"Reminder: your family cooks for {offer.shift.shelter.name} "
-                           f"on Sunday {offer.shift.date:%b %d} (about a month away). "
-                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}."
-                           + group_summary_text(offer.shift) + " "
-                           "Need a substitute? Reply and we will help.",
-                           reference_id=offer.id,
-                           program=offer.shift.shelter.program,
-                           template_kind="reminder_1month",
-                           shift=offer.shift)
-            # Policy-blocked (opted out / unknown opt-in): not sent,
-            # not marked — a later re-opt-in still gets the reminder.
-            if log is not None and log.status != "blocked":
-                offer.reminder_1month_sent_at = timezone.now()
-                offer.save(update_fields=["reminder_1month_sent_at", "updated_at"])
-                sent += 1
-        if days <= 7 and offer.reminder_1week_sent_at is None:
+        if days <= 7:
+            if offer.reminder_1week_sent_at is not None:
+                continue
             log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1WEEK_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"this Signup {offer.shift.date:%b %d}. "
@@ -804,9 +846,26 @@ def send_due_reminders(today=None):
                            program=offer.shift.shelter.program,
                            template_kind="reminder_1week",
                            shift=offer.shift)
-            if log is not None and log.status != "blocked":
+            # Policy-blocked or failed send: not marked — a later
+            # re-opt-in / fixed provider still gets the reminder.
+            if log is not None and log.status not in ("blocked", "failed"):
                 offer.reminder_1week_sent_at = timezone.now()
                 offer.save(update_fields=["reminder_1week_sent_at", "updated_at"])
+                sent += 1
+        elif days <= 30 and offer.reminder_1month_sent_at is None:
+            log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1MONTH_TEMPLATE,
+                           f"Reminder: your family cooks for {offer.shift.shelter.name} "
+                           f"on Sunday {offer.shift.date:%b %d}. "
+                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}."
+                           + group_summary_text(offer.shift) + " "
+                           "Need a substitute? Reply and we will help.",
+                           reference_id=offer.id,
+                           program=offer.shift.shelter.program,
+                           template_kind="reminder_1month",
+                           shift=offer.shift)
+            if log is not None and log.status not in ("blocked", "failed"):
+                offer.reminder_1month_sent_at = timezone.now()
+                offer.save(update_fields=["reminder_1month_sent_at", "updated_at"])
                 sent += 1
     return sent
 

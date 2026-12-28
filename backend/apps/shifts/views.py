@@ -859,9 +859,29 @@ class DeliveryRunStatusView(APIView):
             return Response(
                 {"detail": "This delivery is already marked delivered."},
                 status=400)
+        organizer_override = is_coordinator(
+            request.user, program=run.shift.shelter.program)
         if new_status == DeliveryRun.Status.DELIVERED:
-            services.complete_delivery(run, meals=request.data.get("meals_delivered"))
+            try:
+                run = services.complete_delivery(
+                    run, meals=request.data.get("meals_delivered"),
+                    organizer_override=organizer_override)
+            except services.DeliveryCompletionError as exc:
+                return Response(
+                    {"detail": str(exc), "code": exc.code}, status=400)
         else:
+            # A preset meal count is validated now, not only at
+            # delivery, so an invalid count never sits on the run.
+            if request.data.get("meals_delivered") is not None:
+                try:
+                    services.validate_meals_delivered(
+                        request.data["meals_delivered"],
+                        services.group_total_meals(run.shift),
+                        organizer_override=organizer_override)
+                except services.DeliveryCompletionError as exc:
+                    return Response(
+                        {"detail": str(exc), "code": exc.code},
+                        status=400)
             run.status = new_status
             for field in ["driver_name", "meals_delivered", "notes"]:
                 if field in request.data:
