@@ -4,8 +4,8 @@ Access: authenticated + an actual role in the named program
 (volunteer membership, coordinator, supervisor, or global admin).
 No default-program fallback; cross-program and unknown slugs are
 404. Blocked numbers/families are read-only (403 on writes).
-Organizers may hide a card and delete any comment; authors may
-delete their own comment.
+Organizers, the Signup host, and people/families in an activity
+may delete its card; authors may delete their own comment.
 """
 import re
 
@@ -44,6 +44,7 @@ class _FeedBase(APIView):
         qs = feed.feed_queryset(ctx["program"])
         if include_hidden:
             qs = (FeedEvent.objects.filter(program=ctx["program"])
+                  .exclude(kind="signup_created")
                   .select_related("shift__shelter", "actor_family",
                                   "actor_user")
                   .prefetch_related(
@@ -84,12 +85,35 @@ class FeedListView(_FeedBase):
 
 
 class FeedDetailView(_FeedBase):
-    """GET programs/<slug>/feed/<id>/"""
+    """GET/DELETE programs/<slug>/feed/<id>/.
+
+    Delete is a soft delete (hidden for everyone) so lazy backfill
+    cannot resurrect the card. Organizer, Signup host, and the
+    person/family in the activity may delete; blocked is read-only.
+    """
 
     def get(self, request, slug, event_id):
         ctx = self.ctx(slug)
         event = self.event(ctx, event_id)
         return Response(feed.event_payloads([event], ctx)[0])
+
+    def delete(self, request, slug, event_id):
+        ctx = self.ctx(slug)
+        err = self.blocked_response(ctx)
+        if err:
+            return err
+        event = self.event(ctx, event_id, include_hidden=True)
+        if not feed.can_delete_event(event, ctx):
+            return Response(
+                {"detail": "Only an organizer, the Signup host, or "
+                           "someone in this activity can delete "
+                           "this post."}, status=403)
+        if event.hidden_at is None:
+            event.hidden_at = timezone.now()
+            event.hidden_by = request.user
+            event.save(update_fields=[
+                "hidden_at", "hidden_by", "updated_at"])
+        return Response(status=204)
 
 
 class FeedHeartView(_FeedBase):

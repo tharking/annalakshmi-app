@@ -623,6 +623,7 @@ numbers/families can read but every write is `403`
 | --- | --- | --- |
 | `GET /programs/<slug>/feed/?cursor=&page_size=` | program role | `{results, next_cursor}`; keyset cursor on `last_activity_at`/`id`, `page_size` default 20, max 50. First fetch lazily backfills recent safe activity (capped, idempotent) when the program has no cards yet |
 | `GET /programs/<slug>/feed/<id>/` | program role | One card |
+| `DELETE /programs/<slug>/feed/<id>/` | organizer, Signup host, or person/family in activity; not blocked | `204`, soft delete for everyone; idempotent |
 | `PUT` / `DELETE /programs/<slug>/feed/<id>/heart/` | program role, not blocked | Idempotent; returns the updated card |
 | `GET /programs/<slug>/feed/<id>/hearts/?cursor=` | program role | `{results: [{name, family_name, avatar_url}], next_cursor}` |
 | `GET /programs/<slug>/feed/<id>/comments/?cursor=` | program role | `{results, next_cursor}`, oldest first |
@@ -635,11 +636,12 @@ actor: {family_name, avatar_url}, signup: {shift_id, date,
 shelter_name, linked_shelter_names, total_meals} | null,
 photos: [{id, url}], heart_count, hearted_by_me,
 hearts_preview: [{name, family_name, avatar_url}], comment_count,
-comments_preview: [comment], can_heart, can_comment, can_hide}`.
+comments_preview: [comment], can_heart, can_comment, can_hide,
+can_delete}`.
 Comment: `{id, body, created_at, author: {name, family_name,
 avatar_url, is_organizer}, can_delete}`. Names are family display
-names only. Kinds: `signup_created` (bulk generation coalesced per
-shelter/call), `host_joined`, `contributor_joined`,
+names only. Signup creation itself never creates a card, live or
+in backfill. Kinds: `host_joined`, `contributor_joined`,
 `delivery_joined`, `party_joined`, `slot_reopened` (neutral, never
 names the family that left), `shelter_linked`, `shelter_unlinked`,
 `menu_set`, `menu_updated`, `supplies_opened`,

@@ -109,11 +109,11 @@ const plural = (n: number, one: string, many: string) =>
  * top of the detail screen (detail hides the previews, which the
  * full hearts/comments lists below it replace). */
 export const FeedCard = React.memo(function FeedCard({
-  slug, event, onChange, onHidden, detail = false, onHeartSettled,
+  slug, event, onChange, onRemoved, detail = false, onHeartSettled,
 }: {
   slug: string; event: FeedEvent;
   onChange: (event: FeedEvent) => void;
-  onHidden: (eventId: FeedEvent['id']) => void;
+  onRemoved: (eventId: FeedEvent['id']) => void;
   detail?: boolean;
   /** Detail screen refetches its hearts list once a toggle settles
    * (success or rollback), so "who hearted" matches the count. */
@@ -153,18 +153,18 @@ export const FeedCard = React.memo(function FeedCard({
         : 'Could not save your heart. Please try again.');
     } finally { setBusy(false); onHeartSettled?.(); }
   };
-  const hide = async () => {
-    const ok = await confirmAction('Hide this post?',
-      'It will leave the Sewa Feed for everyone. Hearts and comments on it stay hidden with it.',
-      'Hide post');
+  const deletePost = async () => {
+    const ok = await confirmAction('Delete this post?',
+      'It will be removed from the Sewa Feed for everyone, with its hearts and comments. This cannot be undone.',
+      'Delete post');
     if (!ok) return;
     setBusy(true); setError(undefined);
     try {
-      await api.hideFeedEvent(slug, event.id);
-      onHidden(event.id);
+      await api.deleteFeedEvent(slug, event.id);
+      onRemoved(event.id);
     } catch (e) {
       setError(e instanceof Error ? e.message
-        : 'Could not hide this post. Please try again.');
+        : 'Could not delete this post. Please try again.');
       setBusy(false);
     }
   };
@@ -217,20 +217,20 @@ export const FeedCard = React.memo(function FeedCard({
             {relativeTime(event.created_at)}
           </Text>
         </View>
-        {event.can_hide ? (
+        {event.can_delete ? (
           <Pressable accessibilityRole="button" disabled={busy}
-            accessibilityLabel={`Hide post: ${event.headline}`}
+            accessibilityLabel={`Delete post: ${event.headline}`}
             accessibilityState={{ disabled: busy }}
-            onPress={() => void hide()}
+            onPress={() => void deletePost()}
             style={({ pressed }) => [{
               flexDirection: 'row', alignItems: 'center',
               gap: layout.gap / 3, minHeight: layout.tap,
               paddingHorizontal: layout.gap,
             }, pressed && { opacity: 0.7 }]}>
-            <AppIcon name="eye-off-outline" size={layout.icon}
+            <AppIcon name="trash-outline" size={layout.icon}
               color={colors.muted} />
             <Text style={{ fontFamily: fonts.semibold,
-              color: colors.muted, fontSize: layout.small }}>Hide</Text>
+              color: colors.muted, fontSize: layout.small }}>Delete</Text>
           </Pressable>
         ) : null}
       </View>
@@ -519,7 +519,7 @@ export const SewaFeed = forwardRef<SewaFeedHandle, {
     setEvents((prev) => prev.map(
       (e) => (String(e.id) === String(next.id) ? next : e)));
   }, []);
-  const onHidden = useCallback((eventId: FeedEvent['id']) => {
+  const onRemoved = useCallback((eventId: FeedEvent['id']) => {
     setEvents((prev) => prev.filter(
       (e) => String(e.id) !== String(eventId)));
   }, []);
@@ -541,7 +541,7 @@ export const SewaFeed = forwardRef<SewaFeedHandle, {
         ) : (<>
           {events.map((event) => (
             <FeedCard key={String(event.id)} slug={slug} event={event}
-              onChange={onChange} onHidden={onHidden} />
+              onChange={onChange} onRemoved={onRemoved} />
           ))}
           {moreError ? (
             <Notice message={moreError} tone="error" />

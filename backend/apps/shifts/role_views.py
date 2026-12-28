@@ -118,7 +118,6 @@ class ShiftCreateView(APIView):
             shift.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
         from . import feed
 
-        feed.emit_signup_created(shift, actor_user=request.user)
         if menu_ids:
             feed.emit_menu(shift, actor=request.user,
                            before_names=[], before_mode="unset")

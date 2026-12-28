@@ -905,7 +905,6 @@ class FeedEvent(TimeStampedUUIDModel):
     """
 
     class Kind(models.TextChoices):
-        SIGNUP_CREATED = "signup_created", "Signup created"
         HOST_JOINED = "host_joined", "Host joined"
         CONTRIBUTOR_JOINED = "contributor_joined", "Contributor joined"
         DELIVERY_JOINED = "delivery_joined", "Delivery joined"

@@ -410,10 +410,6 @@ def generate_shifts(shelter, weeks=12, start=None):
             defaults={"meals_needed": shelter.meals_needed})
         if was_created:
             created.append(shift)
-    if created:
-        from . import feed
-
-        feed.emit_signup_created(created[0], shifts=created)
     return created
 
 

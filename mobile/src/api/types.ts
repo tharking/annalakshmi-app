@@ -1348,6 +1348,7 @@ export interface FeedEvent {
   can_heart: boolean;
   can_comment: boolean;
   can_hide: boolean;
+  can_delete: boolean;
 }
 export interface FeedPage<T> {
   results: T[];

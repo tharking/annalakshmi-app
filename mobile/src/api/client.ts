@@ -356,10 +356,10 @@ export const api = {
       `programs/${enc(slug)}/feed/${enc(String(eventId))}/comments/${
         enc(String(commentId))}/`,
       { method: 'DELETE' }),
-  hideFeedEvent: (slug: string, eventId: Id) =>
+  deleteFeedEvent: (slug: string, eventId: Id) =>
     request<unknown>(
-      `programs/${enc(slug)}/feed/${enc(String(eventId))}/hide/`,
-      { method: 'POST', body: {} }),
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/`,
+      { method: 'DELETE' }),
   /** Family turns its own auto-scheduling on/off, no organizer
    * approval; mainShelterId picks the main shelter in-flow. */
   /** Family profile WhatsApp toggle: on by default (sign-in /

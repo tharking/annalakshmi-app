@@ -26,7 +26,14 @@ from django.utils import timezone
 from apps.core.permissions import get_user_family
 from apps.core.utils import display_name, photo_public_url, public_media_url
 
-from .models import FeedComment, FeedEvent, FeedHeart, Photo, Shift
+from .models import (
+    FeedComment,
+    FeedEvent,
+    FeedHeart,
+    Photo,
+    Shift,
+    ShiftOffer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -292,55 +299,6 @@ def _attach_photos(event, photos):
         valid.append(photo)
     if valid:
         event.photos.add(*valid)
-
-
-def emit_signup_created(shift, actor_user=None, shifts=None):
-    """Single Signup, or one coalesced card per bulk-generate call
-    for one shelter (``shifts`` = every shift that call created)."""
-    created = list(shifts or ([shift] if shift else []))
-    if not created:
-        return None
-    created.sort(key=lambda s: s.date)
-    first = created[0]
-    program = _shift_program(first)
-    actor_family = get_user_family(actor_user) if actor_user else None
-    # An organizer creating Signups is not the actor family.
-    if actor_family is not None:
-        from apps.programs.permissions import roles_for_program
-
-        if roles_for_program(actor_user, program)["is_organizer"]:
-            actor_family = None
-    if len(created) == 1:
-        return emit_event(
-            program, FeedEvent.Kind.SIGNUP_CREATED,
-            f"New Signup at {first.shelter.name}",
-            f"{_date_label(first.date)} · {first.meals_needed} meals",
-            shift=first, actor_family=actor_family,
-            actor_user=actor_user if actor_family else None,
-            payload={"date": first.date.isoformat(),
-                     "shelter_name": first.shelter.name,
-                     "total_meals": first.meals_needed,
-                     "actor_label": "Organizer" if actor_user
-                     and not actor_family else ""},
-            dedupe_key=f"signup_created:{first.id}")
-    return emit_event(
-        program, FeedEvent.Kind.SIGNUP_CREATED,
-        f"{{count}} new Signups at {first.shelter.name}",
-        f"{_date_label(created[0].date)} to "
-        f"{_date_label(created[-1].date)} · "
-        f"{first.meals_needed} meals each",
-        shift=first, actor_family=actor_family,
-        actor_user=actor_user if actor_family else None,
-        payload={"count": len(created),
-                 "first_date": created[0].date.isoformat(),
-                 "last_date": created[-1].date.isoformat(),
-                 "shelter_name": first.shelter.name,
-                 "total_meals": first.meals_needed,
-                 "actor_label": "Organizer" if actor_user
-                 and not actor_family else ""},
-        dedupe_key=(f"signup_created_bulk:{first.shelter_id}:"
-                    f"{created[0].date}:{created[-1].date}:"
-                    f"{len(created)}"))
 
 
 _ROLE_KIND = {
@@ -760,6 +718,48 @@ def keyset_page(qs, cursor, page_size, field, descending=True):
 
 # --- serialization ------------------------------------------------------
 
+
+def _host_family_id(event):
+    """Current host family for the linked Signup, if any."""
+    shift = event.shift
+    if shift is None:
+        return None
+    primary_id = shift.primary_shift_id or shift.id
+    return (ShiftOffer.objects.filter(
+        shift_id=primary_id,
+        status__in=[ShiftOffer.Status.ACCEPTED,
+                    ShiftOffer.Status.COMPLETED],
+        role__in=[ShiftOffer.Role.COOK,
+                  ShiftOffer.Role.COOK_DELIVERY])
+        .order_by("-created_at", "-id")
+        .values_list("family_id", flat=True).first())
+
+
+_HOST_UNSET = object()
+
+
+def can_delete_event(event, ctx, host_family_id=_HOST_UNSET):
+    """Organizer, Signup host, or a person/family in the activity.
+
+    Blocked users stay read-only. ``host_family_id`` may be passed
+    by bulk serialization; otherwise it is looked up for this card.
+    """
+    if ctx["blocked"]:
+        return False
+    if ctx["is_organizer"]:
+        return True
+    if event.actor_user_id == ctx["user"].id:
+        return True
+    family = ctx.get("family")
+    if family is None:
+        return False
+    if event.actor_family_id == family.id:
+        return True
+    if host_family_id is _HOST_UNSET:
+        host_family_id = _host_family_id(event)
+    return host_family_id == family.id
+
+
 def _person_payload(user, family, fallback=""):
     name = family_display(family) if family else fallback
     return {"name": name, "family_name": family_display(family),
@@ -856,7 +856,8 @@ def _photos_payload(event):
 
 def event_payload(event, ctx, heart_count=None, comment_count=None,
                   hearted_by_me=None, hearts_preview=None,
-                  comments_preview=None, organizer_cache=None):
+                  comments_preview=None, organizer_cache=None,
+                  host_family_id=_HOST_UNSET):
     if heart_count is None:
         heart_count = event.hearts.count()
     if comment_count is None:
@@ -898,6 +899,8 @@ def event_payload(event, ctx, heart_count=None, comment_count=None,
         "can_heart": not ctx["blocked"],
         "can_comment": not ctx["blocked"],
         "can_hide": bool(ctx["is_organizer"] and not ctx["blocked"]),
+        "can_delete": can_delete_event(
+            event, ctx, host_family_id=host_family_id),
     }
 
 
@@ -944,6 +947,20 @@ def event_payloads(events, ctx):
             .order_by("-created_at", "-id")):
         comments_by_event.setdefault(
             comment.event_id, []).append(comment)
+    host_family_by_shift = {}
+    primary_ids = {
+        (event.shift.primary_shift_id or event.shift.id)
+        for event in events if event.shift_id}
+    if primary_ids:
+        for shift_id, family_id in (ShiftOffer.objects.filter(
+                shift_id__in=primary_ids,
+                status__in=[ShiftOffer.Status.ACCEPTED,
+                            ShiftOffer.Status.COMPLETED],
+                role__in=[ShiftOffer.Role.COOK,
+                          ShiftOffer.Role.COOK_DELIVERY])
+                .order_by("shift_id", "-created_at", "-id")
+                .values_list("shift_id", "family_id")):
+            host_family_by_shift.setdefault(shift_id, family_id)
     organizer_cache = {}
     out = []
     for event in events:
@@ -956,7 +973,10 @@ def event_payloads(events, ctx):
             hearts_preview=hearts_by_event.get(event.id, []),
             comments_preview=list(reversed(
                 comments_by_event.get(event.id, []))),
-            organizer_cache=organizer_cache))
+            organizer_cache=organizer_cache,
+            host_family_id=host_family_by_shift.get(
+                event.shift.primary_shift_id or event.shift.id)
+            if event.shift_id else None))
     return out
 
 
@@ -965,6 +985,7 @@ def feed_queryset(program):
 
     return (FeedEvent.objects.filter(
         program=program, hidden_at__isnull=True)
+        .exclude(kind="signup_created")
         .select_related("shift__shelter", "actor_family", "actor_user")
         .prefetch_related(
             "shift__linked_shifts__shelter",
@@ -1004,7 +1025,8 @@ def backfill_feed(program):
         if occurred is not None:
             candidates.append((occurred, fn))
 
-    # Recent/future primary Signups, bulk-grouped per shelter/day.
+    # Recent/future primary Signups seed joins/menu/lifecycle
+    # cards only; Signup creation itself is never a feed event.
     shifts = list(Shift.objects.filter(
         shelter__program=program, primary_shift__isnull=True,
         date__gte=today - timedelta(days=60),
@@ -1012,15 +1034,6 @@ def backfill_feed(program):
         .exclude(status=Shift.Status.CANCELLED)
         .select_related("shelter", "shelter__program")
         .order_by("-created_at")[:120])
-    by_shelter_day = {}
-    for shift in shifts:
-        key = (shift.shelter_id, shift.created_at.date())
-        by_shelter_day.setdefault(key, []).append(shift)
-    for group in by_shelter_day.values():
-        group.sort(key=lambda s: s.date)
-        add(group[0].created_at,
-            lambda group=group: emit_signup_created(
-                group[0], shifts=group))
 
     # Accepted joins on primaries only (linked mirrors excluded).
     offers = (ShiftOffer.objects.filter(
