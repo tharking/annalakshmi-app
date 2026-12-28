@@ -173,10 +173,14 @@ class FamilySerializer(serializers.ModelSerializer):
 
     members = FamilyMemberSerializer(many=True, read_only=True)
     needs_family_name = serializers.SerializerMethodField()
-    # Organizer-set main shelter + auto-scheduling state (read-only
-    # here; preferred_shelter stays as the compatible stored field).
+    # Mapped shelters (nearby set) + auto-scheduling state,
+    # read-only here. main_shelter_id/name and preferred_shelter
+    # stay one release as deprecated nulls: no main shelter.
+    mapped_shelter_ids = serializers.SerializerMethodField()
+    mapped_shelter_names = serializers.SerializerMethodField()
     main_shelter_id = serializers.SerializerMethodField()
     main_shelter_name = serializers.SerializerMethodField()
+    preferred_shelter = serializers.SerializerMethodField()
     auto_scheduling = serializers.SerializerMethodField()
     name = serializers.CharField(
         max_length=160,
@@ -196,34 +200,32 @@ class FamilySerializer(serializers.ModelSerializer):
             from apps.programs.models import ProgramMembership
             from apps.shifts.services import auto_scheduling_payload
 
-            # Main shelter's program wins; otherwise the family's
-            # first active program membership.
-            program = None
-            if obj.preferred_shelter_id:
-                program = obj.preferred_shelter.program
-            if program is None:
-                membership = obj.program_memberships.filter(
-                    status=ProgramMembership.Status.ACTIVE
-                ).select_related("program").order_by(
-                    "created_at").first()
-                program = membership.program if membership else None
+            # The family's first active program membership.
+            membership = obj.program_memberships.filter(
+                status=ProgramMembership.Status.ACTIVE
+            ).select_related("program").order_by(
+                "created_at").first()
+            program = membership.program if membership else None
             cache[obj.pk] = (auto_scheduling_payload(program, obj)
                              if program is not None else None)
         return cache[obj.pk]
 
-    def get_main_shelter_id(self, obj) -> str | None:
+    def get_mapped_shelter_ids(self, obj) -> list:
         auto = self._auto_payload(obj)
-        if auto is not None:
-            return auto["main_shelter_id"]
-        return (str(obj.preferred_shelter_id)
-                if obj.preferred_shelter_id else None)
+        return auto["mapped_shelter_ids"] if auto is not None else []
+
+    def get_mapped_shelter_names(self, obj) -> list:
+        auto = self._auto_payload(obj)
+        return auto["mapped_shelter_names"] if auto is not None else []
+
+    def get_main_shelter_id(self, obj) -> str | None:
+        return None  # deprecated, one release
 
     def get_main_shelter_name(self, obj) -> str | None:
-        auto = self._auto_payload(obj)
-        if auto is not None:
-            return auto["main_shelter_name"]
-        return (obj.preferred_shelter.name
-                if obj.preferred_shelter_id else None)
+        return None  # deprecated, one release
+
+    def get_preferred_shelter(self, obj) -> str | None:
+        return None  # deprecated, one release
 
     def get_auto_scheduling(self, obj) -> dict | None:
         return self._auto_payload(obj)
@@ -270,15 +272,15 @@ class FamilySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "needs_family_name", "home_address",
                   "zelle_handle", "venmo_handle", "paypal_handle",
                   "payment_display_name",
-                  "home_zip", "preferred_shelter", "main_shelter_id",
-                  "main_shelter_name", "auto_scheduling",
+                  "home_zip", "preferred_shelter",
+                  "mapped_shelter_ids", "mapped_shelter_names",
+                  "main_shelter_id", "main_shelter_name",
+                  "auto_scheduling",
                   "target_services_per_year", "is_demo", "is_active", "members",
                   "created_at", "updated_at"]
-        # preferred_shelter is the stored organizer-set main
-        # shelter: read-only here so a family can never set its
-        # own main shelter (organizer-only).
         read_only_fields = ["id", "needs_family_name", "is_demo",
                             "preferred_shelter",
+                            "mapped_shelter_ids", "mapped_shelter_names",
                             "main_shelter_id", "main_shelter_name",
                             "auto_scheduling",
                             "created_at", "updated_at"]
@@ -297,5 +299,7 @@ class FamilySerializer(serializers.ModelSerializer):
             data.pop("home_address", None)
             data.pop("home_zip", None)
             data.pop("auto_scheduling", None)
+            data.pop("mapped_shelter_ids", None)
+            data.pop("mapped_shelter_names", None)
             data["members"] = []
         return data

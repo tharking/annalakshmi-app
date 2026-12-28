@@ -18,7 +18,7 @@ class MemberInline(admin.TabularInline):
 
 @admin.register(Family)
 class FamilyAdmin(admin.ModelAdmin):
-    list_display = ["name", "preferred_shelter", "is_demo", "is_active"]
+    list_display = ["name", "is_demo", "is_active"]
     list_filter = ["is_demo", "is_active"]
     search_fields = ["name"]
     inlines = [MemberInline]

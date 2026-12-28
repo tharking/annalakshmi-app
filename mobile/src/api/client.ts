@@ -361,7 +361,8 @@ export const api = {
       `programs/${enc(slug)}/feed/${enc(String(eventId))}/`,
       { method: 'DELETE' }),
   /** Family turns its own auto-scheduling on/off, no organizer
-   * approval; mainShelterId picks the main shelter in-flow. */
+   * approval; nearbyShelterId selects a nearby shelter in-flow
+   * (it and its direct 10-mile neighbors get mapped). */
   /** Family profile WhatsApp toggle: on by default (sign-in /
    * welcome-no-opt-out); off stops program messages. */
   myWhatsAppMessages: (slug: string) =>
@@ -373,16 +374,19 @@ export const api = {
         method: 'POST', body: { enabled },
       }),
   setMyAutoScheduling: (slug: string, enabled: boolean,
-    mainShelterId?: Id) =>
+    nearbyShelterId?: Id) =>
     request<{
       detail?: string; auto_scheduling?: AutoSchedulingInfo;
-      main_shelter_id?: Id | null; main_shelter_name?: string | null;
+      mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
       offered_sunday?: OfferedSignup | null;
       offer_created?: boolean; offer_reason?: string | null;
       request_pending?: boolean;
     }>(`programs/${enc(slug)}/me/auto-scheduling/`, {
       method: 'POST', body: { enabled,
-        ...(mainShelterId ? { main_shelter_id: mainShelterId } : {}) },
+        // Alias sent during the backend transition so either
+        // contract maps the picked nearby shelter.
+        ...(nearbyShelterId ? { nearby_shelter_id: nearbyShelterId,
+          main_shelter_id: nearbyShelterId } : {}) },
     }),
 
   // --- Program volunteers. The members list is readable by the
@@ -405,7 +409,7 @@ export const api = {
     request<SupervisorFamily>(`programs/${enc(slug)}/members/${familyId}/`),
   updateProgramMember: (slug: string, familyId: Id, body: Partial<{
     name: string;
-    preferred_shelter_id: string | null; primary_name: string; primary_phone: string;
+    primary_name: string; primary_phone: string;
   }>) => request<SupervisorFamily>(
     `programs/${enc(slug)}/members/${familyId}/`, { method: 'PATCH', body }),
   /** Organizer family-members section: add/edit/remove members.
@@ -468,16 +472,18 @@ export const api = {
    * auto-scheduling level. Basis mandatory, audit-logged. Overriding
    * a STOP opt-out is 409 opted_out_cannot_override: only the
    * volunteer re-opts-in (START / confirm link / claim+consent). */
-  /** Choosing auto-scheduling also requires the main shelter:
-   * main_shelter_id is sent with status 'auto' and the response
-   * carries the Signup offered from it, when one was offered. */
+  /** Choosing auto-scheduling also requires a mapped shelter:
+   * nearby_shelter_id is sent with status 'auto' (the picked
+   * shelter and its direct 10-mile neighbors get mapped) and the
+   * response carries the Signup offered, when one was offered. */
   recordWhatsAppOptIn: (slug: string, familyId: Id,
-    status: RecordableOptInStatus, basis: string, mainShelterId?: Id) =>
+    status: RecordableOptInStatus, basis: string,
+    nearbyShelterId?: Id) =>
     request<{
       family_id: string; whatsapp_opt_in: WhatsAppOptIn;
       auto_scheduling?: AutoSchedulingInfo;
       offer_created?: boolean; offer_reason?: string | null;
-      main_shelter_id?: Id | null; main_shelter_name?: string | null;
+      mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
       offered_sunday?: OfferedSignup | null;
       next_offered_sunday?: OfferedSignup | null;
       last_successful_cooking_party_date?: string | null;
@@ -486,8 +492,11 @@ export const api = {
     }>(
       `programs/${enc(slug)}/members/${familyId}/whatsapp-opt-in/`,
       { method: 'POST', body: { status, basis,
-        ...(mainShelterId !== undefined && mainShelterId !== null
-          ? { main_shelter_id: mainShelterId } : {}) } }),
+        // Alias sent during the backend transition so either
+        // contract maps the picked nearby shelter.
+        ...(nearbyShelterId !== undefined && nearbyShelterId !== null
+          ? { nearby_shelter_id: nearbyShelterId,
+            main_shelter_id: nearbyShelterId } : {}) } }),
   duplicateReviews: (slug: string, status: 'open' | 'all' = 'open') =>
     list<DuplicatePhoneReview>(
       `programs/${enc(slug)}/duplicate-reviews/${qs({ status })}`),
@@ -595,24 +604,27 @@ export const api = {
   shelterVolunteers: (shelterId: Id) =>
     list<ShelterVolunteer>(`shelters/${shelterId}/volunteers/`),
   addShelterVolunteer: (shelterId: Id, body: {
-    family_id: Id; eligible?: boolean; preferred?: boolean; notes?: string;
+    family_id: Id; eligible?: boolean; notes?: string;
   }) => request<ShelterVolunteer>(`shelters/${shelterId}/volunteers/`,
     { method: 'POST', body }),
   updateShelterVolunteer: (shelterId: Id, familyId: Id, body: Partial<{
-    eligible: boolean; preferred: boolean; is_active: boolean; notes: string;
+    eligible: boolean; is_active: boolean; notes: string;
   }>) => request<ShelterVolunteer>(
     `shelters/${shelterId}/volunteers/${familyId}/`, { method: 'PATCH', body }),
   removeShelterVolunteer: (shelterId: Id, familyId: Id) =>
     request<unknown>(`shelters/${shelterId}/volunteers/${familyId}/`,
       { method: 'DELETE' }),
+  /** Joining maps the family to this shelter and every other
+   * active shelter within 10 miles of it; the response may list
+   * the mapped shelters. */
   joinShelter: (shelterId: Id) =>
     request<ShelterVolunteer>(`shelters/${shelterId}/join/`,
       { method: 'POST', body: {} }),
+  /** Leaving is per-shelter and sticks: auto-mapping never
+   * resurrects a shelter the family left. */
   leaveShelter: (shelterId: Id) =>
     request<{ detail?: string; shelter_id?: string;
-      main_shelter_cleared?: boolean;
-      main_shelter_id?: string | null;
-      main_shelter_name?: string | null }>(
+      mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[] }>(
       `shelters/${shelterId}/leave/`, { method: 'POST', body: {} }),
   shelterMenus: (shelterId: Id) =>
     list<ShelterMenuSelection>(`shelters/${shelterId}/menus/`),

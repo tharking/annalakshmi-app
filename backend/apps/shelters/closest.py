@@ -1,7 +1,9 @@
 """Family shelter picks + closest-by-ZIP (Phase 5).
 
-Picks are active eligible ShelterVolunteer rows. No picks + home ZIP
-=> closest shelter by coarse ZIP centroid to shelter coordinates.
+Picks are active eligible ShelterVolunteer rows (the nearby set:
+a picked shelter plus its direct 10-mile neighbors). No picks +
+home ZIP => closest shelter by coarse ZIP centroid to shelter
+coordinates, plus that shelter's direct 10-mile neighbors.
 No picks + no ZIP => no restriction (never starve invites).
 Home address is never geocoded; ZIP is never exposed to others.
 """
@@ -75,15 +77,23 @@ def closest_shelter(program, family):
 
 def serve_shelter_ids(program, family):
     """Shelter ids this family matches for invites, or None =
-    unrestricted (no picks, no usable ZIP). Picks win; else closest
-    by ZIP; else legacy main/preferred shelter if set."""
+    unrestricted (no picks, no usable ZIP). Picks win; else the
+    closest shelter by ZIP plus its direct 10-mile neighbors,
+    minus any shelter the family explicitly left or was made
+    ineligible for (a sticky leave is never undone by the ZIP
+    fallback)."""
     picks = picked_shelter_ids(program, family)
     if picks:
         return picks
     closest = closest_shelter(program, family)
-    if closest is not None:
-        return {closest.id}
-    preferred_id = getattr(family, "preferred_shelter_id", None)
-    if preferred_id and family.preferred_shelter.program_id == program.id:
-        return {preferred_id}
-    return None
+    if closest is None:
+        return None
+    from .models import ShelterVolunteer
+    from .nearby import nearby_shelters
+
+    ids = {s.id for s in nearby_shelters(closest)}
+    sticky = set(ShelterVolunteer.objects.filter(
+        family=family, shelter_id__in=ids).exclude(
+        is_active=True, eligible=True).values_list(
+        "shelter_id", flat=True))
+    return ids - sticky

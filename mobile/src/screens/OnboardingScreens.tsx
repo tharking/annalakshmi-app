@@ -80,8 +80,8 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
 
   // Signup never asks for a shelter and never joins one (a legacy
   // shelter slug in a signup link is ignored). Families can join
-  // shelters later from Home, Profile or My shelters; an organizer
-  // sets the main shelter for automatic offers.
+  // shelters later from Home, Profile or My shelters, selecting a
+  // nearby shelter there for automatic offers.
   const linkShelterSlug = pendingSignup.shelterSlug
     ?? onboardingResume?.shelterSlug;
 

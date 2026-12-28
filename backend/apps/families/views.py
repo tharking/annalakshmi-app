@@ -152,7 +152,8 @@ class FamilyCreateView(APIView):
                               "added_by": request.user})
                 # Legacy shelter_slug/shelter_id/preferred_shelter
                 # on signup are ignored: signup never maps a family
-                # to a shelter (organizer sets the main shelter).
+                # to a shelter (the family picks a nearby shelter
+                # later).
                 data = FamilySerializer(
                     existing, context={"request": request}).data
                 data["joined_program_slug"] = program.slug
@@ -176,8 +177,8 @@ class FamilyCreateView(APIView):
                      "code": "organizer_invite_required"}, status=403)
         # Signup never maps a family to a shelter: legacy
         # shelter_slug/shelter_id/preferred_shelter are accepted
-        # for compatibility and ignored. An organizer sets the
-        # main shelter when switching the family to auto-scheduling.
+        # for compatibility and ignored. The family picks a nearby
+        # shelter later.
         data = {k: v for k, v in request.data.items()
                 if k not in ("program_slug", "shelter_slug",
                              "shelter_id", "preferred_shelter")}

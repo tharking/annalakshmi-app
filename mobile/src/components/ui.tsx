@@ -267,7 +267,7 @@ export function statusTone(label: string): ChipTone {
   if (/needs a family|needs attention|needs a check|unassigned|open roles|looking for/.test(l)) return 'needs';
   if (/waiting|not confirmed|not set|pending|asked/.test(l)) return 'waiting';
   if (/cook confirmed|driver confirmed|partial/.test(l)) return 'partial';
-  if (/confirmed|on track|joined|completed|approved|last used|on this shelter|main shelter|^on$/.test(l)) return 'confirmed';
+  if (/confirmed|on track|joined|completed|approved|last used|on this shelter|^on$/.test(l)) return 'confirmed';
   if (/platinum|gold|silver|award/.test(l)) return 'award';
   return 'neutral';
 }
@@ -404,9 +404,10 @@ export function IconLabel({ icon, label }: {
 /** Shelter radio list, minimal: search + first five, show-all on
  * demand, so signup is not a wall of shelters before the form.
  * The selected shelter always stays visible. */
-export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
+export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote, label = 'Shelter' }: {
   shelters: Shelter[]; selectedId?: Shelter['id'];
   onSelect: (s: Shelter) => void; offlineNote?: boolean;
+  label?: string;
 }) {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -415,12 +416,14 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
     || s.name.toLowerCase().includes(q)
     || (s.city ?? '').toLowerCase().includes(q));
   const visible = showAll || q ? matches : matches.slice(0, 5);
-  const selected = shelters.find((s) => s.id === selectedId);
-  const rows = selected && !visible.some((s) => s.id === selected.id)
+  const selected = shelters.find(
+    (s) => String(s.id) === String(selectedId));
+  const rows = selected && !visible.some(
+    (s) => String(s.id) === String(selected.id))
     ? [selected, ...visible] : visible;
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>Shelter</Text>
+      <Text style={styles.label}>{label}</Text>
       {offlineNote ? <Text style={styles.warning}>
         Could not reach the server, so this is the starting shelter list. Your choice is confirmed when you are back online.
       </Text> : null}
@@ -433,8 +436,11 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
       {rows.map((s) => (
         <Pressable key={String(s.id)} onPress={() => onSelect(s)} accessibilityRole="radio"
           accessibilityLabel={s.city ? `${s.name}, ${s.city}` : s.name}
-          accessibilityState={{ selected: s.id === selectedId }}
-          style={[styles.shelterRow, s.id === selectedId && styles.shelterSelected]}>
+          accessibilityState={{
+            selected: String(s.id) === String(selectedId) }}
+          style={[styles.shelterRow,
+            String(s.id) === String(selectedId)
+            && styles.shelterSelected]}>
           <Text style={typography.body}>{s.name}</Text>
           {s.city ? <Text style={typography.small}>{s.city}</Text> : null}
         </Pressable>

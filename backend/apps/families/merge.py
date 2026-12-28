@@ -18,7 +18,7 @@ from django.db import IntegrityError, transaction
 
 from .models import Consent, Family, FamilyMember
 
-_FILL_FIELDS = ("home_address", "preferred_shelter")
+_FILL_FIELDS = ("home_address",)
 _MEMBER_FILL = ("name", "phone", "whatsapp_id")
 
 

@@ -335,8 +335,8 @@ def _welcome_batch_state(program, family):
 def opt_in_payload(program, family):
     """Supervisor-visible opt-in fields for volunteer lists.
 
-    Also carries the auto-scheduling state (mode, organizer-set main
-    shelter, currently offered Signup, last-service date (no eligibility wait))
+    Also carries the auto-scheduling state (mode, mapped
+    shelters, currently offered Signup, last-service date (no eligibility wait))
     so organizer detail and the auto/manual endpoint read one shape.
     """
     from apps.shifts.services import auto_scheduling_payload
@@ -436,14 +436,13 @@ def set_auto_scheduling_opt_out(program, family, opted_out, source,
     """Scheduling toggle, timestamped + audited.
 
     Auto-scheduling is off by default. An organizer action
-    (source="supervisor_record", with a main shelter) or the
-    family itself (source="family_self", only when an
-    organizer-set main shelter already exists; enforced by the
-    endpoint) enables it. A volunteer YES/START
+    (source="supervisor_record") or the family itself
+    (source="family_self"; at least one mapped shelter, enforced
+    by the endpoint) enables it. A volunteer YES/START
     (opted_out=False, inbound source) only clears a MANUAL
     opt-out; it never enables auto-scheduling. opted_out=True
     (MANUAL reply, organizer off, or family off) disables it
-    and clears any pending main-shelter request. Never touches
+    and clears any pending auto-scheduling request. Never touches
     WhatsApp opt-in status or program membership.
     """
     record = get_opt_in(program, family)
@@ -491,7 +490,7 @@ def set_auto_scheduling_opt_out(program, family, opted_out, source,
 
 def request_auto_scheduling(program, family, recorded_by=None):
     """Record a family's request to turn auto-scheduling on when
-    no organizer-set main shelter exists yet. Idempotent: a
+    it has no mapped shelter yet. Idempotent: a
     repeat request keeps the original timestamp and writes no
     second audit event. Does not enable auto-scheduling."""
     record = get_opt_in(program, family)
@@ -509,9 +508,9 @@ def request_auto_scheduling(program, family, recorded_by=None):
         WhatsAppOptInEvent.objects.create(
             opt_in=record, kind=WhatsAppOptInEvent.Kind.SCHEDULING,
             from_status="manual_only",
-            to_status="requested_main_shelter",
-            basis="Family asked an organizer to set a main shelter "
-                  "so auto-scheduling can be turned on",
+            to_status="requested_auto_scheduling",
+            basis="Family asked to turn on auto-scheduling "
+                  "before picking a nearby shelter",
             source="family_self", recorded_by=recorded_by)
     return record
 

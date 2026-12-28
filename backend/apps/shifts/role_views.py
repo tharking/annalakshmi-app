@@ -473,7 +473,7 @@ class MyApplicationsView(APIView):
         rows = list(qs)
         from .fairness import fairness_for_families
 
-        # Own fairness; prefers_this_shelter is per-Signup shelter
+        # Own fairness; mapped_here is per-Signup shelter
         # and recomputed by the serializer against each row's
         # shelter, so the bulk stats map is safe to reuse.
         context = {"request": request, "fairness_by_family":
