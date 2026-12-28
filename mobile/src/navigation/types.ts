@@ -9,6 +9,8 @@ export type SignupParams = {
 export type AuthStackParamList = {
   /** Generic invite link landing (Phase 4): public, no login. */
   InviteLanding: { token: string };
+  /** Family-group invite landing: public, no login. */
+  FamilyInviteLanding: { token: string };
   PublicSignup: SignupParams | undefined;
   SignIn: SignupParams | undefined;
   /** devCode: demo OTP from the API, only ever set in __DEV__ builds
@@ -20,7 +22,10 @@ export type AuthStackParamList = {
  * no shelter-pick step in signup: families join shelters later
  * from Home, Profile or My shelters. */
 export type OnboardingStackParamList = {
+  /** Server-state onboarding wizard (name/confirm/program/family). */
+  OnboardingWizard: undefined;
   InviteLanding: { token: string };
+  FamilyInviteLanding: { token: string };
   JoinProgram: undefined;
   FamilyRegistration: undefined;
   AddMembers: undefined;
@@ -29,6 +34,7 @@ export type OnboardingStackParamList = {
 export type MainStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList> | undefined;
   InviteLanding: { token: string };
+  FamilyInviteLanding: { token: string };
   ProgramSelect: undefined;
   PartyDetail: { partyId: Id };
   Notifications: undefined;

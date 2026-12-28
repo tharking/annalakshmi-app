@@ -31,6 +31,9 @@ import {
 import { SimulationLinksScreen } from '../screens/SimulationScreens';
 import { InviteLandingScreen } from '../screens/InviteLinkScreens';
 import {
+  FamilyInviteLandingScreen, OnboardingWizardScreen,
+} from '../screens/OnboardingWizardScreens';
+import {
   FamilyCleanupScreen, HistoryImportScreen,
 } from '../screens/OrganizerToolsScreens';
 import {
@@ -44,7 +47,8 @@ import { flushTelemetry, trackScreenView } from '../utils/telemetry';
 import { colors, fonts } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 import {
-  inviteTokenFromWebUrl, parseInviteToken,
+  familyInviteTokenFromWebUrl, inviteTokenFromWebUrl,
+  parseFamilyInviteToken, parseInviteToken,
 } from '../utils/inviteLink';
 import {
   replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
@@ -87,6 +91,9 @@ const linking: LinkingOptions<ParamListBase> = {
   prefixes: ['annalakshmi://', ...(webOrigin ? [webOrigin] : [])],
   config: {
     screens: {
+      // Family invite first: invite/family/<token> must not be
+      // read as a Signup invite with token "family".
+      FamilyInviteLanding: 'invite/family/:token',
       InviteLanding: 'invite/:token',
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
       SignIn: 'signin', OtpVerify: 'verify',
@@ -178,8 +185,13 @@ export function RootNavigator() {
     user, restoring, hasAnyRole, rolePrograms, programChosen,
     finishOnboarding, setPendingSignup, pendingSignup,
     pendingInvite, setPendingInvite,
+    pendingFamilyInvite, setPendingFamilyInvite,
+    onboarding, onboardingDeferred, onboardingWizardRequested,
+    resumeOnboardingWizard,
   } = useAuth();
   const routedInviteToken = React.useRef<string | undefined>(
+    undefined);
+  const routedFamilyInviteToken = React.useRef<string | undefined>(
     undefined);
   // A signed-in user opening a signup link keeps the pending join:
   // parse the web pathname once and surface it on Home to join or
@@ -199,6 +211,10 @@ export function RootNavigator() {
     const inviteToken = inviteTokenFromWebUrl();
     if (inviteToken && inviteToken !== pendingInvite?.token) {
       setPendingInvite({ token: inviteToken });
+    }
+    const familyToken = familyInviteTokenFromWebUrl();
+    if (familyToken && familyToken !== pendingFamilyInvite?.token) {
+      setPendingFamilyInvite({ token: familyToken });
     }
     // Once on mount only: the URL does not change under us.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,6 +236,11 @@ export function RootNavigator() {
   });
   React.useEffect(() => {
     const capture = (url?: string | null) => {
+      const familyToken = parseFamilyInviteToken(url);
+      if (familyToken) {
+        setPendingFamilyInvite({ token: familyToken });
+        return;
+      }
       const token = parseInviteToken(url);
       if (token) setPendingInvite({ token });
     };
@@ -233,17 +254,43 @@ export function RootNavigator() {
   // main app is up (existing volunteer one-tap, or a new
   // volunteer right after onboarding finishes). During
   // onboarding it simply waits in pendingInvite.
+  // A required confirmation (e.g. existing number logging into
+  // its family) surfaces even when nothing else blocks.
+  const showWizard = Boolean(user && onboarding
+    && !onboardingDeferred
+    && (onboarding.blocking || onboardingWizardRequested
+      || onboarding.confirmation?.required
+      || onboarding.next_step === 'confirm_context'));
   React.useEffect(() => {
+    // While the wizard is up, a Signup invite is onboarding
+    // context (confirm before joining), not a direct redeem.
+    if (showWizard) return;
     if (!user || !hasAnyRole || !pendingInvite?.token) return;
     if (routedInviteToken.current === pendingInvite.token) return;
     if (!navigationRef.isReady()) return;
     routedInviteToken.current = pendingInvite.token;
     navigationRef.navigate('InviteLanding',
       { token: pendingInvite.token });
-  }, [user, hasAnyRole, pendingInvite]);
+  }, [user, hasAnyRole, pendingInvite, showWizard]);
   React.useEffect(() => {
     if (!pendingInvite) routedInviteToken.current = undefined;
   }, [pendingInvite]);
+  // A family invite opened while signed in goes through the
+  // wizard confirmation, even for a complete account. Once per
+  // token, so "Not now" is not overridden by this effect.
+  React.useEffect(() => {
+    if (!user || !onboarding || !pendingFamilyInvite?.token) return;
+    if (routedFamilyInviteToken.current
+      === pendingFamilyInvite.token) return;
+    routedFamilyInviteToken.current = pendingFamilyInvite.token;
+    if (!onboarding.blocking) resumeOnboardingWizard();
+  }, [user, onboarding, pendingFamilyInvite,
+    resumeOnboardingWizard]);
+  React.useEffect(() => {
+    if (!pendingFamilyInvite) {
+      routedFamilyInviteToken.current = undefined;
+    }
+  }, [pendingFamilyInvite]);
   React.useEffect(() => {
     // Never prompt on sign-in: only re-register an already-granted
     // device. The prompt lives behind the Push toggle.
@@ -286,16 +333,37 @@ export function RootNavigator() {
       {!user ? (
         <AuthStack.Navigator screenOptions={headerOptions} initialRouteName="PublicSignup">
           <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi', headerShown: false }} />
+          <AuthStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group', headerShown: false }} />
           <AuthStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup', headerShown: false }} />
           <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Continue', headerShown: false }} />
           <AuthStack.Screen name="OtpVerify" component={OtpVerifyScreen} options={{ title: 'WhatsApp code', headerShown: false }} />
         </AuthStack.Navigator>
+      ) : showWizard ? (
+        <OnboardingStack.Navigator screenOptions={headerOptions} initialRouteName="OnboardingWizard">
+          <OnboardingStack.Screen name="OnboardingWizard" component={OnboardingWizardScreen} options={{ title: 'Welcome to Annalakshmi', headerShown: false }} />
+          <OnboardingStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group' }} />
+          <OnboardingStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
+          <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
+            {() => <JoinProgramScreen onFinish={finishOnboarding} />}
+          </OnboardingStack.Screen>
+          <OnboardingStack.Screen name="FamilyRegistration" options={{ title: 'Your family' }}>
+            {({ navigation }) => (
+              <FamilyRegistrationScreen navigation={navigation}
+                onFinish={finishOnboarding} />)}
+          </OnboardingStack.Screen>
+          <OnboardingStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
+            {() => <AddMembersScreen onDone={finishOnboarding} />}
+          </OnboardingStack.Screen>
+        </OnboardingStack.Navigator>
       ) : needsProgramSelection ? (
         <MainStack.Navigator screenOptions={headerOptions}>
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen}
             options={{ title: 'Choose where you serve' }} />
         </MainStack.Navigator>
-      ) : !hasAnyRole ? (
+      ) : !hasAnyRole && !onboarding ? (
+        // Legacy join flow only when the backend has no onboarding
+        // state yet. With state, skipped/pending/complete users
+        // reach Home (alert + Profile resume), never a wall.
         <OnboardingStack.Navigator screenOptions={headerOptions} initialRouteName="JoinProgram">
           <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
             {() => <JoinProgramScreen onFinish={finishOnboarding} />}
@@ -316,6 +384,7 @@ export function RootNavigator() {
         <MainStack.Navigator screenOptions={headerOptions} initialRouteName="Tabs">
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
           <MainStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
+          <MainStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group' }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
