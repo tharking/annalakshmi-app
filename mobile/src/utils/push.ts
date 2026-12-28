@@ -31,7 +31,8 @@ export type PushRegistrationResult =
   | 'not_granted' // silent path: permission not granted, not asked
   | 'denied' // asked just now, person said no (can ask again)
   | 'opted_out' // in-app push preference off; not asked/registered
-  | 'already_asked' // default prompt already shown on this device
+  | 'already_asked' // education/prompt already answered here
+  | 'education_declined' // chose Not now; OS was not asked
   | 'preference_error' // could not read preference; not asked
   | 'settings' // permission off at OS level; fix in phone settings
   | 'token_error' // Expo could not issue a push token
@@ -77,8 +78,8 @@ export async function pushPermissionStep(): Promise<PermissionStep> {
 }
 
 /** Register this device for push. `prompt` is true from the
- * explicit Push toggle tap, or from the one-time default-on
- * prompt after sign-in/onboarding (ensurePushOnByDefault). */
+ * explicit Push toggle tap, or from Allow on the post-onboarding
+ * education screen (completePushEducation). */
 export async function registerForPushNotifications(
   options?: { prompt?: boolean },
 ): Promise<PushRegistrationResult> {
@@ -127,19 +128,22 @@ export async function registerForPushNotifications(
 const pushDefaultPromptedKey = (userId: string | number) =>
   `annalakshmi.pushDefaultPrompted.${userId}`;
 
+export type PushDefaultPreparation =
+  | PushRegistrationResult
+  | 'education'; // show education; do not prompt the OS yet
+
 /** Push ON by default (Kamal, Dec 28 2026). Called once the
  * signed-in app is past onboarding. The saved preference
  * defaults true on the backend; only an explicit toggle-off
  * makes it false, and that opt-out is never prompted over.
- * If permission is still undetermined, show the OS prompt once
- * per user on this device and remember that we asked, so an OS
- * denial is respected on later launches (the Push toggle on
- * Notifications can still ask again). A denial never rewrites
- * the saved preference: allowing notifications later in phone
- * settings turns push on without touching the toggle. */
-export async function ensurePushOnByDefault(
+ * Already-granted devices register silently. If permission is
+ * still undetermined, return 'education' so the app can explain
+ * Signup changes and serving-meal invites before any OS prompt.
+ * Nothing is marked yet: if the app is killed on the education
+ * screen, it can be shown again next launch. */
+export async function preparePushOnByDefault(
   userId: string | number,
-): Promise<PushRegistrationResult> {
+): Promise<PushDefaultPreparation> {
   const finish = (result: PushRegistrationResult) => {
     trackEvent('push_registration', { status: result, source: 'default' });
     return result;
@@ -166,9 +170,27 @@ export async function ensurePushOnByDefault(
   if (action === 'register') {
     return registerForPushNotifications({ prompt: false });
   }
-  // Mark before prompting: if the app is killed mid-prompt we
-  // still do not nag on the next launch.
-  await storage.setItemAsync(promptedKey, '1');
+  return 'education';
+}
+
+/** Finish the education screen. Either choice is remembered
+ * per user/device so launch never nags. Not now does not ask
+ * the OS and does not rewrite the saved preference as an
+ * opt-out; the Push toggle can still ask later. Allow marks
+ * before prompting, so an app kill mid-prompt does not nag.
+ * An OS denial likewise leaves the preference on: allowing
+ * notifications later in phone settings turns push on. */
+export async function completePushEducation(
+  userId: string | number,
+  allow: boolean,
+): Promise<PushRegistrationResult> {
+  await storage.setItemAsync(pushDefaultPromptedKey(userId), '1');
+  if (!allow) {
+    trackEvent('push_registration', {
+      status: 'education_declined', source: 'education',
+    });
+    return 'education_declined';
+  }
   return registerForPushNotifications({ prompt: true });
 }
 

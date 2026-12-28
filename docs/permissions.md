@@ -4,9 +4,11 @@ Rule: **camera/photos are just-in-time** — a system prompt
 appears only after the person taps the action that needs it,
 with the reason on that screen first. **Push is ON by default**
 (Kamal, Dec 28 2026): the saved preference defaults true and
-the OS notification prompt is shown once after
-sign-in/onboarding, unless the person turned push off in the
-app or already answered the prompt on that device. An OS
+after onboarding an education screen explains Signup changes
+and invites to help serving meals; only Allow shows the OS
+notification prompt, once per user/device, unless the person
+turned push off in the app or already answered on that device.
+Not now does not ask the OS or become an in-app opt-out. An OS
 denial is respected (no re-prompt on launch, and it is not
 rewritten as an in-app opt-out; allowing notifications in
 phone settings later turns push on). If they say no, the app
@@ -16,7 +18,7 @@ settings** plus a check-again action.
 
 | Permission | When asked | Why | If denied |
 | --- | --- | --- | --- |
-| Notifications (push) | Once after sign-in/onboarding (preference ON by default), or turning the Push toggle on | Signup offers/reminders on the phone, same buttons as WhatsApp | WhatsApp + in-app inbox unchanged; not re-asked on launch; Settings recovery shown; preference stays on |
+| Notifications (push) | Education screen once after onboarding (preference ON by default); OS prompt only on Allow, or turning the Push toggle on | Changes to your Signup, invites to help serving meals, reminders | Not now/OS denial: WhatsApp + in-app inbox unchanged; not re-asked on launch; Settings recovery shown; preference stays on |
 | Camera | Tapping **Take photo** on Upload photos | Cook-together pictures for the thank-you post | Pick pictures already taken; Settings recovery shown |
 | Photos | Only if the system picker refuses (older OS). Current iOS/Android system pickers need no broad library permission, so picking usually asks nothing | Choosing exactly the pictures to upload | Settings recovery shown; nothing else in the library is ever read |
 | Files (CSV import) | Never as a permission: the system document picker / browser file chooser hands over only the chosen file | Organizer volunteer/history import | Paste CSV instead |
@@ -32,11 +34,14 @@ settings** plus a check-again action.
 - `mobile/src/utils/permissions.ts` — camera/photos requests and
   `openAppSettings()` recovery.
 - `mobile/src/utils/push.ts` — push registration.
-  `ensurePushOnByDefault(userId)` runs once past onboarding: it
+  `preparePushOnByDefault(userId)` runs once past onboarding: it
   reads the saved preference (default true), re-registers an
-  already-granted device, or shows the one-time OS prompt and
-  remembers it per user/device. Opt-out, a previous prompt, and
-  a final OS denial are all respected without prompting.
+  already-granted device, or returns `education` without asking
+  the OS. The modal in `NotificationScreens.tsx` explains the
+  value; `completePushEducation(userId, allow)` remembers either
+  choice per user/device and only Allow shows the OS prompt.
+  Opt-out, a previous answer, and a final OS denial are all
+  respected without prompting.
   `{ prompt: true }` is also called from the Push toggle tap.
 - `mobile/app.config.ts` — iOS purpose strings
   (`cameraPermission`, `photosPermission`,

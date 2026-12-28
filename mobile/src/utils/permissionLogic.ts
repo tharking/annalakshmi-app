@@ -4,13 +4,15 @@
  * Camera/photos are just-in-time: a system prompt is only shown
  * after the person taps the action that needs it (Take photo,
  * Pick pictures). Push is ON by default (Kamal, Dec 28 2026):
- * the preference defaults true and the OS prompt is shown once,
- * after sign-in/onboarding, unless the person opted out in the
- * app or already answered the prompt on this device. An OS
- * denial is respected (never re-prompted on launch, never
- * rewritten as an in-app opt-out); the Push toggle can ask again.
- * When the OS will not ask again, the only honest next step is
- * Settings, with the in-app alternative still offered. */
+ * the preference defaults true. After onboarding, an education
+ * screen explains why before the OS prompt; only its Allow
+ * button shows that prompt, once per user/device. It is skipped
+ * if the person opted out in the app or already answered on
+ * this device. Not now and an OS denial are respected (never
+ * re-prompted on launch, never rewritten as an in-app opt-out);
+ * the Push toggle can ask again. When the OS will not ask
+ * again, the only honest next step is Settings, with the
+ * in-app alternative still offered. */
 
 export type PermissionKind = 'notifications' | 'camera' | 'photos';
 
@@ -44,7 +46,7 @@ export function nextPermissionStep(
 
 export type PushDefaultAction =
   | 'register'     // permission granted: save/refresh the token
-  | 'prompt'       // show the one-time default-on OS prompt
+  | 'educate'      // show education; Allow then shows OS prompt
   | 'opted_out'    // in-app preference off: never prompt/register
   | 'already_asked' // prompted before on this device: do not nag
   | 'settings'     // OS denial is final: Settings is the only fix
@@ -62,8 +64,29 @@ export function pushDefaultAction(input: {
   if (input.step === 'granted') return 'register';
   if (input.step === 'unsupported') return 'unsupported';
   if (input.step === 'settings') return 'settings';
-  return input.alreadyPrompted ? 'already_asked' : 'prompt';
+  return input.alreadyPrompted ? 'already_asked' : 'educate';
 }
+
+/** Post-onboarding push education, shown before the OS prompt.
+ * Kamal, Dec 28 2026: explain Signup changes and invites to
+ * help serving meals first; Allow is the only path to the
+ * system prompt, Not now leaves WhatsApp/inbox working. */
+export const PUSH_EDUCATION = {
+  title: 'Stay in the loop',
+  body: 'Allow notifications and we will let you know about '
+    + 'changes to your Signup and invites to help with '
+    + 'serving meals.',
+  points: [
+    'Changes to your Signup',
+    'Invites to help cook or deliver meals',
+    'Reminders before you serve',
+  ],
+  footer: 'You can change this anytime in Notifications. '
+    + 'WhatsApp and your in-app inbox still work if you '
+    + 'choose Not now.',
+  allow: 'Allow',
+  notNow: 'Not now',
+} as const;
 
 /** Why we ask, shown on the screen before the system prompt. Plain
  * words, one sentence, what happens if they say no. */

@@ -31,10 +31,12 @@ of the same event to the same recipient sends nothing twice.
 - **Push is ON by default, separate from WhatsApp** (Kamal,
   Dec 28 2026; see [permissions.md](permissions.md)). The inbox
   always exists; `AppNotificationPreference.push_enabled`
-  defaults true and gates push only. After sign-in/onboarding
-  the app shows the OS prompt once per user/device unless the
-  preference was turned off in the app; an OS denial is
-  respected and never rewritten as an opt-out. Turning
+  defaults true and gates push only. After onboarding the app
+  shows an education screen about Signup changes and invites
+  to help serving meals; only Allow shows the OS prompt, once
+  per user/device, unless the preference was turned off in the
+  app. Not now and an OS denial are respected and never
+  rewritten as an opt-out. Turning
   WhatsApp off never turns push on, or vice versa.
 - **Test (555) numbers** get the inbox, never an external push,
   and never a real WhatsApp send (console dev log locally).
