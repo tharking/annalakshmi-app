@@ -17,6 +17,10 @@ class Family(TimeStampedUUIDModel):
     # no shelters picked. Never geocode home_address, never expose
     # ZIP to other volunteers.
     home_zip = models.CharField(max_length=5, blank=True)
+    # Retired main-shelter storage: families map to nearby shelters
+    # via ShelterVolunteer rows instead. Kept (always null, cleared
+    # by the nearby backfill migration) for one release; drop in a
+    # follow-up migration. Nothing reads or writes it any more.
     preferred_shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
                                           on_delete=models.SET_NULL, related_name="preferred_by")
     target_services_per_year = models.PositiveSmallIntegerField(default=3)

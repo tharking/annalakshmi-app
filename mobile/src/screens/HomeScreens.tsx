@@ -12,7 +12,7 @@ import {
   HeroCard, Loading, Notice, Screen, TextLink,
 } from '../components/ui';
 import {
-  AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
+  AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
 } from '../components/guardrails';
 import { NotificationBell } from '../components/NotificationBell';
 import { SewaFeed, type SewaFeedHandle } from '../components/SewaFeed';
@@ -236,10 +236,9 @@ const stillOpenToAsk = (date: string, startTime?: string | null) => {
 };
 
 function VolunteerSection({ vol, reload, joinedShelterNames,
-  mainShelterName, mainShelterId, programSlug, organizerView = false }: {
+  programSlug, organizerView = false }: {
   vol: HomeVolunteer; reload: () => void;
-  joinedShelterNames: string[]; mainShelterName?: string;
-  mainShelterId?: string;
+  joinedShelterNames: string[];
   programSlug?: string; organizerView?: boolean;
 }) {
   const navigation = useNav();
@@ -265,9 +264,9 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
   };
   return (
     <>
-      {/* Joining a shelter is the family's choice. The family
-          can turn auto-scheduling on/off here; only an
-          organizer sets the main shelter. */}
+      {/* Joining a shelter is the family's choice: select a
+          nearby shelter and its 10-mile neighbors are mapped
+          too. The family turns auto-scheduling on/off here. */}
       {(vol.waiting_for_pics_items ?? []).filter((w) => String(w.date) <= localTodayISO()).map((w) => {
         const shared = picsSharedLine(w.consented_photo_count);
         return (
@@ -499,10 +498,6 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       {!vol.auto_scheduling?.auto_scheduling_enabled ? (
       <AutoSchedulingStatusCard
         info={vol.auto_scheduling}
-        mainShelterName={mainShelterName
-          ?? mainShelterOf(vol.auto_scheduling).name}
-        mainShelterId={mainShelterId
-          ?? mainShelterOf(vol.auto_scheduling).id}
         joinedShelterNames={joinedShelterNames}
         lastCookingPartyDate={lastSuccessfulCookingPartyDate({
           fallback: vol.auto_scheduling
@@ -596,8 +591,6 @@ export function HomeScreen() {
   const joinedMappings = (mappings.data ?? [])
     .filter((m) => m.joined ?? m.is_active);
   const joinedShelters = joinedMappings.length;
-  const mainMapping = joinedMappings.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
   const needsFamilyName = Boolean(
     user?.profile_setup_reasons?.includes('family_name')
     || family.data?.needs_family_name
@@ -975,15 +968,12 @@ export function HomeScreen() {
                 organizerView={organizerView}
                 programSlug={slug}
                 joinedShelterNames={joinedMappings.map(
-                  (m) => m.shelter_name)}
-                mainShelterName={mainMapping?.shelter_name}
-                mainShelterId={mainMapping
-                  ? String(mainMapping.shelter_id) : undefined} />
+                  (m) => m.shelter_name)} />
             ) : null}
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
                 message={hasFamily
-                  ? 'Join a shelter to serve there, or pick an open Signup yourself. Your family picks its main shelter for automatic Signup offers.'
+                  ? 'Select a nearby shelter to serve there, or pick an open Signup yourself. Your family will also be mapped to other nearby shelters within 10 miles.'
                   : 'Add your family to volunteer.'}
                 actionTitle={hasFamily ? 'Join a shelter' : 'Add your family'}
                 onAction={() => navigation.navigate(

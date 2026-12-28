@@ -82,7 +82,8 @@ export function groupOffers(offers: Offer[]): OfferGroup[] {
     pushUnique(group.statuses, offer.status);
     if (!shift) continue;
 
-    // Primary shelter first, then its linked shelters, then any
+    // First shelter of the grouped Signup, then its linked
+    // shelters, then any
     // shelter named by a folded-in linked offer.
     const isPrimary = shift.is_primary
       || (primaryId !== undefined && primaryId !== null

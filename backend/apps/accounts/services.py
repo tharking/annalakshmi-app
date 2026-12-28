@@ -320,8 +320,8 @@ def _join_program_from_signup(user, program, shelter_slug=None):
     program's membership to the SAME family, preserving history in
     every other program. Signup never maps the family to a shelter:
     a legacy shelter_slug is accepted for compatibility and ignored
-    (no shelter mapping, no preferred shelter change; an organizer
-    sets the main shelter for auto-scheduling). No family yet ->
+    (no shelter mapping; the family picks a nearby shelter
+    later). No family yet ->
     no-op (family registration with program_slug creates the
     membership)."""
     from apps.core.permissions import get_user_family

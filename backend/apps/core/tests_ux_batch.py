@@ -45,8 +45,8 @@ class UxBatchBase(AnnalakshmiAPITestCase):
         self.host, _ = make_family(
             "Host Family", phone=self.host_user.phone,
             user=self.host_user)
-        self.host.preferred_shelter = self.shelter
-        self.host.save(update_fields=["preferred_shelter"])
+        ShelterVolunteer.objects.create(
+            shelter=self.shelter, family=self.host)
         join_program(self.host, self.program)
         self.fresh_user = User.objects.create_user(
             phone="+14255550303", name="Fresh")
@@ -80,13 +80,15 @@ class FairnessAtAssignTests(UxBatchBase):
         self.assertEqual(host["days_since_last_served"], 30)
         self.assertFalse(host["never_served"])
         self.assertNotIn("distance", host)
+        self.assertTrue(host["mapped_here"])
+        # Deprecated alias mirrors mapped_here for one release.
         self.assertTrue(host["prefers_this_shelter"])
         fresh = rows["Fresh Family"]["fairness"]
         self.assertEqual(fresh["services_last_12m"], 0)
         self.assertIsNone(fresh["last_served"])
         self.assertTrue(fresh["never_served"])
         self.assertNotIn("distance", fresh)
-        self.assertFalse(fresh["prefers_this_shelter"])
+        self.assertFalse(fresh["mapped_here"])
 
     def test_members_pool_without_shelter_and_bad_shelter(self):
         auth(self.client, self.organizer)
@@ -94,7 +96,7 @@ class FairnessAtAssignTests(UxBatchBase):
             f"/api/v1/programs/{self.program.slug}/members/")
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("distance", resp.data[0]["fairness"])
-        self.assertFalse(resp.data[0]["fairness"]["prefers_this_shelter"])
+        self.assertFalse(resp.data[0]["fairness"]["mapped_here"])
         resp = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/?shelter=nope")
         self.assertEqual(resp.status_code, 400)
@@ -103,21 +105,20 @@ class FairnessAtAssignTests(UxBatchBase):
         shift = Shift.objects.create(
             shelter=self.shelter, date=self.today + timedelta(days=7))
         ShiftApplication.objects.create(shift=shift, family=self.fresh)
-        ShelterVolunteer.objects.create(
-            shelter=self.shelter, family=self.host, preferred=True)
+        # Host is mapped to the shelter (setUp).
         auth(self.client, self.organizer)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/applications/")
         self.assertEqual(resp.status_code, 200, resp.data)
         fairness = resp.data[0]["fairness"]
         self.assertTrue(fairness["never_served"])
         self.assertNotIn("distance", fairness)
-        self.assertFalse(fairness["prefers_this_shelter"])
+        self.assertFalse(fairness["mapped_here"])
         resp = self.client.get(
             f"/api/v1/shelters/{self.shelter.id}/volunteers/")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(resp.data[0]["fairness"]["services_last_12m"], 2)
         self.assertNotIn("distance", resp.data[0]["fairness"])
-        self.assertTrue(resp.data[0]["fairness"]["prefers_this_shelter"])
+        self.assertTrue(resp.data[0]["fairness"]["mapped_here"])
         self.assertNotIn("family_area", resp.data[0])
 
 
@@ -254,8 +255,7 @@ class ReadyWaitingQueueTests(UxBatchBase):
 class VolunteerCountsOwnHiddenTests(UxBatchBase):
     def setUp(self):
         super().setUp()
-        ShelterVolunteer.objects.create(
-            shelter=self.shelter, family=self.host)
+        # Host mapped to Bellevue in base setUp.
         ShelterVolunteer.objects.create(
             shelter=self.shelter, family=self.fresh, eligible=False)
         ShelterVolunteer.objects.create(
@@ -406,10 +406,9 @@ class GenerateOfferReportTests(UxBatchBase):
                          "unknown")
 
     def test_mapped_family_no_ranking_boost(self):
-        # Phase 2 deleted mapped/preferred boosts: host mapped but
+        # No mapped ranking boost: host mapped but
         # served twice; fresh unmapped never served wins stale-first.
-        ShelterVolunteer.objects.create(
-            shelter=self.shelter, family=self.host, eligible=True)
+        # (Host mapping created in setUp.)
         from apps.communications.models import WhatsAppOptIn
         for fam in (self.host, self.fresh):
             WhatsAppOptIn.objects.create(

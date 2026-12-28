@@ -303,14 +303,20 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   counts as the introduction: the first shift message does not
   repeat it.
 - **Auto-scheduling off by default** (Kamal, Dec 22 2026): every
-  volunteer starts with auto-scheduling off. An organizer
-  (whatsapp-opt-in `auto` + main shelter, basis recorded) or the
-  family itself (`POST programs/<slug>/me/auto-scheduling/`
-  `{enabled: true}`) explicitly enables it; only then are
-  Signups offered automatically. The family can turn it off any
-  time. No organizer approval (Dec 25 2026): with no main
-  shelter yet the family picks one in the same flow
-  (`main_shelter_id`). Blocked families get no offers and
+  volunteer starts with auto-scheduling off. There is no main
+  shelter (Dec 28 2026): selecting a nearby shelter maps the
+  family to it plus every active shelter within a direct
+  10-mile radius, and a new shelter auto-attaches families
+  serving nearby shelters. An organizer (whatsapp-opt-in `auto`,
+  basis recorded) or the family itself (`POST
+  programs/<slug>/me/auto-scheduling/` `{enabled: true}`)
+  explicitly enables it, with at least one mapped shelter;
+  only then are Signups offered automatically, earliest open
+  Signup across all mapped shelters. The family can turn it
+  off any time. No organizer approval (Dec 25 2026): with no
+  mapped shelter yet the family picks a nearby shelter in the
+  same flow (`nearby_shelter_id`). Leaving a shelter is
+  per-shelter and sticky. Blocked families get no offers and
   cannot sign up. Signup, login,
   shelter joining, YES and START never enable it.
 - **Two-level opt-out.** (1) **Auto-scheduling opt-out**

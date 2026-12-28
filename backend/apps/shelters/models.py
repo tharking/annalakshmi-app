@@ -112,12 +112,15 @@ class CoordinatorAssignment(TimeStampedUUIDModel):
 class ShelterVolunteer(TimeStampedUUIDModel):
     """Shelter <-> volunteer-family mapping for scheduling.
 
-    A coordinator maps families to their shelter (eligible/preferred);
-    a volunteer may also self-join/leave a shelter in a program they
-    belong to. Fair scheduling prefers mapped eligible families (and
-    preferred ones most), and never offers a shelter's shifts to a
-    family mapped as ineligible for it. Leaving deactivates the row
-    (history/notes survive); rejoining reactivates it.
+    There is no main/primary shelter: selecting a nearby shelter
+    maps the family to it plus every active shelter within a direct
+    10-mile radius (apps.shelters.nearby), and a new shelter
+    auto-attaches families serving nearby shelters. A coordinator
+    may also map a family directly; a volunteer may self-join/leave
+    a shelter in a program they belong to. Leaving deactivates the
+    row (history/notes survive) and sticks: auto-mapping never
+    resurrects an inactive or ineligible row. Rejoining that exact
+    shelter reactivates it.
     """
 
     class Source(models.TextChoices):
@@ -125,6 +128,7 @@ class ShelterVolunteer(TimeStampedUUIDModel):
         COORDINATOR = "coordinator", "Coordinator mapped"
         SUPERVISOR = "supervisor", "Supervisor mapped"
         IMPORT = "import", "Supervisor CSV upload"
+        NEARBY = "nearby", "Nearby shelter auto-map"
 
     shelter = models.ForeignKey(Shelter, on_delete=models.CASCADE,
                                 related_name="volunteer_mappings")
@@ -132,8 +136,11 @@ class ShelterVolunteer(TimeStampedUUIDModel):
                                related_name="shelter_mappings")
     eligible = models.BooleanField(
         default=True, help_text="False = never offer this shelter's shifts.")
+    # Retired main-shelter flag: kept (always False, cleared by the
+    # nearby backfill migration) for one release so old clients and
+    # staging data stay readable; drop in a follow-up migration.
     preferred = models.BooleanField(
-        default=False, help_text="Preferred for this shelter; ranks first.")
+        default=False, help_text="Retired main-shelter flag; unused.")
     is_active = models.BooleanField(default=True, db_index=True)
     source = models.CharField(max_length=20, choices=Source.choices,
                               default=Source.SELF)
@@ -143,7 +150,7 @@ class ShelterVolunteer(TimeStampedUUIDModel):
                                  related_name="shelter_volunteers_added")
 
     class Meta:
-        ordering = ["shelter__name", "-preferred", "family__name"]
+        ordering = ["shelter__name", "family__name"]
         constraints = [models.UniqueConstraint(
             fields=["shelter", "family"], name="uniq_volunteer_per_shelter")]
 
