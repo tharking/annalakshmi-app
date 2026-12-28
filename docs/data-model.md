@@ -124,8 +124,26 @@ merge, so name snapshots keep the request readable.
 | `requester_name`, `requester_family_name` | Display snapshots, never a phone |
 | `relationship`, `message` | Optional; relationship applies on approval |
 | `adults_joining`, `children_joining` | Headcount snapshot for the approver; children's names never shown |
-| `status` | `pending` → `approved` / `declined` / `withdrawn`; one pending request per user (unique constraint) |
+| `status` | `pending` → `approved` / `declined` / `withdrawn` / `expired` (14 days, lazy expiry); one pending request per user (unique constraint) |
+| `expires_at` | Created + 14 days; a late decision is refused and the requester may ask again |
 | `decided_by_member`, `decided_via`, `decided_at` | Adult member who decided, `app` or `whatsapp` |
+
+### FamilyInvite / OnboardingState (Dec 27 2026)
+
+`FamilyInvite`: 7-day single-use invite link, SHA-256 token hash only.
+`family` set = family invite (direct add on redeem, no approval);
+`family` null + `program` set = organizer invite (joins the program).
+Optional `invited_phone` binds redemption to that number.
+`redeemed_by/at`, `revoked_at` make it single-use.
+
+`OnboardingState`: one row per login persisting onboarding progress
+(first/last name, name/program/family completion and skip timestamps,
+`family_mode`, `completed_at`) plus unconfirmed link context as row
+references (program / family invite / Signup invite, never raw
+tokens). Incomplete onboarding reprompts on every launch; skipped
+steps resume from Home/Profile. Completion is also derived for
+pre-existing families (claimed record, other members) so long-time
+volunteers never re-enter the wizard.
 
 ### Shelter
 

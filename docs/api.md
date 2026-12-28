@@ -125,6 +125,61 @@ the WhatsApp quick-reply buttons (`family_join:approve|decline`);
 only an adult member of the target family, tapping from their own
 number, can decide.
 
+
+### Onboarding join-family (Dec 27 2026)
+
+New-user order: mobile + WhatsApp OTP, first/last name, post-auth
+confirmation of any link context (program / family / Signup), program
+pick (auto-assigned when there is no context and a single active
+program), then family setup. A number already in a family record signs
+straight into that family and only confirms. Every mutating endpoint
+returns the full onboarding state; incomplete onboarding reprompts on
+every launch (`reprompt_on_launch`) and skipped steps stay resumable
+(`resumable_steps`, `home_alert`) from Home/Profile.
+
+State fields: `user{id,name,first_name,last_name,phone}`,
+`needs_name`, `needs_program`, `needs_family_setup`,
+`family_skipped`, `program_skipped`, `skipped_steps`,
+`resumable_steps`, `is_complete`, `blocking`, `reprompt_on_launch`,
+`home_alert`, `next_step`
+(`name|confirm_context|program|family|family_join_pending|done`),
+`source`, `family_mode`, `family{id,name,members[{first_name,
+avatar_url,is_minor,is_you}],adult_members}` (own family),
+`programs_joined[]`, `available_programs[]` (only while
+`needs_program`), `program_auto_assign{available,program}`,
+`confirmation` (null, or `{required,source,program,family,signup,
+role,expires_at}`), `pending_join_request`,
+`same_last_name_suggestions[]`. Program payload:
+`{id,slug,name,brand_name,tagline,logo_url,city,region,is_default,
+joined}`. Other-family payload (suggestions/search/confirmation):
+`{id,name,adult_first_names,adult_members[{first_name,avatar_url}]}`
+only — never phone, minors, or address.
+
+| Method | Path | Who | Purpose |
+| --- | --- | --- | --- |
+| GET | `/onboarding/state/` | user | Onboarding state (above) |
+| POST | `/onboarding/name/` | user | `{first_name,last_name}` |
+| GET | `/onboarding/programs/` | user | All active programs for the picker |
+| POST | `/onboarding/program/` | user | `{program_slug?}` pick; empty auto-assigns (link context or single program), else `400 program_required` with `available_programs`. Adds `joined_program`, `auto_assigned` |
+| POST | `/onboarding/program/skip/` | user | Skip program step (resumable) |
+| GET | `/onboarding/family-suggestions/` | user | Same-last-name families, privacy payload |
+| GET | `/onboarding/family-search/?q=` | user | Alias of `/families/search/` |
+| POST | `/families/join-requests/` | user | Ask to join a suggested/searched family; adult members notified on WhatsApp (`family_join_request` template) + in-app; one adult approves; expires after 14 days (`410 request_expired` on a late decision) |
+| POST | `/onboarding/family/` | user | Create family group `{last_name?\|family_name?,members?:[{name,phone?,relationship?,is_minor?}],skip_members?}`; a member number already in another family is `409 prompt_join_existing` with privacy-safe `existing_family` and no partial write |
+| POST | `/onboarding/family/skip/` | user | Skip family setup; default one-member family, resumable |
+| POST | `/onboarding/context/` | user | Store link context `{program_slug?\|family_invite_token?\|signup_invite_token?,role?,source?}`; returns state with the confirmation card; nothing joins yet |
+| POST | `/onboarding/confirm/` | user | `{role?}` join exactly what the card showed (program, family invite direct add, or Signup team); adds `confirmation_result` |
+| POST | `/families/me/invites/` | adult member | Family invite link `{invited_name?,invited_phone?}`; 7-day single-use, raw token returned once (`token,url,deep_link,expires_at`); redeeming adds directly, no approval; phone-bound when `invited_phone` is set |
+| POST | `/programs/{slug}/onboarding-invites/` | organizer | Organizer invite link for a volunteer; redeeming joins the program, family setup follows |
+| GET | `/onboarding/invites/{token}/` | public | Invite landing: kind, status, expiry, program, family privacy payload |
+
+Adding a member whose number is in an established (multi-adult) family
+is `409 prompt_join_existing` with `established_family: true`, even
+with `confirm_merge`: established-family merges are organizer-only
+(`POST /programs/{slug}/families/merge/`). On join approval, a
+name-only member record with the requester's exact name and no number
+is connected to the new number instead of duplicated.
+
 ### Shelters
 
 | Method | Path | Who | Purpose |

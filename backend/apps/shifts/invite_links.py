@@ -349,6 +349,16 @@ def _ensure_program_membership(link, family, user):
 
 
 def redeem_invite_link(raw_token, user, family, role=None):
+    link = resolve_invite_link(raw_token)
+    if link is None:
+        raise InviteLinkError(
+            "This invite link is not valid. Please ask the "
+            "organizer for a new link.",
+            code="link_not_found", status=404)
+    return redeem_invite_link_row(link, user, family, role=role)
+
+
+def redeem_invite_link_row(link, user, family, role=None):
     """Accept an open role through a link. Returns a result dict.
 
     The claim + membership + team join run in one transaction:
@@ -365,12 +375,6 @@ def redeem_invite_link(raw_token, user, family, role=None):
         user_blocked,
     )
 
-    link = resolve_invite_link(raw_token)
-    if link is None:
-        raise InviteLinkError(
-            "This invite link is not valid. Please ask the "
-            "organizer for a new link.",
-            code="link_not_found", status=404)
     primary = services.primary_of(link.shift)
     if family is None:
         raise InviteLinkError(

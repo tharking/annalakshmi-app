@@ -294,6 +294,29 @@ class FamilyMemberListCreateView(APIView):
             return Response(payload, status=200)
         confirmed = request.data.get("confirm_merge") in (
             True, "true", "True", "1", 1)
+        if existing is not None:
+            from .join_requests import (
+                family_is_established,
+                privacy_family_payload,
+            )
+
+            if family_is_established(existing.family,
+                                     exclude_member_id=existing.pk):
+                # Established-family merge is organizer-only
+                # (Dec 27 2026): never pull a person out of a
+                # multi-adult family by adding their number.
+                # Prompt joining that existing family instead.
+                return Response(
+                    {"detail": "That number already belongs to "
+                               f"{existing.family.name}, which has "
+                               "other adult members. Join that "
+                               "existing family instead, or ask an "
+                               "organizer to merge the families.",
+                     "code": "prompt_join_existing",
+                     "prompt_join_existing": True,
+                     "established_family": True,
+                     "existing_family": privacy_family_payload(
+                         existing.family)}, status=409)
         if (existing is not None or user is not None) and not confirmed:
             # Never merge silently: the person adding must confirm
             # that two records become one family first.
@@ -313,9 +336,15 @@ class FamilyMemberListCreateView(APIView):
                     f"({who}). Adding it here links that login to "
                     "your family. Confirm to continue, or leave the "
                     "number blank.")
+            from .join_requests import privacy_family_payload
+
             return Response(
                 {"detail": detail, "code": "needs_merge_confirm",
-                 "needs_merge_confirm": True}, status=409)
+                 "needs_merge_confirm": True,
+                 "prompt_join_existing": existing is not None,
+                 "existing_family": (
+                     privacy_family_payload(existing.family)
+                     if existing is not None else None)}, status=409)
         if existing is not None:
             counts = merge_families(fam, existing.family,
                                     actor=request.user)

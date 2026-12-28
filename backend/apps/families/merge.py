@@ -24,6 +24,22 @@ _MEMBER_FILL = ("name", "phone", "whatsapp_id")
 
 def _merge_member_into(existing, absorbed):
     """Fold absorbed member into the surviving same-person member."""
+    # Detach unique identity fields from the absorbed record first,
+    # so transferring phone/user onto the surviving record cannot
+    # trip the one-number-one-family / one-login constraints.
+    detach = []
+    if absorbed.user_id and not existing.user_id:
+        detach.append("user")
+    if absorbed.phone and not existing.phone:
+        detach.append("phone")
+    absorbed_user_id, absorbed_phone = absorbed.user_id, absorbed.phone
+    if detach:
+        if "user" in detach:
+            absorbed.user = None
+        if "phone" in detach:
+            absorbed.phone = ""
+        absorbed.save(update_fields=[*detach, "updated_at"])
+        absorbed.user_id, absorbed.phone = absorbed_user_id, absorbed_phone
     changed = []
     if absorbed.user_id and not existing.user_id:
         existing.user_id = absorbed.user_id

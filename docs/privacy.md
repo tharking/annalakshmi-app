@@ -70,18 +70,25 @@ touching serializers.
 ### Finding and joining an existing family
 
 A signed-up user can search families by family name or an adult
-member's name and ask to join; an adult member of that family
-approves or declines (in-app or WhatsApp) before anything merges.
-Search is signed-in only and returns family name, city, and adult
-first names only — never a phone number, email, home address, or a
+member's name, see same-last-name suggestions during onboarding, and
+ask to join; an adult member of that family approves or declines
+(in-app or WhatsApp) before anything merges. Search and suggestions
+are signed-in only and return family name and adult first
+names/avatar only — never a phone number, email, home address, or a
 child's name — and a phone-like query matches nothing, so search
 cannot be used to look a number up or confirm one exists. The
-approver sees the requester's name, relationship, note, and how
-many adults/children would join, never the requester's phone or
-children's names. Approval merges the requester's own one-adult
-family record and history into the target family (one number, one
-family); a family with another adult is never merged by one person
-asking. Decline/withdraw change nothing.
+approver sees the requester's name and how many adults/children
+would join, never the requester's phone or children's names.
+Approval merges the requester's own one-adult family record and
+history into the target family (one number, one family), connecting
+to a name-only record with the same name when one is waiting; an
+unanswered request expires after 14 days. A family invite link
+(7-day, single-use, optionally bound to one number) is the one
+direct-add path: the inviting adult already consented. Established
+(multi-adult) families are never merged by a volunteer action —
+adding such a number prompts joining that family instead, and only
+an organizer can merge established families. Decline/withdraw/expire
+change nothing.
 
 ## Minors
 
