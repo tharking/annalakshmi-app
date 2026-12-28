@@ -387,7 +387,7 @@ volunteer, capability matrix, documented behaviors).
 | `POST /invite-links/<id>/revoke/` , `POST /invite-links/<id>/rotate/` | coordinator/supervisor | Revoke, or rotate to a fresh token (old token dies immediately; rotate returns the new one-time token/URLs) |
 | `GET /invite-links/<token>/` | public, no login | Landing: date, shelters + meals, total meals, open roles, host family name, role intent, link status. Never address/phone/payment handles. Unknown token 404 |
 | `POST /invite-links/<token>/redeem/` `{role?}` | signed-in family | Accept host/contributor/delivery into the team via instant confirmation (`source=link`); a non-member family joins the program on redeem. Blocked 403, filled 409 `role_filled` + contributor/alternate options (no waitlist), expired/revoked/exhausted 410 |
-| `POST /offers/<id>/accept/` `{role?}` | invited family | Accept invite picking host/contributor/delivery/host+delivery; first host wins, others may still take contributor/delivery |
+| `POST /offers/<id>/accept/` `{role?}` | invited family | Accept invite picking host/contributor/delivery/host+delivery; first host wins (Signup row locked, slot re-checked), others may still take contributor/delivery. Past Signup refused (`signup_passed`), filled role refused (`role_filled`) on app and WhatsApp alike; WhatsApp replies say which |
 | `POST /offers/<id>/decline/` `{skip?}` | invited family | Skip/decline is terminal for that Signup (never re-invited), returns alternate dates |
 | `POST /offers/<id>/choose-alternate/` `{shift_id, role?}` | invited family | Instant signup on alternate date; original invite closes `alternate_taken` |
 | `GET /shifts/<id>/applications/` , `GET /applications/mine/` | coordinator / volunteer | Application lists |
