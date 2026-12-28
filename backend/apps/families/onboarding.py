@@ -31,10 +31,10 @@ from django.utils import timezone
 from apps.core.permissions import get_user_family
 from apps.core.utils import (
     display_name,
-    phone_hash,
     is_placeholder_family_name,
     is_placeholder_person_name,
     normalize_phone,
+    phone_hash,
 )
 
 from .join_requests import (
