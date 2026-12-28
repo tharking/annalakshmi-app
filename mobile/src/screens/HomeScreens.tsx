@@ -6,18 +6,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
-import type {
-  HomeCoordinatorShelter, HomeShiftRef, HomeSummary,
-  HomeSupervisorShelter, HomeVolunteer,
-} from '../api/types';
+import type { HomeVolunteer } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState,
-  HeroCard, IconLabel, Loading, Notice, Screen, TextLink,
+  HeroCard, Loading, Notice, Screen, TextLink,
 } from '../components/ui';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
 } from '../components/guardrails';
 import { NotificationBell } from '../components/NotificationBell';
+import { SewaFeed, type SewaFeedHandle } from '../components/SewaFeed';
 import { OnboardingResumeCard } from './OnboardingWizardScreens';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { useAuth } from '../context/AuthContext';
@@ -179,8 +177,10 @@ const longDate = (value: string) => {
  *
  * One scrolling home, sections ordered by what needs the person:
  * "Needs your attention" first when anything is pending, then the
- * volunteer's next service and Signups ahead, then the unified
- * Organizer section (shelter scope, then lead scope). Numbers
+ * volunteer's next service and Signups ahead, organizer actions,
+ * history, and the Sewa Feed timeline below it all. Shelter lists
+ * and recent service live on Shelter issues / in the feed, not
+ * here. Numbers
  * (totals, history) are one compact line each, below the work
  * they describe, and setup sits below Organizer so it never
  * competes with serving or organizing. A person with
@@ -548,166 +548,18 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
   );
 }
 
-function ShelterOrganizerCard({ row }: { row: HomeCoordinatorShelter }) {
-  const navigation = useNav();
-  const partyItems = row.party_host_pending.items ?? [];
-  return (
-    <Card>
-      <Text style={typography.heading}>{row.shelter.name}</Text>
-      <Text style={typography.small}>
-        {row.served.families_served_last_12m} families served ·{' '}
-        {row.served.meals_last_12m} meals credited (last 12 months) ·{' '}
-        {row.queue.queued_volunteers} families in rotation
-        ({row.queue.mapped_volunteers} main-shelter families)
-      </Text>
-      {row.next_available_slot ? (
-        <Pressable accessibilityRole="button"
-          onPress={() => navigation.navigate('ShiftManage',
-            { shiftId: row.next_available_slot!.shift_id })}
-          style={styles.rowBetween}>
-          <Text style={[typography.body, styles.flex]}>
-            Next open Signup: {formatDate(row.next_available_slot.date)}
-            {row.next_available_slot.open_roles?.length
-              ? ` · ${openLabel(row.next_available_slot.open_roles)}` : ''}
-            {row.upcoming_unfilled_count
-              ? ` · ${row.upcoming_unfilled_count} ${plural(row.upcoming_unfilled_count, 'Signup still needs', 'Signups still need')} a family in the next 8 weeks` : ''}
-          </Text>
-          <Text style={typography.body}>›</Text>
-        </Pressable>
-      ) : (
-        <Text style={typography.body}>
-          All published Signups have a family. Add more Signups when ready.
-        </Text>
-      )}
-      {row.queue.applications_pending ? (
-        <AttentionLine onPress={() => navigation.navigate('ShelterManage',
-          { shelterId: row.shelter.id, shelterName: row.shelter.name,
-            section: 'asks to serve' })}>
-          {row.queue.applications_pending}{' '}
-          {plural(row.queue.applications_pending, 'family', 'families')} asked
-          to serve at {row.shelter.name} and{' '}
-          {plural(row.queue.applications_pending, 'is', 'are')} waiting for
-          your reply.
-        </AttentionLine>
-      ) : null}
-      {partyItems.filter((item) => item.pending_join_requests > 0)
-        .map((item) => (
-          <AttentionLine key={item.party_id}
-            onPress={() => navigation.navigate('PartyDetail',
-              { partyId: item.party_id })}>
-            {item.pending_join_requests}{' '}
-            {plural(item.pending_join_requests, 'family', 'families')}{' '}
-            waiting for {item.host_family_name} to reply — {item.title},{' '}
-            {formatDate(item.date)}.
-          </AttentionLine>
-        ))}
-      {row.party_host_pending.parties_needing_menu ? (
-        <AttentionLine onPress={() => sundays(navigation, 'cook', 'together')}>
-          {row.party_host_pending.parties_needing_menu} cook-together{' '}
-          {plural(row.party_host_pending.parties_needing_menu,
-            'Signup', 'Signups')} at {row.shelter.name} without a menu.
-        </AttentionLine>
-      ) : null}
-      {row.recognition_pending_count ? (
-        <AttentionLine onPress={() => navigation.navigate(
-          'RecognitionQueue',
-          { shelterId: row.shelter.id, shelterName: row.shelter.name,
-            tab: 'approve' })}>
-          {row.recognition_pending_count} thank-you{' '}
-          {plural(row.recognition_pending_count, 'post', 'posts')} to
-          approve for {row.shelter.name} — open the Approve queue to read
-          each post before approving.
-        </AttentionLine>
-      ) : null}
-      <Button title={`Manage ${row.shelter.name}`} variant="secondary"
-        onPress={() => navigation.navigate('ShelterManage',
-          { shelterId: row.shelter.id, shelterName: row.shelter.name })} />
-    </Card>
-  );
-}
-
-function LeadOrganizerShelterCard({ row }: { row: HomeSupervisorShelter }) {
-  const navigation = useNav();
-  const needsAttention = row.upcoming_unfilled_count > 0
-    || row.attention.length > 0;
-  const otherAttention = row.attention.filter(
-    (a) => !a.startsWith('Unfilled shift'));
-  return (
-    <Pressable accessibilityRole="button"
-      accessibilityLabel={`${row.shelter.name}. ${needsAttention ? 'Needs attention. ' : 'On track. '}Manage ${row.shelter.name}`}
-      onPress={() => navigation.navigate('ShelterManage',
-        { shelterId: row.shelter.id, shelterName: row.shelter.name })}>
-      <Card>
-        <View style={styles.rowBetween}>
-          <Text style={[typography.heading, styles.flex]}>{row.shelter.name}</Text>
-          {needsAttention
-            ? <Chip label="Needs attention" /> : <Chip label="On track" selected />}
-        </View>
-        <Text style={typography.body}>
-          {row.next_available_slot
-            ? `Next unfilled: ${formatDate(row.next_available_slot.date)}`
-              + (row.next_available_slot.open_roles?.length
-                ? ` · ${openLabel(row.next_available_slot.open_roles)}` : '')
-            : row.upcoming_shifts
-              ? 'All upcoming Signups have a family'
-              : 'No upcoming Signups published'}
-          {row.upcoming_unfilled_count
-            ? ` · ${row.upcoming_unfilled_count} unfilled in the next 8 weeks`
-            : ''}
-        </Text>
-        <IconLabel icon="refresh"
-          label={`${row.queue.queued_volunteers} ${plural(row.queue.queued_volunteers, 'family', 'families')} in rotation`} />
-        {otherAttention.map((a) => (
-          <Text key={a} style={styles.attention}>{a}</Text>
-        ))}
-        <Text style={[typography.body, styles.manageLink]}>
-          Manage {row.shelter.name} ›
-        </Text>
-      </Card>
-    </Pressable>
-  );
-}
-
-function LeadOrganizerSection({ sup }: {
-  sup: NonNullable<HomeSummary['supervisor']>;
-}) {
-  const navigation = useNav();
-  const t = sup.totals;
-  return (
-    <>
-      <SectionTitle>Shelters</SectionTitle>
-      {sup.shelters.length === 0
-        ? <EmptyState title="No shelters yet"
-            message="Add your first shelter to start scheduling Signups."
-            actionTitle="Add a shelter"
-            onAction={() => navigation.navigate('ShelterEdit', {})} />
-        : sup.shelters.map((row) => (
-            <LeadOrganizerShelterCard key={row.shelter.id} row={row} />))}
-      {sup.recent_service.length ? (
-        <Card>
-          <Text style={styles.cardLabel}>Recent service</Text>
-          {sup.recent_service.map((r, i) => (
-            <Text key={`${r.date}-${i}`} style={typography.body}>
-              {formatDate(r.date)} · {r.shelter_name ?? 'Shelter'} ·{' '}
-              {r.family_name}
-              {r.meals_served ? ` · ${r.meals_served} meals` : ''}
-            </Text>
-          ))}
-        </Card>
-      ) : null}
-    </>
-  );
-}
-
 export function HomeScreen() {
   const navigation = useNav();
   const layout = useHomeLayout();
   const {
     currentProgram, user, hasFamily, isVolunteer, isSupervisor,
-    isCoordinator, isOrganizer, rolePrograms, pendingSignup, setPendingSignup,
+    isCoordinator, isOrganizer, currentRoles, rolePrograms,
+    pendingSignup, setPendingSignup,
     markJoinedOptimistic, refreshSession, onboarding,
   } = useAuth();
   const [joinBusy, setJoinBusy] = useState(false);
+  const feedRef = useRef<SewaFeedHandle>(null);
+  const [feedRefreshKey, setFeedRefreshKey] = useState(0);
   const [joinError, setJoinError] = useState<string | undefined>();
   const slug = currentProgram?.slug;
   const summary = useAsync(
@@ -819,8 +671,12 @@ export function HomeScreen() {
   const partyJoinHidden = Math.max(0,
     (coord?.totals.party_join_pending ?? 0) - partyJoinShown);
   return (
-    <Screen onRefresh={() => void summary.reload()}
-      refreshing={summary.refreshing}>
+    <Screen onRefresh={() => {
+        void summary.reload();
+        setFeedRefreshKey((k) => k + 1);
+      }}
+      refreshing={summary.refreshing}
+      onEndReached={() => feedRef.current?.loadMore()}>
       <View style={styles.homeHeader}>
         <Text style={{ fontFamily: fonts.bold, fontSize: layout.eyebrow,
           letterSpacing: 1.1, textTransform: 'uppercase',
@@ -1063,8 +919,7 @@ export function HomeScreen() {
             {sup ? (
               <RelativeTiles layout={layout} tiles={[
                 { value: sup.totals.shelters, label: 'shelters',
-                  onPress: () => navigation.navigate('Tabs',
-                    { screen: 'Manage' }) },
+                  onPress: () => navigation.navigate('ShelterIssues') },
                 { value: sup.totals.engaged_volunteers,
                   label: 'families serving',
                   onPress: () => navigation.navigate('Volunteers') },
@@ -1075,8 +930,7 @@ export function HomeScreen() {
             ) : coord ? (
               <RelativeTiles layout={layout} tiles={[
                 { value: coord.shelters.length, label: 'your shelters',
-                  onPress: () => navigation.navigate('Tabs',
-                    { screen: 'Manage' }) },
+                  onPress: () => navigation.navigate('ShelterIssues') },
                 { value: attentionCount, label: 'needs attention',
                   onPress: () => sundays(navigation, 'needs') },
                 { value: coord.shelters.reduce(
@@ -1106,29 +960,6 @@ export function HomeScreen() {
                 mainShelterId={mainMapping
                   ? String(mainMapping.shelter_id) : undefined} />
             ) : null}
-            {coord || sup ? (
-              <>
-                {/* One shelter list (Kamal, Dec 25): the Shelters
-                    attention list below; the coordinator list
-                    only when there is no supervisor list. */}
-                {!sup ? (<>
-                <SectionTitle>Organizer</SectionTitle>
-                <Text style={typography.small}>
-                  Organizer — your shelters.
-                </Text>
-                </>) : null}
-                {coord && !sup ? (
-                  coord.shelters.length === 0
-                    ? <EmptyState title="No shelter yet"
-                        message="Ask an organizer to add your shelter, then Signups you organize appear here."
-                        actionTitle="See Signups"
-                        onAction={() => sundays(navigation, 'needs')} />
-                    : coord.shelters.map((row) => (
-                        <ShelterOrganizerCard key={row.shelter.id} row={row} />))
-                ) : null}
-                {sup ? <LeadOrganizerSection sup={sup} /> : null}
-              </>
-            ) : null}
             {!vol && !coord && !sup ? (
               <EmptyState title="Welcome"
                 message={hasFamily
@@ -1137,6 +968,15 @@ export function HomeScreen() {
                 actionTitle={hasFamily ? 'Join a shelter' : 'Add your family'}
                 onAction={() => navigation.navigate(
                   hasFamily ? 'MyShelters' : 'FamilyProfile')} />
+            ) : null}
+            {/* Sewa Feed below history and organizer actions, once,
+                for every actual role in this program (organizer in
+                volunteer view included). No role, no feed. Shelter
+                lists and recent service left Home for Shelter
+                issues (shelters tile) and this timeline. */}
+            {slug && currentRoles.length > 0 ? (
+              <SewaFeed ref={feedRef} slug={slug}
+                refreshKey={feedRefreshKey} />
             ) : null}
           </>
         )}
@@ -1161,11 +1001,8 @@ const styles = StyleSheet.create({
   homeHeader: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },
-  cardLabel: { ...typography.sectionLabel, color: colors.maroon },
   rowBetween: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },
   flex: { flex: 1, minWidth: 0 },
-  manageLink: { color: colors.purple, fontWeight: '700' },
-  attention: { fontSize: 14, fontWeight: '600', color: colors.warning },
 });

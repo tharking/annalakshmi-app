@@ -26,6 +26,7 @@ import type {
   ShiftInvitesPayload,
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, HealthUsage,
+  FeedComment, FeedEvent, FeedPage, FeedPerson,
 } from './types';
 import type {
   CreateFamilyGroupBody, FamilyInvite, OnboardingContextBody,
@@ -322,6 +323,43 @@ export const api = {
   /** Role-first Home payload: sections only for roles held here. */
   homeSummary: (slug: string) =>
     request<HomeSummary>(`programs/${enc(slug)}/home-summary/`),
+  /** Sewa Feed timeline: cursor pages, newest activity first. */
+  feed: (slug: string, cursor?: string | null, pageSize = 10) =>
+    request<FeedPage<FeedEvent>>(
+      `programs/${enc(slug)}/feed/${qs({
+        cursor: cursor ?? undefined, page_size: pageSize })}`),
+  feedEvent: (slug: string, eventId: Id) =>
+    request<FeedEvent>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/`),
+  heartFeedEvent: (slug: string, eventId: Id) =>
+    request<FeedEvent | { heart_count: number; hearted_by_me: boolean }>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/heart/`,
+      { method: 'PUT', body: {} }),
+  unheartFeedEvent: (slug: string, eventId: Id) =>
+    request<FeedEvent | { heart_count: number; hearted_by_me: boolean }>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/heart/`,
+      { method: 'DELETE' }),
+  feedHearts: (slug: string, eventId: Id, cursor?: string | null) =>
+    request<FeedPage<FeedPerson>>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/hearts/${
+        qs({ cursor: cursor ?? undefined })}`),
+  feedComments: (slug: string, eventId: Id, cursor?: string | null) =>
+    request<FeedPage<FeedComment>>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/comments/${
+        qs({ cursor: cursor ?? undefined })}`),
+  addFeedComment: (slug: string, eventId: Id, body: string) =>
+    request<FeedComment>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/comments/`,
+      { method: 'POST', body: { body } }),
+  deleteFeedComment: (slug: string, eventId: Id, commentId: Id) =>
+    request<unknown>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/comments/${
+        enc(String(commentId))}/`,
+      { method: 'DELETE' }),
+  hideFeedEvent: (slug: string, eventId: Id) =>
+    request<unknown>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/hide/`,
+      { method: 'POST', body: {} }),
   /** Family turns its own auto-scheduling on/off, no organizer
    * approval; mainShelterId picks the main shelter in-flow. */
   /** Family profile WhatsApp toggle: on by default (sign-in /
