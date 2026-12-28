@@ -23,8 +23,12 @@ class Command(BaseCommand):
             raise CommandError(
                 "fix_demo_shift_dates refuses to run in production.")
         shelters = list(Shelter.objects.filter(is_active=True))
-        result = fix_non_sunday_shifts(shelters)
-        created = sum(len(generate_shifts(s, weeks=12)) for s in shelters)
+        from apps.shifts.feed import feed_suppressed
+
+        with feed_suppressed():
+            result = fix_non_sunday_shifts(shelters)
+            created = sum(len(generate_shifts(s, weeks=12))
+                          for s in shelters)
         self.stdout.write(self.style.SUCCESS(
             f"Shift dates: moved {result['moved']}, "
             f"deleted {result['deleted']}, skipped {result['skipped']}; "

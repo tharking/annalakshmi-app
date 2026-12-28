@@ -50,6 +50,12 @@ class Command(BaseCommand):
     help = "Seed Annalakshmi shelters, families, menus and Signups."
 
     def handle(self, *args, **options):
+        from apps.shifts.feed import feed_suppressed
+
+        with feed_suppressed():
+            return self._handle(*args, **options)
+
+    def _handle(self, *args, **options):
         program = get_default_program()
         ProgramChannelConfig.objects.get_or_create(program=program)
         self.stdout.write(f"Program: {program.name} ({program.slug})")
