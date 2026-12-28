@@ -8,7 +8,7 @@ import { Button, CheckboxRow, confirmAction, Notice } from './ui';
  * one shelter). Creating Signups and offering one are separate:
  * the offer checkbox starts unchecked, and only then is the
  * soonest open Signup offered to the next family whose
- * auto-scheduling is on with this as their main shelter.
+ * auto-scheduling is on and who is mapped to this shelter.
  */
 export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
   shelterId?: Id;
@@ -27,9 +27,9 @@ export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
       `This creates the next 12 Signups${scope} that do not exist yet.`
       + (offerNext
         ? ' It also offers the soonest open Signup to the next family '
-          + 'with auto-scheduling on and this shelter as their main '
-          + 'shelter. Families with auto-scheduling off, or no main '
-          + 'shelter set, are skipped and named in the result.'
+          + 'with auto-scheduling on who is mapped to this shelter. '
+          + 'Families with auto-scheduling off, or not mapped to '
+          + 'this shelter, are skipped and named in the result.'
         : ' No Signup is offered to anyone; offering is separate.'),
       'Generate Signups');
     if (!ok) return;
@@ -44,7 +44,7 @@ export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
           lines.push(
             `Offered ${report.date} at ${report.shelter_name} to `
             + `${report.offered.family_name}`
-            + `${report.offered.mapped_here ? ' (main shelter family)' : ''}.`);
+            + `${report.offered.mapped_here ? ' (mapped to this shelter)' : ''}.`);
         } else {
           lines.push(
             `No offer sent for ${report.date} at ${report.shelter_name}.`);
@@ -53,8 +53,8 @@ export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
           lines.push(
             'Skipped: ' + report.skipped.map((x) =>
               `${x.family_name} (${x.reason_label})`).join('; ')
-            + '. Turn on auto-scheduling and set a main shelter in '
-            + 'Volunteers to include them next time.');
+            + '. Turn on auto-scheduling and select a nearby '
+            + 'shelter in Volunteers to include them next time.');
         }
       }
       setNotice(lines.join(' '));
@@ -69,7 +69,7 @@ export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
       {error ? <Notice message={error} tone="error" /> : null}
       <CheckboxRow
         label="Also offer the soonest open Signup"
-        description="Separate from creating Signups. Offers it to the next family with auto-scheduling on and this as their main shelter."
+        description="Separate from creating Signups. Offers it to the next family with auto-scheduling on who is mapped to this shelter."
         value={offerNext} onChange={setOfferNext} />
       <Button title={`Generate Signups${shelterId ? '' : ' (all shelters)'}`}
         variant="secondary" loading={busy} onPress={() => void run()} />

@@ -103,7 +103,7 @@ class ImportRealDataTests(AnnalakshmiAPITestCase):
         self.assertFalse(User.objects.filter(phone=VOL_PHONE).exists())
         family = member.family
         self.assertEqual(family.name, "Fictional Family")
-        self.assertEqual(family.preferred_shelter, self.porchlight)
+        self.assertIsNone(family.preferred_shelter)
         self.assertTrue(ProgramMembership.objects.filter(
             program=self.program, family=family,
             status=ProgramMembership.Status.ACTIVE).exists())

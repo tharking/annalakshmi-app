@@ -25,7 +25,7 @@ spaces/hyphens instead of underscores. Extra columns are ignored.
 
 **Volunteers** (`--volunteers`): `phone` (required; aliases
 `mobile`/`whatsapp`/`phone_number`), `name`, `family_name`,
-`email`, `shelter` (preferred shelter name or slug), `city`,
+`email`, `shelter` (nearby shelter name or slug; family also mapped to shelters within 10 miles), `city`,
 `area`. A blank name/family name uses the phone number as the
 name. Duplicate phones inside the file are counted and skipped.
 

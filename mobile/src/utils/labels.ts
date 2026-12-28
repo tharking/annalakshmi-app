@@ -5,6 +5,7 @@
  * cook together, ask, swap. Internal scheduling words (shift, slot,
  * offer, application, claim, replacement, queue, roster, channel,
  * opt-in, attestation, trial batch, program) must not reach the UI.
+ * Exception: organizer-only "Program settings" (Kamal-approved).
  * API/model names keep their internal names; every user-visible enum
  * value goes through a label function here so terms cannot drift.
  */
@@ -14,7 +15,7 @@ export const terms = {
   appName: 'Annalakshmi',
   orgName: 'Sewa Seattle',
   tagline: 'Together We Serve Better',
-  headline: 'Cook a meal. Serve with love.',
+  headline: 'Cook together. Serve with love.',
   // The unit of service is a Signup, never a shift/slot/run.
   sunday: 'Signup',
   sundays: 'Signups',
@@ -91,7 +92,7 @@ const STATUS_LABELS: Record<string, string> = {
   // Signups / service
   open: 'Needs a family',
   unassigned: 'Needs a family',
-  waiting_for_pics: 'Waiting for pics',
+  waiting_for_pics: 'Needs pics / details',
   ready_for_post: 'Ready for post',
   assigned: 'Confirmed',
   confirmed: 'Confirmed',
@@ -144,9 +145,10 @@ const STATUS_LABELS: Record<string, string> = {
   enabled: 'Turned on',
   link_revoked: 'Link turned off',
   // Jobs on a Signup
-  cook: 'Cooking',
-  delivery: 'Delivering',
-  cook_delivery: 'Cooking and delivering',
+  cook: 'Host',
+  contributor: 'Contributor',
+  delivery: 'Delivery',
+  cook_delivery: 'Host and delivery',
   // Misc outcomes
   expired: 'Expired',
   failed: 'Did not go through',
@@ -203,9 +205,10 @@ const ROLE_LABELS: Record<string, string> = {
   global_admin: terms.organizer,
   host: terms.hostFamily,
   guest: terms.guestFamily,
-  cook: 'Cooking',
-  delivery: 'Delivering',
-  cook_delivery: 'Cooking and delivering',
+  cook: 'Host',
+  contributor: 'Contributor',
+  delivery: 'Delivery',
+  cook_delivery: 'Host and delivery',
 };
 
 /** Human role name: supervisor/coordinator/admin all present as

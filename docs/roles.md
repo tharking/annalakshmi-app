@@ -303,14 +303,20 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   counts as the introduction: the first shift message does not
   repeat it.
 - **Auto-scheduling off by default** (Kamal, Dec 22 2026): every
-  volunteer starts with auto-scheduling off. An organizer
-  (whatsapp-opt-in `auto` + main shelter, basis recorded) or the
-  family itself (`POST programs/<slug>/me/auto-scheduling/`
-  `{enabled: true}`) explicitly enables it; only then are
-  Signups offered automatically. The family can turn it off any
-  time. No organizer approval (Dec 25 2026): with no main
-  shelter yet the family picks one in the same flow
-  (`main_shelter_id`). Blocked families get no offers and
+  volunteer starts with auto-scheduling off. There is no main
+  shelter (Dec 28 2026): selecting a nearby shelter maps the
+  family to it plus every active shelter within a direct
+  10-mile radius, and a new shelter auto-attaches families
+  serving nearby shelters. An organizer (whatsapp-opt-in `auto`,
+  basis recorded) or the family itself (`POST
+  programs/<slug>/me/auto-scheduling/` `{enabled: true}`)
+  explicitly enables it, with at least one mapped shelter;
+  only then are Signups offered automatically, earliest open
+  Signup across all mapped shelters. The family can turn it
+  off any time. No organizer approval (Dec 25 2026): with no
+  mapped shelter yet the family picks a nearby shelter in the
+  same flow (`nearby_shelter_id`). Leaving a shelter is
+  per-shelter and sticky. Blocked families get no offers and
   cannot sign up. Signup, login,
   shelter joining, YES and START never enable it.
 - **Two-level opt-out.** (1) **Auto-scheduling opt-out**
@@ -362,13 +368,26 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   messages route to the adult primary/parent contact, and block
   (logged) when no adult has a phone.
 
-## Auto-scheduling configuration
+## Invite engine (Phase 2)
 
-Organizers set program defaults in Setup → Annalakshmi settings →
-Auto-scheduling: program on/off, gap days after a cook (default 7),
-max cooks per family per quarter (0 = no limit), confirmation wait
-days before an offer expires (default 3), and reminder cadence days
-for a waiting offer (0 = never). A family's own numbers, set on its
-volunteer page (blank = program default), override the defaults.
-The daily `run_auto_scheduling` cron respects all of it; program off
-pauses offers without changing any family's on/off state.
+One invite engine, three triggers: manual signup, organizer invite,
+and shelter-driven daily auto. Organizers invite multiple families
+to a Signup from its manage screen (stale-first suggestions: never
+served first, then days since last Signup) and see every invited
+family's status there: pending, accepted with role, declined,
+cancelled/expired. Families who declined/skipped/expired for a
+Signup are never suggested or invited again for it. Organizer
+invites may go beyond 3 pending (the app warns).
+
+Daily auto (`run_auto_scheduling` cron): expire day-3 invites
+(organizers notified in-app/push), send day-1 and day-2 reminders,
+then top every future no-host Signup up to 3 pending invites from
+auto-ON families, stale-first, one pending auto invite per family.
+Eligibility excludes blocked, shelter-ineligible, same-date
+accepted, team members and terminal invites. WhatsApp opt-out
+skips only WhatsApp; push/Home/inbox still carry the invite.
+
+There are no gap/cap/wait/cadence knobs and no decline cooldown or
+ranking boosts. The only auto setting is the program kill switch
+(Setup → Annalakshmi settings → Auto-scheduling on/off); off pauses
+auto invites without changing any family's on/off state.

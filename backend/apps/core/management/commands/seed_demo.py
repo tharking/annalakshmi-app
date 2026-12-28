@@ -33,8 +33,6 @@ SHELTER_INFO = {
     "Friends of Youth": ("Kirkland", "Eastside", 26),
     "Sophia's Way": ("Bellevue", "Bellevue", 40),
 }
-AREAS = ["Bellevue", "Redmond", "Kirkland", "Bothell", "Seattle", "Auburn",
-         "Issaquah", "Sammamish"]
 MENUS = [
     ("Vegetable Biryani", "main", "Fragrant rice with seasonal vegetables and raita."),
     ("Dal Tadka", "main", "Yellow lentils tempered with ghee, garlic and cumin."),
@@ -52,6 +50,12 @@ class Command(BaseCommand):
     help = "Seed Annalakshmi shelters, families, menus and Signups."
 
     def handle(self, *args, **options):
+        from apps.shifts.feed import feed_suppressed
+
+        with feed_suppressed():
+            return self._handle(*args, **options)
+
+    def _handle(self, *args, **options):
         program = get_default_program()
         ProgramChannelConfig.objects.get_or_create(program=program)
         self.stdout.write(f"Program: {program.name} ({program.slug})")
@@ -122,9 +126,7 @@ class Command(BaseCommand):
         for i, person in enumerate(names, start=1):
             fam, _ = Family.objects.update_or_create(
                 name=f"{person.split()[-1]} family",
-                defaults={"city": AREAS[i % len(AREAS)], "area": AREAS[i % len(AREAS)],
-                          "preferred_shelter": shelter_list[i % len(shelter_list)],
-                          "is_demo": True, "is_active": True,
+                defaults={"is_demo": True, "is_active": True,
                           "home_address": streets[i % len(streets)]})
             phone = f"+1555010{i:04d}"  # 555-010-xxxx fictional range
             user, _ = User.objects.get_or_create(
@@ -141,8 +143,12 @@ class Command(BaseCommand):
                 program=program, family=fam,
                 defaults={"status": ProgramMembership.Status.ACTIVE,
                           "joined_via": "seed"})
-            ShelterVolunteer.objects.get_or_create(
-                shelter=shelter_list[i % len(shelter_list)], family=fam)
+            # Nearby pick: also maps direct 10-mile neighbors.
+            from apps.shelters.nearby import map_family_to_nearby
+
+            map_family_to_nearby(
+                fam, shelter_list[i % len(shelter_list)],
+                source=ShelterVolunteer.Source.SELF)
             families.append(fam)
 
         # Past services: family 01 served most, tapering down, across shelters.
@@ -162,7 +168,7 @@ class Command(BaseCommand):
             host_family=families[0], date=party_date,
             defaults={"program": program, "title": "Sunday cooking together",
                       "address": "Maple Grove Lane",
-                      "city": "Bellevue", "area": "Bellevue", "capacity_guests": 8})
+                      "capacity_guests": 8})
         party.menu_items.set(MenuItem.objects.all()[:4])
 
         # Correct any future shifts seeded on a wrong weekday

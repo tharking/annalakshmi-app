@@ -145,6 +145,10 @@ class PartyActionLinkView(View):
                    if token.party_id and token.party.shift_id else None),
             image=image, caption=request.POST.get("caption", "")[:255],
             consent_confirmed=True)
+        from . import feed
+
+        feed.emit_photos(photo.shift, [photo],
+                         actor_family=token.family, party=token.party)
         record_use(token)
         if _wants_json(request):
             return JsonResponse({"id": str(photo.id), "detail": "Uploaded."},

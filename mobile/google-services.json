@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1038072789404",
+    "project_id": "annalakshmi-be0b6",
+    "storage_bucket": "annalakshmi-be0b6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1038072789404:android:e14030df36e619ba32b059",
+        "android_client_info": {
+          "package_name": "org.sewaseattle.annalakshmi"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDFFMiTlbk05Th1MS1FVcwMkYrxgNbmYUQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
