@@ -33,6 +33,28 @@ const clamp = (v: number, lo: number, hi: number) =>
 const errText = (e: unknown, fallback: string) =>
   (e instanceof Error && e.message ? e.message : fallback);
 
+/** Server codes are for developers, never for the screen. Map
+ * known codes to plain words; humanize anything else so a raw
+ * snake_case string can never reach a volunteer. */
+const humanLabel = (code?: string) => {
+  if (!code) return undefined;
+  const known: Record<string, string> = {
+    same_last_name: 'Shares your last name',
+    needs_family: 'Needs a family',
+    needs_host: 'Needs a host',
+    needs_delivery: 'Needs delivery',
+    confirmed: 'Confirmed',
+    assigned: 'Confirmed',
+    completed: 'Completed',
+    cancelled: 'Cancelled',
+    canceled: 'Cancelled',
+    pending: 'Waiting',
+    open: 'Open',
+  };
+  const words = known[code] ?? code.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 /** Profile-pic bubbles: photo when set, initial otherwise. Sizes
  * derive from the available width (relative sizing, clamped). */
 export function MemberBubbles({ members, label }: {
@@ -127,8 +149,10 @@ function OtherFamilyCard({ family, busy, onJoin, joinLabel }: {
           Adults: {family.adult_first_names.join(', ')}
         </Text>
       ) : null}
-      {family.match_reason ? (
-        <Text style={typography.small}>{family.match_reason}</Text>
+      {humanLabel(family.match_reason) ? (
+        <Text style={typography.small}>
+          {humanLabel(family.match_reason)}
+        </Text>
       ) : null}
       <Button
         title={family.already_requested
@@ -312,6 +336,14 @@ export function OnboardingWizardScreen() {
       {notice ? <Notice message={notice} tone="success" /> : null}
     </>
   );
+  // Screens that show the program mark already carry the logo;
+  // repeating LogoHeader above it showed the logo twice.
+  const notices = (
+    <>
+      {error ? <Notice message={error} tone="error" /> : null}
+      {notice ? <Notice message={notice} tone="success" /> : null}
+    </>
+  );
 
   if (state.next_step === 'name' || state.needs_name) {
     return (
@@ -344,7 +376,7 @@ export function OnboardingWizardScreen() {
       ?? (openRoles.length === 1 ? openRoles[0] : undefined);
     return (
       <Screen>
-        {header}
+        {notices}
         <ProgramMark program={confirmation?.program
           ?? state.programs_joined[0]} />
         <Text style={[typography.title, { textAlign: 'center' }]}>
@@ -378,7 +410,7 @@ export function OnboardingWizardScreen() {
             ) : null}
             {signup.status ? (
               <Text style={typography.small}>
-                Status: {signup.status}
+                Status: {humanLabel(signup.status)}
               </Text>
             ) : null}
             {openRoles.length > 1 ? (
@@ -432,7 +464,7 @@ export function OnboardingWizardScreen() {
     const programs = pickerPrograms ?? state.available_programs ?? [];
     return (
       <Screen>
-        {header}
+        {notices}
         <Text style={typography.title}>Join Annalakshmi</Text>
         {busy || !programs.length ? (
           <>
@@ -490,7 +522,7 @@ export function OnboardingWizardScreen() {
       ?? pending?.family_name ?? 'your family group';
     return (
       <Screen>
-        {header}
+        {notices}
         <ProgramMark program={state.programs_joined[0]} />
         <Text style={typography.title}>Waiting for an answer</Text>
         <Card>
@@ -733,12 +765,12 @@ export function OnboardingWizardScreen() {
     }
     return (
       <Screen>
-        {header}
+        {notices}
         <ProgramMark program={state.programs_joined[0]} />
         <Text style={typography.title}>Your family group</Text>
         <Text style={typography.body}>
-          Your family serves together as one unit. Join an existing
-          family group, or create a new family group.
+          Your family serves together as one unit. If one of these
+          is your family, join it so your service stays together.
         </Text>
         {suggestions.length ? (
           <>
@@ -751,12 +783,22 @@ export function OnboardingWizardScreen() {
             ))}
           </>
         ) : null}
-        <Button title="Join an existing family group"
+        <Text style={typography.body}>
+          {suggestions.length
+            ? 'If you do not recognise these families, you can '
+              + 'search for other families, or continue and add '
+              + 'your family members now.'
+            : 'If your family is already here, search for it. '
+              + 'Otherwise, continue and add your family members '
+              + 'now.'}
+        </Text>
+        <Button title="Search for other families"
           variant="secondary" disabled={busy}
           onPress={() => setFamilyView('search')} />
-        <Button title="Create a new family group" disabled={busy}
+        <Button title="Continue and add my family members"
+          disabled={busy}
           onPress={() => setFamilyView('create')} />
-        <Button title="I have an invite link" variant="secondary"
+        <Button title="I have an invite link" variant="ghost"
           disabled={busy} onPress={() => setFamilyView('invite')} />
         <Button title="Skip for now" variant="ghost" loading={busy}
           onPress={() => void act(() => api.onboardingFamilySkip())} />
@@ -772,7 +814,7 @@ export function OnboardingWizardScreen() {
   // done / complete / skipped with nothing blocking
   return (
     <Screen>
-      {header}
+      {notices}
       <ProgramMark program={state.programs_joined[0]} />
       <Text style={[typography.title, { textAlign: 'center' }]}>
         You are all set
@@ -841,7 +883,7 @@ export function FamilyInviteShareCard() {
       <Text style={typography.small}>
         Share a link that joins them to your family group after
         they sign in with a WhatsApp code and confirm. The link
-        expires in 7 days and works once.
+        expires in 1 year and works once.
       </Text>
       <TextField label="Their name (optional)" value={invitedName}
         onChangeText={setInvitedName} />
@@ -924,8 +966,7 @@ export function FamilyInviteLandingScreen(
 
   return (
     <Screen>
-      <LogoHeader compact />
-      {landing.loading ? <Loading />
+      {landing.loading ? <><LogoHeader compact /><Loading /></>
         : landing.error || !data ? (
           <ErrorState
             message={landing.error

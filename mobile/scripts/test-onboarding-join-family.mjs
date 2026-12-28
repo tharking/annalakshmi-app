@@ -17,6 +17,9 @@ const main = read('../src/screens/MainScreens.tsx');
 for (const expected of [
   'Join an existing family group',
   'Create a new family group',
+  'Search for other families',
+  'Continue and add my family members',
+  'If you do not recognise these families',
   'I have an invite link',
   'Skip for now',
   'Waiting for an answer',
@@ -78,3 +81,13 @@ assert.ok(wizard.includes('adult_members'));
 assert.ok(wizard.includes('never phone numbers or children'));
 
 console.log('onboarding-join-family tests passed');
+
+// Nakul screenshots: one logo, no developer strings, clear actions.
+assert.ok(wizard.includes('const notices ='), 'notices-only header');
+assert.ok(!wizard.includes('{family.match_reason}'),
+  'raw match_reason code must not render');
+assert.ok(wizard.includes("same_last_name: 'Shares your last name'"));
+assert.ok(wizard.includes('humanLabel(signup.status)'),
+  'raw signup status must not render');
+assert.ok(!wizard.includes('expires in 7 days'),
+  'family invite expiry is 1 year');
