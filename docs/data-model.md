@@ -43,7 +43,7 @@ erDiagram
 
 ### Program
 
-One supervisor-run service (Annalakshmi = Sewa Annalakshmi, slug
+One supervisor-run service (Annalakshmi = Annalakshmi by Sewa Seattle, slug
 `sewa-annalakshmi`, the seeded default). Fields: name, unique slug,
 description, city/region, branding (brand name, tagline, logo URL),
 `is_active`, `is_default`. **ProgramMembership** links families to
@@ -92,7 +92,7 @@ volunteer is a family of one for scheduling purposes.
 | --- | --- |
 | `name` | e.g. "Sharma Family" (display/recognition name) |
 | `primary_contact` | FK to User; receives offers/reminders |
-| `preferred_shelter` | FK to Shelter, nullable |
+| `preferred_shelter` | Retired main-shelter FK, always null (cleared by shelters 0005 backfill; column dropped in a follow-up). Families map to nearby shelters via ShelterVolunteer rows |
 | `home_area` | Coarse area only (city/neighbourhood), **not** a street address on the family record |
 | `joined_at`, `is_active` | Lifecycle |
 
@@ -124,8 +124,35 @@ merge, so name snapshots keep the request readable.
 | `requester_name`, `requester_family_name` | Display snapshots, never a phone |
 | `relationship`, `message` | Optional; relationship applies on approval |
 | `adults_joining`, `children_joining` | Headcount snapshot for the approver; children's names never shown |
-| `status` | `pending` → `approved` / `declined` / `withdrawn`; one pending request per user (unique constraint) |
+| `status` | `pending` → `approved` / `declined` / `withdrawn` / `expired` (14 days, lazy expiry); one pending request per user (unique constraint) |
+| `expires_at` | Created + 14 days; a late decision is refused and the requester may ask again |
 | `decided_by_member`, `decided_via`, `decided_at` | Adult member who decided, `app` or `whatsapp` |
+
+### FamilyInvite / OnboardingState (Dec 27 2026)
+
+`FamilyInvite`: 1-year single-use invite link, SHA-256 token hash only.
+`family` set = family invite (direct add on redeem, no approval);
+`family` null + `program` set = organizer invite (joins the program).
+Optional invited number binds redemption by `invited_phone_hash` only
+(never stored plain); a forwarded invite opened by another number is
+ignored. After OTP sign-in the server matches live invites by that
+hash and presents the context confirmation (`matched_by: "number"`),
+so the token never has to reach the device -- downloading the app
+separately or losing the link still lands on the same confirmation.
+Family invites win over organizer invites, oldest first, one at a
+time; already-joined/already-in-family/established-family invites
+stay dormant. `Program.requires_organizer_invite` (default off) makes a
+program invite-only for new volunteers.
+`redeemed_by/at`, `revoked_at` make it single-use.
+
+`OnboardingState`: one row per login persisting onboarding progress
+(first/last name, name/program/family completion and skip timestamps,
+`family_mode`, `completed_at`) plus unconfirmed link context as row
+references (program / family invite / Signup invite, never raw
+tokens). Incomplete onboarding reprompts on every launch; skipped
+steps resume from Home/Profile. Completion is also derived for
+pre-existing families (claimed record, other members) so long-time
+volunteers never re-enter the wizard.
 
 ### Shelter
 
@@ -154,6 +181,46 @@ One Signup cook-and-delivery slot at one shelter.
 | `notes` | Coordinator notes |
 
 ### ShiftOffer
+
+Invite + assignment record. Roles: `cook` (host), `contributor`
+(cap 8 families per Signup), `delivery`, `cook_delivery`
+(host+delivery). Invite fields: `source`
+(manual/organizer/auto/link/unknown), `invited_by`, `expires_at`
+(3 days or Signup date), `reminders_sent`, `terminal_reason`
+(declined/skipped/expired/cancelled/alternate_taken),
+`accepted_role`. A family with a terminal invite for a Signup is
+never invited to it again; manual self-signup stays allowed.
+Pending invites migrate to the primary when shelters club.
+Phase 2: auto top-up target 3 pending per no-host Signup, expiry
+3 days, reminders day 1/day 2 (`reminders_sent` capped at 2).
+Program/family auto knobs (gap, quarter cap, wait, cadence) were
+removed; only `Program.auto_scheduling_enabled` (kill switch)
+remains. `ProgramChannelConfig.whatsapp_signup_invite_template`
+holds the approved invite template name once Meta approves it.
+
+### SignupInviteLink / SignupInviteLinkRedemption (Phase 4)
+
+Generic organizer share link for one primary Signup:
+`token_hash` (SHA-256 only; raw token shown once at
+create/rotate), `shift` (primary), `program`, `role_intent`
+(any/host/contributor/delivery), `label`, `expires_at`
+(default min(7 days, Signup date end)), `max_uses` (default
+10; null = unlimited), `uses`, `revoked_at`, `created_by`,
+`is_shared`. The one-tap shared link (`is_shared`, one active
+per primary Signup) is created on first tap and reused after:
+any role, 365-day expiry, unlimited uses, auto label. Its token
+is derived (HMAC with `SECRET_KEY` over the link id) so reuse
+recomputes the same URL; still only the hash is stored. Revoke
+or expiry makes the next tap mint a fresh shared link. Status
+(active/expired/revoked/exhausted) is derived. Redemption
+claims a use with a conditional update inside the team-join
+transaction, so max uses cannot be overshot and a filled role
+burns no use. Every signed-in attempt writes a
+`SignupInviteLinkRedemption` audit row (family, role, outcome
+accepted/already_team/blocked/role_filled/link_inactive,
+`joined_program`, offer); a non-member family joins the
+program on redemption (`joined_via=invite_link`).
+
 
 An offer of a shift (plus alternates) to a family. The fairness record.
 
@@ -377,6 +444,35 @@ stateDiagram-v2
     approved --> [*]: ServiceRecords created
 ```
 
+## Sewa Feed tables (shifts)
+
+- `FeedEvent` — one program activity card: `program`, primary
+  `shift` (nullable), `actor_family`/`actor_user` (nullable),
+  `kind`, server-generated `headline`/`detail`, allowlisted
+  `payload` (role/slot, count, total meals, dates, shelter/linked
+  shelter names, menu names, actor label only), `dedupe_key`
+  (unique per program when set: retries, grouped mirrors and
+  backfill never duplicate), `coalesce_key` (photos, supply
+  claims, menu edits and slot reopenings fold into the recent
+  card, bumping `last_activity_at`), `hidden_at`/`hidden_by`
+  (soft delete by organizer, Signup host, or person/family in
+  the activity), and a many-to-many to consented `Photo` rows
+  (consent and Signup rechecked on every read).
+- `FeedHeart` — one per `(event, user)`; optional `family` for the
+  family display name/avatar in previews.
+- `FeedComment` — `event`, `author_user`, optional
+  `author_family`, `body`, soft delete (`deleted_at`/`deleted_by`)
+  by the author or an organizer.
+
+Feed ordering is keyset on `(-last_activity_at, -id)`; hearts on
+`(-created_at, -id)`, comments on `(created_at, id)`. Backfill is
+lazy and idempotent: the first feed fetch for a program with no
+cards derives capped recent cards (accepted joins,
+menu/supplies/contributions open, supply claims, consented
+photos, delivered, thank-you ready/posted) from source timestamps,
+using the same dedupe/coalesce keys as live emission. Signup
+creation is never a feed event.
+
 ## Invariants worth testing
 
 - A shift has at most one assigned family; competing offers are
@@ -389,6 +485,30 @@ stateDiagram-v2
   including approved imports (idempotent re-approval).
 - Award tiers: top 5 Platinum, next 10 Gold, rest Silver, per shelter,
   rolling 12 months, deterministic tie handling.
+- A feed card never carries payment handles/amounts, phones/emails,
+  addresses/ZIP, shelter contact/notes, member/minor names, raw
+  attendees/captions, supply line keys/quantities, or reasons; only
+  program-role holders can read a program feed (no default fallback).
 - Fairness target: offers trend each family toward 2–3 services/year;
     have never served, unless coordinators override with a recorded
   reason.
+
+
+## Telemetry Phase A tables (core)
+
+- `ClientError` — scrubbed JS crash report: hashed family id
+  (HMAC, never phone/name), error type/message/stack, screen,
+  app version/build/OTA id, platform/OS. 90-day retention.
+- `TelemetryEvent` — allowlisted usage event (`app_open`,
+  `screen_view`, `signup_started/completed`, `invite_accepted/
+  declined/skipped`, `alternate_date_picked`, `menu_set`,
+  `supply_claimed`, `photo_uploaded`, `otp_requested/verified`,
+  `ota_applied`, `api_error`) with allowlisted properties only,
+  hashed family id, app version/build/OTA, platform, clamped
+  client `occurred_at`. 90-day retention.
+- `RequestStat` — aggregated API stats, one row per hour bucket +
+  route pattern + method + status, with count/total/max ms and a
+  duration histogram for approximate p50/p95. No ids, query
+  strings, or bodies. 90-day retention.
+- `Consent.kind = diagnostics_off` — diagnostics opt-out;
+  `granted=True` means off, enforced at ingest server-side.

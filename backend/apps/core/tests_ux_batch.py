@@ -43,13 +43,15 @@ class UxBatchBase(AnnalakshmiAPITestCase):
         self.host_user = User.objects.create_user(
             phone="+14255550302", name="Host")
         self.host, _ = make_family(
-            "Host Family", area="Bellevue", phone=self.host_user.phone,
+            "Host Family", phone=self.host_user.phone,
             user=self.host_user)
+        ShelterVolunteer.objects.create(
+            shelter=self.shelter, family=self.host)
         join_program(self.host, self.program)
         self.fresh_user = User.objects.create_user(
             phone="+14255550303", name="Fresh")
         self.fresh, _ = make_family(
-            "Fresh Family", area="Auburn", phone=self.fresh_user.phone,
+            "Fresh Family", phone=self.fresh_user.phone,
             user=self.fresh_user)
         join_program(self.fresh, self.program)
         # Host served twice in 12m (last 30d ago) + once long ago;
@@ -63,7 +65,7 @@ class UxBatchBase(AnnalakshmiAPITestCase):
 
 
 class FairnessAtAssignTests(UxBatchBase):
-    def test_members_pool_fairness_with_shelter_distance(self):
+    def test_members_pool_fairness_with_shelter_context(self):
         auth(self.client, self.organizer)
         resp = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/"
@@ -77,22 +79,24 @@ class FairnessAtAssignTests(UxBatchBase):
                          (self.today - timedelta(days=30)).isoformat())
         self.assertEqual(host["days_since_last_served"], 30)
         self.assertFalse(host["never_served"])
-        self.assertTrue(host["distance"]["same_area"])
-        self.assertEqual(host["distance"]["basis"], "area")
-        self.assertIsNone(host["distance"]["distance_km"])
+        self.assertNotIn("distance", host)
+        self.assertTrue(host["mapped_here"])
+        # Deprecated alias mirrors mapped_here for one release.
+        self.assertTrue(host["prefers_this_shelter"])
         fresh = rows["Fresh Family"]["fairness"]
         self.assertEqual(fresh["services_last_12m"], 0)
         self.assertIsNone(fresh["last_served"])
         self.assertTrue(fresh["never_served"])
-        self.assertFalse(fresh["distance"]["same_area"])
-        self.assertIn("Different area", fresh["distance"]["label"])
+        self.assertNotIn("distance", fresh)
+        self.assertFalse(fresh["mapped_here"])
 
-    def test_members_pool_without_shelter_distance_null_and_bad_shelter(self):
+    def test_members_pool_without_shelter_and_bad_shelter(self):
         auth(self.client, self.organizer)
         resp = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/")
         self.assertEqual(resp.status_code, 200)
-        self.assertIsNone(resp.data[0]["fairness"]["distance"])
+        self.assertNotIn("distance", resp.data[0]["fairness"])
+        self.assertFalse(resp.data[0]["fairness"]["mapped_here"])
         resp = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/?shelter=nope")
         self.assertEqual(resp.status_code, 400)
@@ -101,19 +105,21 @@ class FairnessAtAssignTests(UxBatchBase):
         shift = Shift.objects.create(
             shelter=self.shelter, date=self.today + timedelta(days=7))
         ShiftApplication.objects.create(shift=shift, family=self.fresh)
-        ShelterVolunteer.objects.create(
-            shelter=self.shelter, family=self.host, preferred=True)
+        # Host is mapped to the shelter (setUp).
         auth(self.client, self.organizer)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/applications/")
         self.assertEqual(resp.status_code, 200, resp.data)
         fairness = resp.data[0]["fairness"]
         self.assertTrue(fairness["never_served"])
-        self.assertFalse(fairness["distance"]["same_city"])
+        self.assertNotIn("distance", fairness)
+        self.assertFalse(fairness["mapped_here"])
         resp = self.client.get(
             f"/api/v1/shelters/{self.shelter.id}/volunteers/")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(resp.data[0]["fairness"]["services_last_12m"], 2)
-        self.assertTrue(resp.data[0]["fairness"]["distance"]["same_area"])
+        self.assertNotIn("distance", resp.data[0]["fairness"])
+        self.assertTrue(resp.data[0]["fairness"]["mapped_here"])
+        self.assertNotIn("family_area", resp.data[0])
 
 
 class HostSubmitPrefillTests(UxBatchBase):
@@ -249,8 +255,7 @@ class ReadyWaitingQueueTests(UxBatchBase):
 class VolunteerCountsOwnHiddenTests(UxBatchBase):
     def setUp(self):
         super().setUp()
-        ShelterVolunteer.objects.create(
-            shelter=self.shelter, family=self.host)
+        # Host mapped to Bellevue in base setUp.
         ShelterVolunteer.objects.create(
             shelter=self.shelter, family=self.fresh, eligible=False)
         ShelterVolunteer.objects.create(
@@ -357,8 +362,7 @@ class MaskedNameTests(UxBatchBase):
         self.assertTrue(is_placeholder_family_name("•••1234"))
         self.assertEqual(display_name("•••"), "Volunteer family")
         self.assertEqual(display_name("Sharma, •••"), "Sharma")
-        masked, _ = make_family("•••", area="Bellevue",
-                                phone="+14255550399")
+        masked, _ = make_family("•••", phone="+14255550399")
         shift = Shift.objects.create(
             shelter=self.shelter, date=self.today - timedelta(days=1),
             meals_needed=40, host_meal="Rajma and rice")
@@ -399,13 +403,12 @@ class GenerateOfferReportTests(UxBatchBase):
         skipped = {s["family_name"]: s for s in report["skipped"]}
         self.assertIn("Regular Family", skipped)
         self.assertEqual(skipped["Regular Family"]["reason"],
-                         "opt_in_unknown")
+                         "unknown")
 
-    def test_mapped_family_preferred_over_unmapped(self):
-        # Host is mapped here but served twice; fresh is unmapped and
-        # never served. Mapped tier still wins the offer.
-        ShelterVolunteer.objects.create(
-            shelter=self.shelter, family=self.host, eligible=True)
+    def test_mapped_family_no_ranking_boost(self):
+        # No mapped ranking boost: host mapped but
+        # served twice; fresh unmapped never served wins stale-first.
+        # (Host mapping created in setUp.)
         from apps.communications.models import WhatsAppOptIn
         for fam in (self.host, self.fresh):
             WhatsAppOptIn.objects.create(
@@ -417,8 +420,8 @@ class GenerateOfferReportTests(UxBatchBase):
         from apps.shifts.services import offer_shift_with_report
 
         offer, report = offer_shift_with_report(shift)
-        self.assertEqual(offer.family, self.host)
-        self.assertTrue(report["offered"]["mapped_here"])
+        self.assertEqual(offer.family, self.fresh)
+        self.assertFalse(report["offered"]["mapped_here"])
 
 
 class UpcomingExcludesCancelledTests(UxBatchBase):

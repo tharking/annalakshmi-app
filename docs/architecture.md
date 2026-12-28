@@ -181,7 +181,7 @@ have several programs with different supervisors/volunteers, fully
 isolated; cross-program API access returns 404. Queries, serializers,
 and permissions scope by the caller's programs (membership,
 supervision, or shelter coordination); global admin sees all, and
-anonymous/legacy access falls back to the default Sewa Annalakshmi
+anonymous/legacy access falls back to the default Annalakshmi by Sewa Seattle
 program. Sends resolve channel config program-first, then deployment
 env, then console/dry-run (see
 [configuration.md](configuration.md)). Signup links encode the

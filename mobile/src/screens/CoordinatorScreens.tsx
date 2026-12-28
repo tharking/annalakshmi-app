@@ -14,12 +14,21 @@ import {
   Loading, Notice, Screen, TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
+import { FamilyAvatar } from '../components/ProfilePicture';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
+import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
-import { typography } from '../theme';
+import { colors, fonts, radius, spacing, typography } from '../theme';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { statusLabel } from '../utils/labels';
+import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
+import { inviteShareBlurb } from '../utils/inviteShareBlurb';
+import { shareOrCopy } from '../utils/share';
+import { openSignup } from '../utils/openSignup';
+import {
+  addedFamiliesText, missingCoordinatesText,
+} from '../utils/nearbyShelters';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -29,7 +38,8 @@ const errText = (e: unknown, fallback: string) =>
 export interface PoolFamily {
   id: Id; name: string;
   /** Short mapping hint relative to the shelter in view, e.g.
-   * "preferred here", "mapped to Porchlight", "left this shelter". */
+   * "joined this shelter", "mapped to Porchlight",
+   * "left this shelter". */
   detail?: string;
   /** Actively mapped to the shelter in view. */
   mappedHere: boolean;
@@ -40,24 +50,26 @@ export interface PoolFamily {
   fairnessLabel: string;
   /** No real name yet: shown for context, never assignable. */
   placeholder: boolean;
-  /** City/area, members, joined date, mapped shelters — tells
-   * same-named (or unnamed) families apart without phone/email. */
+  /** Members, joined date, mapped shelters — tells same-named
+   * (or unnamed) families apart without phone/email. */
   distinguish?: string;
   memberNames?: string[];
   memberPhones?: string[];
-  mainShelterName?: string;
+  shelterNames?: string[];
   autoOn?: boolean;
+  /** Primary adult's profile picture; null = character bubble. */
+  avatarUrl?: string | null;
 }
 
 const fairnessLabelFor = (services?: number, lastServed?: string | null,
-  upcoming?: number, extra?: { target?: number; distanceLabel?: string;
-    prefers?: boolean }) => [
+  upcoming?: number, extra?: { target?: number;
+    mappedHere?: boolean }) => [
   services === undefined ? null
     : services === 0 ? 'not served in 12 mo'
     : `${services} served in 12 mo${extra?.target ? ` of ${extra.target}/yr` : ''}`,
   lastServed ? `last ${formatDate(lastServed)}` : 'never served',
   upcoming ? `${upcoming} upcoming` : null,
-  extra?.prefers ? 'prefers this shelter' : extra?.distanceLabel,
+  extra?.mappedHere ? 'mapped here' : null,
 ].filter(Boolean).join(' · ');
 
 /**
@@ -117,13 +129,10 @@ export function useVolunteerPool(shelterId: Id) {
         s => s.is_active && String(s.shelter_id) !== String(shelterId));
       let rank = 3;
       let detail: string | undefined;
-      const mainHere = Boolean(here?.is_main_shelter || here?.is_main);
-      if (mainHere && m.auto_scheduling_on) {
-        rank = 0; detail = 'main shelter, auto-scheduling on';
-      } else if (mainHere) {
-        rank = 1; detail = 'main shelter here';
+      if (here?.is_active && m.auto_scheduling_on) {
+        rank = 0; detail = 'joined this shelter, auto-scheduling on';
       } else if (here?.is_active) {
-        rank = 2; detail = 'joined this shelter';
+        rank = 1; detail = 'joined this shelter';
       } else if (here) {
         rank = 5; detail = 'left this shelter';
       } else if (elsewhere.length) {
@@ -141,7 +150,6 @@ export function useVolunteerPool(shelterId: Id) {
         ?? calc?.upcoming ?? 0;
       const rawName = m.family_name ?? m.family?.name ?? 'Family';
       const distinguish = [
-        [m.family?.city, m.family?.area].filter(Boolean).join(', '),
         m.family?.member_count
           ? `${m.family.member_count} member${m.family.member_count === 1 ? '' : 's'}` : '',
         m.created_at ? `joined ${formatDate(m.created_at.slice(0, 10))}` : '',
@@ -157,15 +165,15 @@ export function useVolunteerPool(shelterId: Id) {
           detail, mappedHere: Boolean(here?.is_active),
           memberNames: m.member_names ?? [],
           memberPhones: m.member_phones ?? [],
-          mainShelterName: mappings.find(
-            (x) => x.is_main_shelter || x.is_main)?.shelter_name,
+          shelterNames: mappings.filter((x) => x.is_active)
+            .map((x) => x.shelter_name),
           autoOn: Boolean(m.auto_scheduling_on),
+          avatarUrl: m.family?.avatar_url ?? null,
           servicesLast12m, lastServed, upcomingAssignments,
           fairnessLabel: m.fairness_note
             ?? fairnessLabelFor(servicesLast12m, lastServed, upcomingAssignments, {
               target: m.fairness?.target_services_per_year,
-              distanceLabel: m.fairness?.distance?.label,
-              prefers: m.fairness?.distance?.prefers_this_shelter,
+              mappedHere: m.fairness?.mapped_here,
             }),
         } as PoolFamily,
       }];
@@ -268,8 +276,15 @@ function ShelterClosureSection({ shelterId, shelterName }: {
   const reopen = async () => {
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      await api.updateShelter(shelterId, { is_active: true });
-      setNotice(`${shelterName ?? 'Shelter'} reopened. Generate Signups or add volunteers next.`);
+      const reopened = await api.updateShelter(
+        shelterId, { is_active: true });
+      setNotice([
+        `${shelterName ?? 'Shelter'} reopened. Generate Signups `
+          + 'or add volunteers next.',
+        addedFamiliesText(
+          reopened as unknown as Record<string, unknown>),
+        missingCoordinatesText(reopened),
+      ].filter(Boolean).join(' '));
       await shelter.reload();
     } catch (e) { setError(errText(e, 'Could not reopen the shelter.')); }
     finally { setBusy(false); }
@@ -340,8 +355,9 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
         shelter_id: shelterId, date: date.trim(),
         ...(meals.trim() ? { meals_needed: Number(meals) } : {}),
       });
-      setNotice(`Signup added for ${formatDate(shift.date)}. It inherits the shelter menu. Find it in Signups.`);
+      setNotice(`Signup added for ${formatDate(shift.date)}. It inherits the shelter menu.`);
       setDate(''); setMeals('');
+      openSignup(navigation, shift.id, 'invites');
     } catch (e) { setError(errText(e, 'Could not add that Signup.')); }
     finally { setBusy(false); }
   };
@@ -363,7 +379,7 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
       <GenerateSignupsButton shelterId={shelterId} />
       <Card>
         <Text style={typography.heading}>Add a Signup</Text>
-        <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
+        <TextField required label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
           autoCapitalize="none" placeholder="2026-12-27" />
         <TextField label="Meals needed (optional, defaults to shelter)" value={meals}
           onChangeText={setMeals} keyboardType="number-pad" />
@@ -377,6 +393,7 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
   application: ShiftApplication; fairnessLabel?: string;
   onDone: () => Promise<void>;
 }) {
+  const navigation = useNav();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const act = async (approve: boolean) => {
@@ -413,8 +430,7 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
               application.fairness?.last_served ?? application.last_served,
               application.fairness?.has_upcoming_accepted_shift ? 1 : 0,
               { target: application.fairness?.target_services_per_year,
-                distanceLabel: application.fairness?.distance?.label,
-                prefers: application.fairness?.distance?.prefers_this_shelter })
+                mappedHere: application.fairness?.mapped_here })
             : 'service count not available yet')}
       </Text>
       {application.message
@@ -422,6 +438,9 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
       {application.rejection_reason
         ? <Text style={typography.small}>{application.rejection_reason}</Text> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      <Button title="View Signup" variant="ghost"
+        onPress={() => openSignup(navigation, application.shift,
+          'invites')} />
       {application.status === 'pending' ? (
         <>
           <Button title="Approve and assign" loading={busy}
@@ -483,68 +502,61 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
   const rows = (mappings.data ?? []).filter((m) => m.is_active !== false);
-  const mainRows = rows.filter(
-    (m) => m.is_main_shelter || m.is_main);
-  const joinedRows = rows.filter(
-    (m) => !(m.is_main_shelter || m.is_main));
   const matches = (m: (typeof rows)[number]) => {
     const q = query.trim().toLowerCase();
-    return !q || displayName(m.family_name).toLowerCase().includes(q)
-      || (m.family_area ?? '').toLowerCase().includes(q);
+    return !q || displayName(m.family_name).toLowerCase().includes(q);
   };
-  const row = (m: (typeof rows)[number], main: boolean) => (
-    <Card key={String(m.id)}>
-      <Text style={typography.body}>{displayName(m.family_name)}</Text>
-      <Text style={typography.small}>
-        {main ? 'Main shelter here' : 'Joined this shelter'}
-        {m.family_area ? ` · ${m.family_area}` : ''}
-      </Text>
-      {m.fairness ? (
-        <Text style={typography.small}>
-          Fair turn: {fairnessLabelFor(
-            m.fairness.services_last_12m ?? m.fairness.services_12m,
-            m.fairness.last_served,
-            m.fairness.has_upcoming_accepted_shift ? 1 : 0,
-            { target: m.fairness.target_services_per_year })}
-        </Text>
-      ) : null}
-      <Button title={`Open ${displayName(m.family_name)}`}
-        variant="secondary"
-        onPress={() => navigation.navigate('VolunteerDetail',
-          { familyId: m.family })} />
-    </Card>
-  );
-  const visibleMain = mainRows.filter(matches);
-  const visibleJoined = joinedRows.filter(matches);
+  const visible = rows.filter(matches);
   const cap = showAll ? 1000 : 10;
   return (
     <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Main-shelter families</Text>
+      <Text style={typography.heading}>Families joined here</Text>
       <Text style={typography.small}>
-        Read-only. A family gets automatic Signup offers only when
-        this is their main shelter and auto-scheduling is on. That
-        is set on the family page, so there are no switches here to
-        disagree with it.
+        Read-only. A family mapped to this shelter with
+        auto-scheduling on may get automatic Signup offers here.
+        Shelters are selected on the family page in Volunteers,
+        so there are no switches here to disagree with it.
       </Text>
       <TextField label="Search families" value={query}
-        onChangeText={setQuery} placeholder="Type a name or area"
+        onChangeText={setQuery} placeholder="Type a name"
         autoCapitalize="none" />
       {mappings.loading ? <Loading />
         : mappings.error ? <ErrorState message={mappings.error} onRetry={mappings.reload} />
-        : (<>
-          {visibleMain.length === 0
-            ? <EmptyState title="No main-shelter families yet"
-                message="Set a family's main shelter on their page in Volunteers, then turn on auto-scheduling." />
-            : visibleMain.slice(0, cap).map((m) => row(m, true))}
-          {visibleJoined.length ? (<>
-            <Text style={typography.heading}>Also joined here</Text>
-            {visibleJoined.slice(0, cap).map((m) => row(m, false))}
-          </>) : null}
-          {visibleMain.length + visibleJoined.length > 10 ? (
-            <Button title={showAll ? 'Show fewer' : 'Show more'}
-              variant="secondary" onPress={() => setShowAll(!showAll)} />
-          ) : null}
-        </>)}
+        : visible.length === 0
+          ? <EmptyState title="No families joined here yet"
+              message="Select a nearby shelter on a family's page in Volunteers; the family is also mapped to other shelters within 10 miles." />
+          : (<>
+            {visible.slice(0, cap).map((m) => (
+              <Card key={String(m.id)}>
+                <Text style={typography.body}>
+                  {displayName(m.family_name)}
+                </Text>
+                <Text style={typography.small}>
+                  Joined this shelter
+                </Text>
+                {m.fairness ? (
+                  <Text style={typography.small}>
+                    Fair turn: {fairnessLabelFor(
+                      m.fairness.services_last_12m
+                        ?? m.fairness.services_12m,
+                      m.fairness.last_served,
+                      m.fairness.has_upcoming_accepted_shift ? 1 : 0,
+                      { target: m.fairness.target_services_per_year,
+                        mappedHere: m.fairness.mapped_here })}
+                  </Text>
+                ) : null}
+                <Button title={`Open ${displayName(m.family_name)}`}
+                  variant="secondary"
+                  onPress={() => navigation.navigate('VolunteerDetail',
+                    { familyId: m.family })} />
+              </Card>
+            ))}
+            {visible.length > 10 ? (
+              <Button title={showAll ? 'Show fewer' : 'Show more'}
+                variant="secondary"
+                onPress={() => setShowAll(!showAll)} />
+            ) : null}
+          </>)}
     </View>
   );
 }
@@ -592,7 +604,7 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
                 </Text>
                 {s.menu_item_detail?.description
                   ? <Text style={typography.small}>{s.menu_item_detail.description}</Text> : null}
-                <TextField label="Serves for this shelter (blank = menu list serves)"
+                <TextField label="Serves for this shelter (optional, blank = menu list serves)"
                   value={overrides[String(s.id)]
                     ?? (s.serves_override ? String(s.serves_override) : '')}
                   onChangeText={(v) => setOverrides(
@@ -642,7 +654,37 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
   );
 }
 
-/** Assign/reassign/unassign cook & delivery; review applications. */
+
+const inviteRoleLabel = (role?: string | null) => ({
+  cook: 'Host', contributor: 'Contributor', delivery: 'Delivery',
+  cook_delivery: 'Any role',
+}[role ?? ''] ?? 'Any role');
+
+const inviteSourceLabel = (source?: string | null) => ({
+  organizer: 'organizer invite', auto: 'auto invite',
+  link: 'invite link', manual: 'signed up themselves',
+}[source ?? ''] ?? 'invite');
+
+const inviteStatusLabel = (row: { status: string;
+  terminal_reason?: string | null }) => (
+  row.status === 'pending' ? 'Pending'
+    : row.status === 'accepted' ? 'Accepted'
+    : row.terminal_reason === 'skipped' ? 'Skipped'
+    : row.terminal_reason === 'alternate_taken'
+      ? 'Took another date'
+      : row.status === 'expired' ? 'Invite expired'
+      : row.status === 'declined' ? 'Declined'
+      : 'Cancelled');
+
+type InviteRoleKey = 'cook' | 'delivery' | 'contributor' | 'any';
+
+/** Unified invite/assign (Kamal, Dec 28 2026): pick families
+ * once, then choose the outcome — Invite (family confirms) or
+ * Assign (confirmed now, family notified). One header, status
+ * chips, one-tap share link, role chips once, one family list,
+ * sticky Invite/Assign bar. Management (menu, exceptions,
+ * delete, turn off shared link) lives behind More options;
+ * unassign is a tap on the filled role chip. */
 export function ShiftManageScreen(
   { route }: { route: { params: { shiftId: Id } } },
 ) {
@@ -653,68 +695,71 @@ export function ShiftManageScreen(
   const pool = useVolunteerPool(shelterId ?? '');
   const applications = useAsync(
     () => api.shiftApplications(shiftId), [shiftId]);
-  const [role, setRole] = useState<ShiftRole>('cook_delivery');
+  const invites = useAsync(() => api.shiftInvites(shiftId), [shiftId]);
+  const [role, setRole] = useState<InviteRoleKey>('cook');
   const [roleTouched, setRoleTouched] = useState(false);
-  // Default to the job that is actually open: cook filled means the
-  // organizer came to fill delivery (and vice versa), not to replace
-  // both. Never override a job the organizer picked themselves.
-  const loadedCook = shift.data?.cook_family?.id;
-  const loadedDelivery = shift.data?.delivery_family?.id;
-  useEffect(() => {
-    if (roleTouched || !shift.data) return;
-    setRole(loadedCook && !loadedDelivery ? 'delivery'
-      : loadedDelivery && !loadedCook ? 'cook' : 'cook_delivery');
-  }, [roleTouched, shift.data, loadedCook, loadedDelivery]);
   const [groupNearby, setGroupNearby] = useState(true);
-  const [familyId, setFamilyId] = useState<Id | undefined>();
-  const [poolQuery, setPoolQuery] = useState('');
-  const [poolShowAll, setPoolShowAll] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [lookup, setLookup] = useState('');
+  const [showAllSuggestions, setShowAllSuggestions] = useState(false);
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [asksOpen, setAsksOpen] = useState(false);
+  const [contributorsOpen, setContributorsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [exceptionsOpen, setExceptionsOpen] = useState(false);
+  const [sharedLinkId, setSharedLinkId] = useState<Id | undefined>();
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
-  const act = async (fn: () => Promise<unknown>, done: string,
-    confirm?: [string, string, string]) => {
-    if (confirm && !(await confirmAction(...confirm))) return;
-    setBusy(true); setError(undefined); setNotice(undefined);
-    try {
-      await fn();
-      setNotice(done);
-      await shift.reload();
-      await applications.reload();
-      await pool.reload();
-    } catch (e) { setError(errText(e, 'That did not go through.')); }
-    finally { setBusy(false); }
+  // Default to the job that is actually open: host filled means
+  // the organizer came to fill delivery (and vice versa). Never
+  // override a role the organizer picked themselves.
+  const loadedCook = shift.data?.cook_family?.id;
+  const loadedDelivery = shift.data?.delivery_family?.id;
+  const loadedContributors =
+    (shift.data?.contributor_family_ids ?? []).length;
+  useEffect(() => {
+    if (roleTouched || !shift.data) return;
+    setRole(!loadedCook ? 'cook'
+      : !loadedDelivery ? 'delivery'
+      : loadedContributors < 8 ? 'contributor' : 'any');
+  }, [roleTouched, shift.data, loadedCook, loadedDelivery,
+    loadedContributors]);
+
+  const reloadAll = async () => {
+    await shift.reload();
+    await invites.reload();
+    await applications.reload();
+    await pool.reload();
   };
 
   if (shift.loading) return <Screen><Loading /></Screen>;
   if (shift.error || !shift.data) {
-    return <Screen><ErrorState message={shift.error ?? 'Signup not found.'}
+    return <Screen><ErrorState
+      message={shift.error ?? 'Signup not found.'}
       onRetry={shift.reload} /></Screen>;
   }
   const s = shift.data;
+  const future = String(s.date) >= localTodayISO();
+  const shelterName = s.shelter?.name ?? 'this shelter';
+  const soloMeals = s.meals_needed ?? 0;
+  const contributorCount = (s.contributor_family_ids ?? []).length;
+  const contributorNames = (s.contributors ?? [])
+    .filter((c) => c.role === 'contributor')
+    .map((c) => displayName(c.family_name ?? c.name));
+  const seatsLeft = Math.max(0, 8 - contributorCount);
+  const hostOpen = !s.cook_family;
+  const deliveryOpen = !s.delivery_family;
   const sameFamilyBothJobs = Boolean(s.cook_family && s.delivery_family
     && String(s.cook_family.id) === String(s.delivery_family.id));
-  const jobLabel = (job: string, family?: { name?: string } | null) => (
-    family ? `${job} — ${displayName(family.name, 'family assigned')}`
-      : `${job} — open`);
-  const roleOptions: [ShiftRole, string][] = [
-    ['cook', jobLabel('Cook', s.cook_family)],
-    ['delivery', jobLabel('Delivery', s.delivery_family)],
-    ['cook_delivery',
-      s.cook_family && s.delivery_family
-        ? (sameFamilyBothJobs
-          ? `Cook + delivery — ${displayName(s.cook_family.name, 'family assigned')}`
-          : 'Cook + delivery — both jobs filled')
-        : s.cook_family || s.delivery_family
-          ? 'Cook + delivery — one job filled'
-          : 'Cook + delivery — both open'],
-  ];
-  // Nearby-group preview (shift detail): what grouping would add
-  // on top of this shelter alone, so the toggle and the confirm
-  // dialog can name the shelters and meals before anyone commits.
+
+  // Nearby-group preview: what grouping would add on top of this
+  // shelter alone. Grouping only actually happens on the first
+  // team join (backend rule), so the toggle only shows then.
   const preview = s.nearby_group_preview ?? undefined;
-  const soloMeals = s.meals_needed ?? 0;
   const previewShelters = preview?.shelters ?? [];
   const isThisShelter = (g: (typeof previewShelters)[number]) =>
     String(g.shift_id) === String(s.id)
@@ -724,12 +769,19 @@ export function ShiftManageScreen(
   const addedMeals = preview?.added_meals
     ?? addedShelters.reduce((sum, g) => sum + (g.meals_needed ?? 0), 0);
   const groupedMeals = preview?.total_meals ?? (soloMeals + addedMeals);
-  // Never fewer than this shelter plus the added ones, whichever
-  // way the preview counts its shelters.
   const groupedCount = Math.max(preview?.shelter_count ?? 0,
     addedShelters.length + 1);
   const groupingAdds = addedShelters.length > 0 && addedMeals > 0;
-  const shelterName = s.shelter?.name ?? 'this shelter';
+  const noTeamYet = hostOpen && deliveryOpen && contributorCount === 0;
+  const groupingApplies = future && groupingAdds && noTeamYet
+    && !s.linked_shifts?.length;
+  const alreadyGrouped = Boolean(s.linked_shifts?.length);
+  const totalMeals = alreadyGrouped && s.total_meals
+    ? s.total_meals
+    : groupingApplies && groupNearby ? groupedMeals : soloMeals;
+  const totalShelters = alreadyGrouped
+    ? (s.linked_shifts?.length ?? 0) + 1
+    : groupingApplies && groupNearby ? groupedCount : 1;
   const basisLabel = (basis?: string | null) => (
     basis === 'distance' ? 'nearby'
       : basis === 'city_area' ? 'same city/area'
@@ -741,370 +793,770 @@ export function ShiftManageScreen(
       ? `${g.distance_miles} miles away` : '',
     basisLabel(g.basis),
   ].filter(Boolean).join(' · ') + ')';
-  const toggleDescription = groupingAdds
-    ? `On: this family also takes ${addedShelters.map((g) => g.name).join(' + ')}`
-      + ` — ${groupedMeals} meals across ${groupedCount} shelters, cooked in one go`
-      + ` with one delivery pickup. Off: ${shelterName} alone, ${soloMeals} meals.`
-    : preview
-      ? `No nearby unassigned shelter can join this Signup, so this`
-        + ` stays ${shelterName} alone (${soloMeals} meals) either way.`
-      : `On: nearby unassigned shelters that Signup join this family`
-        + ` — one cooking, one delivery pickup, more meals than`
-        + ` ${shelterName} alone (${soloMeals} meals). The exact`
-        + ` shelters and total are shown before you confirm.`;
-  const selectedFamily = familyId
-    ? (pool.data ?? []).find((f) => String(f.id) === String(familyId))
-    : undefined;
-  // Who this assignment replaces, per job, so the confirm never
-  // silently displaces a family: displaced families are messaged
-  // on WhatsApp that they are no longer assigned (a family losing
-  // only one of two jobs keeps the other).
-  const replacedLine = (): string => {
-    const jobs: [string, typeof s.cook_family][] = [];
-    if (role !== 'delivery' && s.cook_family
-      && String(s.cook_family.id) !== String(familyId)) {
-      jobs.push(['cook', s.cook_family]);
-    }
-    if (role !== 'cook' && s.delivery_family
-      && String(s.delivery_family.id) !== String(familyId)) {
-      jobs.push(['delivery', s.delivery_family]);
-    }
-    if (!jobs.length) return '';
-    const parts = jobs.map(([job, family]) => {
-      const name = displayName(family?.name, 'the assigned family');
-      const keepsOther = sameFamilyBothJobs && role !== 'cook_delivery';
-      // Delivery on a grouped Signup is one run for the whole group.
-      const scope = job === 'delivery' && s.linked_shifts?.length
-        ? 'for this grouped Signup' : `for ${shelterName}`;
-      return keepsOther
-        ? `${name} will no longer ${job === 'cook' ? 'cook' : 'deliver'} ${scope} `
-          + `but keeps the ${job === 'cook' ? 'delivery' : 'cook'} job`
-        : `${name} will no longer ${job === 'cook' ? 'cook' : 'deliver'} ${scope}`;
-    });
-    const names = [...new Set(jobs.map(([, f]) => displayName(
-      f?.name, 'the assigned family')))];
-    return ` This replaces ${names.join(' and ')}: ${parts.join('; ')}. `
-      + `${names.length === 1 ? 'They' : 'Each of them'} will be `
-      + 'messaged on WhatsApp about the change.';
+
+  const inviteData = invites.data;
+  const rows = inviteData?.invites ?? [];
+  const pending = rows.filter((r) => r.status === 'pending');
+  const declined = rows.filter((r) => ['declined', 'expired',
+    'cancelled'].includes(r.status));
+  const terminalIds = new Set(declined.map((r) => String(r.family_id)));
+  const pendingIds = new Set(pending.map((r) => String(r.family_id)));
+  const acceptedIds = new Set(rows.filter((r) => r.status === 'accepted')
+    .map((r) => String(r.family_id)));
+  const pendingAsks = (applications.data ?? [])
+    .filter((a) => a.status === 'pending');
+  const poolById = new Map((pool.data ?? [])
+    .map((f) => [String(f.id), f]));
+  const selectedFamilies = [...selected].map((id) => ({
+    id,
+    name: poolById.get(id)?.name
+      ?? rows.find((r) => String(r.family_id) === id)?.family_name
+      ?? (inviteData?.suggestions ?? [])
+        .find((r) => String(r.family_id) === id)?.family_name
+      ?? (inviteData?.next_auto_candidates ?? [])
+        .find((r) => String(r.family_id) === id)?.family_name
+      ?? 'A family',
+  }));
+  const overrideSelected = [...selected]
+    .some((id) => terminalIds.has(id));
+  const roleLabel = inviteRoleLabel(
+    role === 'any' ? 'cook_delivery' : role);
+  const apiRole: ShiftRole = role === 'any' ? 'cook_delivery' : role;
+
+  const toggleSelected = (id: string) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  const act = async (fn: () => Promise<unknown>, done: string,
+    confirm?: [string, string, string]) => {
+    if (confirm && !(await confirmAction(...confirm))) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await fn();
+      setNotice(done);
+      await reloadAll();
+    } catch (e) { setError(errText(e, 'That did not go through.')); }
+    finally { setBusy(false); }
   };
-  const assignConfirm = (): [string, string, string] => {
-    const who = selectedFamily
-      ? displayName(selectedFamily.name) : 'This family';
-    const when = formatDate(s.date);
-    if (role !== 'cook_delivery') {
-      return [
-        `Assign ${who} to ${role === 'cook' ? 'cook' : 'deliver'}?`,
-        `${who} will ${role === 'cook' ? 'cook' : 'deliver'} for `
-        + `${shelterName} on ${when} (${soloMeals} meals). Nearby `
-        + 'shelters are only grouped on a cook + delivery '
-        + 'assignment, so no other shelter is added. They will be '
-        + 'messaged on WhatsApp about this Signup.' + replacedLine(),
-        'Assign',
-      ];
-    }
-    if (groupNearby && groupingAdds) {
-      return [
-        `Assign ${who} — ${groupedMeals} meals, ${groupedCount} shelters?`,
-        `${who} will cook and deliver on ${when} for all of these `
-        + `shelters together:\n`
-        + `• ${shelterName} (${soloMeals} meals)\n`
-        + addedShelters.map((g) => `• ${previewLine(g)}`).join('\n')
-        + `\nTotal: ${groupedMeals} meals across ${groupedCount} `
-        + `shelters, instead of ${soloMeals} meals for `
-        + `${shelterName} alone (+${addedMeals} meals added). `
-        + 'One cooking, one cook-together Signup, one delivery '
-        + 'pickup at their place. They will be messaged on '
-        + 'WhatsApp about this Signup.' + replacedLine(),
-        `Assign ${groupedMeals} meals`,
-      ];
-    }
-    return [
-      `Assign ${who} — ${soloMeals} meals, ${shelterName} only?`,
-      `${who} will cook and deliver on ${when} for ${shelterName} `
-      + `alone: ${soloMeals} meals total. `
-      + (groupNearby
-        ? 'No nearby shelter is being added to this Signup. '
-        : groupingAdds
-          ? `Nearby shelters are not included: grouping would add `
+
+  const unassign = (slot: 'cook' | 'delivery') => {
+    const family = slot === 'cook' ? s.cook_family : s.delivery_family;
+    const name = displayName(family?.name, 'The assigned family');
+    const job = slot === 'cook' ? 'host' : 'delivery';
+    void act(() => api.unassignShift(shiftId, slot),
+      slot === 'cook'
+        ? 'Host job freed.' : 'Delivery job freed.',
+      [`Unassign ${name} as ${job}?`,
+        `${name} will no longer ${slot === 'cook' ? 'cook' : 'deliver'} `
+        + `for ${shelterName} on ${formatDate(s.date)}. `
+        + (sameFamilyBothJobs
+          ? `They keep the ${slot === 'cook' ? 'delivery' : 'host'} job. `
+          : '')
+        + 'They will be messaged on WhatsApp about the change.',
+        `Unassign ${job}`]);
+  };
+
+  const shareLink = async () => {
+    setSharing(true); setError(undefined); setNotice(undefined);
+    try {
+      const link = await api.shareShiftInviteLink(shiftId);
+      setSharedLinkId(link.id);
+      const blurb = inviteShareBlurb({
+        shelterName, date: s.date, meals: soloMeals,
+        hostOpen, deliveryOpen, contributorOpen: seatsLeft > 0,
+        url: link.url,
+      });
+      const result = await shareOrCopy(blurb);
+      if (result === 'copied') {
+        setNotice('Invitation copied. Paste it anywhere to share.');
+      } else if (result === 'failed') {
+        setError('Sharing did not open. Try again.');
+      }
+    } catch (e) {
+      setError(errText(e, 'The invitation link was not created.'));
+    } finally { setSharing(false); }
+  };
+
+  const turnOffSharedLink = () => {
+    if (sharedLinkId === undefined) return;
+    void act(async () => {
+      await api.revokeInviteLink(sharedLinkId);
+      setSharedLinkId(undefined);
+    }, 'Shared link turned off. Anyone holding it can no longer '
+      + 'join through it.',
+    ['Turn off shared link?',
+      'Anyone holding the link will no longer be able to join '
+      + 'through it. Sharing again creates a fresh link.',
+      'Turn off link']);
+  };
+
+  const sendInvites = async () => {
+    if (!selected.size) return;
+    const over = (inviteData?.pending_count ?? 0) + selected.size
+      > (inviteData?.pending_target ?? 3);
+    const ok = await confirmAction(
+      `Invite ${selected.size} `
+      + `${selected.size === 1 ? 'family' : 'families'} as ${roleLabel}?`,
+      'Invite means the family confirms: each family gets a '
+      + 'WhatsApp invite (or an in-app invite if WhatsApp is off '
+      + 'for them) and can accept, choose a different role, pick '
+      + 'another date, or skip. Invites expire in 3 days with '
+      + 'reminders on day 1 and day 2.'
+      + (groupingApplies
+        ? groupNearby
+          ? `\n\nInclude nearby shelters is on: the first family `
+            + `to accept also takes the nearby shelters, `
+            + `${groupedMeals} meals total across ${groupedCount} `
+            + 'shelters.'
+          : `\n\nInclude nearby shelters is off, but that only `
+            + 'controls Assign: an invited family who accepts '
+            + 'first is still grouped with the nearby shelters '
+            + `(${groupedMeals} meals total). Use Assign if `
+            + 'this shelter must stay alone.'
+        : '')
+      + (overrideSelected
+        ? '\n\nIncludes a family whose earlier invite declined '
+          + 'or expired; you looked them up and selected them, so '
+          + 'they will be invited again.'
+        : '')
+      + (over
+        ? `\n\nThis takes pending invites past `
+          + `${inviteData?.pending_target ?? 3} for this Signup. `
+          + 'That is allowed; more families may reply than there '
+          + 'are open jobs, and the first to confirm gets the job.'
+        : ''),
+      'Send invites');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.inviteFamilies(
+        shiftId, [...selected], apiRole, overrideSelected);
+      setSelected(new Set()); setLookup('');
+      setNotice(
+        `${result.created_count ?? 0} invite(s) sent.`
+        + (result.warning ? ` ${result.warning}` : '')
+        + (result.skipped?.length
+          ? ` Skipped ${result.skipped.length} (already invited, `
+            + 'blocked, or serving that date).'
+          : ''));
+      await reloadAll();
+    } catch (e) {
+      setError(errText(e, 'Invites were not sent.'));
+    } finally { setBusy(false); }
+  };
+
+  const assignHint = role === 'any'
+    ? 'Pick a role to assign'
+    : role === 'contributor'
+      ? seatsLeft === 0
+        ? 'Contributor seats are full (8 of 8)'
+        : selected.size > seatsLeft
+          ? `Pick up to ${seatsLeft} `
+            + `${seatsLeft === 1 ? 'family' : 'families'} to assign `
+            + 'as contributors'
+          : undefined
+      : selected.size !== 1
+        ? `Pick 1 family to assign as ${roleLabel}`
+        : undefined;
+  const canAssign = future && selected.size > 0 && !assignHint && !busy;
+
+  const assignSelected = async () => {
+    if (!canAssign) return;
+    const names = selectedFamilies
+      .map((f) => displayName(f.name)).join(', ');
+    const replaced = role === 'cook' && s.cook_family
+      && String(s.cook_family.id) !== selectedFamilies[0]?.id
+      ? s.cook_family
+      : role === 'delivery' && s.delivery_family
+        && String(s.delivery_family.id) !== selectedFamilies[0]?.id
+        ? s.delivery_family : undefined;
+    const groupingLine = alreadyGrouped
+      ? `Grouped Signup: ${totalMeals} meals total across `
+        + `${totalShelters} shelters.`
+      : groupingApplies
+        ? groupNearby
+          ? `Include nearby shelters is on: ${groupedMeals} meals `
+            + `total across ${groupedCount} shelters (`
+            + `${shelterName} ${soloMeals} meals`
+            + addedShelters.map((g) => ` + ${previewLine(g)}`).join('')
+            + ').'
+          : `Include nearby shelters is off: ${shelterName} alone, `
+            + `${soloMeals} meals. Nearby shelters would add `
             + `${addedShelters.map((g) => g.name).join(' + ')} for `
-            + `${groupedMeals} meals across ${groupedCount} shelters. `
-            + 'Turn the nearby-shelters switch on if you want that. '
-          : 'No nearby shelter is being added to this Signup. ')
-      + 'They will be messaged on WhatsApp about this Signup.'
-      + replacedLine(),
-      `Assign ${soloMeals} meals`,
-    ];
+            + `${groupedMeals} meals across ${groupedCount} shelters.`
+        : `${shelterName} alone, ${soloMeals} meals.`;
+    const ok = await confirmAction(
+      `Assign ${names} as ${roleLabel}?`,
+      `Assign means confirmed now: ${names} `
+      + `${selectedFamilies.length === 1 ? 'is' : 'are'} confirmed `
+      + `as ${roleLabel.toLowerCase()} for ${shelterName} on `
+      + `${formatDate(s.date)} and notified on WhatsApp.\n\n`
+      + groupingLine
+      + (overrideSelected
+        ? '\n\nIncludes a family whose earlier invite declined '
+          + 'or expired; you looked them up and selected them, so '
+          + 'they will be assigned despite the earlier decline.'
+        : '')
+      + (replaced
+        ? `\n\nThis replaces ${displayName(replaced.name, 'the assigned family')}, `
+          + 'who will be messaged on WhatsApp that they are no '
+          + 'longer assigned.'
+        : ''),
+      `Assign ${totalMeals} meals`);
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    let assigned = 0;
+    try {
+      for (const family of selectedFamilies) {
+        await api.assignShift(shiftId, family.id, apiRole,
+          groupingApplies && groupNearby);
+        assigned += 1;
+      }
+      setSelected(new Set()); setLookup('');
+      setNotice(assigned === 1
+        ? `Assignment saved: ${names} confirmed as `
+          + `${roleLabel.toLowerCase()}, ${totalMeals} meals`
+          + (totalShelters > 1
+            ? ` across ${totalShelters} shelters` : '')
+          + '. The family is notified on WhatsApp.'
+        : `${assigned} families assigned as contributors. `
+          + 'They are notified on WhatsApp.');
+      await reloadAll();
+    } catch (e) {
+      setError(errText(e, 'That did not go through.')
+        + (assigned
+          ? ` ${assigned} of ${selectedFamilies.length} assignments `
+            + 'were saved before this error.'
+          : ''));
+      if (assigned) await reloadAll();
+    } finally { setBusy(false); }
   };
-  const assignMeals = role === 'cook_delivery' && groupNearby
-    && groupingAdds ? groupedMeals : soloMeals;
-  return (
-    <Screen footer={String(s.date) >= localTodayISO() ? (
-      <Button loading={busy} disabled={!familyId}
-        title={familyId
-          ? `Assign ${displayName(selectedFamily?.name)} · ${assignMeals} meals`
-          : 'Pick a family above to assign'}
-        onPress={() => familyId && void act(
-          () => api.assignShift(shiftId, familyId, role,
-            role === 'cook_delivery' && groupNearby),
-          role === 'cook_delivery' && groupNearby && groupingAdds
-            ? `Assignment saved: ${groupedMeals} meals across ${groupedCount} shelters. The family is notified on WhatsApp.`
-            : 'Assignment saved. The family is notified on WhatsApp.',
-          assignConfirm())} />
-    ) : undefined}>
-      <Text style={typography.title}>{s.shelter?.name ?? 'Signup'}</Text>
-      <Text style={typography.body}>
-        {formatDate(s.date)}
-        {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
-        {s.linked_shifts?.length && s.total_meals
-          ? ` · ${s.total_meals} meals total`
-          : s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-        {s.lifecycle_label ? ` · ${s.lifecycle_label}` : ''}
-      </Text>
-      {s.linked_shifts?.length ? (
-        <Text style={typography.small}>
-          One grouped Signup: {s.shelter?.name} ({s.meals_needed})
-          {s.linked_shifts.map((g) => ` + ${g.name} (${g.meals_needed})`).join('')}.
-          Menu, cook-together, delivery, pics and post live on this primary
-          Signup. Unassigning the cook here detaches this shelter;
-          the linked shelters keep their host.
-        </Text>
-      ) : null}
-      <Text style={typography.heading}>Asks to serve</Text>
-      {applications.loading ? <Loading />
-        : applications.error
-          ? <ErrorState message={applications.error} onRetry={applications.reload} />
-          : (applications.data ?? []).length === 0
-            ? <EmptyState title="No asks to serve for this Signup"
-                message="Next: assign a family above — fair turns are shown next to each name." />
-            : (applications.data ?? []).map((a) => (
-              <ApplicationCard key={String(a.id)} application={a}
-                fairnessLabel={(pool.data ?? []).find(
-                  (f) => String(f.id) === String(a.family?.id))?.fairnessLabel}
-                onDone={async () => {
-                  await applications.reload();
-                  await shift.reload();
-                  await pool.reload();
-                }} />))}
-      {(s.offers ?? []).filter((o) => o.status === 'offered').length ? (
-        <Card>
-          <Text style={typography.heading}>Offered, waiting for a reply</Text>
-          {(s.offers ?? []).filter((o) => o.status === 'offered').map((o) => (
-            <View key={String(o.id)} style={{ gap: 4 }}>
-              <Text style={typography.body}>
-                Offered to {displayName(o.family?.name, 'a family')}
-                {o.expires_at
-                  ? ` · expires ${formatDate(o.expires_at.slice(0, 10))}` : ''}
-              </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Button title="Nudge" variant="secondary" disabled={busy}
-                  onPress={() => void act(async () => {
-                    const r = await api.nudgeOffer(o.id);
-                    if (r.blocked_reason) throw new Error(r.blocked_reason);
-                  }, 'Nudge sent.')} />
-                <Button title="Withdraw offer" variant="ghost" disabled={busy}
-                  onPress={() => void act(
-                    () => api.withdrawOffer(o.id),
-                    'Offer withdrawn. This Signup is open again.',
-                    ['Withdraw this offer?',
-                      'The family will be told the offer is withdrawn.',
-                      'Withdraw'])} />
-                <Button title="Reassign" variant="ghost" disabled={busy}
-                  onPress={() => void act(
-                    () => api.withdrawOffer(o.id),
-                    'Offer withdrawn. Pick a family below to assign.',
-                    ['Reassign this Signup?',
-                      'The current offer is withdrawn first, then you pick the new family below.',
-                      'Withdraw and reassign'])} />
-              </View>
-            </View>
-          ))}
-        </Card>
-      ) : null}
-      <Card>
-        <Text style={typography.heading}>Current assignment</Text>
-        <Text style={typography.body}>Cook: {s.cook_family ? displayName(s.cook_family.name, 'host family') : 'open'}</Text>
-        <Text style={typography.body}>Delivery: {s.delivery_family ? displayName(s.delivery_family.name, 'delivery family') : 'open'}</Text>
-        {s.pending_applications !== undefined
-          ? <Text style={typography.small}>{s.pending_applications} families asked to serve</Text> : null}
-        {s.open_replacements !== undefined
-          ? <Text style={typography.small}>{s.open_replacements} open substitutes</Text> : null}
-        <Text style={typography.body}>
-          Menu: {s.menu_names?.length ? s.menu_names.join(', ') : 'not chosen yet'}
-        </Text>
-        {s.cook_family && String(s.date) >= localTodayISO() ? (
-          <Button title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
-            variant="secondary"
-            onPress={() => navigation.navigate('MenuPartyCard', { shiftId })} />
-        ) : (
-          <Text style={typography.small}>
-            {s.cook_family
-              ? 'This Signup has passed — menu can no longer be chosen.'
-              : 'Assign a host family first, then choose the menu together.'}
+
+  const remindAll = async () => {
+    const ok = await confirmAction(
+      `Remind ${pending.length} pending `
+      + `${pending.length === 1 ? 'family' : 'families'}?`,
+      'Each pending family gets a reminder to confirm host, '
+      + 'contributor or delivery, pick another date, or skip. '
+      + 'Families invited or reminded today are skipped.',
+      'Send reminders');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      const result = await api.remindPendingInvites(shiftId);
+      setNotice(`${result.reminded_count ?? 0} reminder(s) sent`
+        + (result.reminder_skipped_count
+          ? `; ${result.reminder_skipped_count} skipped `
+            + '(invited or reminded today).' : '.'));
+      await invites.reload();
+    } catch (e) {
+      setError(errText(e, 'Reminders were not sent.'));
+    } finally { setBusy(false); }
+  };
+
+  const withdraw = async (row: (typeof rows)[number]) => {
+    const ok = await confirmAction('Withdraw this invite?',
+      `${displayName(row.family_name, 'This family')} will be told `
+      + 'the invite is withdrawn.', 'Withdraw');
+    if (!ok) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await api.withdrawOffer(row.id);
+      setNotice('Invite withdrawn.');
+      await reloadAll();
+    } catch (e) {
+      setError(errText(e, 'That did not go through.'));
+    } finally { setBusy(false); }
+  };
+
+  const suggestionLine = (row: {
+    never_served?: boolean; days_since_last_signup?: number | null;
+    services_last_12m?: number; auto_scheduling_on?: boolean }) => (
+    `${row.never_served ? 'never served'
+      : `last served ${row.days_since_last_signup ?? '?'} days ago`}`
+    + ` · ${row.services_last_12m ?? 0} in 12 mo`
+    + (row.auto_scheduling_on ? ' · auto-scheduling on' : ''));
+
+  const familyRow = (familyId: Id, name: string, detail: string,
+    opts?: { nextUp?: boolean; disabled?: boolean }) => {
+    const isSelected = selected.has(String(familyId));
+    const label = `${displayName(name, 'A family')}`
+      + `${opts?.nextUp ? ', next up' : ''}. ${detail}`;
+    return (
+      <Pressable key={String(familyId)}
+        accessibilityRole="checkbox"
+        accessibilityLabel={label}
+        accessibilityState={{ checked: isSelected,
+          disabled: Boolean(opts?.disabled) }}
+        disabled={opts?.disabled}
+        onPress={() => toggleSelected(String(familyId))}
+        style={({ pressed }) => ({
+          flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+          paddingVertical: spacing.sm, paddingHorizontal: spacing.sm,
+          borderRadius: radius.md, borderWidth: 1,
+          borderColor: isSelected ? colors.purple : colors.hairline,
+          backgroundColor: isSelected
+            ? colors.purpleTint : colors.surface,
+          opacity: pressed ? 0.7 : opts?.disabled ? 0.55 : 1,
+        })}>
+        <View accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            width: '7%', aspectRatio: 1, maxWidth: 28, minWidth: 22,
+            borderRadius: radius.sm, borderWidth: 1,
+            borderColor: colors.purple, alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: isSelected
+              ? colors.purple : colors.surface,
+          }}>
+          {isSelected ? (
+            <Text style={{ color: colors.surface,
+              fontFamily: fonts.bold }}>✓</Text>
+          ) : null}
+        </View>
+        <FamilyAvatar name={displayName(name, 'A family')}
+          avatarUrl={poolById.get(String(familyId))?.avatarUrl}
+          size={36} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={typography.bodyStrong}>
+            {displayName(name, 'A family')}
+            {opts?.nextUp ? ' · Next up' : ''}
           </Text>
-        )}
-        {s.party_id ? (
-          <Button title="View cook-together Signup / invite card" variant="secondary"
-            onPress={() => navigation.navigate('PartyDetail',
-              { partyId: s.party_id! })} />
-        ) : null}
-        {String(s.date) >= localTodayISO() && s.cook_family && s.delivery_family ? (<>
-          <Button title="Unassign cook + delivery" variant="secondary"
-            disabled={busy}
-            onPress={() => void act(
+          <Text style={typography.small}>{detail}</Text>
+        </View>
+      </Pressable>);
+  };
+
+  const showNextAuto = role === 'cook' || role === 'any';
+  const nextAuto = showNextAuto
+    ? (inviteData?.next_auto_candidates ?? []) : [];
+  const nextAutoIds = new Set(nextAuto.map((r) => String(r.family_id)));
+  const suggestions = (inviteData?.suggestions ?? [])
+    .filter((r) => !nextAutoIds.has(String(r.family_id)));
+  const shownSuggestions = showAllSuggestions
+    ? suggestions.slice(0, 30) : suggestions.slice(0, 10);
+  const q = lookup.trim().toLowerCase();
+  const qDigits = q.replace(/\D/g, '');
+  const lookupResults = q ? (pool.data ?? []).filter((f) =>
+    f.name.toLowerCase().includes(q)
+    || (f.memberNames ?? []).some((n) => n.toLowerCase().includes(q))
+    || (f.shelterNames ?? []).some(
+      (name) => name.toLowerCase().includes(q))
+    || (f.distinguish ?? '').toLowerCase().includes(q)
+    || (qDigits.length >= 3 && (f.memberPhones ?? []).some(
+      (p) => p.replace(/\D/g, '').includes(qDigits))))
+    .slice(0, 10) : [];
+
+  const statusChip = (label: string, familyName?: string | null,
+    avatarUrl?: string | null, onPress?: () => void,
+    hint?: string) => (
+    <Pressable key={label} onPress={onPress} disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityLabel={hint ? `${label}. ${hint}` : label}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
+        paddingVertical: spacing.xs, paddingHorizontal: spacing.sm,
+        borderRadius: radius.pill,
+        backgroundColor: familyName
+          ? colors.successTint : colors.purpleTint,
+        opacity: pressed ? 0.7 : 1,
+      })}>
+      {familyName ? (
+        <FamilyAvatar name={familyName} avatarUrl={avatarUrl} size={24} />
+      ) : null}
+      <Text style={typography.bodyStrong}>{label}</Text>
+    </Pressable>
+  );
+
+  const overflowItem = (title: string, onPress?: () => void,
+    danger?: boolean) => (
+    <Pressable key={title} onPress={onPress} disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityLabel={title}
+      accessibilityState={{ disabled: !onPress }}
+      style={({ pressed }) => ({
+        paddingVertical: spacing.sm, paddingHorizontal: spacing.sm,
+        borderRadius: radius.md,
+        backgroundColor: colors.surface,
+        opacity: pressed ? 0.7 : onPress ? 1 : 0.55,
+      })}>
+      <Text style={[typography.body,
+        danger ? { color: colors.danger } : null]}>{title}</Text>
+    </Pressable>
+  );
+
+  return (
+    <Screen footer={future ? (
+      <View style={{ gap: spacing.xs }}>
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <View style={{ flex: 1 }}>
+            <Button
+              title={selected.size ? `Invite ${selected.size}` : 'Invite'}
+              disabled={!selected.size || busy} loading={busy}
+              onPress={() => void sendInvites()} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button title="Assign" variant="secondary"
+              disabled={!canAssign}
+              onPress={() => void assignSelected()} />
+          </View>
+        </View>
+        <Text style={typography.small}>
+          {selected.size && assignHint
+            ? assignHint
+            : 'Invite: family confirms. Assign: confirmed now, '
+              + 'family notified.'}
+        </Text>
+      </View>
+    ) : undefined}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start',
+        gap: spacing.sm }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={typography.title}>{shelterName}</Text>
+          <Text style={typography.body}>
+            {formatDate(s.date)}
+            {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
+            {soloMeals ? ` · ${soloMeals} meals` : ''}
+          </Text>
+        </View>
+        <Button title={moreOpen ? 'Close' : 'More options'}
+          variant="ghost"
+          onPress={() => setMoreOpen(!moreOpen)} />
+      </View>
+      {moreOpen ? (
+        <Card>
+          {s.cook_family && future ? overflowItem(
+            s.menu_names?.length
+              ? `Menu: ${s.menu_names.join(', ')} — change`
+              : 'Choose menu',
+            () => navigation.navigate('MenuPartyCard', { shiftId }))
+            : overflowItem(s.menu_names?.length
+              ? `Menu: ${s.menu_names.join(', ')}`
+              : 'Menu: assign a host first, then choose together')}
+          {s.party_id ? overflowItem(
+            'View cook-together Signup / invite card',
+            () => navigation.navigate('PartyDetail',
+              { partyId: s.party_id! })) : null}
+          {future && s.cook_family && s.delivery_family
+            ? overflowItem('Unassign host + delivery', () => void act(
               () => api.unassignShift(shiftId, 'cook_delivery'),
-              'Cook and delivery jobs freed.',
-              ['Unassign cook + delivery?',
+              'Host and delivery jobs freed.',
+              ['Unassign host + delivery?',
                 sameFamilyBothJobs
                   ? `${displayName(s.cook_family!.name, 'The host family')} will no longer cook or deliver this Signup. Both jobs are freed together, and this Signup needs a family again.`
-                  : `${displayName(s.cook_family!.name, 'The cook family')} will no longer cook and ${displayName(s.delivery_family!.name, 'the delivery family')} will no longer deliver this Signup. Both jobs are freed together, and this Signup needs a family again.`,
-                'Unassign both'])} />
-          <TextLink title="Unassign cook only" disabled={busy}
-            onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
-              'Cook job freed. Delivery stays assigned.',
-              ['Free the cook job only?', 'The family will no longer be assigned to cook this Signup. Delivery stays as it is.', 'Free cook job'])} />
-          <TextLink title="Unassign delivery only" disabled={busy}
-            onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
-              'Delivery job freed. Cook stays assigned.',
-              ['Free the delivery job only?', 'The family will no longer be assigned to deliver this Signup. The cook stays as it is.', 'Free delivery job'])} />
-        </>) : String(s.date) >= localTodayISO() ? (<>
-          {s.cook_family ? (
-            <Button title="Unassign cook" variant="ghost" disabled={busy}
-              onPress={() => void act(() => api.unassignShift(shiftId, 'cook'),
-                'Cook job freed.',
-                ['Free the cook job?', 'The family will no longer be assigned to cook this Signup.', 'Free job'])} />
-          ) : null}
-          {s.delivery_family ? (
-            <Button title="Unassign delivery" variant="ghost" disabled={busy}
-              onPress={() => void act(() => api.unassignShift(shiftId, 'delivery'),
-                'Delivery job freed.',
-                ['Free the delivery job?', 'The family will no longer be assigned to deliver this Signup.', 'Free job'])} />
-          ) : null}
-        </>) : null}
-      </Card>
-      {String(s.date) < localTodayISO() ? (
-        <Card><Text style={typography.body}>
-          This Signup has passed, so it can no longer be assigned or
-          confirmed. Waiting-for-pics and ready-for-post steps still work
-          from Signups / Thank-you posts.
-        </Text></Card>
-      ) : (
-      <Card>
-        <Text style={typography.heading}>Assign / reassign</Text>
+                  : `${displayName(s.cook_family!.name, 'The host family')} will no longer cook and ${displayName(s.delivery_family!.name, 'the delivery family')} will no longer deliver this Signup. Both jobs are freed together, and this Signup needs a family again.`,
+                'Unassign both'])) : null}
+          {sharedLinkId !== undefined
+            ? overflowItem('Turn off shared link', turnOffSharedLink)
+            : null}
+          {(s.open_replacements ?? 0) > 0 ? overflowItem(
+            `${s.open_replacements} open `
+            + `${s.open_replacements === 1 ? 'substitute' : 'substitutes'}`)
+            : null}
+          {overflowItem(exceptionsOpen
+            ? 'Hide exceptions' : 'Exceptions (cancel / no-show / closure)',
+          () => setExceptionsOpen(!exceptionsOpen))}
+          {overflowItem('Delete Signup', () => void (async () => {
+            setError(undefined);
+            try {
+              if (await deleteShiftWithGuard(shiftId)) {
+                navigation.goBack();
+              }
+            } catch (e) {
+              setError(errText(e, 'Could not delete that Signup.'));
+            }
+          })(), true)}
+        </Card>
+      ) : null}
+      {exceptionsOpen ? (
+        <SignupExceptionsCard shiftId={shiftId} date={String(s.date)}
+          stage={s.lifecycle_stage} hasCook={Boolean(s.cook_family)}
+          busy={busy}
+          onDone={reloadAll} />
+      ) : null}
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap',
+        gap: spacing.sm }}>
+        {statusChip(
+          `Host · ${s.cook_family
+            ? displayName(s.cook_family.name, 'family assigned')
+            : 'Open'}`,
+          s.cook_family ? displayName(s.cook_family.name) : null,
+          s.cook_family?.avatar_url,
+          future && s.cook_family ? () => unassign('cook') : undefined,
+          future && s.cook_family ? 'Tap to unassign host' : undefined)}
+        {statusChip(
+          `Delivery · ${s.delivery_family
+            ? displayName(s.delivery_family.name, 'family assigned')
+            : 'Open'}`,
+          s.delivery_family
+            ? displayName(s.delivery_family.name) : null,
+          s.delivery_family?.avatar_url,
+          future && s.delivery_family
+            ? () => unassign('delivery') : undefined,
+          future && s.delivery_family
+            ? 'Tap to unassign delivery' : undefined)}
+        {statusChip(`Contributors ${contributorCount} of 8`,
+          contributorCount ? contributorNames[0] : null,
+          (s.contributors ?? []).find(
+            (c) => c.role === 'contributor')?.avatar_url,
+          contributorNames.length
+            ? () => setContributorsOpen(!contributorsOpen)
+            : undefined,
+          contributorNames.length
+            ? 'Tap to see contributor families' : undefined)}
+      </View>
+      {contributorsOpen && contributorNames.length ? (
         <Text style={typography.small}>
-          Cook and delivery are separate jobs; one family may hold both.
-          {s.cook_family && !s.delivery_family
-            ? ' Delivery is the open job, so it is picked below.'
-            : s.delivery_family && !s.cook_family
-              ? ' Cook is the open job, so it is picked below.'
-              : s.cook_family && s.delivery_family
-                ? ' Both jobs are filled; assigning replaces the family named in the confirm.'
-                : ' Both jobs are open.'}
-          {' '}Assigning syncs the Signup invitation, delivery and cook-together Signup.
+          Contributors: {contributorNames.join(', ')}
         </Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {roleOptions.map(([value, label]) => (
-            <Chip key={value} label={label} selected={role === value}
-              onPress={() => { setRole(value); setRoleTouched(true); }} />
-          ))}
-        </View>
-        {role === 'cook_delivery' ? (<>
-          <ToggleRow label="Also assign nearby shelters (within 10 miles)"
-            value={groupNearby} onChange={setGroupNearby}
-            description={toggleDescription} />
-          {groupingAdds ? (
+      ) : null}
+      {alreadyGrouped ? (
+        <Pressable onPress={() => setGroupOpen(!groupOpen)}
+          accessibilityRole="button"
+          accessibilityLabel={`Grouped Signup, ${totalMeals} meals `
+            + `total, ${totalShelters} shelters. Tap for breakdown.`}
+          accessibilityState={{ expanded: groupOpen }}
+          style={{ paddingVertical: spacing.xs }}>
+          <Text style={typography.small}>
+            {`Grouped: ${totalMeals} meals total · `
+              + `${totalShelters} shelters ${groupOpen ? '⌄' : '›'}`}
+          </Text>
+          {groupOpen ? (
             <Text style={typography.small}>
-              {groupNearby ? 'Grouped: ' : 'If turned on: '}
-              {shelterName} ({soloMeals} meals)
-              {addedShelters.map((g) => ` + ${previewLine(g)}`).join('')}
-              {' '}= {groupedMeals} meals across {groupedCount} shelters.
+              {`${shelterName} (${soloMeals} meals)`
+                + (s.linked_shifts ?? [])
+                  .map((g) => ` + ${g.name} (${g.meals_needed} meals)`)
+                  .join('')
+                + '. One cooking, one delivery pickup. Unassigning '
+                + 'the host here detaches this shelter; the linked '
+                + 'shelters keep their host.'}
             </Text>
           ) : null}
-        </>) : (
-          <Text style={typography.small}>
-            Nearby shelters group onto one family only on a cook +
-            delivery assignment. This assigns {shelterName} alone
-            ({soloMeals} meals).
-          </Text>
-        )}
-        <Text style={typography.small}>{pool.note}</Text>
-        {pool.loading ? <Loading />
-          : pool.error ? <ErrorState message={pool.error} onRetry={pool.reload} />
-          : (pool.data ?? []).length === 0
-            ? <EmptyState title="No families to assign"
-                message="No volunteer families yet. Next: add volunteers, then assign here."
-                actionTitle="Add volunteers"
-                onAction={() => navigation.navigate('Volunteers')} />
-            : (<>
-              <TextField label="Search families" value={poolQuery}
-                onChangeText={setPoolQuery}
-                placeholder="Name, member, phone, main shelter"
-                autoCapitalize="none" />
-              {(() => {
-                const q = poolQuery.trim().toLowerCase();
-                const digits = q.replace(/\D/g, '');
-                const filtered = (pool.data ?? []).filter((f) => !q
-                  || f.name.toLowerCase().includes(q)
-                  || (f.memberNames ?? []).some(
-                    (n) => n.toLowerCase().includes(q))
-                  || (f.mainShelterName ?? '').toLowerCase().includes(q)
-                  || (f.distinguish ?? '').toLowerCase().includes(q)
-                  || (digits.length >= 3 && (f.memberPhones ?? []).some(
-                    (p) => p.replace(/\D/g, '').includes(digits))));
-                const shown = poolShowAll ? filtered : filtered.slice(0, 10);
-                return (<>
-                  {shown.map((f) => (
-                    <Chip key={String(f.id)}
-                      label={f.placeholder
-                        ? `Name not added yet (${f.distinguish}) — add their name in Volunteers before assigning`
-                        : `${displayName(f.name)}${f.autoOn ? ' · auto-scheduling on' : ''}${f.distinguish ? ` · ${f.distinguish}` : ''} · ${f.fairnessLabel}${f.detail ? ` · ${f.detail}` : ''}`}
-                      selected={String(familyId) === String(f.id)}
-                      onPress={f.placeholder ? undefined : () => setFamilyId(f.id)} />
-                  ))}
-                  {filtered.length > 10 ? (
-                    <Button title={poolShowAll ? 'Show fewer'
-                      : `Show more (${filtered.length - 10} more)`}
-                      variant="secondary"
-                      onPress={() => setPoolShowAll(!poolShowAll)} />
-                  ) : null}
-                </>);
-              })()}
-              </>)}
-        {familyId ? (() => {
-          const selected = (pool.data ?? []).find(
-            (f) => String(f.id) === String(familyId));
-          const counts = (pool.data ?? [])
-            .map((f) => f.servicesLast12m ?? 0).sort((x, y) => x - y);
-          const median = counts.length
-            ? counts[Math.floor(counts.length / 2)] : 0;
-          return selected ? (
-            <Text style={typography.small}>
-              Fair turn check: {displayName(selected.name)} —{' '}
-              {selected.fairnessLabel}. Typical family here served{' '}
-              {median} in 12 mo; fewer means due a turn sooner.
-              {(selected.servicesLast12m ?? 0) > median + 1
-                ? ' This family has served more than most — consider a family higher in the list.'
-                : ''}
+        </Pressable>
+      ) : null}
+
+      {invites.loading && !inviteData ? <Loading />
+        : invites.error && !inviteData ? (
+          <ErrorState message={invites.error} onRetry={invites.reload} />
+        ) : pending.length || declined.length ? (
+          <View style={{ gap: spacing.sm }}>
+            <Pressable onPress={() => setPendingOpen(!pendingOpen)}
+              accessibilityRole="button"
+              accessibilityLabel={[
+                pending.length ? `${pending.length} pending` : '',
+                declined.length
+                  ? `${declined.length} declined/expired` : '',
+              ].filter(Boolean).join(', ')
+                + '. Tap to see families.'}
+              accessibilityState={{ expanded: pendingOpen }}
+              style={{ paddingVertical: spacing.xs }}>
+              <Text style={typography.body}>
+                {[
+                  pending.length ? `${pending.length} pending` : '',
+                  declined.length
+                    ? `${declined.length} declined/expired` : '',
+                ].filter(Boolean).join(' · ')}
+                {pendingOpen ? ' ⌄' : ' ›'}
+              </Text>
+            </Pressable>
+            {pendingOpen ? (<>
+              {[...pending, ...declined].map((row) => (
+                <View key={String(row.id)}
+                  style={{ flexDirection: 'row',
+                    alignItems: 'center', gap: spacing.sm,
+                    paddingLeft: spacing.sm }}>
+                  <FamilyAvatar
+                    name={displayName(row.family_name, 'A family')}
+                    avatarUrl={poolById.get(String(row.family_id))
+                      ?.avatarUrl}
+                    size={32} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={typography.body}>
+                      {displayName(row.family_name, 'A family')}
+                      {' · '}{inviteStatusLabel(row)}
+                      {' · '}{inviteRoleLabel(
+                        row.invited_role ?? row.role)}
+                      {' · '}{inviteSourceLabel(row.source)}
+                    </Text>
+                    {row.status === 'pending' && row.expires_at ? (
+                      <Text style={typography.small}>
+                        Expires {formatDate(row.expires_at.slice(0, 10))}
+                        {row.reminders_sent
+                          ? ` · ${row.reminders_sent} reminder(s) sent`
+                          : ''}
+                      </Text>
+                    ) : null}
+                    {row.status === 'pending' && future ? (
+                      <TextLink title="Withdraw invite"
+                        disabled={busy}
+                        onPress={() => void withdraw(row)} />
+                    ) : null}
+                  </View>
+                </View>))}
+              {future && pending.length ? (
+                <Button
+                  title={`Remind all pending (${pending.length})`}
+                  variant="secondary" disabled={busy} loading={busy}
+                  onPress={() => void remindAll()} />
+              ) : null}
+            </>) : null}
+          </View>
+        ) : null}
+
+      {pendingAsks.length ? (
+        <View style={{ gap: spacing.sm }}>
+          <Pressable onPress={() => setAsksOpen(!asksOpen)}
+            accessibilityRole="button"
+            accessibilityLabel={`${pendingAsks.length} `
+              + `${pendingAsks.length === 1 ? 'family' : 'families'} `
+              + 'asking to serve. Tap to review.'}
+            accessibilityState={{ expanded: asksOpen }}
+            style={{ paddingVertical: spacing.xs }}>
+            <Text style={typography.body}>
+              {`${pendingAsks.length} `
+                + `${pendingAsks.length === 1 ? 'family' : 'families'} `
+                + `asking to serve ${asksOpen ? '⌄' : '›'}`}
             </Text>
-          ) : null;
-        })() : null}
-      </Card>
-      )}
+          </Pressable>
+          {asksOpen ? pendingAsks.map((a) => (
+            <ApplicationCard key={String(a.id)} application={a}
+              fairnessLabel={poolById.get(String(a.family?.id))
+                ?.fairnessLabel}
+              onDone={reloadAll} />)) : null}
+        </View>
+      ) : null}
+
+      {!future ? (
+        <Card><Text style={typography.body}>
+          This Signup has passed, so families can no longer be
+          invited or assigned. Waiting-for-pics and ready-for-post
+          steps still work from Signups / Thank-you posts.
+        </Text></Card>
+      ) : (<>
+        <Button title="Share invitation link" variant="secondary"
+          disabled={sharing} loading={sharing}
+          onPress={() => void shareLink()} />
+
+        <View style={{ gap: spacing.sm }}>
+          <Text style={typography.sectionLabel}>Role</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap',
+            gap: spacing.sm }}>
+            {([['cook', 'Host'], ['delivery', 'Delivery'],
+              ['contributor', 'Contributor'],
+              ['any', 'Any']] as [InviteRoleKey, string][])
+              .map(([key, label]) => (
+                <Chip key={key} label={label} selected={role === key}
+                  onPress={() => {
+                    setRole(key); setRoleTouched(true);
+                  }} />))}
+          </View>
+        </View>
+
+        {groupingApplies ? (
+          <View style={{ gap: spacing.xs }}>
+            <ToggleRow
+              label={`Include nearby shelters — ${groupedMeals} `
+                + `meals total · ${groupedCount} shelters`}
+              value={groupNearby} onChange={setGroupNearby}
+              description={groupNearby
+                ? 'One cooking, one delivery pickup.'
+                : `${shelterName} alone, ${soloMeals} meals.`} />
+            <Pressable onPress={() => setGroupOpen(!groupOpen)}
+              accessibilityRole="button"
+              accessibilityLabel="Nearby shelters breakdown"
+              accessibilityState={{ expanded: groupOpen }}
+              style={{ paddingVertical: spacing.xs }}>
+              <Text style={typography.small}>
+                {groupOpen ? 'Hide breakdown ⌄' : 'See breakdown ›'}
+              </Text>
+            </Pressable>
+            {groupOpen ? (
+              <Text style={typography.small}>
+                {`${shelterName} (${soloMeals} meals)`
+                  + addedShelters
+                    .map((g) => ` + ${previewLine(g)}`).join('')
+                  + ` = ${groupedMeals} meals across `
+                  + `${groupedCount} shelters.`}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={{ gap: spacing.sm }}>
+          <View style={{ flexDirection: 'row',
+            justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={typography.heading}>Select families</Text>
+            {nextAuto.length ? (
+              <Text style={typography.small}>Next up first</Text>
+            ) : null}
+          </View>
+          {invites.loading && !inviteData ? <Loading />
+            : invites.error && !inviteData ? (
+              <ErrorState message={invites.error}
+                onRetry={invites.reload} />
+            ) : (<>
+              {nextAuto.map((row) => familyRow(
+                row.family_id, row.family_name,
+                suggestionLine(row), { nextUp: true }))}
+              {shownSuggestions.map((row) => familyRow(
+                row.family_id, row.family_name,
+                suggestionLine(row)))}
+              {nextAuto.length === 0 && suggestions.length === 0 ? (
+                <Text style={typography.body}>
+                  No eligible families to suggest. Look a family up
+                  below.
+                </Text>
+              ) : null}
+              {suggestions.length > 10 ? (
+                <Button title={showAllSuggestions ? 'Show fewer'
+                  : `Show more suggestions (${Math.min(suggestions.length, 30) - 10} more)`}
+                  variant="secondary"
+                  onPress={() => setShowAllSuggestions(
+                    !showAllSuggestions)} />
+              ) : null}
+            </>)}
+          <TextField label="Search families"
+            value={lookup} onChangeText={setLookup}
+            placeholder="Family, member, phone, shelter"
+            autoCapitalize="none" />
+          {q && pool.loading && !pool.data ? <Loading />
+            : q && pool.error && !pool.data ? (
+              <ErrorState message={pool.error} onRetry={pool.reload} />
+            ) : q && lookupResults.length === 0 ? (
+              <Text style={typography.small}>
+                No matching family found.
+              </Text>
+            ) : lookupResults.map((f) => familyRow(
+              f.id, f.name,
+              f.placeholder
+                ? 'Name not added yet — add their name in Volunteers '
+                  + 'before inviting or assigning'
+                  + (f.distinguish ? ` · ${f.distinguish}` : '')
+                : `${f.fairnessLabel}`
+                  + (terminalIds.has(String(f.id))
+                    ? ' · declined/expired earlier — selecting means '
+                      + 'invite or assign despite the decline'
+                    : pendingIds.has(String(f.id))
+                      ? ' · already invited, pending'
+                      : acceptedIds.has(String(f.id))
+                        ? ' · already on the team' : '')
+                  + (f.autoOn ? ' · auto-scheduling on' : '')
+                  + (f.detail ? ` · ${f.detail}` : '')
+                  + (f.distinguish ? ` · ${f.distinguish}` : ''),
+              { disabled: f.placeholder }))}
+          {selected.size ? (
+            <Text style={typography.small}>
+              {`Selected: ${selectedFamilies
+                .map((f) => displayName(f.name)).join(', ')}`}
+            </Text>
+          ) : null}
+        </View>
+      </>)}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <SignupExceptionsCard shiftId={shiftId} date={String(s.date)}
-        stage={s.lifecycle_stage} hasCook={Boolean(s.cook_family)}
-        busy={busy}
-        onDone={async () => {
-          await shift.reload(); await applications.reload();
-          await pool.reload();
-        }} />
-      <Button title="Delete Signup" variant="danger" disabled={busy}
-        onPress={() => void (async () => {
-          setError(undefined);
-          try {
-            if (await deleteShiftWithGuard(shiftId)) navigation.goBack();
-          } catch (e) { setError(errText(e, 'Could not delete that Signup.')); }
-        })()} />
     </Screen>
   );
 }
@@ -1223,8 +1675,8 @@ function RecognitionCard({ post, onDone }: {
         ? <Text style={typography.small}>Rejected: {post.rejection_reason}</Text> : null}
       {editing ? (
         <>
-          <TextField label="Title" value={title} onChangeText={setTitle} />
-          <TextField label="Post text" value={body} onChangeText={setBody} multiline />
+          <TextField required label="Title" value={title} onChangeText={setTitle} />
+          <TextField required label="Post text" value={body} onChangeText={setBody} multiline />
           <Button title="Save" loading={busy} onPress={() => void act(async () => {
             await api.updateRecognition(id, { title, body });
             setEditing(false);
@@ -1314,11 +1766,12 @@ function WaitingForPicsCard({ item, onDone }: {
   return (
     <Card>
       <Text style={typography.heading}>
+        {waitingStageLabel(item.consented_photo_count)} ·{' '}
         {item.shelter_name} · {formatDate(item.date)}
       </Text>
       <Text style={typography.small}>
         Host: {displayName(item.family_name, 'host family')} ·{' '}
-        {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
+        {picsSharedLine(item.consented_photo_count) ?? 'no pics yet'}
         {item.last_nudged_at
           ? ` · last nudged ${formatDate(item.last_nudged_at.slice(0, 10))}`
           : ' · not nudged yet'}
@@ -1326,7 +1779,7 @@ function WaitingForPicsCard({ item, onDone }: {
       {checklist.map((c) => (
         <Text key={c.key} style={typography.body}>
           {c.done ? '✓' : '○'} {c.label}
-          {c.done ? '' : ` — missing (${c.detail})`}
+          {c.done ? ` — ${c.detail}` : ` — missing (${c.detail})`}
         </Text>
       ))}
       {notice ? <Notice message={notice} tone="success" /> : null}
@@ -1338,15 +1791,15 @@ function WaitingForPicsCard({ item, onDone }: {
         </Text>
       ) : null}
       <Button title="Upload pics for them" variant="secondary"
-        onPress={() => navigation.navigate('PhotoUpload',
-          { shiftId: item.shift_id })} />
+        onPress={() => navigation.navigate('SignupDetail',
+          { shiftId: item.shift_id, section: 'photos' })} />
       <Button title={forceNext ? 'Message host again anyway' : 'Message host'}
         loading={busy} onPress={() => void nudge()} />
       {item.needs_family_name ? (
-        <TextField label="Host family name" value={familyName}
+        <TextField required label="Host family name" value={familyName}
           onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
       ) : null}
-      <TextField label="No pics? Reason (required to mark ready without pics)"
+      <TextField required label="No pics? Reason (required to mark ready without pics)"
         value={reason} onChangeText={setReason}
         placeholder="e.g. Host has no photos, confirmed by phone" />
       <Button title="Mark ready without pics" variant="ghost"
@@ -1368,8 +1821,8 @@ function WaitingForPicsCard({ item, onDone }: {
             setError(errText(e, 'Could not mark ready.'));
           } finally { setBusy(false); }
         })()} />
-      <Button title="Open Signup" variant="ghost"
-        onPress={() => navigation.navigate('ShiftManage',
+      <Button title="View Signup" variant="ghost"
+        onPress={() => navigation.navigate('SignupDetail',
           { shiftId: item.shift_id })} />
     </Card>
   );
@@ -1378,15 +1831,15 @@ function WaitingForPicsCard({ item, onDone }: {
 type QueueTab = 'ready' | 'waiting' | 'approve';
 
 /**
- * Thank-you queue in three tabs: Ready (post it), Waiting (nudge
- * for pics) and Approve (thank-you drafts, with already-approved
+ * Thank-you queue in three tabs: Ready (post it), Needs
+ * pics/details (nudge host) and Approve (thank-you drafts, with
  * posts in a secondary section below them, ready to publish).
  * Opens on the first tab that has work, so an empty Ready tab
  * never hides waiting or approve work behind it.
  */
 export function RecognitionQueueScreen(
   { route }: { route: { params?: { shelterId?: Id; shelterName?: string;
-    tab?: QueueTab } } },
+    tab?: QueueTab; shiftId?: Id } } },
 ) {
   const navigation = useNav();
   const shelterId = route.params?.shelterId;
@@ -1402,7 +1855,7 @@ export function RecognitionQueueScreen(
   }, [route.params?.tab]);
   const queue = useAsync(
     () => api.recognitionQueue({ shelter: shelterId }),
-    [shelterId]);
+    [shelterId], { pollMs: LIST_POLL_MS });
   const { currentProgram } = useAuth();
   const slug = currentProgram?.slug;
   // The queue runs on GET shifts/queue/ (counts + items, ready
@@ -1410,7 +1863,7 @@ export function RecognitionQueueScreen(
   // items, so old waiting Signups cannot fall out of view.
   const home = useAsync(
     () => api.shiftQueue(slug, shelterId),
-    [slug, shelterId]);
+    [slug, shelterId], { pollMs: LIST_POLL_MS });
   const toItem = (i: ShiftQueueItem): HomeLifecycleItem => ({
     shift_id: String(i.id), date: String(i.date ?? ''),
     shelter_name: i.shelter?.name ?? i.shelter_name ?? 'Shelter',
@@ -1422,13 +1875,17 @@ export function RecognitionQueueScreen(
     host_attendees: i.host_attendees, host_meal: i.host_meal,
     host_meals_count: i.host_meals_count,
     photo_count: i.photo_count ?? 0,
+    consented_photo_count: i.consented_photo_count ?? 0,
     caption: i.caption ?? i.post_caption ?? null,
     photos: i.photos ?? [],
   });
   // Thank-you queue is past work only: a future Signup never
   // appears here, whatever stage its stored data carries.
   const queueItems = (home.data?.items ?? []).map(toItem)
-    .filter((i) => i.date <= localTodayISO());
+    .filter((i) => i.date <= localTodayISO())
+    // Exact Signup deep link: show only that Signup's card.
+    .filter((i) => !route.params?.shiftId
+      || String(i.shift_id) === String(route.params.shiftId));
   const readyItems = queueItems.filter((i) => i.stage === 'ready_for_post');
   const waitingItems = queueItems.filter(
     (i) => i.stage === 'waiting_for_pics');
@@ -1492,7 +1949,8 @@ export function RecognitionQueueScreen(
       </Text>
       <Text style={typography.small}>
         Host: {displayName(item.family_name, 'host family')} ·{' '}
-        {item.photo_count} pic{item.photo_count === 1 ? '' : 's'}
+        {picsSharedLine(item.consented_photo_count)
+          ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
       </Text>
       <Text style={typography.small}>
         {item.photos.length} photo{item.photos.length === 1 ? '' : 's'}.
@@ -1509,7 +1967,7 @@ export function RecognitionQueueScreen(
       </View>
       {item.needs_family_name ? (<>
         <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
-        <TextField label="Host family name"
+        <TextField required label="Host family name"
           value={readyNames[item.shift_id] ?? ''}
           onChangeText={(v) => {
             setReadyNames((m) => ({ ...m, [item.shift_id]: v }));
@@ -1567,23 +2025,29 @@ export function RecognitionQueueScreen(
   );
 
   return (
-    <Screen>
+    <Screen onRefresh={() => {
+        void queue.reload(); void home.reload();
+      }}
+      refreshing={queue.refreshing || home.refreshing}>
       <Text style={typography.title}>Thank-you posts</Text>
       <Text style={typography.body}>
         {route.params?.shelterName ? `${route.params.shelterName} · ` : ''}
-        Post ready Signups, nudge hosts waiting for pics, approve
+        Post ready Signups, nudge hosts who need pics or details, approve
         thank-you posts.
       </Text>
       <FilterRow value={tab} onChange={setChosenTab} options={[
         ['ready', `Ready (${counts.ready})`],
-        ['waiting', `Waiting (${counts.waiting})`],
+        ['waiting', `Needs pics/details (${counts.waiting})`],
         ['approve', `Approve (${counts.approve + counts.approved + counts.other})`],
       ]} />
       {readyNotice ? <Notice message={readyNotice} tone="success" /> : null}
       {readyError ? <Notice message={readyError} tone="error" /> : null}
       <Modal visible={Boolean(zoomPhoto)} transparent
         onRequestClose={() => setZoomPhoto(undefined)}>
-        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
+        <Pressable accessibilityRole="button"
+          accessibilityLabel="Close enlarged photo"
+          accessibilityViewIsModal
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
           alignItems: 'center', justifyContent: 'center', padding: 16 }}
           onPress={() => setZoomPhoto(undefined)}>
           {zoomPhoto ? (
@@ -1602,14 +2066,14 @@ export function RecognitionQueueScreen(
         : tabCount === 0
           ? <EmptyState
               title={tab === 'ready' ? 'Nothing ready to post'
-                : tab === 'waiting' ? 'Nobody waiting for pics'
+                : tab === 'waiting' ? 'Nobody needs pics or details'
                 : 'No thank-you posts to approve'}
               message={elsewhere.length
-                ? `${counts.ready} ready · ${counts.waiting} waiting for pics · ${counts.approve} to approve — switch tabs above.`
-                : 'Nothing ready, waiting, or to approve here. Next: check Signups that need a family.'}
+                ? `${counts.ready} ready · ${counts.waiting} need pics/details · ${counts.approve} to approve — switch tabs above.`
+                : 'Nothing ready, needing pics/details, or to approve here. Next: check Signups that need a family.'}
               actionTitle={elsewhere.length
                 ? elsewhere[0] === 'ready' ? 'See ready to post'
-                  : elsewhere[0] === 'waiting' ? 'See waiting for pics'
+                  : elsewhere[0] === 'waiting' ? 'See needs pics/details'
                   : 'See posts to approve'
                 : 'See Signups that need action'}
               onAction={() => (elsewhere.length
@@ -1627,8 +2091,6 @@ export function RecognitionQueueScreen(
                   {postSection('Approved — ready to publish', approvedPosts)}
                   {postSection('Other posts', otherPosts)}
                 </>)}
-      <TextLink title="Refresh queue"
-        onPress={() => { void queue.reload(); void home.reload(); }} />
     </Screen>
   );
 }

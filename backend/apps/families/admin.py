@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import Consent, Family, FamilyJoinRequest, FamilyMember
+from .models import (
+    Consent,
+    Family,
+    FamilyInvite,
+    FamilyJoinRequest,
+    FamilyMember,
+    OnboardingState,
+)
 
 
 class MemberInline(admin.TabularInline):
@@ -11,9 +18,9 @@ class MemberInline(admin.TabularInline):
 
 @admin.register(Family)
 class FamilyAdmin(admin.ModelAdmin):
-    list_display = ["name", "area", "city", "preferred_shelter", "is_demo", "is_active"]
-    list_filter = ["is_demo", "is_active", "area"]
-    search_fields = ["name", "area", "city"]
+    list_display = ["name", "is_demo", "is_active"]
+    list_filter = ["is_demo", "is_active"]
+    search_fields = ["name"]
     inlines = [MemberInline]
     readonly_fields = ["id", "created_at", "updated_at"]
 
@@ -37,4 +44,18 @@ class FamilyJoinRequestAdmin(admin.ModelAdmin):
                     "decided_via", "created_at"]
     list_filter = ["status", "decided_via"]
     search_fields = ["requester_name", "target_family__name"]
+    readonly_fields = ["id", "created_at", "updated_at"]
+
+
+@admin.register(FamilyInvite)
+class FamilyInviteAdmin(admin.ModelAdmin):
+    list_display = ["family", "program", "invited_name", "expires_at",
+                    "redeemed_at", "revoked_at"]
+    readonly_fields = ["id", "token_hash", "created_at", "updated_at"]
+
+
+@admin.register(OnboardingState)
+class OnboardingStateAdmin(admin.ModelAdmin):
+    list_display = ["user", "family_mode", "source", "completed_at"]
+    list_filter = ["family_mode", "source"]
     readonly_fields = ["id", "created_at", "updated_at"]

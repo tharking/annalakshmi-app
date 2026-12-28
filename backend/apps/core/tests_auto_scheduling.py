@@ -1,6 +1,7 @@
-"""Organizer auto-scheduling: main shelter required for auto,
-preferred mapping = main, next open Sunday offered (opt-in and
-one-week-after-cooking-party eligibility checked), accept groups
+"""Auto-scheduling with nearby-shelter mapping (no main shelter):
+auto needs at least one mapped shelter, selecting a nearby
+shelter maps its direct 10-mile neighbors too, the earliest open
+Signup across all mapped shelters is offered, accept groups
 nearby shelters. Signup shelter slug creates no mapping.
 Fictional 555 numbers only."""
 from datetime import timedelta
@@ -64,19 +65,19 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             basis="Confirmed on WhatsApp", source="inbound_yes")
         auth(self.client, self.organizer)
 
-    def set_mode(self, family, status, main_shelter_id=None,
+    def set_mode(self, family, status, nearby_shelter_id=None,
                  basis="Organizer recorded the family's choice"):
         body = {"status": status, "basis": basis}
-        if main_shelter_id is not None:
-            body["main_shelter_id"] = str(main_shelter_id)
+        if nearby_shelter_id is not None:
+            body["nearby_shelter_id"] = str(nearby_shelter_id)
         return self.client.post(
             f"/api/v1/programs/{self.program.slug}/members/"
             f"{family.id}/whatsapp-opt-in/", body, format="json")
 
-    def test_auto_requires_main_shelter_in_program(self):
+    def test_auto_requires_mapped_or_nearby_shelter_in_program(self):
         resp = self.set_mode(self.family, "auto")
         self.assertEqual(resp.status_code, 400, resp.data)
-        self.assertEqual(resp.data["code"], "main_shelter_required")
+        self.assertEqual(resp.data["code"], "nearby_shelter_required")
         self.assertFalse(ShelterVolunteer.objects.filter(
             family=self.family).exists())
         self.assertFalse(ShiftOffer.objects.filter(
@@ -88,12 +89,13 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             program=other_program, name="Foreign Shelter")
         resp = self.set_mode(self.family, "auto", foreign.id)
         self.assertEqual(resp.status_code, 400, resp.data)
-        self.assertEqual(resp.data["code"], "invalid_main_shelter")
+        self.assertEqual(resp.data["code"], "invalid_nearby_shelter")
         self.assertFalse(ShelterVolunteer.objects.filter(
             family=self.family).exists())
 
-    def test_auto_sets_preferred_main_and_offers_next_open_sunday(self):
-        # An earlier preferred mapping is demoted, not deleted.
+    def test_auto_pick_maps_nearby_and_offers_next_open_sunday(self):
+        # An earlier mapping elsewhere stays; its retired
+        # preferred flag is cleared, the mapping is not deleted.
         old_mapping = ShelterVolunteer.objects.create(
             shelter=self.other_shelter, family=self.family,
             eligible=True, preferred=True,
@@ -114,8 +116,16 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
 
         resp = self.set_mode(self.family, "auto", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["main_shelter_id"], str(self.main.id))
-        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
+        # Picked shelter + direct neighbor + pre-existing mapping.
+        self.assertEqual(
+            set(resp.data["mapped_shelter_ids"]),
+            {str(self.main.id), str(self.nearby.id),
+             str(self.other_shelter.id)})
+        self.assertEqual(resp.data["added_shelter_names"],
+                         ["Nearby Shelter"])
+        # Deprecated main-shelter fields are nulls.
+        self.assertIsNone(resp.data["main_shelter_id"])
+        self.assertIsNone(resp.data["main_shelter_name"])
         self.assertTrue(resp.data["offer_created"])
         self.assertEqual(resp.data["offer_reason"], "offered")
         self.assertEqual(resp.data["offered_sunday"]["shift_id"],
@@ -127,14 +137,20 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
 
         self.family.refresh_from_db()
-        self.assertEqual(self.family.preferred_shelter, self.main)
+        self.assertIsNone(self.family.preferred_shelter)
         mapping = ShelterVolunteer.objects.get(
             shelter=self.main, family=self.family)
         self.assertTrue(mapping.is_active)
         self.assertTrue(mapping.eligible)
-        self.assertTrue(mapping.preferred)
+        self.assertFalse(mapping.preferred)
         self.assertEqual(mapping.source,
                          ShelterVolunteer.Source.SUPERVISOR)
+        neighbor = ShelterVolunteer.objects.get(
+            shelter=self.nearby, family=self.family)
+        self.assertTrue(neighbor.is_active)
+        self.assertTrue(neighbor.eligible)
+        self.assertEqual(neighbor.source,
+                         ShelterVolunteer.Source.NEARBY)
         old_mapping.refresh_from_db()
         self.assertFalse(old_mapping.preferred)
         self.assertTrue(old_mapping.is_active)
@@ -170,22 +186,25 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         party = CookingParty.objects.get(shift=target)
         self.assertEqual(party.total_meals, 50)
 
-    def test_manual_only_with_main_sets_mapping_without_offer(self):
+    def test_manual_only_with_pick_maps_nearby_without_offer(self):
         Shift.objects.create(shelter=self.main, date=self.sundays[1])
         resp = self.set_mode(self.family, "manual_only", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(
             resp.data["auto_scheduling"]["scheduling_mode"], "manual_only")
-        self.assertEqual(resp.data["main_shelter_id"], str(self.main.id))
+        self.assertEqual(
+            set(resp.data["mapped_shelter_ids"]),
+            {str(self.main.id), str(self.nearby.id)})
+        self.assertIsNone(resp.data["main_shelter_id"])
         self.assertIsNone(resp.data["offered_sunday"])
         self.assertFalse(ShiftOffer.objects.filter(
             family=self.family).exists())
         mapping = ShelterVolunteer.objects.get(
             shelter=self.main, family=self.family)
-        self.assertTrue(mapping.preferred)
+        self.assertFalse(mapping.preferred)
 
     def test_default_off_no_offer_until_organizer_enables(self):
-        # Confirmed opt-in + main mapping, but organizer never
+        # Confirmed opt-in + mapped shelter, but organizer never
         # enabled auto-scheduling: payload says off, general offer
         # path skips, and no offer/notification is created.
         ShelterVolunteer.objects.create(
@@ -195,7 +214,7 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
                                      date=self.sundays[1])
         offer, report = offer_shift_with_report(shift)
         self.assertIsNone(offer)
-        self.assertEqual(report["skipped_counts"].get("manual_only"), 1)
+        self.assertEqual(report["skipped_counts"].get("auto_scheduling_off"), 1)
         self.assertFalse(ShiftOffer.objects.filter(
             family=self.family).exists())
         listing = self.client.get(
@@ -207,7 +226,7 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             row["auto_scheduling"]["auto_scheduling_enabled"])
         self.assertTrue(
             row["auto_scheduling"]["auto_scheduling_opted_out"])
-        # Organizer explicitly enables (main shelter required):
+        # Organizer explicitly enables with a nearby pick:
         # now on, and the next open Sunday is offered.
         resp = self.set_mode(self.family, "auto", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
@@ -240,7 +259,7 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
 
     def test_auto_offer_checks_whatsapp_opt_in(self):
         Shift.objects.create(shelter=self.main, date=self.sundays[1])
-        # Phone-only family, opt-in unknown: main/mode are recorded,
+        # Phone-only family, opt-in unknown: pick/mode are recorded,
         # but no unreachable Sunday is offered.
         unknown_family, _ = make_family(
             "Unknown Family", phone="+14255550703")
@@ -253,7 +272,10 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             family=unknown_family).exists())
         self.assertTrue(ShelterVolunteer.objects.filter(
             shelter=self.main, family=unknown_family,
-            preferred=True).exists())
+            is_active=True, eligible=True).exists())
+        self.assertTrue(ShelterVolunteer.objects.filter(
+            shelter=self.nearby, family=unknown_family,
+            source=ShelterVolunteer.Source.NEARBY).exists())
 
         # Once attested, choosing auto again offers the Sunday.
         resp = self.set_mode(unknown_family, "attested")
@@ -278,33 +300,25 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         self.assertFalse(ShiftOffer.objects.filter(
             family=opted_family).exists())
 
-    def test_no_offer_before_one_week_after_cooking_party(self):
-        # Last successful cooking party yesterday: eligible in 6
-        # days. The offered Sunday is the first open Sunday on or
-        # after the eligibility date, never an earlier one.
+    def test_no_gap_after_cooking_party(self):
+        # Phase 2 deleted the one-week gap: last party yesterday,
+        # earliest open Signup is offered; eligible_from is null.
         last_party = self.today - timedelta(days=1)
-        eligible_from = last_party + timedelta(days=7)
         CookingParty.objects.create(
             host_family=self.family, program=self.program,
             title="Last party", date=last_party,
             status=CookingParty.Status.COMPLETED)
         for sunday in self.sundays[:3]:
             Shift.objects.create(shelter=self.main, date=sunday)
-        expected = next(s for s in self.sundays if s >= eligible_from)
-
         resp = self.set_mode(self.family, "auto", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(
             resp.data["last_successful_cooking_party_date"],
             last_party.isoformat())
-        self.assertEqual(resp.data["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
-        self.assertEqual(resp.data["eligible_from"],
-                         eligible_from.isoformat())
+        self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
+        self.assertIsNone(resp.data["eligible_from"])
         self.assertEqual(resp.data["offered_sunday"]["date"],
-                         expected.isoformat())
-        self.assertFalse(ShiftOffer.objects.filter(
-            family=self.family, shift__date__lt=eligible_from).exists())
+                         self.sundays[0].isoformat())
 
     def test_eligible_exactly_one_week_after_last_party(self):
         sunday = self.sundays[0]
@@ -315,30 +329,20 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         Shift.objects.create(shelter=self.main, date=sunday)
         resp = self.set_mode(self.family, "auto", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["auto_scheduling_eligible_from"],
-                         sunday.isoformat())
+        self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
         self.assertEqual(resp.data["offered_sunday"]["date"],
                          sunday.isoformat())
 
-    def test_no_open_sunday_on_or_after_eligibility_reason(self):
+    def test_recent_party_still_offered_no_eligibility_wait(self):
         sunday = self.sundays[0]
-        # Eligibility lands after the only open Sunday.
-        last_party = (sunday - timedelta(days=3)
-                      if sunday <= self.today + timedelta(days=3)
-                      else self.today)
         ServiceRecord.objects.create(
             family=self.family, shelter=self.main,
-            service_date=last_party,
+            service_date=self.today,
             kind=ServiceRecord.Kind.COOKING_PARTY_HOST, meals_served=30)
         Shift.objects.create(shelter=self.main, date=sunday)
         resp = self.set_mode(self.family, "auto", self.main.id)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(
-            resp.data["offer_reason"],
-            "no_open_sunday_on_or_after_eligibility_date")
-        self.assertIsNone(resp.data["offered_sunday"])
-        self.assertFalse(ShiftOffer.objects.filter(
-            family=self.family).exists())
+        self.assertEqual(resp.data["offer_reason"], "offered")
+        self.assertIsNotNone(resp.data["offered_sunday"])
 
     def test_general_auto_offer_skips_recent_cooking_family(self):
         sunday = self.sundays[0]
@@ -369,10 +373,11 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
 
         offer, report = offer_shift_with_report(shift)
         self.assertIsNotNone(offer)
+        # Never-served other family sorts before the recent cook;
+        # no gap/cooldown skip reason exists any more.
         self.assertEqual(offer.family, other_family)
-        skipped = {row["family_name"]: row for row in report["skipped"]}
-        self.assertEqual(skipped["Auto Family"]["reason"],
-                         "recent_cooking_party")
+        self.assertNotIn("recent_cooking_party",
+                         report["skipped_counts"])
 
     def test_eligibility_sources_delivery_only_and_future_join(self):
         # Delivery-only service does not start the one-week wait.
@@ -415,7 +420,6 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
 
     def test_eligibility_exposed_to_organizer_and_volunteer(self):
         last_party = self.today - timedelta(days=2)
-        eligible_from = last_party + timedelta(days=7)
         ServiceRecord.objects.create(
             family=self.family, shelter=self.main,
             service_date=last_party,
@@ -427,30 +431,29 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             f"/api/v1/programs/{self.program.slug}/members/")
         row = [r for r in listing.data
                if r["family_id"] == str(self.family.id)][0]
-        self.assertEqual(row["main_shelter_id"], str(self.main.id))
+        self.assertEqual(set(row["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
+        self.assertIsNone(row["main_shelter_id"])
         self.assertEqual(
             row["last_successful_cooking_party_date"],
             last_party.isoformat())
-        self.assertEqual(row["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
-        self.assertEqual(
-            row["auto_scheduling"]["eligible_from"],
-            eligible_from.isoformat())
+        self.assertIsNone(row["auto_scheduling_eligible_from"])
+        self.assertIsNone(row["auto_scheduling"]["eligible_from"])
         mapping = [m for m in row["shelter_mappings"]
                    if m["shelter_id"] == str(self.main.id)][0]
-        self.assertTrue(mapping["is_main_shelter"])
+        self.assertFalse(mapping["is_main_shelter"])
+        self.assertFalse(mapping["preferred"])
 
         detail = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/"
             f"{self.family.id}/")
-        self.assertEqual(detail.data["main_shelter_id"],
-                         str(self.main.id))
-        self.assertEqual(detail.data["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
-        self.assertEqual(
+        self.assertEqual(set(detail.data["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
+        self.assertIsNone(detail.data["main_shelter_id"])
+        self.assertIsNone(detail.data["auto_scheduling_eligible_from"])
+        self.assertIsNone(
             detail.data["whatsapp_opt_in"]
-            ["auto_scheduling_eligible_from"],
-            eligible_from.isoformat())
+            ["auto_scheduling_eligible_from"])
 
         # Volunteer home summary + own family.
         auth(self.client, self.family_user)
@@ -458,18 +461,22 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             f"/api/v1/programs/{self.program.slug}/home-summary/")
         auto = home.data["volunteer"]["auto_scheduling"]
         self.assertEqual(auto["scheduling_mode"], "manual_only")
-        self.assertEqual(auto["main_shelter_id"], str(self.main.id))
+        self.assertEqual(set(auto["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
+        self.assertIsNone(auto["main_shelter_id"])
         self.assertEqual(auto["last_successful_cooking_party_date"],
                          last_party.isoformat())
-        self.assertEqual(auto["auto_scheduling_eligible_from"],
-                         eligible_from.isoformat())
+        self.assertIsNone(auto["auto_scheduling_eligible_from"])
 
         mine = self.client.get("/api/v1/families/me/")
-        self.assertEqual(mine.data["main_shelter_id"], str(self.main.id))
+        self.assertEqual(set(mine.data["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
+        self.assertIsNone(mine.data["main_shelter_id"])
+        self.assertIsNone(mine.data["preferred_shelter"])
         self.assertEqual(
             mine.data["auto_scheduling"]
             ["auto_scheduling_eligible_from"],
-            eligible_from.isoformat())
+            None)
 
     def test_signup_join_shelter_slug_ignored_no_mapping(self):
         user = make_user("+14255550708", "Joiner")
@@ -489,6 +496,7 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         family.refresh_from_db()
         self.assertIsNone(family.preferred_shelter)
         self.assertIsNone(resp.data["main_shelter_id"])
+        self.assertEqual(resp.data["mapped_shelter_ids"], [])
         # Off by default: signup never enables auto-scheduling.
         self.assertEqual(
             resp.data["auto_scheduling"]["scheduling_mode"],
@@ -497,9 +505,10 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             resp.data["auto_scheduling"]["auto_scheduling_enabled"])
 
 
-class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
-    """Main shelter is organizer-only: self-join never sets it,
-    leaving clears it only when leaving the main shelter."""
+class SelfJoinLeaveNearbyTests(AutoSchedulingTests):
+    """Joining selects a nearby shelter (mapped to it plus direct
+    10-mile neighbors); leaving is per-shelter and sticky. There
+    is no main shelter to set or clear."""
 
     def join(self, shelter):
         return self.client.post(
@@ -509,87 +518,101 @@ class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
         return self.client.post(
             f"/api/v1/shelters/{shelter.id}/leave/", {}, format="json")
 
-    def test_self_join_never_sets_main_shelter(self):
+    def test_self_join_maps_nearby_neighbors_no_main_shelter(self):
         auth(self.client, self.family_user)
         resp = self.join(self.main)
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertFalse(resp.data["preferred"])
         self.assertFalse(resp.data["is_main_shelter"])
+        # Direct neighbor auto-mapped; far shelter not.
+        self.assertEqual(resp.data["added_shelter_names"],
+                         ["Nearby Shelter"])
+        self.assertEqual(set(resp.data["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
         resp = self.join(self.other_shelter)
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertFalse(resp.data["is_main_shelter"])
+        self.assertEqual(resp.data["added_shelter_names"], [])
         self.family.refresh_from_db()
         self.assertIsNone(self.family.preferred_shelter)
         mine = self.client.get("/api/v1/families/me/")
         self.assertIsNone(mine.data["main_shelter_id"])
+        self.assertEqual(len(mine.data["mapped_shelter_ids"]), 3)
         mappings = self.client.get(
             f"/api/v1/me/shelter-mappings/?program={self.program.slug}")
-        self.assertEqual(len(mappings.data), 2)
+        self.assertEqual(len(mappings.data), 3)
         self.assertFalse(any(m["is_main_shelter"] for m in mappings.data))
-        # A family cannot set its own main shelter by profile patch.
+        # Profile patch cannot set a main/preferred shelter.
         resp = self.client.patch(
             "/api/v1/families/me/",
             {"preferred_shelter": str(self.main.id)}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertIsNone(resp.data["main_shelter_id"])
+        self.assertIsNone(resp.data["preferred_shelter"])
         self.family.refresh_from_db()
         self.assertIsNone(self.family.preferred_shelter)
 
-    def test_join_other_and_rejoin_main_preserve_organizer_main(self):
+    def test_join_other_and_rejoin_preserve_organizer_mapping(self):
         resp = self.set_mode(self.family, "manual_only", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         auth(self.client, self.family_user)
-        # Joining another shelter does not move the main shelter.
         resp = self.join(self.other_shelter)
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertFalse(resp.data["is_main_shelter"])
-        # Joining the main shelter again is a no-op: the organizer
-        # mapping (preferred, source) is preserved.
-        resp = self.join(self.main)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertTrue(resp.data["is_main_shelter"])
-        self.assertTrue(resp.data["preferred"])
-        self.assertEqual(resp.data["source"],
-                         ShelterVolunteer.Source.SUPERVISOR)
-        self.family.refresh_from_db()
-        self.assertEqual(self.family.preferred_shelter, self.main)
-
-    def test_leave_non_main_keeps_main_leave_main_clears_it(self):
-        resp = self.set_mode(self.family, "manual_only", self.main.id)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        auth(self.client, self.family_user)
-        self.join(self.other_shelter)
-        # Leaving a non-main shelter: main shelter unchanged.
-        resp = self.leave(self.other_shelter)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertFalse(resp.data["main_shelter_cleared"])
-        self.assertEqual(resp.data["main_shelter_id"], str(self.main.id))
-        self.family.refresh_from_db()
-        self.assertEqual(self.family.preferred_shelter, self.main)
-        # Leaving the main shelter clears it.
-        resp = self.leave(self.main)
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertTrue(resp.data["main_shelter_cleared"])
-        self.assertIsNone(resp.data["main_shelter_id"])
-        self.family.refresh_from_db()
-        self.assertIsNone(self.family.preferred_shelter)
-        mapping = ShelterVolunteer.objects.get(
-            shelter=self.main, family=self.family)
-        self.assertFalse(mapping.is_active)
-        self.assertFalse(mapping.preferred)
-        mine = self.client.get("/api/v1/families/me/")
-        self.assertIsNone(mine.data["main_shelter_id"])
-        # Rejoining does not bring the main shelter back.
+        # Joining an already-mapped shelter is a no-op for that
+        # row: the organizer mapping (source) is preserved.
         resp = self.join(self.main)
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(resp.data["is_main_shelter"])
         self.assertFalse(resp.data["preferred"])
+        self.assertEqual(resp.data["source"],
+                         ShelterVolunteer.Source.SUPERVISOR)
+        self.assertEqual(len(resp.data["mapped_shelter_ids"]), 3)
         self.family.refresh_from_db()
         self.assertIsNone(self.family.preferred_shelter)
 
-    def test_leave_main_via_preferred_mapping_only_clears_it(self):
-        # Legacy stored form: active preferred mapping, no
-        # family.preferred_shelter.
+    def test_leave_is_per_shelter_and_sticky(self):
+        resp = self.set_mode(self.family, "manual_only", self.main.id)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        auth(self.client, self.family_user)
+        self.join(self.other_shelter)
+        # Leaving one shelter: the rest stay mapped.
+        resp = self.leave(self.other_shelter)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(set(resp.data["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
+        self.assertIsNone(resp.data["main_shelter_id"])
+        resp = self.leave(self.main)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["mapped_shelter_ids"],
+                         [str(self.nearby.id)])
+        self.assertIn("rejoin any time", resp.data["detail"])
+        mapping = ShelterVolunteer.objects.get(
+            shelter=self.main, family=self.family)
+        self.assertFalse(mapping.is_active)
+        self.assertFalse(mapping.preferred)
+        # Leaving the last mapped shelter: offers stop until the
+        # family picks a nearby shelter again (plain copy, no
+        # main-shelter warning).
+        resp = self.leave(self.nearby)
+        self.assertEqual(resp.data["mapped_shelter_ids"], [])
+        self.assertIn("pick a nearby shelter again",
+                      resp.data["detail"])
+        mine = self.client.get("/api/v1/families/me/")
+        self.assertEqual(mine.data["mapped_shelter_ids"], [])
+        # Rejoining the picked shelter does not resurrect the
+        # neighbor the family left (sticky leave).
+        resp = self.join(self.main)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["mapped_shelter_ids"],
+                         [str(self.main.id)])
+        self.assertEqual(resp.data["added_shelter_names"], [])
+        neighbor = ShelterVolunteer.objects.get(
+            shelter=self.nearby, family=self.family)
+        self.assertFalse(neighbor.is_active)
+
+    def test_leave_legacy_preferred_mapping_row(self):
+        # Legacy stored form: active preferred mapping.
         ShelterVolunteer.objects.create(
             shelter=self.main, family=self.family, is_active=True,
             eligible=True, preferred=True,
@@ -597,16 +620,14 @@ class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
         auth(self.client, self.family_user)
         resp = self.leave(self.main)
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertTrue(resp.data["main_shelter_cleared"])
+        self.assertEqual(resp.data["mapped_shelter_ids"], [])
         self.assertIsNone(resp.data["main_shelter_id"])
         mapping = ShelterVolunteer.objects.get(
             shelter=self.main, family=self.family)
         self.assertFalse(mapping.is_active)
         self.assertFalse(mapping.preferred)
 
-    def test_rejoin_stale_preferred_mapping_does_not_set_main(self):
-        # Stale rows from before leaving cleared the main shelter:
-        # inactive preferred mapping + stored preferred shelter.
+    def test_rejoin_stale_preferred_mapping_clears_retired_storage(self):
         ShelterVolunteer.objects.create(
             shelter=self.main, family=self.family, is_active=False,
             eligible=True, preferred=True,
@@ -618,34 +639,43 @@ class SelfJoinLeaveMainShelterTests(AutoSchedulingTests):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(resp.data["is_main_shelter"])
         self.assertFalse(resp.data["preferred"])
+        self.assertEqual(set(resp.data["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
         self.family.refresh_from_db()
         self.assertIsNone(self.family.preferred_shelter)
 
-    def test_organizer_removing_main_mapping_clears_main_only_then(self):
+    def test_organizer_removing_mapping_is_per_shelter(self):
         resp = self.set_mode(self.family, "manual_only", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         ShelterVolunteer.objects.create(
             shelter=self.other_shelter, family=self.family,
             is_active=True, eligible=True)
-        # Removing a non-main mapping keeps the main shelter.
         resp = self.client.delete(
             f"/api/v1/shelters/{self.other_shelter.id}/volunteers/"
             f"{self.family.id}/")
         self.assertEqual(resp.status_code, 204, resp.data)
-        self.family.refresh_from_db()
-        self.assertEqual(self.family.preferred_shelter, self.main)
-        # Removing the main mapping clears it.
+        self.assertEqual(
+            set(ShelterVolunteer.objects.filter(
+                family=self.family, is_active=True,
+                eligible=True).values_list("shelter_id", flat=True)),
+            {self.main.id, self.nearby.id})
         resp = self.client.delete(
             f"/api/v1/shelters/{self.main.id}/volunteers/"
             f"{self.family.id}/")
         self.assertEqual(resp.status_code, 204, resp.data)
+        self.assertEqual(
+            set(ShelterVolunteer.objects.filter(
+                family=self.family, is_active=True,
+                eligible=True).values_list("shelter_id", flat=True)),
+            {self.nearby.id})
         self.family.refresh_from_db()
         self.assertIsNone(self.family.preferred_shelter)
 
 
 class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
     """Family turns its own auto-scheduling on/off, no organizer
-    approval; picks main shelter in-flow when unset (#54)."""
+    approval; needs a mapped shelter, picking a nearby shelter
+    in-flow when it has none."""
 
     def toggle(self, enabled):
         auth(self.client, self.family_user)
@@ -653,8 +683,8 @@ class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
             f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
             {"enabled": enabled}, format="json")
 
-    def test_family_on_with_organizer_main_offers_then_off(self):
-        # Organizer sets main shelter while leaving it off.
+    def test_family_on_with_mapped_shelters_offers_then_off(self):
+        # Organizer picks a nearby shelter while leaving it off.
         resp = self.set_mode(self.family, "manual_only", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         target = Shift.objects.create(shelter=self.main,
@@ -664,7 +694,9 @@ class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertTrue(
             resp.data["auto_scheduling"]["auto_scheduling_enabled"])
-        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
+        self.assertEqual(set(resp.data["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
+        self.assertIsNone(resp.data["main_shelter_name"])
         self.assertTrue(resp.data["offer_created"])
         self.assertEqual(resp.data["offered_sunday"]["shift_id"],
                          str(target.id))
@@ -685,45 +717,50 @@ class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
         self.assertFalse(record.auto_scheduling_enabled)
         self.assertTrue(record.auto_scheduling_opted_out)
 
-    def test_family_on_with_stored_main_only(self):
-        # Home shows main from family.preferred_shelter even when
-        # no preferred mapping exists; turning on must accept it
-        # (Kamal, Dec 25) and sync the mapping.
-        self.family.preferred_shelter = self.main
-        self.family.save(update_fields=["preferred_shelter"])
-        ShelterVolunteer.objects.filter(
-            family=self.family).update(preferred=False)
+    def test_family_on_with_existing_mapping_only(self):
+        # Already mapped (no pick in this flow): turning on works.
+        ShelterVolunteer.objects.create(
+            family=self.family, shelter=self.main, is_active=True,
+            eligible=True)
         resp = self.toggle(True)
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
-        mapping = ShelterVolunteer.objects.get(
-            family=self.family, shelter=self.main)
-        self.assertTrue(mapping.preferred)
-
-    def test_family_on_without_main_picks_shelter_in_flow(self):
-        target = Shift.objects.create(shelter=self.main,
-                                      date=self.sundays[1])
-        # No pick yet: clear 400, nothing enabled, no request.
+        self.assertEqual(resp.data["mapped_shelter_ids"],
+                         [str(self.main.id)])
+        # Legacy preferred_shelter alone is not a mapping (the
+        # backfill migration converts it); no mapped shelter and
+        # no pick is a clear 400.
+        ShelterVolunteer.objects.filter(family=self.family).delete()
+        self.family.preferred_shelter = self.main
+        self.family.save(update_fields=["preferred_shelter"])
         resp = self.toggle(True)
         self.assertEqual(resp.status_code, 400, resp.data)
-        self.assertEqual(resp.data["code"], "main_shelter_required")
-        # Pick main shelter in the same flow: on + offered.
+        self.assertEqual(resp.data["code"], "nearby_shelter_required")
+
+    def test_family_on_without_mapping_picks_nearby_in_flow(self):
+        target = Shift.objects.create(shelter=self.main,
+                                      date=self.sundays[1])
+        resp = self.toggle(True)
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "nearby_shelter_required")
         auth(self.client, self.family_user)
         resp = self.client.post(
             f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
-            {"enabled": True, "main_shelter_id": str(self.main.id)},
+            {"enabled": True, "nearby_shelter_id": str(self.main.id)},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(resp.data["request_pending"])
         self.assertTrue(
             resp.data["auto_scheduling"]["auto_scheduling_enabled"])
-        self.assertEqual(resp.data["main_shelter_name"], "Main Shelter")
+        self.assertEqual(set(resp.data["mapped_shelter_ids"]),
+                         {str(self.main.id), str(self.nearby.id)})
+        self.assertEqual(resp.data["added_shelter_names"],
+                         ["Nearby Shelter"])
         self.assertTrue(resp.data["offer_created"])
         self.assertEqual(resp.data["offered_sunday"]["shift_id"],
                          str(target.id))
         mapping = ShelterVolunteer.objects.get(
             family=self.family, shelter=self.main)
-        self.assertTrue(mapping.preferred)
+        self.assertFalse(mapping.preferred)
         self.assertEqual(mapping.source,
                          ShelterVolunteer.Source.SELF)
         record = WhatsAppOptIn.objects.get(
@@ -736,7 +773,7 @@ class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
         auth(self.client, self.family_user)
         resp = self.client.post(
             f"/api/v1/programs/{self.program.slug}/me/auto-scheduling/",
-            {"enabled": True, "main_shelter_id": str(self.main.id)},
+            {"enabled": True, "nearby_shelter_id": str(self.main.id)},
             format="json")
         self.assertEqual(resp.status_code, 403, resp.data)
         self.assertEqual(resp.data["code"], "number_blocked")

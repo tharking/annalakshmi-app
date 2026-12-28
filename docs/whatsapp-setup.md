@@ -120,6 +120,7 @@ matter for pricing and approval: **authentication** (OTP), **utility**
 | `recognition_post` | Marketing (if promotional) | Share recognition + signup link | Shelter, signup link |
 | `program_intro` | Utility | Welcome on being added to the approved volunteers list: signup messages ahead, YES stay / MANUAL manual-only / LEAVE program opt-out / STOP (quick-reply buttons) | Program name |
 | `volunteer_claimed` | Utility | Supervisor notice that a volunteer record was claimed (review flag when name mismatch + sensitive history) | Family, program |
+| `family_join_request` | Utility | Ask an adult family member to approve/decline a join request (Approve/Decline quick replies; no requester phone) | Approver first name, requester name |
 
 Template rules of thumb:
 
@@ -223,3 +224,20 @@ Per-program trial chunk size, observation window hours, per-chunk
 warning thresholds (block/report, opt-out/STOP and invalid counts,
 plus the legacy opt-out percent), and opt-in strictness are
 supervisor-editable channel settings.
+
+## Token rotation
+
+Meta's system-user UI does not list tokens by date or label: revoking
+revokes **all** tokens for that system user, including the one in use.
+Rotate in one sitting: revoke all, generate a new permanent token
+(expiry Never, only `whatsapp_business_management` +
+`whatsapp_business_messaging`), paste it into Railway
+`WHATSAPP_ACCESS_TOKEN` (backend service), deploy, then verify the
+sender still shows Connected in WhatsApp Manager and a test send works.
+Never paste token values into chat, issues, or docs.
+
+Last rotation: Dec 26, 2026. All prior tokens revoked; replacement
+permanent token deployed to Railway staging (backend online), sender
+Connected, and `family_join_request` approved Active. Caveat: an
+extra token generated during that rotation remains valid until the
+next revoke-all rotation; fold its removal into that rotation.

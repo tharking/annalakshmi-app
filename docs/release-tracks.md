@@ -45,7 +45,7 @@ secret, or missing WhatsApp config refuses to start.
 Beta sign-in is gated before any WhatsApp code is sent. A number
 may sign in on beta when it is:
 
-- on the program beta list (organizer Profile > Program settings
+- on the program beta list (organizer Manage > Setup > Program settings
   > Beta invite list, add/remove by number, audit-logged), or
 - in the `BETA_ALLOWLIST_PHONES` environment variable (bootstrap
   list for the first organizers), or

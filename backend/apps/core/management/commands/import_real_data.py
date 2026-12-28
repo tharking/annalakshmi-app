@@ -19,8 +19,11 @@ Production: refuses to run when APP_ENVIRONMENT=production unless
 
 CSV columns (header row, case-insensitive, spaces/hyphens ok):
 - volunteers: phone (required; aliases mobile/whatsapp/phone_number),
-  name, family_name, email, shelter (preferred shelter name or slug),
-  city, area. A blank name uses the phone number as the name.
+  name, family_name, shelter (nearby shelter name or slug; the
+  family is also mapped to shelters within 10 miles).
+  Email/city/area columns, if present, are ignored: families carry
+  no contact email or location (shelter city/area are unaffected).
+  A blank name uses the phone number as the name.
   Creates a phone-only volunteer: family + primary member (no login
   account), active program membership, shelter mapping when a
   shelter is named, and a WhatsApp opt-in record of ``unknown`` --
@@ -67,9 +70,7 @@ from datetime import datetime
 from pathlib import Path
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
-from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -98,7 +99,6 @@ _PHONE_COLUMNS = ("phone", "mobile", "whatsapp", "phone_number",
 _NAME_COLUMNS = ("name", "full_name", "volunteer_name", "member_name",
                  "organizer_name")
 _FAMILY_COLUMNS = ("family_name", "family")
-_EMAIL_COLUMNS = ("email", "contact_email")
 _SHELTER_COLUMNS = ("shelter", "preferred_shelter", "shelter_preference",
                     "shelter_name")
 _DATE_COLUMNS = ("date", "service_date", "sunday", "day")
@@ -186,7 +186,7 @@ class Command(BaseCommand):
                             help="Past services CSV path.")
         parser.add_argument("--program", metavar="SLUG",
                             help="Program slug (default: the default "
-                                 "Sewa Annalakshmi program).")
+                                 "Annalakshmi by Sewa Seattle).")
         parser.add_argument("--replace-demo", action="store_true",
                             help="Delete seeded demo families and 555 "
                                  "demo logins first. Nothing is deleted "
@@ -328,21 +328,16 @@ class Command(BaseCommand):
             self.counts["opt_ins_created_unknown"] += 1
 
     def _apply_shelter_mapping(self, family, shelter):
-        mapping, created = ShelterVolunteer.objects.get_or_create(
-            shelter=shelter, family=family,
-            defaults={"is_active": True, "eligible": True,
-                      "preferred": True,
-                      "source": ShelterVolunteer.Source.IMPORT})
-        if not created and (not mapping.is_active or not mapping.preferred):
-            # Reactivate/prefer per the file, but keep a coordinator's
-            # eligible=False decision untouched.
-            mapping.is_active = True
-            mapping.preferred = True
-            mapping.save(update_fields=["is_active", "preferred",
-                                        "updated_at"])
-        if family.preferred_shelter_id is None:
-            family.preferred_shelter = shelter
-            family.save(update_fields=["preferred_shelter", "updated_at"])
+        # The file's shelter is a nearby pick: map the family to
+        # it plus its direct 10-mile neighbors. The picked shelter
+        # is explicit (reactivated per the file, a coordinator's
+        # eligible=False kept); neighbors are create-only, so a
+        # sticky leave is never resurrected by a re-import.
+        from apps.shelters.nearby import map_family_to_nearby
+
+        map_family_to_nearby(
+            family, shelter,
+            source=ShelterVolunteer.Source.IMPORT)
 
     def _family_by_name(self, name, people=None):
         """Unique family in this program matching a family/member name.
@@ -395,9 +390,8 @@ class Command(BaseCommand):
                            "this program; add the phone to disambiguate.")
         return families[0] if families else None
 
-    def _ensure_family(self, *, phone, name, family_name, email="",
-                       city="", area="", shelter=None, label,
-                       count_created_key):
+    def _ensure_family(self, *, phone, name, family_name,
+                       shelter=None, label, count_created_key):
         """Phone-only family+member, deduped by phone.
 
         Returns (family, created). Blank name/family_name fall back
@@ -452,8 +446,7 @@ class Command(BaseCommand):
         created = family is None
         if created:
             family = Family.objects.create(
-                name=display_family, contact_email=email, city=city,
-                area=area, preferred_shelter=shelter)
+                name=display_family)
             member = FamilyMember.objects.create(
                 family=family, user=None, name=display_name,
                 relationship=FamilyMember.Relationship.SELF,
@@ -471,11 +464,6 @@ class Command(BaseCommand):
             if phone and family.name == phone and display_family != phone:
                 family.name = display_family
                 changed.append("name")
-            for field, value in (("contact_email", email), ("city", city),
-                                 ("area", area)):
-                if value and not getattr(family, field):
-                    setattr(family, field, value)
-                    changed.append(field)
             if changed:
                 family.save(update_fields=[*changed, "updated_at"])
             if member is not None and phone and member.name == phone \
@@ -559,20 +547,14 @@ class Command(BaseCommand):
                     self.counts["volunteers_duplicate_rows"] += 1
                     continue
                 seen.add(phone)
-                email = _pick(row, _EMAIL_COLUMNS)
-                if email:
-                    try:
-                        validate_email(email)
-                    except ValidationError:
-                        raise RowError(f"{label}: email is not valid.") \
-                            from None
+                # Email/city/area columns are ignored (removed
+                # family fields); shelter city/area are kept.
                 shelter_value = _pick(row, _SHELTER_COLUMNS)
                 shelter = (self._shelter(shelter_value, label)
                            if shelter_value else None)
                 _, created = self._ensure_family(
                     phone=phone, name=_pick(row, _NAME_COLUMNS),
-                    family_name=_pick(row, _FAMILY_COLUMNS), email=email,
-                    city=row.get("city", ""), area=row.get("area", ""),
+                    family_name=_pick(row, _FAMILY_COLUMNS),
                     shelter=shelter, label=label,
                     count_created_key="volunteers_created")
                 if not created:

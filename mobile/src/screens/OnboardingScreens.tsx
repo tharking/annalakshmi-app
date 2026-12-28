@@ -80,8 +80,8 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
 
   // Signup never asks for a shelter and never joins one (a legacy
   // shelter slug in a signup link is ignored). Families can join
-  // shelters later from Home, Profile or My shelters; an organizer
-  // sets the main shelter for automatic offers.
+  // shelters later from Home, Profile or My shelters, selecting a
+  // nearby shelter there for automatic offers.
   const linkShelterSlug = pendingSignup.shelterSlug
     ?? onboardingResume?.shelterSlug;
 
@@ -176,9 +176,9 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
       </Text>
       <FindYourFamilyCard
         onJoined={() => navigation.navigate('AddMembers')} />
-      <TextField label="Family name" value={name} onChangeText={setName}
+      <TextField required label="Family name" value={name} onChangeText={setName}
         placeholder="e.g. Sharma family" hint={fields.name} />
-      <TextField label="Your name" value={yourName}
+      <TextField required label="Your name" value={yourName}
         onChangeText={setYourName} placeholder="e.g. Priya Sharma" />
       <Card>
         <Text style={typography.heading}>Privacy choices (optional)</Text>
@@ -358,7 +358,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
           ))}
         </Card>
       ) : null}
-      <TextField label="Full name" value={member.name}
+      <TextField required label="Full name" value={member.name}
         onChangeText={(v) => set({ name: v })} hint={fields.name} />
       <View style={{ gap: 6 }}>
         <Text style={[typography.body, fields.relationship ? { color: colors.danger, fontWeight: '700' } : null]}>Relationship to you (required)</Text>

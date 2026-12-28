@@ -17,7 +17,9 @@ from .services import (
 
 
 def staging_code_shown(program=None):
-    """True only in staging while no real WhatsApp provider sends.
+    """True only in staging with WHATSAPP_PROVIDER=console set
+    explicitly (issue #144: an unresolved per-program provider in
+    staging fails the send instead of showing a code).
 
     Kamal, Dec 20, 2026: while WhatsApp was not connected, staging
     showed/prefilled the login code for every user. Once the cloud
@@ -32,6 +34,18 @@ def staging_code_shown(program=None):
     from apps.communications.resolution import resolve_whatsapp
 
     return resolve_whatsapp(program).source == "console"
+
+
+def _otp_throttled(request, phone):
+    from .throttle import otp_rate_limited
+
+    if otp_rate_limited(request, phone):
+        return Response(
+            {"detail": "Too many code requests. Please wait and try again.",
+             "code": "otp_rate_limited",
+             "retry_after": settings.OTP_IP_THROTTLE_WINDOW_SECONDS},
+            status=429)
+    return None
 
 
 def _otp_error_response(exc):
@@ -64,6 +78,9 @@ class OTPRequestView(APIView):
         if gate:
             return Response({"detail": gate[0], "code": gate[1]},
                             status=403)
+        throttled = _otp_throttled(request, phone)
+        if throttled:
+            return throttled
         try:
             challenge, code = request_otp(phone, program=program)
         except OTPError as exc:
@@ -124,6 +141,9 @@ class OTPVerifyView(APIView):
         if gate:
             return Response({"detail": gate[0], "code": gate[1]},
                             status=403)
+        throttled = _otp_throttled(request, phone)
+        if throttled:
+            return throttled
         try:
             result = verify_otp_detailed(
                 phone, code, program=program,
@@ -171,7 +191,8 @@ class MeView(APIView):
 
 
 class MyProfilePictureView(APIView):
-    """POST/DELETE me/profile-picture/ — optional, Profile page only.
+    """POST/DELETE me/profile-picture/ — optional adult upload,
+    shown as the in-app bubble to signed-in volunteers.
 
     Never asked at signup. The picture is serialized only back to
     the signed-in adult themself (auth/me); it is not in volunteer

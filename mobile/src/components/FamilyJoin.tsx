@@ -6,11 +6,13 @@ import type {
 } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { typography } from '../theme';
-import { Button, Card, Chip, confirmAction, Notice, TextField } from './ui';
+import {
+  Button, Card, Chip, confirmAction, Notice, TextField, ToggleRow,
+} from './ui';
 
 /** Find/request to join an existing family, and approve/decline
- * requests to join yours. Search shows family name, city, and
- * adult first names only -- never a phone number. Approval merges
+ * requests to join yours. Search shows family name and adult
+ * first names only -- never a phone number. Approval merges
  * the requester's past service into the family. */
 
 const RELATIONSHIPS: { value: string; label: string }[] = [
@@ -125,8 +127,7 @@ export function FindYourFamilyCard({ onJoined }: {
       <Card>
         <Text style={typography.heading}>Waiting for an answer</Text>
         <Text style={typography.body}>
-          You asked to join {pending.family.name}
-          {pending.family.city ? ` (${pending.family.city})` : ''}.
+          You asked to join {pending.family.name}.
           An adult in the family can approve on WhatsApp or in the
           app. Nothing changes until they answer.
         </Text>
@@ -173,7 +174,6 @@ export function FindYourFamilyCard({ onJoined }: {
         <View key={String(family.id)} style={{ gap: 4 }}>
           <Text style={typography.body}>
             {family.name}
-            {family.city ? ` · ${family.city}` : ''}
           </Text>
           {family.adult_first_names.length ? (
             <Text style={typography.small}>
@@ -222,6 +222,7 @@ export function IncomingFamilyJoinCard({ onDecided }: {
   const [busyId, setBusyId] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
+  const [minorMarks, setMinorMarks] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     try {
@@ -252,7 +253,9 @@ export function IncomingFamilyJoinCard({ onDecided }: {
     if (!ok) return;
     setBusyId(String(request.id)); setError(undefined);
     try {
-      await api.decideFamilyJoinRequest(request.id, approve);
+      await api.decideFamilyJoinRequest(
+        request.id, approve,
+        approve && Boolean(minorMarks[String(request.id)]));
       setNotice(approve
         ? `${request.requester_name} is now part of your family.`
         : `Declined ${request.requester_name}.`);
@@ -290,6 +293,11 @@ export function IncomingFamilyJoinCard({ onDecided }: {
             Approve only if this is your family member. You can also
             answer from the WhatsApp message we sent.
           </Text>
+          <ToggleRow
+            label={`${request.requester_name} is under 18`}
+            value={Boolean(minorMarks[String(request.id)])}
+            onChange={(v) => setMinorMarks((prev) => ({
+              ...prev, [String(request.id)]: v }))} />
           <Button title={`Approve ${request.requester_name}`}
             loading={busyId === String(request.id)}
             onPress={() => void decide(request, true)} />

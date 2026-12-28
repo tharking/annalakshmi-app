@@ -70,7 +70,6 @@ function useSigninLayout() {
     logo: Math.min(clamp(0.32 * availH, 118, 292), 0.88 * width),
     headline: font(0.0235 * availH, 16, 20),
     body: font(0.0195 * availH, 13, 16.5),
-    label: font(0.02 * availH, 13, 17),
     inputH,
     inputFont: font(0.025 * availH, 17, 21),
     arrow: 0.82 * inputH,
@@ -132,7 +131,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
       <View
-        style={[styles.entry, { height: L.availH,
+        style={[styles.entry, { minHeight: L.availH,
           paddingHorizontal: L.sidePadding }]}>
         <View style={{ flex: 1.15 }} />
         <Image source={require('../../assets/annalakshmi-logo.png')}
@@ -149,12 +148,10 @@ function PhoneEntry({ busy, error, onSubmit }: {
               height: e.nativeEvent.layout.height,
             };
           }}>
-          <Text allowFontScaling={false}
-            style={[styles.label, { fontSize: L.label }]}>Mobile number</Text>
           <View style={[styles.phoneRow, focused && styles.phoneRowFocused,
-            { height: L.inputH, paddingRight: L.innerGap,
+            { minHeight: L.inputH, paddingRight: L.innerGap,
               paddingLeft: L.sidePadding * 0.75, gap: L.innerGap }]}>
-            <Text allowFontScaling={false} accessibilityElementsHidden
+            <Text maxFontSizeMultiplier={2} accessibilityElementsHidden
               style={[styles.prefix, { fontSize: L.inputFont * 0.9 }]}>+1</Text>
             <TextInput
               value={phone}
@@ -166,7 +163,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
               accessibilityLabel="Mobile number"
               accessibilityHint="Enter your 10-digit US mobile number"
               returnKeyType="go" onSubmitEditing={submit}
-              maxLength={12} allowFontScaling={false}
+              maxLength={12} maxFontSizeMultiplier={2}
               style={[styles.phoneInput, { fontSize: L.inputFont }]} />
             <Pressable onPress={submit} disabled={busy}
               accessibilityRole="button" accessibilityLabel="Send WhatsApp code"
@@ -187,7 +184,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
           <View style={[styles.whatsappRow, { gap: L.innerGap * 0.75 }]}>
             <Ionicons name="logo-whatsapp" size={L.whatsapp * 1.15} color="#1E7B34"
               accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-            <Text allowFontScaling={false}
+            <Text maxFontSizeMultiplier={2}
               style={[styles.whatsappText, { fontSize: L.whatsapp }]}>
               We'll send a WhatsApp code to this number.
             </Text>
@@ -196,12 +193,12 @@ function PhoneEntry({ busy, error, onSubmit }: {
         {shownError ? <Notice message={shownError} tone="error" /> : null}
         <View style={{ flex: 0.9 }} />
         <View style={[styles.intro, { gap: L.innerGap, maxWidth: L.maxTextWidth }]}>
-          <Text allowFontScaling={false}
+          <Text maxFontSizeMultiplier={2}
             style={[styles.introTitle, { fontSize: L.headline,
               lineHeight: L.headline * 1.25 }]}>
             Cook together. Serve with love.
           </Text>
-          <Text allowFontScaling={false}
+          <Text maxFontSizeMultiplier={2}
             style={[styles.introBody, { fontSize: L.body,
               lineHeight: L.body * 1.3 }]}>
             Families host cooking parties and deliver warm meals to
@@ -211,13 +208,13 @@ function PhoneEntry({ busy, error, onSubmit }: {
         <View style={{ flex: 1 }} />
         <View style={[styles.sewaRow, { gap: L.innerGap }]}
           accessibilityLabel="Annalakshmi by Sewa Seattle">
-          <Text allowFontScaling={false}
+          <Text maxFontSizeMultiplier={2}
             style={[styles.byline, { fontSize: L.footerText }]}>by</Text>
           <Image source={require('../../assets/sewa-seattle-logo.jpg')}
             style={{ width: L.footerLogo, height: L.footerLogo,
               borderRadius: L.footerLogo * 0.18 }}
             resizeMode="contain" accessibilityLabel="Sewa Seattle logo" />
-          <Text allowFontScaling={false}
+          <Text maxFontSizeMultiplier={2}
             style={[styles.bylineStrong, { fontSize: L.footerText }]}>
             Sewa Seattle
           </Text>
@@ -240,7 +237,6 @@ const styles = StyleSheet.create({
   introBody: {
     fontFamily: fonts.regular, color: colors.muted, textAlign: 'center',
   },
-  label: { fontFamily: fonts.semibold, color: colors.text, textAlign: 'center' },
   phoneRow: {
     flexDirection: 'row', alignItems: 'center',
     backgroundColor: colors.inputFill, borderWidth: 1.5,
@@ -274,7 +270,7 @@ const styles = StyleSheet.create({
  * WhatsApp. Links carry the program being joined:
  *   annalakshmi://signup/sewa-annalakshmi/sophias-way
  * Legacy shelter-only links (annalakshmi://signup/sophias-way) resolve
- * to the default Sewa Annalakshmi program.
+ * to the default Annalakshmi by Sewa Seattle.
  */
 export function PublicSignupScreen({ route, navigation }: AuthScreenProps<'PublicSignup'>) {
   const { setPendingSignup } = useAuth();

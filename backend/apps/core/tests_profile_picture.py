@@ -1,4 +1,4 @@
-"""Optional profile picture: Profile-page only, adults only,
+"""Optional profile picture: in-app bubble, adults only,
 never required at signup, removed file actually deleted."""
 import io
 import tempfile
@@ -79,3 +79,33 @@ class ProfilePictureTests(AnnalakshmiAPITestCase):
     def test_anonymous_cannot_upload(self):
         self.client.credentials()
         self.assertEqual(self._upload().status_code, 401)
+
+
+    def test_family_bubble_falls_back_to_any_adult_never_minor(self):
+        # Primary has no picture; spouse upload is the family
+        # bubble everywhere. A minor's name/picture never lists.
+        from apps.families.models import FamilyMember
+        from apps.families.serializers import FamilyMemberSerializer, PublicFamilySerializer
+        from apps.programs.models import ProgramMembership, get_default_program
+        from apps.programs.serializers import ProgramMembershipSerializer
+        spouse_user = make_user("+14255550121", "Asha Sharma")
+        spouse = FamilyMember.objects.create(
+            family=self.family, user=spouse_user, name="Asha Sharma",
+            relationship="spouse", phone="+14255550121")
+        minor = FamilyMember.objects.create(
+            family=self.family, name="Young Sharma",
+            relationship="child", is_minor_override=True)
+        spouse_user.profile_picture.save(
+            "asha.png", io.BytesIO(png_bytes()), save=True)
+        url = PublicFamilySerializer(self.family).data["avatar_url"]
+        self.assertIn("profile-pictures/", url)
+        self.assertEqual(
+            FamilyMemberSerializer(spouse).data["avatar_url"], url)
+        self.assertIsNone(
+            FamilyMemberSerializer(minor).data["avatar_url"])
+        membership = ProgramMembership.objects.create(
+            program=get_default_program(), family=self.family)
+        names = ProgramMembershipSerializer(
+            membership).data["member_names"]
+        self.assertNotIn("Young Sharma", names)
+        self.assertIn("Asha Sharma", names)

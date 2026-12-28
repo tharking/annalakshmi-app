@@ -4,6 +4,7 @@ import React, {
 import { storage } from '../utils/storage';
 import { api, ApiError, tokenStore } from '../api/client';
 import type { Program, Role, User } from '../api/types';
+import type { OnboardingState } from '../api/onboardingTypes';
 
 export interface PendingSignup {
   programSlug?: string;
@@ -42,6 +43,22 @@ interface StoredOnboarding extends OnboardingResume { dismissed?: boolean }
 const onboardingKey = (phone?: string) =>
   `annalakshmi.onboardingResume.${phone ?? 'unknown'}`;
 const PENDING_SIGNUP_KEY = 'annalakshmi.pendingSignup';
+/** Generic invite link (Phase 4) waiting to be redeemed. Kept
+ * apart from pendingSignup so finishing onboarding (which
+ * clears the signup target) never drops the invite: the token
+ * is preserved through sign-in and family registration, then
+ * redeemed into the Signup team. Cleared on redeem/dismiss. */
+export interface PendingInvite {
+  token: string;
+  /** Role picked on the landing screen, if any. */
+  role?: string;
+}
+const PENDING_INVITE_KEY = 'annalakshmi.pendingInvite';
+/** Family-group invite link waiting to be confirmed. Preserved
+ * through WhatsApp-code sign-in and the name step, then sent as
+ * onboarding context; joining happens only on Confirm. */
+export interface PendingFamilyInvite { token: string }
+const PENDING_FAMILY_INVITE_KEY = 'annalakshmi.pendingFamilyInvite';
 export function rolesOf(program: Program | null | undefined): Role[] {
   return program?.roles ?? (program?.my_role ? [program.my_role] : []);
 }
@@ -71,6 +88,26 @@ interface AuthState {
   setCurrentProgram: (program: Program) => void;
   pendingSignup: PendingSignup; // from a signup link: which program to join
   setPendingSignup: (pending: PendingSignup) => void;
+  pendingInvite: PendingInvite | null;
+  setPendingInvite: (pending: PendingInvite | null) => void;
+  pendingFamilyInvite: PendingFamilyInvite | null;
+  setPendingFamilyInvite: (pending: PendingFamilyInvite | null) => void;
+  /** Server onboarding state, fetched on every launch/sign-in.
+   * Null when the backend has no onboarding endpoint yet (older
+   * backend): the legacy join flow then applies unchanged. */
+  onboarding: OnboardingState | null;
+  /** Apply a full state returned by a mutating onboarding call. */
+  applyOnboardingState: (state: OnboardingState) => void;
+  refreshOnboarding: () => Promise<OnboardingState | null>;
+  /** True while the user chose "Not now"/"Continue to Home" in the
+   * wizard this launch. In-memory only: the next launch fetches
+   * state again and reprompts until setup is done. */
+  onboardingDeferred: boolean;
+  deferOnboarding: () => void;
+  /** Home alert / Profile resume entry: reopen the wizard at the
+   * remaining step without making it blocking. */
+  resumeOnboardingWizard: () => void;
+  onboardingWizardRequested: boolean;
   refreshPrograms: () => Promise<void>;
   refreshSession: () => Promise<void>;
   signInWithOtp: (phone: string, code: string) => Promise<void>;
@@ -156,6 +193,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentProgram, setCurrentProgramState] = useState<Program | null>(null);
   const [programChosen, setProgramChosen] = useState(false);
   const [pendingSignup, setPendingSignupState] = useState<PendingSignup>({});
+  const [pendingInvite, setPendingInviteState] =
+    useState<PendingInvite | null>(null);
+  const [pendingFamilyInvite, setPendingFamilyInviteState] =
+    useState<PendingFamilyInvite | null>(null);
+  const [onboarding, setOnboarding] =
+    useState<OnboardingState | null>(null);
+  const [onboardingDeferred, setOnboardingDeferred] = useState(false);
+  const [onboardingWizardRequested, setOnboardingWizardRequested] =
+    useState(false);
   const [onboardingResume, setOnboardingResume] =
     useState<OnboardingResume | null>(null);
   const [onboardingResumeRequested, setOnboardingResumeRequested] =
@@ -173,6 +219,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       void storage.deleteItemAsync(PENDING_SIGNUP_KEY);
     }
+  }, []);
+
+  const setPendingInvite = useCallback((
+    pending: PendingInvite | null) => {
+    setPendingInviteState(pending);
+    if (pending?.token) {
+      void storage.setItemAsync(
+        PENDING_INVITE_KEY, JSON.stringify(pending));
+    } else {
+      void storage.deleteItemAsync(PENDING_INVITE_KEY);
+    }
+  }, []);
+
+  const setPendingFamilyInvite = useCallback((
+    pending: PendingFamilyInvite | null) => {
+    setPendingFamilyInviteState(pending);
+    if (pending?.token) {
+      void storage.setItemAsync(
+        PENDING_FAMILY_INVITE_KEY, JSON.stringify(pending));
+    } else {
+      void storage.deleteItemAsync(PENDING_FAMILY_INVITE_KEY);
+    }
+  }, []);
+
+  const applyOnboardingState = useCallback((state: OnboardingState) => {
+    setOnboarding(state);
+    if (state.is_complete) setOnboardingDeferred(false);
+    // A resume-requested wizard stays up on its done screen until
+    // Continue (finishOnboarding clears the request).
+  }, []);
+
+  const refreshOnboarding = useCallback(async () => {
+    try {
+      const state = await api.onboardingState();
+      applyOnboardingState(state);
+      return state;
+    } catch {
+      // Older backend without the endpoint, or offline: keep the
+      // last known state and never block sign-in on this fetch.
+      return null;
+    }
+  }, [applyOnboardingState]);
+
+  const deferOnboarding = useCallback(() => {
+    setOnboardingDeferred(true);
+    setOnboardingWizardRequested(false);
+  }, []);
+
+  const resumeOnboardingWizard = useCallback(() => {
+    setOnboardingDeferred(false);
+    setOnboardingWizardRequested(true);
   }, []);
 
   const persistResume = useCallback(async (
@@ -264,6 +361,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Set user LAST: setting it earlier mounts the onboarding
     // ("Join a program") stack before programs/roles load, and the
     // root navigator then sticks on that stack.
+    // Onboarding state on every launch/sign-in: blocking routes to
+    // the wizard, skipped steps reprompt via Home/Profile. A
+    // missing endpoint (older backend) leaves it null = legacy flow.
+    try {
+      setOnboarding(await api.onboardingState());
+    } catch { setOnboarding(null); }
     try {
       const savedMode = await storage.getItemAsync(viewModeKey(me.phone));
       setViewModeState(savedMode === 'volunteer' ? 'volunteer' : 'organizer');
@@ -283,6 +386,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const rawPending = await storage.getItemAsync(PENDING_SIGNUP_KEY);
         if (rawPending) {
           try { setPendingSignupState(JSON.parse(rawPending)); } catch { /* ignore */ }
+        }
+        const rawInvite = await storage.getItemAsync(PENDING_INVITE_KEY);
+        if (rawInvite) {
+          try {
+            const parsed = JSON.parse(rawInvite) as PendingInvite;
+            if (parsed?.token) setPendingInviteState(parsed);
+          } catch { /* ignore */ }
+        }
+        const rawFamilyInvite = await storage.getItemAsync(
+          PENDING_FAMILY_INVITE_KEY);
+        if (rawFamilyInvite) {
+          try {
+            const parsed = JSON.parse(
+              rawFamilyInvite) as PendingFamilyInvite;
+            if (parsed?.token) setPendingFamilyInviteState(parsed);
+          } catch { /* ignore */ }
         }
         if (await tokenStore.get()) await loadSession();
       } catch (error) {
@@ -305,8 +424,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithOtp = useCallback(async (phone: string, code: string) => {
-    const result = await api.verifyOtp(
-      phone, code, pendingSignup.programSlug);
+    // Never pass program_slug to OTP verify: joining a program
+    // happens only after the onboarding confirmation screen.
+    const result = await api.verifyOtp(phone, code);
     await tokenStore.set(result.token);
     // Do not setUser(result.user) here: loadSession sets the user last,
     // after programs/roles are applied (see loadSession).
@@ -315,7 +435,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // A supervisor/coordinator with no family goes straight to their
     // capabilities; no family registration wall.
     await loadSession({ forceSelection: true });
-  }, [loadSession, pendingSignup.programSlug]);
+  }, [loadSession]);
 
   const recordOnboardingProgress = useCallback((
     step: OnboardingStep, extra: Partial<OnboardingResume> = {},
@@ -357,6 +477,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const finishOnboarding = useCallback(() => {
     setProgramChosen(true);
+    setOnboardingDeferred(false);
+    setOnboardingWizardRequested(false);
     setOnboardingResume(null);
     setOnboardingResumeRequested(false);
     void persistResume(user?.phone, null);
@@ -395,6 +517,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Keep the persisted resume for this phone: signing back in
     // resumes setup. Only the in-memory copy goes.
     setOnboardingResume(null); setOnboardingResumeRequested(false);
+    setOnboarding(null); setOnboardingDeferred(false);
+    setOnboardingWizardRequested(false);
   }, [setPendingSignup]);
 
   const value = useMemo<AuthState>(() => {
@@ -406,7 +530,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const volunteerView = actualIsOrganizer && viewMode === 'volunteer';
     return {
       user, restoring, programs, rolePrograms, currentProgram, programChosen,
-      setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
+      setCurrentProgram, pendingSignup, setPendingSignup,
+      pendingInvite, setPendingInvite,
+      pendingFamilyInvite, setPendingFamilyInvite,
+      onboarding, applyOnboardingState, refreshOnboarding,
+      onboardingDeferred, deferOnboarding, resumeOnboardingWizard,
+      onboardingWizardRequested, refreshPrograms,
       refreshSession, signInWithOtp, finishOnboarding, markJoinedOptimistic,
       signOut,
       onboardingResume, onboardingIncomplete: onboardingResume !== null,
@@ -429,7 +558,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hasFamily: Boolean(user?.has_family ?? user?.family_id),
     };
   }, [user, restoring, programs, rolePrograms, currentProgram, programChosen,
-    setCurrentProgram, pendingSignup, setPendingSignup, refreshPrograms,
+    setCurrentProgram, pendingSignup, setPendingSignup,
+    pendingInvite, setPendingInvite,
+    pendingFamilyInvite, setPendingFamilyInvite,
+    onboarding, applyOnboardingState, refreshOnboarding,
+    onboardingDeferred, deferOnboarding, resumeOnboardingWizard,
+    onboardingWizardRequested, refreshPrograms,
     refreshSession, signInWithOtp, finishOnboarding, markJoinedOptimistic,
     signOut, onboardingResume, recordOnboardingProgress, resumeOnboarding,
     onboardingResumeRequested, dismissOnboardingResume,
