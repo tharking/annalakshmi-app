@@ -28,7 +28,7 @@ test('sign-in, Home and Signups render', async ({ page }) => {
   await expect(page.getByText(
     'What needs attention, what is on track, and closed shelters.',
   )).toBeVisible();
-  await page.goBack();
+  await page.getByLabel('Go back').click();
   await page.getByLabel('Signups', { exact: true }).last().click();
   await expect(page.getByText('Signups').first()).toBeVisible();
 });
