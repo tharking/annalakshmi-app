@@ -142,6 +142,15 @@ from apps.shifts.exception_views import (
     ShiftExceptionView,
     WaitingForPicsNudgeView,
 )
+from apps.shifts.feed_views import (
+    FeedCommentDeleteView,
+    FeedCommentsView,
+    FeedDetailView,
+    FeedHeartsView,
+    FeedHeartView,
+    FeedHideView,
+    FeedListView,
+)
 from apps.shifts.invite_link_views import (
     InviteLinkActionView,
     InviteLinkLandingView,
@@ -240,6 +249,22 @@ api = [
          name="program-my-whatsapp-messages"),
     path("programs/<slug:slug>/home-summary/",
          ProgramHomeSummaryView.as_view(), name="program-home-summary"),
+    # Sewa Feed: program activity timeline, hearts, comments.
+    path("programs/<slug:slug>/feed/", FeedListView.as_view(),
+         name="program-feed"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/",
+         FeedDetailView.as_view(), name="program-feed-detail"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/heart/",
+         FeedHeartView.as_view(), name="program-feed-heart"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/hearts/",
+         FeedHeartsView.as_view(), name="program-feed-hearts"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/comments/",
+         FeedCommentsView.as_view(), name="program-feed-comments"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/comments/"
+         "<uuid:comment_id>/", FeedCommentDeleteView.as_view(),
+         name="program-feed-comment-delete"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/hide/",
+         FeedHideView.as_view(), name="program-feed-hide"),
     path("programs/<slug:slug>/members/", ProgramMembersView.as_view(),
          name="program-members"),
     path("programs/<slug:slug>/members/<uuid:family_id>/",

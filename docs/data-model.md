@@ -438,6 +438,33 @@ stateDiagram-v2
     approved --> [*]: ServiceRecords created
 ```
 
+## Sewa Feed tables (shifts)
+
+- `FeedEvent` — one program activity card: `program`, primary
+  `shift` (nullable), `actor_family`/`actor_user` (nullable),
+  `kind`, server-generated `headline`/`detail`, allowlisted
+  `payload` (role/slot, count, total meals, dates, shelter/linked
+  shelter names, menu names, actor label only), `dedupe_key`
+  (unique per program when set: retries, grouped mirrors and
+  backfill never duplicate), `coalesce_key` (photos, supply
+  claims, menu edits and slot reopenings fold into the recent
+  card, bumping `last_activity_at`), `hidden_at`/`hidden_by`
+  (organizer hide), and a many-to-many to consented `Photo` rows
+  (consent and Signup rechecked on every read).
+- `FeedHeart` — one per `(event, user)`; optional `family` for the
+  family display name/avatar in previews.
+- `FeedComment` — `event`, `author_user`, optional
+  `author_family`, `body`, soft delete (`deleted_at`/`deleted_by`)
+  by the author or an organizer.
+
+Feed ordering is keyset on `(-last_activity_at, -id)`; hearts on
+`(-created_at, -id)`, comments on `(created_at, id)`. Backfill is
+lazy and idempotent: the first feed fetch for a program with no
+cards derives capped recent cards (primary Signups, accepted
+joins, menu/supplies/contributions open, supply claims, consented
+photos, delivered, thank-you ready/posted) from source timestamps,
+using the same dedupe/coalesce keys as live emission.
+
 ## Invariants worth testing
 
 - A shift has at most one assigned family; competing offers are
@@ -450,6 +477,10 @@ stateDiagram-v2
   including approved imports (idempotent re-approval).
 - Award tiers: top 5 Platinum, next 10 Gold, rest Silver, per shelter,
   rolling 12 months, deterministic tie handling.
+- A feed card never carries payment handles/amounts, phones/emails,
+  addresses/ZIP, shelter contact/notes, member/minor names, raw
+  attendees/captions, supply line keys/quantities, or reasons; only
+  program-role holders can read a program feed (no default fallback).
 - Fairness target: offers trend each family toward 2–3 services/year;
     have never served, unless coordinators override with a recorded
   reason.

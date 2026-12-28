@@ -240,10 +240,33 @@ class MyFamilyView(APIView):
         fam = _own_family_or_404(request)
         if fam is None:
             return Response({"detail": "No family yet."}, status=404)
+        had_handles = bool(fam.zelle_handle or fam.venmo_handle
+                           or fam.paypal_handle)
         serializer = FamilySerializer(fam, data=request.data, partial=True,
                                       context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        has_handles = bool(fam.zelle_handle or fam.venmo_handle
+                           or fam.paypal_handle)
+        if has_handles and not had_handles:
+            # Contributions open for upcoming Signups this family
+            # hosts. The feed card never carries the handles.
+            from django.utils import timezone as _tz
+
+            from apps.shifts import feed
+            from apps.shifts.models import ShiftOffer
+
+            offers = (ShiftOffer.objects.filter(
+                family=fam, status=ShiftOffer.Status.ACCEPTED,
+                role__in=[ShiftOffer.Role.COOK,
+                          ShiftOffer.Role.COOK_DELIVERY],
+                shift__primary_shift__isnull=True,
+                shift__date__gte=_tz.localdate())
+                .select_related("shift__shelter__program")
+                .order_by("shift__date")[:20])
+            for offer in offers:
+                feed.maybe_emit_contributions_opened(
+                    offer.shift, actor=request.user)
         return Response(serializer.data)
 
 
