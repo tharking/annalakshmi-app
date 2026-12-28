@@ -395,11 +395,10 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               )}
             </View>
           </HeroCard>
-          {/* Home cleanup (Kamal, Dec 25/28): no Coming up
-              section, and no separate menu widget — the hero
-              above already carries the menu line and Menu
-              action. WhatsApp only when off, history once at
-              the bottom. Toggles live on Profile. */}
+          {/* Home cleanup (Kamal, Dec 25/28): no Coming up section,
+              no duplicate menu widget (the hero Menu
+              action covers it), WhatsApp only when off, history
+              once at the bottom. Toggles live on Profile. */}
           {vol.whatsapp_messages_enabled === false ? (
             <RelativeWidget layout={layout} tone="purple"
               title="WhatsApp reminders are off"
@@ -421,7 +420,11 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             </Pressable>
           ) : null}
         </>
-      ) : (
+      ) : (vol.help_signups ?? []).some((x) => x.open_roles?.length)
+        && !(vol.waiting_for_pics_items ?? []).length
+        && !vol.pending_offers_count
+        && !vol.party_actions.join_requests_pending
+        && !vol.future_signups.applications.length ? null : (
         <EmptyState title="No Signup assigned yet"
           message="When a Signup is offered to your family it appears here and on WhatsApp. Ask for an open Signup, or cook together with another family."
           actionTitle="See open Signups"
@@ -435,41 +438,41 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             { screen: 'Profile' })} />
       ) : null}
       {(() => {
-        const help = (vol.help_signups ?? []).filter(
-          (x) => stillOpenToAsk(x.date, x.start_time)).slice(0, 3);
-        const joinable = help.length ? [] : (vol.joinable_signups ?? [])
-          .filter((x) => stillOpenToAsk(x.date, x.start_time)).slice(0, 3);
-        const rows = help.length ? help : joinable;
-        if (!rows.length && !vol.future_signups.applications.length) return null;
+        // Issue #79: needing-help only when no next Signup and no
+        // action left on the last one; host/delivery needs only,
+        // never menu (that duplicates the host's own card).
+        const hasAction = Boolean(next
+          || (vol.waiting_for_pics_items ?? []).length
+          || vol.pending_offers_count
+          || vol.party_actions.join_requests_pending
+          || vol.future_signups.applications.length);
+        const help = hasAction ? [] : (vol.help_signups ?? [])
+          .filter((x) => x.open_roles?.length
+            && stillOpenToAsk(x.date, x.start_time)).slice(0, 3);
+        if (!help.length && !vol.future_signups.applications.length) {
+          return null;
+        }
         return (<>
-          <SectionTitle>{help.length
-            ? 'Signups needing help' : 'Cook with other hosts'}</SectionTitle>
+          <SectionTitle>Signups needing help</SectionTitle>
           <Card>
             {vol.future_signups.applications.map((a) => (
               <Text key={a.application_id} style={typography.body}>
                 Asked for: {formatDate(a.date)} · {a.shelter.name} · {roleLabel(a.role)}
               </Text>
             ))}
-            {rows.map((x) => {
-              // Menu is the host's own business; needing-help
-              // rows only ever ask for host/delivery.
-              const need = x.open_roles?.length
-                ? openLabel(x.open_roles).replace('Cook needed', 'Needs host')
-                    .replace('Delivery needed', 'Needs delivery')
-                : x.host_family_name ? `Hosted by ${x.host_family_name}` : '';
+            {help.map((x) => {
+              const need = openLabel(x.open_roles)
+                .replace('Cook needed', 'Needs host')
+                .replace('Delivery needed', 'Needs delivery');
               return (
                 <Pressable key={x.shift_id} accessibilityRole="button"
-                  accessibilityLabel={`${formatDate(x.date)}, ${x.shelter.name}. ${need}. ${help.length ? 'Sign up' : 'Join'}`}
-                  onPress={() => sundays(navigation,
-                    help.length ? 'open' : 'cook',
-                    help.length ? undefined : 'together', x.shelter.id,
-                    // Land on this Signup: its month and the
-                    // exact open role.
+                  accessibilityLabel={`${formatDate(x.date)}, ${x.shelter.name}. ${need}. Sign up`}
+                  onPress={() => sundays(navigation, 'open', undefined,
+                    x.shelter.id,
                     { date: x.date,
-                      needs: help.length ? (x.open_roles ?? []).map((r) =>
+                      needs: (x.open_roles ?? []).map((r) =>
                         r === 'cook' ? 'needs_host'
-                          : 'needs_delivery').join(',') || undefined
-                        : undefined })}
+                          : 'needs_delivery').join(',') })}
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
                     <FamilyAvatar name={x.host_family_name ?? x.shelter.name}
@@ -483,7 +486,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                       </Text>
                       {need ? <Text style={typography.small}>{need}</Text> : null}
                     </View>
-                    <Chip label={help.length ? 'Sign up' : 'Join'} />
+                    <Chip label="Sign up" />
                   </View>
                 </Pressable>
               );
@@ -518,6 +521,29 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         { value: vol.history.pending_post_services ?? 0,
           label: 'Thank-you posts waiting' },
       ]} />
+      {(() => {
+        const last = vol.history.last_signup_date;
+        const target = last ?? next?.date;
+        if (!target) return null;
+        return (
+          <Pressable accessibilityRole="button"
+            accessibilityLabel={`See your Signups. ${last
+              ? `Last Signup ${formatDate(last)}`
+              : `Next Signup ${formatDate(target)}`}`}
+            onPress={() => sundays(navigation, 'mine', undefined,
+              undefined, { date: target })}
+            style={styles.rowBetween}>
+            <Text style={[typography.body, styles.flex]}>
+              See your Signups
+              <Text style={typography.small}>
+                {'  '}{last ? `Last Signup: ${formatDate(last)}`
+                  : `Next Signup: ${formatDate(target)}`}
+              </Text>
+            </Text>
+            <Text style={typography.body}>›</Text>
+          </Pressable>
+        );
+      })()}
     </>
   );
 }

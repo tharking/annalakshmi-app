@@ -349,29 +349,18 @@ def _volunteer_section(program, family, today):
         .order_by("shift__date"))
     open_shifts = [s for s in _upcoming_shifts(program, today=today)
                    if _open_roles(s)][:5]
-    # Home cleanup (Kamal, Dec 25): next 3 Signups needing help in
-    # the next 3 months; if none, next 3 joinable with other hosts.
+    # Issue #79 (Kamal, Dec 28): Home leads with the family's next
+    # Signup and its history. Only when there is no next Signup and
+    # no action left on the last one (pics/details, a pending offer
+    # or application, party join requests) does Home show the next
+    # 3 Signups needing a host or delivery. Menu is never a
+    # needing-help reason here: it duplicates the host's own
+    # Signup card actions.
     own_shift_ids = {o.shift_id for o in accepted}
     upcoming_3m = _upcoming_shifts(program, today=today, days=92)
-
-    def _needs_help(s):
-        # Menu is the host family's own business (reminder lives
-        # in their NEXT SIGNUP hero), never a reason to ask other
-        # families for help. Only unfilled host/delivery roles
-        # belong in Signups needing help.
-        return s.id not in own_shift_ids and bool(_open_roles(s))
-
-    help_shifts = [s for s in upcoming_3m if _needs_help(s)][:3]
+    help_candidates = [s for s in upcoming_3m
+                       if s.id not in own_shift_ids and _open_roles(s)][:3]
     joinable_shifts = []
-    if not help_shifts:
-        for s in upcoming_3m:
-            if s.id in own_shift_ids or _open_roles(s):
-                continue
-            party = next(iter(s.parties.all()), None)
-            if party and party.host_family_id != family.id:
-                joinable_shifts.append(s)
-            if len(joinable_shifts) >= 3:
-                break
     from apps.communications.optin import whatsapp_messages_enabled
     from apps.shifts.services import auto_scheduling_payload
 
@@ -392,6 +381,24 @@ def _volunteer_section(program, family, today):
                 g.meals_needed for g in shift.linked_shifts.all()),
         })
     waiting_items.sort(key=lambda i: i["date"])
+    party_actions = _party_pending(program, host_family=family,
+                                   today=today)
+    has_action = bool(
+        next_shift or waiting_items or pending or len(applications)
+        or party_actions["join_requests_pending"])
+    help_shifts = [] if has_action else help_candidates
+    # Last own Signup card (host/delivery on a primary Signup), so
+    # the Home history link lands on a Mine month that has the card.
+    # Imported service without a Signup does not count here.
+    last_signup_date = ShiftOffer.objects.filter(
+        family=family, shift__shelter__program=program,
+        shift__primary_shift__isnull=True, shift__date__lt=today,
+        role__in=[ShiftOffer.Role.COOK, ShiftOffer.Role.DELIVERY,
+                  ShiftOffer.Role.COOK_DELIVERY],
+        status__in=[ShiftOffer.Status.ACCEPTED,
+                    ShiftOffer.Status.COMPLETED],
+    ).exclude(shift__status=Shift.Status.CANCELLED).aggregate(
+        last=Max("shift__date"))["last"]
     return {
         "family_name": family.name,
         "waiting_for_pics_items": waiting_items,
@@ -419,6 +426,8 @@ def _volunteer_section(program, family, today):
                 else None,
             "award_tier": tier,
             "pending_post_services": len(pending_shifts),
+            "last_signup_date": (last_signup_date.isoformat()
+                                 if last_signup_date else None),
         },
         "future_signups": {
             "applications_pending": len(applications),
@@ -428,8 +437,7 @@ def _volunteer_section(program, family, today):
                 for a in applications[:5]],
             "open_shifts": [_shift_ref(s) for s in open_shifts],
         },
-        "party_actions": _party_pending(program, host_family=family,
-                                        today=today),
+        "party_actions": party_actions,
         "whatsapp_messages_enabled": whatsapp_messages_enabled(
             program, family),
         "help_signups": [_shift_ref(s) for s in help_shifts],
