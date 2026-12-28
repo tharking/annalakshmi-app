@@ -763,7 +763,7 @@ def _check_invite_usable(user, invite):
 def redeem_invite(user, invite):
     """Family invite: direct add, no approval. Organizer invite:
     join the program. Single-use: consumed only on success."""
-    invite = FamilyInvite.objects.select_for_update().select_related(
+    invite = FamilyInvite.objects.select_for_update(of=("self",)).select_related(
         "family", "program").get(pk=invite.pk)
     _check_invite_usable(user, invite)
     state = get_state(user)
