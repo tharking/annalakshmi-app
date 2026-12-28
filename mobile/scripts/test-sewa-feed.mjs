@@ -69,7 +69,8 @@ for (const needle of [
   'onChange(original)', 'event.can_delete', 'event.can_comment',
   'event.can_heart', 'comment.can_delete', 'PlainAvatar',
   "title={moreError ? 'Try loading more again' : 'Load more'}",
-  'all caught up', 'View Signup', 'openSignup(navigation, signup.shift_id',
+  'all caught up', 'View Signup', 'shiftId: signup.shift_id',
+  "'SignupDetail'",
 ]) assert.ok(feed.includes(needle), `SewaFeed missing ${needle}`);
 assert.ok(!feed.includes('ProfileCharacterAvatar'));
 assert.ok(!feed.includes('FamilyAvatar'));
@@ -98,7 +99,7 @@ const main = read('src/screens/MainScreens.tsx');
 for (const needle of [
   'route?.params?.shiftId', 'setNeedsSel([]); setMineSel([])',
   'api.shift(targetShiftId)', 'highlighted={isTarget(s)}',
-  'Highlighted Signup', 'scrollToOffset',
+  '`From ${route.params.from}`', 'scrollToOffset',
 ]) assert.ok(main.includes(needle), `MainScreens missing ${needle}`);
 
 // Manage: one Shelters queue row for every organizer scope, no
@@ -117,7 +118,7 @@ for (const needle of [
   'api.shelters(slug, true)', 'api.homeSummary(slug)',
   'Needs attention', 'On track', 'Closed',
   'Address missing — Add address', "manage('asks to serve')",
-  "'ShiftManage'", "'RecognitionQueue'", "'PartyDetail'",
+  "'SignupDetail'", "section: 'invites'", "'RecognitionQueue'", "'PartyDetail'",
   'Add a shelter', 'isSupervisor', "'ShelterManage'",
   'No organizer yet — Add organizer',
 ]) assert.ok(issues.includes(needle), `issues missing ${needle}`);

@@ -25,9 +25,22 @@ of the same event to the same recipient sends nothing twice.
   approved): those gates are WhatsApp-only. The blocked WhatsApp
   attempt is logged with its reason for organizer visibility.
 - **Secure action links / URLs are stripped** from the stored
-  body. The inbox deep-links inside the signed-in app instead
-  (`deep_link.route`: signups / family_profile / manage /
-  profile).
+  body. The inbox deep-links inside the signed-in app instead.
+  Signup notifications carry the exact Signup and action:
+  `deep_link.route = signup_detail` with
+  `params: {shift_id, section}` where section is one of
+  overview / people / menu / supplies / contributions / invites /
+  delivery / photos / post, landing on the Signup detail page
+  with that subpage open (Back returns to the landing). Linked
+  shelters resolve to the primary grouped Signup. Old inbox rows
+  are upgraded on read when their reference still resolves;
+  unknown/deleted references keep the list fallback
+  (signups / family_profile / manage / profile). Approved
+  WhatsApp templates cannot carry a per-Signup app URL (template
+  parameters strip URLs; the invite template button is a static
+  "Open Annalakshmi"), so WhatsApp template messages open the
+  app while inbox, push, share/invite links and in-app View
+  Signup links land on the exact Signup and action.
 - **Push is ON by default, separate from WhatsApp** (Kamal,
   Dec 28 2026; see [permissions.md](permissions.md)). The inbox
   always exists; `AppNotificationPreference.push_enabled`

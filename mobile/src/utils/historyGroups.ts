@@ -16,7 +16,7 @@ import type { Offer, ServiceRecord } from '../api/types';
 export interface OfferGroup {
   key: string;
   date?: string;
-  /** Primary Signup id, so the row opens that exact card. */
+  /** Primary Signup id, so the row opens that exact Signup. */
   shiftId?: string;
   /** Shelter names, primary first, each once. */
   shelterNames: string[];

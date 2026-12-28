@@ -46,6 +46,10 @@ import { HealthUsageScreen } from '../screens/HealthUsageScreen';
 import { SewaFeedDetailScreen } from '../screens/SewaFeedScreens';
 import { ShelterIssuesScreen } from '../screens/ShelterIssuesScreen';
 import {
+  SignupContributionsScreen, SignupDeliveryScreen,
+  SignupDetailScreen, SignupPeopleScreen,
+} from '../screens/SignupDetailScreens';
+import {
   addPushTapListener, completePushEducation, getInitialPushTap,
   preparePushOnByDefault, type PushTapTarget,
 } from '../utils/push';
@@ -56,6 +60,10 @@ import {
   familyInviteTokenFromWebUrl, inviteTokenFromWebUrl,
   parseFamilyInviteToken, parseInviteToken,
 } from '../utils/inviteLink';
+import {
+  parseSignupDetailLink, signupDetailFromWebUrl,
+} from '../utils/signupDetailLink';
+import type { SignupSection } from './types';
 import {
   replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
 } from '../utils/safeUrl';
@@ -102,6 +110,7 @@ const linking: LinkingOptions<ParamListBase> = {
       FamilyInviteLanding: 'invite/family/:token',
       InviteLanding: 'invite/:token',
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
+      SignupDetail: 'signup-detail/:shiftId/:section?',
       SignIn: 'signin', OtpVerify: 'verify',
     },
   },
@@ -199,6 +208,9 @@ export function RootNavigator() {
     undefined);
   const routedFamilyInviteToken = React.useRef<string | undefined>(
     undefined);
+  const [pendingSignupDetail, setPendingSignupDetail] =
+    React.useState<{ shiftId: string; section?: SignupSection }
+      | undefined>();
   // A signed-in user opening a signup link keeps the pending join:
   // parse the web pathname once and surface it on Home to join or
   // clear, instead of dropping it because linking is auth-only.
@@ -222,6 +234,8 @@ export function RootNavigator() {
     if (familyToken && familyToken !== pendingFamilyInvite?.token) {
       setPendingFamilyInvite({ token: familyToken });
     }
+    const detail = signupDetailFromWebUrl();
+    if (detail) setPendingSignupDetail(detail);
     // Once on mount only: the URL does not change under us.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -232,7 +246,7 @@ export function RootNavigator() {
     if (Platform.OS !== 'web' || !user) return;
     const path = (globalThis as { location?: { pathname: string } })
       .location?.pathname ?? '';
-    if (/^\/(verify|signin|signup|invite)(\/|$)/.test(path)) replaceWebUrl('/');
+    if (/^\/(verify|signin|signup|signup-detail|invite)(\/|$)/.test(path)) replaceWebUrl('/');
     else stripSensitiveWebUrl();
   }, [user]);
   // Linking rewrites the URL from state after mount; strip again
@@ -242,6 +256,11 @@ export function RootNavigator() {
   });
   React.useEffect(() => {
     const capture = (url?: string | null) => {
+      const detail = parseSignupDetailLink(url);
+      if (detail) {
+        setPendingSignupDetail(detail);
+        return;
+      }
       const familyToken = parseFamilyInviteToken(url);
       if (familyToken) {
         setPendingFamilyInvite({ token: familyToken });
@@ -390,6 +409,15 @@ export function RootNavigator() {
         NativeStackNavigationProp<MainStackParamList>,
       target.deepLink);
   }, [pendingPushTap, user, hasAnyRole, showWizard]);
+  React.useEffect(() => {
+    if (!pendingSignupDetail || !user || !hasAnyRole || showWizard) {
+      return;
+    }
+    if (!navigationRef.isReady()) return;
+    const target = pendingSignupDetail;
+    setPendingSignupDetail(undefined);
+    navigationRef.navigate('SignupDetail', target);
+  }, [pendingSignupDetail, user, hasAnyRole, showWizard]);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
       <ActivityIndicator color={colors.purple} size="large" />
@@ -476,9 +504,13 @@ export function RootNavigator() {
           <MainStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group' }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
+          <MainStack.Screen name="SignupDetail" component={SignupDetailScreen} options={{ title: 'Signup' }} />
+          <MainStack.Screen name="SignupPeople" component={SignupPeopleScreen} options={{ title: 'People & roles' }} />
+          <MainStack.Screen name="SignupDelivery" component={SignupDeliveryScreen} options={{ title: 'Delivery' }} />
+          <MainStack.Screen name="SignupContributions" component={SignupContributionsScreen} options={{ title: 'Contributions' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
           <MainStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notifications' }} />
-          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu and invite card' }} />
+          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu & supplies' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>
@@ -523,7 +555,7 @@ export function RootNavigator() {
           <MainStack.Screen name="VolunteerImport" component={VolunteerImportScreen} options={{ title: 'Upload volunteers' }} />
           <MainStack.Screen name="HistoryImport" component={HistoryImportScreen} options={{ title: 'Import past meals' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
-          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Signup' }} />
+          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Invite / assign' }} />
           <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts' }} />
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Program settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />

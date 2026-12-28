@@ -16,6 +16,7 @@ import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type {
   MainStackParamList, VolunteerFilter,
 } from '../navigation/types';
+import { asSignupSection } from '../utils/signupDetailLink';
 import { colors, radius, shadow, spacing, typography } from '../theme';
 import {
   isPushRegistrationError, pushPermissionStep,
@@ -44,7 +45,14 @@ export function openDeepLinkTarget(
 ) {
   const route = deepLink?.route;
   const params = deepLink?.params ?? {};
-  if (route === 'signups') {
+  const shiftId = params.shift_id ?? params.shiftId;
+  if ((route === 'signup_detail' || route === 'signups') && shiftId) {
+    navigation.navigate('SignupDetail', {
+      shiftId: String(shiftId),
+      section: asSignupSection(
+        typeof params.section === 'string' ? params.section : undefined),
+    });
+  } else if (route === 'signups') {
     navigation.navigate('Tabs', {
       screen: 'Shifts',
       params: {
@@ -239,7 +247,8 @@ export function NotificationsScreen() {
               ))}
             </View>
           ) : (
-            <TextLink title={item.deep_link?.route === 'signups'
+            <TextLink title={item.deep_link?.route === 'signup_detail'
+              || item.deep_link?.route === 'signups'
               ? 'View Signup'
               : item.deep_link?.route === 'volunteers'
                 ? 'View volunteers' : 'Open'}

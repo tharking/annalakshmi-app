@@ -27,7 +27,6 @@ import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { storage } from '../utils/storage';
 import { isPlaceholderFamilyName } from '../utils/displayName';
 import { picsSharedLine } from '../utils/picsLabel';
-import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -288,21 +287,21 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           </Text>
           {shared ? (
             <Button title="Confirm details"
-              onPress={() => openSignup(navigation, w.shift_id,
-                w.date, 'Home')} />
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: w.shift_id, section: 'photos' })} />
           ) : (
             <Button title="Upload pics"
-              onPress={() => navigation.navigate('PhotoUpload',
-                { shiftId: w.shift_id })} />
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: w.shift_id, section: 'photos' })} />
           )}
           {shared ? (
             <TextLink title="Add more pics"
-              onPress={() => navigation.navigate('PhotoUpload',
-                { shiftId: w.shift_id })} />
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: w.shift_id, section: 'photos' })} />
           ) : (
-            <TextLink title="Confirm details in Signups"
-              onPress={() => openSignup(navigation, w.shift_id,
-                w.date, 'Home')} />
+            <TextLink title="Confirm details"
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: w.shift_id, section: 'photos' })} />
           )}
         </Card>
         );
@@ -313,21 +312,11 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             {vol.pending_offers_count} {plural(vol.pending_offers_count, 'Signup', 'Signups')} for your family, waiting for your reply
           </Text>
           {vol.pending_offers.map((o) => (
-            <Pressable key={o.shift_id} accessibilityRole="button"
-              accessibilityLabel={`${formatDate(o.date)}, ${o.shelter.name}. View Signup`}
-              onPress={() => openSignup(navigation, o.shift_id,
-                o.date, 'Home')}>
-              <Text style={typography.body}>
-                {formatDate(o.date)} · {o.shelter.name} · {o.total_meals ?? o.meals_needed} meals{o.expires_at ? ` · reply by ${formatDate(o.expires_at.slice(0, 10))}` : ''} ›
-              </Text>
-            </Pressable>
+            <Button key={o.shift_id} variant="secondary"
+              title={`Reply: ${formatDate(o.date)} · ${o.shelter.name} · ${o.total_meals ?? o.meals_needed} meals${o.expires_at ? ` · by ${formatDate(o.expires_at.slice(0, 10))}` : ''}`}
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: o.shift_id, section: 'invites' })} />
           ))}
-          <Button title="Reply in Signups"
-            onPress={() => vol.pending_offers[0]
-              ? openSignup(navigation,
-                  vol.pending_offers[0].shift_id,
-                  vol.pending_offers[0].date, 'Home')
-              : sundays(navigation, 'needs')} />
         </Card>
       ) : null}
       {vol.party_actions.join_requests_pending ? (
@@ -389,23 +378,23 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               ? <Chip label="Looking for a substitute" /> : null}
             <View style={[styles.heroActions, { gap: layout.gap }]}>
               <HeroAction layout={layout} title="Menu" variant="light"
-                onPress={() => navigation.navigate('MenuPartyCard',
-                  { shiftId: next.shift_id })} />
+                onPress={() => navigation.navigate('SignupDetail',
+                  { shiftId: next.shift_id, section: 'menu' })} />
               {next.party_id ? (
                 <HeroAction layout={layout} title="Invite card"
                   variant="outline"
-                  onPress={() => navigation.navigate('PartyDetail',
-                    { partyId: next.party_id! })} />
+                  onPress={() => navigation.navigate('SignupDetail',
+                    { shiftId: next.shift_id, section: 'invites' })} />
               ) : next.role?.includes('delivery') ? (
                 <HeroAction layout={layout} title="Delivery"
                   variant="outline"
-                  onPress={() => openSignup(navigation,
-                    next.shift_id, next.date, 'Home')} />
+                  onPress={() => navigation.navigate('SignupDetail',
+                    { shiftId: next.shift_id, section: 'delivery' })} />
               ) : (
                 <HeroAction layout={layout} title="View Signup"
                   variant="outline"
-                  onPress={() => openSignup(navigation,
-                    next.shift_id, next.date, 'Home')} />
+                  onPress={() => navigation.navigate('SignupDetail',
+                    { shiftId: next.shift_id })} />
               )}
             </View>
           </HeroCard>
@@ -470,15 +459,9 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           <SectionTitle>Signups needing help</SectionTitle>
           <Card>
             {vol.future_signups.applications.map((a) => (
-              <Pressable key={a.application_id}
-                accessibilityRole="button"
-                accessibilityLabel={`Asked for ${formatDate(a.date)}, ${a.shelter.name}. View Signup`}
-                onPress={() => openSignup(navigation, a.shift_id,
-                  a.date, 'Home')}>
-                <Text style={typography.body}>
-                  Asked for: {formatDate(a.date)} · {a.shelter.name} · {roleLabel(a.role)} ›
-                </Text>
-              </Pressable>
+              <Text key={a.application_id} style={typography.body}>
+                Asked for: {formatDate(a.date)} · {a.shelter.name} · {roleLabel(a.role)}
+              </Text>
             ))}
             {help.map((x) => {
               const need = openLabel(x.open_roles)
@@ -487,8 +470,8 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               return (
                 <Pressable key={x.shift_id} accessibilityRole="button"
                   accessibilityLabel={`${formatDate(x.date)}, ${x.shelter.name}. ${need}. Sign up`}
-                  onPress={() => openSignup(navigation, x.shift_id,
-                    x.date, 'Home')}
+                  onPress={() => navigation.navigate('SignupDetail',
+                    { shiftId: x.shift_id, section: 'invites' })}
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
                     <FamilyAvatar name={x.host_family_name ?? x.shelter.name}
@@ -547,14 +530,8 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             accessibilityLabel={`See your Signups. ${last
               ? `Last Signup ${formatDate(last)}`
               : `Next Signup ${formatDate(target)}`}`}
-            onPress={() => last && vol.history.last_signup_shift_id
-              ? openSignup(navigation,
-                  vol.history.last_signup_shift_id, last, 'Home')
-              : next
-                ? openSignup(navigation, next.shift_id,
-                    next.date, 'Home')
-                : sundays(navigation, 'mine', undefined,
-                    undefined, { date: target })}
+            onPress={() => sundays(navigation, 'mine', undefined,
+              undefined, { date: target })}
             style={styles.rowBetween}>
             <Text style={[typography.body, styles.flex]}>
               See your Signups

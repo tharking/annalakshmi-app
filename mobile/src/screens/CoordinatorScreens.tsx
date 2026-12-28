@@ -349,7 +349,7 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
       });
       setNotice(`Signup added for ${formatDate(shift.date)}. It inherits the shelter menu.`);
       setDate(''); setMeals('');
-      openSignup(navigation, shift.id, shift.date, 'Shelters');
+      openSignup(navigation, shift.id, 'invites');
     } catch (e) { setError(errText(e, 'Could not add that Signup.')); }
     finally { setBusy(false); }
   };
@@ -432,7 +432,7 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
       {error ? <Notice message={error} tone="error" /> : null}
       <Button title="View Signup" variant="ghost"
         onPress={() => openSignup(navigation, application.shift,
-          application.shift_date, 'asks to serve')} />
+          'invites')} />
       {application.status === 'pending' ? (
         <>
           <Button title="Approve and assign" loading={busy}
@@ -1788,8 +1788,8 @@ function WaitingForPicsCard({ item, onDone }: {
         </Text>
       ) : null}
       <Button title="Upload pics for them" variant="secondary"
-        onPress={() => navigation.navigate('PhotoUpload',
-          { shiftId: item.shift_id })} />
+        onPress={() => navigation.navigate('SignupDetail',
+          { shiftId: item.shift_id, section: 'photos' })} />
       <Button title={forceNext ? 'Message host again anyway' : 'Message host'}
         loading={busy} onPress={() => void nudge()} />
       {item.needs_family_name ? (
@@ -1818,8 +1818,8 @@ function WaitingForPicsCard({ item, onDone }: {
             setError(errText(e, 'Could not mark ready.'));
           } finally { setBusy(false); }
         })()} />
-      <Button title="Open Signup" variant="ghost"
-        onPress={() => navigation.navigate('ShiftManage',
+      <Button title="View Signup" variant="ghost"
+        onPress={() => navigation.navigate('SignupDetail',
           { shiftId: item.shift_id })} />
     </Card>
   );
@@ -1836,7 +1836,7 @@ type QueueTab = 'ready' | 'waiting' | 'approve';
  */
 export function RecognitionQueueScreen(
   { route }: { route: { params?: { shelterId?: Id; shelterName?: string;
-    tab?: QueueTab } } },
+    tab?: QueueTab; shiftId?: Id } } },
 ) {
   const navigation = useNav();
   const shelterId = route.params?.shelterId;
@@ -1879,7 +1879,10 @@ export function RecognitionQueueScreen(
   // Thank-you queue is past work only: a future Signup never
   // appears here, whatever stage its stored data carries.
   const queueItems = (home.data?.items ?? []).map(toItem)
-    .filter((i) => i.date <= localTodayISO());
+    .filter((i) => i.date <= localTodayISO())
+    // Exact Signup deep link: show only that Signup's card.
+    .filter((i) => !route.params?.shiftId
+      || String(i.shift_id) === String(route.params.shiftId));
   const readyItems = queueItems.filter((i) => i.stage === 'ready_for_post');
   const waitingItems = queueItems.filter(
     (i) => i.stage === 'waiting_for_pics');

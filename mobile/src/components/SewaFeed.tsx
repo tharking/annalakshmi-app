@@ -13,7 +13,6 @@ import type { FeedComment, FeedEvent, FeedPerson } from '../api/types';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { formatDate } from '../utils/format';
-import { openSignup } from '../utils/openSignup';
 import {
   feedPersonName, mergeFeedPage, relativeTime, toggleHeart,
 } from '../utils/feedLogic';
@@ -269,8 +268,15 @@ export const FeedCard = React.memo(function FeedCard({
           accessibilityLabel={`View Signup, ${formatDate(signup.date)}, ${
             [signup.shelter_name,
               ...(signup.linked_shelter_names ?? [])].join(' and ')}`}
-          onPress={() => openSignup(navigation, signup.shift_id,
-            signup.date, 'Sewa Feed')}
+          onPress={() => navigation.navigate('SignupDetail', {
+            shiftId: signup.shift_id,
+            section: /photo|pic/.test(event.kind) ? 'photos'
+              : /menu/.test(event.kind) ? 'menu'
+              : /suppl|contribut/.test(event.kind) ? 'supplies'
+              : /deliver/.test(event.kind) ? 'delivery'
+              : /thank|post/.test(event.kind) ? 'post'
+              : 'overview',
+          })}
           style={({ pressed }) => [{
             flexDirection: 'row', alignItems: 'center',
             gap: layout.gap, minHeight: layout.tap,
