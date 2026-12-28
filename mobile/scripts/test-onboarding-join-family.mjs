@@ -1,0 +1,80 @@
+// Onboarding join-family batch: approved language, server-state
+// wizard, confirmation before joining, deep-link separation, and
+// reprompt/resume wiring must not regress.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const wizard = read('../src/screens/OnboardingWizardScreens.tsx');
+const auth = read('../src/context/AuthContext.tsx');
+const nav = read('../src/navigation/index.tsx');
+const client = read('../src/api/client.ts');
+const invite = read('../src/utils/inviteLink.ts');
+const home = read('../src/screens/HomeScreens.tsx');
+const main = read('../src/screens/MainScreens.tsx');
+
+// Approved language; never the rejected phrasing.
+for (const expected of [
+  'Join an existing family group',
+  'Create a new family group',
+  'I have an invite link',
+  'Skip for now',
+  'Waiting for an answer',
+  'Is this you?',
+  'Not now',
+]) {
+  assert.ok(wizard.includes(expected), `missing copy: ${expected}`);
+}
+assert.ok(!wizard.includes('Start a family'),
+  'rejected copy "Start a family" must not appear');
+
+// Every contract endpoint is wired through the shared client.
+for (const endpoint of [
+  'onboarding/state/', 'onboarding/name/', 'onboarding/programs/',
+  'onboarding/program/', 'onboarding/program/skip/',
+  'onboarding/family-suggestions/', 'onboarding/family-search/',
+  'onboarding/family/', 'onboarding/family/skip/',
+  'onboarding/context/', 'onboarding/confirm/',
+  'families/me/invites/', 'onboarding/invites/',
+]) {
+  assert.ok(client.includes(endpoint), `missing endpoint: ${endpoint}`);
+}
+
+// Confirmation before joining: OTP verify never carries the
+// program slug; context is submitted, Confirm does the joining.
+const signIn = auth.slice(auth.indexOf('const signInWithOtp'));
+assert.ok(signIn.includes('api.verifyOtp(phone, code)'),
+  'OTP verify must not pass program_slug');
+assert.ok(!signIn.slice(0, 400).includes('pendingSignup.programSlug'),
+  'OTP verify must not read the pending program');
+assert.ok(wizard.includes('api.onboardingContext(body)'));
+assert.ok(wizard.includes('api.onboardingConfirm('));
+assert.ok(wizard.includes('Nothing joins until you confirm'));
+
+// 409 create prompt and 400 program picker paths.
+assert.ok(wizard.includes("'prompt_join_existing'"));
+assert.ok(wizard.includes("'program_required'"));
+assert.ok(wizard.includes('existing_family'));
+assert.ok(wizard.includes('available_programs'));
+
+// Deep links: family invite is distinct from Signup invite.
+assert.ok(invite.includes("parts[at + 1] === 'family'"));
+assert.ok(nav.includes("FamilyInviteLanding: 'invite/family/:token'"));
+assert.ok(nav.includes('parseFamilyInviteToken'));
+assert.ok(auth.includes('annalakshmi.pendingFamilyInvite'));
+
+// Launch reprompt: state fetched in loadSession, blocking routes
+// to the wizard, skipped setup resumes from Home and Profile.
+assert.ok(auth.includes('api.onboardingState()'));
+assert.ok(nav.includes('onboarding.blocking'));
+assert.ok(nav.includes('onboardingWizardRequested'));
+assert.ok(home.includes('<OnboardingResumeCard />'));
+assert.ok(main.includes('<OnboardingResumeCard />'));
+assert.ok(main.includes('<FamilyInviteShareCard />'));
+assert.ok(wizard.includes('home_alert'));
+
+// Privacy: other-family cards show adult bubbles only.
+assert.ok(wizard.includes('adult_members'));
+assert.ok(wizard.includes('never phone numbers or children'));
+
+console.log('onboarding-join-family tests passed');

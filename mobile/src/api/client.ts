@@ -27,6 +27,11 @@ import type {
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, HealthUsage,
 } from './types';
+import type {
+  CreateFamilyGroupBody, FamilyInvite, OnboardingContextBody,
+  OnboardingInviteLanding, OnboardingProgram, OnboardingState,
+  OtherFamily,
+} from './onboardingTypes';
 
 export {
   API_BASE_URL, APP_ENVIRONMENT, IS_STAGING, IS_SIMULATION_ENV,
@@ -49,8 +54,9 @@ function friendlyMessage(status: number, body: unknown): string {
     for (const key of ['detail', 'message', 'error']) {
       if (typeof b[key] === 'string') return b[key] as string;
     }
-    // DRF field errors: { phone: ["..."] }
-    const first = Object.entries(b)[0];
+    // DRF field errors: { phone: ["..."] }. `code` is the stable
+    // machine code, never the human message.
+    const first = Object.entries(b).find(([key]) => key !== 'code');
     if (first) {
       const [field, value] = first;
       const text = Array.isArray(value) ? String(value[0]) : String(value);
@@ -151,6 +157,61 @@ export const api = {
           ...(programSlug ? { program_slug: programSlug } : {}) },
       })),
   me: () => request<User>('auth/me/'),
+  // --- Onboarding join-family wizard. Mutating calls return the
+  // full state; the wizard renders next_step from the server.
+  onboardingState: () => request<OnboardingState>('onboarding/state/'),
+  onboardingName: (firstName: string, lastName: string) =>
+    request<OnboardingState>('onboarding/name/', {
+      method: 'POST',
+      body: { first_name: firstName, last_name: lastName },
+    }),
+  onboardingPrograms: () =>
+    list<OnboardingProgram>('onboarding/programs/'),
+  /** Empty body = auto-assign the single/default program. A 400
+   * program_required carries available_programs for the picker. */
+  onboardingProgram: (programSlug?: string) =>
+    request<OnboardingState>('onboarding/program/', {
+      method: 'POST',
+      body: programSlug ? { program_slug: programSlug } : {},
+    }),
+  onboardingProgramSkip: () =>
+    request<OnboardingState>('onboarding/program/skip/', {
+      method: 'POST', body: {},
+    }),
+  onboardingFamilySuggestions: () =>
+    request<{ results: OtherFamily[] }>(
+      'onboarding/family-suggestions/'),
+  onboardingFamilySearch: (q: string) =>
+    request<{ results: OtherFamily[] }>(
+      `onboarding/family-search/${qs({ q })}`),
+  onboardingCreateFamilyGroup: (body: CreateFamilyGroupBody) =>
+    request<OnboardingState>('onboarding/family/', {
+      method: 'POST', body,
+    }),
+  onboardingFamilySkip: () =>
+    request<OnboardingState>('onboarding/family/skip/', {
+      method: 'POST', body: {},
+    }),
+  /** Invite/program context is confirmed BEFORE joining: this only
+   * records what was opened; onboardingConfirm does the joining. */
+  onboardingContext: (body: OnboardingContextBody) =>
+    request<OnboardingState>('onboarding/context/', {
+      method: 'POST', body,
+    }),
+  onboardingConfirm: (role?: string) =>
+    request<OnboardingState>('onboarding/confirm/', {
+      method: 'POST', body: role ? { role } : {},
+    }),
+  /** Adult member invites someone into their own family group;
+   * the link joins directly, no approval step. */
+  createFamilyInvite: (body: {
+    invited_name?: string; invited_phone?: string;
+  } = {}) => request<FamilyInvite>('families/me/invites/', {
+    method: 'POST', body,
+  }),
+  onboardingInviteLanding: (token: string) =>
+    request<OnboardingInviteLanding>(
+      `onboarding/invites/${enc(token)}/`, { auth: false }),
   // --- In-app notifications mirroring WhatsApp (same actions)
   myNotifications: () =>
     request<AppNotificationsResponse>('me/notifications/'),

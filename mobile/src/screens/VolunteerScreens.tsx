@@ -19,6 +19,7 @@ import {
 import {
   FindYourFamilyCard, IncomingFamilyJoinCard,
 } from '../components/FamilyJoin';
+import { FamilyInviteShareCard } from './OnboardingWizardScreens';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -1238,6 +1239,8 @@ export function FamilyProfileScreen() {
       <IncomingFamilyJoinCard onDecided={() => {
         void family.reload(); void refreshSession();
       }} />
+      {show('family') && ownMember && !ownMember.is_minor
+        ? <FamilyInviteShareCard /> : null}
       {family.data.needs_family_name
         || isPlaceholderFamilyName(family.data.name) ? (
           <FindYourFamilyCard onJoined={() => {

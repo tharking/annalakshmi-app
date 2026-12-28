@@ -32,6 +32,9 @@ import {
 } from '../utils/menuDisplay';
 import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
 import { useShelters } from './OnboardingScreens';
+import {
+  FamilyInviteShareCard, OnboardingResumeCard,
+} from './OnboardingWizardScreens';
 import { ProgramSwitcher } from './ProgramScreens';
 import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
 import {
@@ -2009,6 +2012,7 @@ export function ProfilePrivacyScreen() {
         name={user?.name ?? 'Annalakshmi volunteer'}
         pictureUrl={user?.profile_picture_url}
         onChanged={refreshSession} />
+      <OnboardingResumeCard />
       <Card>
         <Text style={typography.body}>
           {user?.name ?? 'Signed in'}{user?.phone ? ` · ${user.phone}` : ''}
@@ -2086,6 +2090,12 @@ export function ProfilePrivacyScreen() {
                 {' Add your family to volunteer.'}
               </Text>
             )}
+          {hasFamily
+            && !(family.data?.members ?? []).some((m) => m.is_minor
+              && m.phone && user?.phone
+              && m.phone.replace(/\D/g, '')
+                === user.phone.replace(/\D/g, ''))
+            ? <FamilyInviteShareCard /> : null}
           {hasFamily ? (<>
             <ListRow title="My privacy choices"
               subtitle="Hide my number, do not tag me. Only you can change these."

@@ -18,6 +18,7 @@ import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
 } from '../components/guardrails';
 import { NotificationBell } from '../components/NotificationBell';
+import { OnboardingResumeCard } from './OnboardingWizardScreens';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
@@ -686,7 +687,7 @@ export function HomeScreen() {
   const {
     currentProgram, user, hasFamily, isVolunteer, isSupervisor,
     isCoordinator, isOrganizer, rolePrograms, pendingSignup, setPendingSignup,
-    markJoinedOptimistic, refreshSession,
+    markJoinedOptimistic, refreshSession, onboarding,
   } = useAuth();
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinError, setJoinError] = useState<string | undefined>();
@@ -834,8 +835,9 @@ export function HomeScreen() {
           onPress={() => navigation.navigate('ProgramSelect')} />
       ) : null}
       {pendingJoinCard}
+      <OnboardingResumeCard />
             {/* Setup below Organizer: it never competes with the work above. */}
-            {(setupDismissed === false || needsFamilyName) && setupSteps.length ? (
+            {!onboarding && (setupDismissed === false || needsFamilyName) && setupSteps.length ? (
               <Card>
                 <Text style={typography.heading}>Finish setting up</Text>
                 <Text style={typography.body}>
