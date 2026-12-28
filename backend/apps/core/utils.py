@@ -90,6 +90,21 @@ def is_test_phone(phone):
     return bool(re.fullmatch(r"1\d{3}55501\d{2}", digits))
 
 
+def is_fictional_phone(phone):
+    """Number that can never belong to a real person, in any
+    environment: NANP 555-01XX, plus the seed's +1 555-010-xxxx
+    range. Unlike is_test_number this ignores the organizer test
+    list and the environment, so it is safe for deciding a family
+    is a test fixture (a real family may be on the test list; it
+    cannot hold only fictional numbers)."""
+    if is_test_phone(phone):
+        return True
+    digits = re.sub(r"\D", "", str(phone or ""))
+    if len(digits) == 10:
+        digits = "1" + digits
+    return bool(re.fullmatch(r"1555010\d{4}", digits))
+
+
 def test_numbers_enabled():
     """Fictional-pattern test numbers: staging/local only."""
     from django.conf import settings

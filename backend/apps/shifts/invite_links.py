@@ -20,14 +20,25 @@ Privacy: the public landing payload is built field by field --
 date, shelter names + meals, total meals, open roles, host
 family name. Never a home/shelter address, phone, contact, or
 payment handle.
+
+The one-tap shared link (Kamal, Dec 28 2026) reuses one link per
+primary Signup: any role, 365-day expiry, unlimited uses, auto
+label, no form. Its token is derived deterministically (HMAC
+with SECRET_KEY over the link id + purpose) so a later tap can
+recompute the same URL while only the token hash is stored.
+Revoking it (or letting it expire) makes the next tap mint a
+fresh link with a fresh token.
 """
+import base64
 import hashlib
+import hmac
 import secrets
+import uuid
 from datetime import datetime, time, timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from . import services
@@ -163,6 +174,82 @@ def create_invite_link(shift, created_by=None, role_intent="any",
     return link, raw
 
 
+def shared_link_token(link_id):
+    """Raw token for a shared link, derived from its id.
+
+    HMAC-SHA256 keyed by SECRET_KEY over a purpose string + the
+    link id, urlsafe-base64 without padding (43 chars, same shape
+    as the random tokens). Nothing plaintext is stored: the row
+    keeps hash_token(this), and a reuse tap recomputes it. The
+    link id alone reveals nothing without SECRET_KEY. Rotating
+    SECRET_KEY changes the derived token; get_or_create then
+    re-hashes the row so the returned URL works (the old URL
+    stops working, as it would for sessions on rotation).
+    """
+    digest = hmac.new(
+        settings.SECRET_KEY.encode(),
+        f"annalakshmi-shared-invite-link:{link_id}".encode(),
+        hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def get_or_create_shared_invite_link(shift, created_by=None):
+    """Create-or-reuse THE shared link for a Signup.
+
+    Returns (link, raw_token, reused). One active shared link per
+    primary Signup (linked shelters resolve to the primary):
+    later taps return the same link and URL with reused=True and
+    no new row, so resharing never invalidates an earlier
+    message. A revoked or expired shared link is left as history
+    and the next tap mints a fresh link/token. Any role, expires
+    365 days from creation, unlimited uses, auto label; there is
+    no label/max-uses input. Past/cancelled Signups get no link,
+    same as create_invite_link.
+
+    The primary Signup row is locked for the check + create so
+    two simultaneous first taps cannot mint two shared links.
+    """
+    primary = services.primary_of(shift)
+    if primary.date < timezone.localdate():
+        raise ValueError(
+            "That Signup has passed, so an invite link can no "
+            "longer be created for it.")
+    if primary.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
+        raise ValueError("This Signup is no longer open.")
+    with transaction.atomic():
+        # Serialize first taps per Signup (no-op lock on SQLite,
+        # a row lock on Postgres staging).
+        Shift.objects.select_for_update().filter(pk=primary.pk).first()
+        link = (SignupInviteLink.objects
+                .filter(shift=primary, is_shared=True,
+                        revoked_at__isnull=True,
+                        expires_at__gt=timezone.now())
+                .order_by("-created_at").first())
+        if link is not None:
+            raw = shared_link_token(link.id)
+            if link.token_hash != hash_token(raw):
+                # SECRET_KEY rotated since creation: re-hash so
+                # the URL we hand back is the one that resolves.
+                link.token_hash = hash_token(raw)
+                link.save(update_fields=["token_hash", "updated_at"])
+            return link, raw, True
+        link_id = uuid.uuid4()
+        raw = shared_link_token(link_id)
+        link = SignupInviteLink.objects.create(
+            id=link_id,
+            shift=primary,
+            program=primary.shelter.program,
+            token_hash=hash_token(raw),
+            role_intent=SignupInviteLink.RoleIntent.ANY,
+            label=SignupInviteLink.SHARED_LABEL,
+            is_shared=True,
+            expires_at=timezone.now() + timedelta(
+                days=SignupInviteLink.SHARED_EXPIRY_DAYS),
+            max_uses=None,
+            created_by=created_by)
+        return link, raw, False
+
+
 def resolve_invite_link(raw_token):
     """Link for a raw token, or None. Unknown and malformed
     tokens are indistinguishable (no enumeration)."""
@@ -225,11 +312,14 @@ def organizer_link_payload(link, raw_token=None):
         "shift_id": str(link.shift_id),
         "role_intent": link.role_intent,
         "label": link.label,
+        "is_shared": link.is_shared,
         "status": link.status,
         "expires_at": link.expires_at.isoformat(),
+        # Null max_uses / remaining_uses = unlimited (shared link).
         "max_uses": link.max_uses,
         "uses": link.uses,
-        "remaining_uses": max(link.max_uses - link.uses, 0),
+        "remaining_uses": (None if link.max_uses is None
+                           else max(link.max_uses - link.uses, 0)),
         "revoked_at": (link.revoked_at.isoformat()
                        if link.revoked_at else None),
         "created_by": (link.created_by.name
@@ -263,7 +353,18 @@ def revoke_invite_link(link):
 def rotate_invite_link(link):
     """New token for the same link settings; the old token stops
     working immediately. Uses/expiry/label/intent are kept, and
-    rotating a revoked link does not un-revoke it."""
+    rotating a revoked link does not un-revoke it.
+
+    A shared link's token is derived from its id, so rotating it
+    means retiring that row and minting the Signup's fresh shared
+    link (new id/token, same one-tap contract)."""
+    if link.is_shared:
+        if link.revoked_at is not None:
+            return link, shared_link_token(link.id)
+        revoke_invite_link(link)
+        fresh, raw, _reused = get_or_create_shared_invite_link(
+            link.shift, created_by=link.created_by)
+        return fresh, raw
     raw = secrets.token_urlsafe(32)
     link.token_hash = hash_token(raw)
     link.save(update_fields=["token_hash", "updated_at"])
@@ -456,8 +557,9 @@ def redeem_invite_link_row(link, user, family, role=None):
         with transaction.atomic():
             claimed = (SignupInviteLink.objects
                        .filter(pk=link.pk, revoked_at__isnull=True,
-                               expires_at__gt=timezone.now(),
-                               uses__lt=F("max_uses"))
+                               expires_at__gt=timezone.now())
+                       .filter(Q(max_uses__isnull=True)
+                               | Q(uses__lt=F("max_uses")))
                        .update(uses=F("uses") + 1,
                                updated_at=timezone.now()))
             if not claimed:
@@ -503,10 +605,14 @@ def redeem_invite_link_row(link, user, family, role=None):
             template_param_text,
         )
 
+        uses_text = (f"{link.uses} use"
+                     f"{'s' if link.uses != 1 else ''} so far"
+                     if link.max_uses is None
+                     else f"{link.uses} of {link.max_uses} uses")
         body = (f"{family.name} joined {primary.shelter.name} on "
                 f"{primary.date:%b %d} through your invite link "
                 f"({chosen.replace('_', ' + ')}). The link has "
-                f"{link.uses} of {link.max_uses} uses.")
+                f"{uses_text}.")
         try:
             send_whatsapp(
                 creator.phone or "", "", body=body,

@@ -452,3 +452,151 @@ class RedeemTests(Phase4Base):
         self.assertEqual(payload["total_meals"], 65)
         self.assertEqual(len(payload["shelters"]), 2)
         self.assertTrue(raw)
+
+
+class SharedLinkTests(Phase4Base):
+    """One-tap shared link: create-or-reuse per primary Signup,
+    any role, 365-day expiry, unlimited uses (Kamal, Dec 28 2026)."""
+
+    def share(self, user=None, shift=None, **body):
+        auth(self.client, user or self.organizer)
+        return self.client.post(
+            f"/api/v1/shifts/{(shift or self.shift).id}"
+            "/invite-links/share/", body, format="json")
+
+    def test_create_then_reuse_same_url_no_new_row(self):
+        before = timezone.now()
+        resp = self.share()
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertFalse(resp.data["reused"])
+        self.assertTrue(resp.data["is_shared"])
+        self.assertEqual(resp.data["role_intent"], "any")
+        self.assertEqual(resp.data["label"], "Shared link")
+        self.assertIsNone(resp.data["max_uses"])
+        self.assertIsNone(resp.data["remaining_uses"])
+        self.assertEqual(resp.data["status"], "active")
+        self.assertEqual(resp.data["shift_id"], str(self.shift.id))
+        token = resp.data["token"]
+        self.assertTrue(resp.data["url"].endswith(f"/invite/{token}"))
+        self.assertEqual(resp.data["deep_link"],
+                         f"annalakshmi://invite/{token}")
+        link = SignupInviteLink.objects.get(pk=resp.data["id"])
+        # 365 days from creation, not capped at the Signup date
+        # (this Signup is only 10 days out).
+        self.assertGreaterEqual(
+            link.expires_at,
+            before + timedelta(days=365) - timedelta(minutes=1))
+        self.assertLessEqual(
+            link.expires_at, timezone.now() + timedelta(days=365))
+        self.assertEqual(resp.data["expires_at"],
+                         link.expires_at.isoformat())
+        # Only the hash is stored; the token is derived from the
+        # link id so reuse can recompute it.
+        self.assertEqual(
+            link.token_hash,
+            hashlib.sha256(token.encode()).hexdigest())
+        for value in vars(link).values():
+            self.assertNotIn(token, str(value))
+        self.assertEqual(
+            invite_links.shared_link_token(link.id), token)
+
+        again = self.share()
+        self.assertEqual(again.status_code, 200, again.data)
+        self.assertTrue(again.data["reused"])
+        self.assertEqual(again.data["id"], resp.data["id"])
+        self.assertEqual(again.data["url"], resp.data["url"])
+        self.assertEqual(again.data["deep_link"],
+                         resp.data["deep_link"])
+        self.assertEqual(SignupInviteLink.objects.count(), 1)
+
+    def test_share_ignores_label_and_max_uses_input(self):
+        resp = self.share(label="Nope", max_uses=1,
+                          role_intent="host")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["label"], "Shared link")
+        self.assertIsNone(resp.data["max_uses"])
+        self.assertEqual(resp.data["role_intent"], "any")
+
+    def test_unlimited_uses_redeem_beyond_old_cap(self):
+        resp = self.share()
+        token = resp.data["token"]
+        # Well past the old 10-use default cap: still active.
+        SignupInviteLink.objects.filter(pk=resp.data["id"]).update(
+            uses=25)
+        link = SignupInviteLink.objects.get(pk=resp.data["id"])
+        self.assertEqual(link.status, "active")
+        user, _family = self.make_member("Joiner", "+14255550151")
+        redeem = self.redeem(token, user, role="contributor")
+        self.assertEqual(redeem.status_code, 200, redeem.data)
+        self.assertIsNone(redeem.data["max_uses"])
+        link.refresh_from_db()
+        self.assertEqual(link.uses, 26)
+        self.assertEqual(link.status, "active")
+        landing = self.landing(token)
+        self.assertEqual(landing.data["status"], "active")
+
+    def test_revoke_kills_it_and_next_tap_mints_fresh(self):
+        first = self.share()
+        auth(self.client, self.organizer)
+        revoke = self.client.post(
+            f"/api/v1/invite-links/{first.data['id']}/revoke/", {},
+            format="json")
+        self.assertEqual(revoke.status_code, 200, revoke.data)
+        self.assertEqual(revoke.data["status"], "revoked")
+        user, _family = self.make_member("Late", "+14255550152")
+        redeem = self.redeem(first.data["token"], user,
+                             role="contributor")
+        self.assertEqual(redeem.status_code, 410, redeem.data)
+
+        second = self.share()
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertFalse(second.data["reused"])
+        self.assertNotEqual(second.data["id"], first.data["id"])
+        self.assertNotEqual(second.data["url"], first.data["url"])
+        self.assertEqual(SignupInviteLink.objects.count(), 2)
+        # The fresh link works; the revoked one stays dead.
+        redeem = self.redeem(second.data["token"], user,
+                             role="contributor")
+        self.assertEqual(redeem.status_code, 200, redeem.data)
+
+    def test_expired_shared_link_next_tap_mints_fresh(self):
+        first = self.share()
+        SignupInviteLink.objects.filter(pk=first.data["id"]).update(
+            expires_at=timezone.now() - timedelta(days=1))
+        second = self.share()
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertFalse(second.data["reused"])
+        self.assertNotEqual(second.data["id"], first.data["id"])
+        self.assertNotEqual(second.data["url"], first.data["url"])
+        self.assertEqual(SignupInviteLink.objects.count(), 2)
+
+    def test_coordinator_only(self):
+        volunteer, _family = self.make_member(
+            "Volunteer", "+14255550153")
+        resp = self.share(user=volunteer)
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.client.credentials()
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/invite-links/share/",
+            {}, format="json")
+        self.assertEqual(resp.status_code, 401, resp.data)
+        self.assertEqual(SignupInviteLink.objects.count(), 0)
+
+    def test_grouped_linked_shelter_resolves_primary(self):
+        linked = Shift.objects.create(
+            shelter=Shelter.objects.create(
+                name="Linked Shelter", program=self.program,
+                meals_needed=25),
+            date=self.shift.date, meals_needed=25,
+            primary_shift=self.shift)
+        resp = self.share(shift=linked)
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["shift_id"], str(self.shift.id))
+        # Tapping from the primary reuses the same link.
+        again = self.share()
+        self.assertTrue(again.data["reused"])
+        self.assertEqual(again.data["url"], resp.data["url"])
+        self.assertEqual(SignupInviteLink.objects.count(), 1)
+        landing = self.landing(resp.data["token"])
+        self.assertEqual(landing.data["total_meals"], 65)
+        self.assertEqual(len(landing.data["shelters"]), 2)

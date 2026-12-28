@@ -138,7 +138,11 @@ change nothing.
   messages, post captions, or public APIs.
 - Generic invite links (Phase 4) are bearer links with a
   hashed token, 7-day/Signup-date expiry, max uses, and
-  revoke/rotate. The public landing shows only date, shelter
+  revoke/rotate. The one-tap shared link is the exception: one
+  per Signup, reused on every tap, 365-day expiry, unlimited
+  uses, revocable (next tap mints a fresh one). It is scoped to
+  that one dated Signup, so the long expiry only ever reaches
+  that Signup's landing. The public landing shows only date, shelter
   names + meals, total meals, open roles, and host family
   name: never a home or shelter address, phone, contact, or
   payment handle. Blocked numbers are refused on redeem, and
