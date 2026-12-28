@@ -49,6 +49,7 @@ export function VolunteerHoursScreen() {
   const [date, setDate] = useState(localTodayISO());
   const [hours, setHours] = useState('');
   const [description, setDescription] = useState('');
+  const [editing, setEditing] = useState<Id>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -62,12 +63,21 @@ export function VolunteerHoursScreen() {
     } finally { setBusy(false); }
   };
 
+  const clearForm = () => {
+    setEditing(undefined); setHours(''); setDescription('');
+    setDate(localTodayISO()); setMember(undefined);
+  };
+  const startEdit = (r: VolunteerHoursEntry) => {
+    setEditing(r.id); setMember(r.member); setDate(r.date);
+    setHours(r.hours); setDescription(r.description); setError(undefined);
+  };
+
   return (
     <Screen>
       <Text style={typography.title}>Volunteer hours</Text>
       {error ? <Notice tone="error" message={error} /> : null}
       <Card>
-        <Text style={typography.heading}>Add hours</Text>
+        <Text style={typography.heading}>{editing ? 'Edit hours' : 'Add hours'}</Text>
         {family.loading ? <Loading />
           : !family.data?.members?.length
             ? <Text style={typography.small}>Set up your family first.</Text>
@@ -85,14 +95,19 @@ export function VolunteerHoursScreen() {
                   keyboardType="decimal-pad" />
                 <TextField label="What did you do?" value={description}
                   onChangeText={setDescription} maxLength={200} />
-                <Button title="Send for approval" loading={busy}
+                <Button title={editing ? 'Save changes' : 'Send for approval'} loading={busy}
                   disabled={!member || !hours || !description.trim()}
                   onPress={() => run(async () => {
-                    await api.addVolunteerHours({
+                    const body = {
                       member: member!, date, hours, description: description.trim(),
-                    });
-                    setHours(''); setDescription('');
+                    };
+                    if (editing) await api.editVolunteerHours(editing, body);
+                    else await api.addVolunteerHours(body);
+                    clearForm();
                   })} />
+                {editing ? (
+                  <Button title="Cancel edit" variant="secondary" onPress={clearForm} />
+                ) : null}
               </>
             )}
       </Card>
@@ -119,6 +134,17 @@ export function VolunteerHoursScreen() {
           <Card key={r.id}>
             <Text style={typography.body}>{r.member_name} · {r.hours} hours · {r.status}</Text>
             <Text style={typography.small}>{formatDate(r.date)} · {r.description}</Text>
+            {r.status === 'pending' ? (
+              <>
+                <Button title="Edit" variant="secondary" disabled={busy}
+                  onPress={() => startEdit(r)} />
+                <Button title="Withdraw" variant="secondary" disabled={busy}
+                  onPress={() => run(async () => {
+                    await api.withdrawVolunteerHours(r.id);
+                    if (editing === r.id) clearForm();
+                  })} />
+              </>
+            ) : null}
           </Card>
         ))}
     </Screen>

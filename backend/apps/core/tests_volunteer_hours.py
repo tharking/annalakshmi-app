@@ -52,3 +52,18 @@ class VolunteerHoursTests(APITestCase):
         self.assertEqual(self.submit(self.user, self.me).status_code, 201)
         self.assertEqual(self.submit(self.user, self.me).status_code, 400)
         self.assertEqual(VolunteerHours.objects.count(), 1)
+
+    def test_edit_and_withdraw_pending_only(self):
+        entry = self.submit(self.user, self.me).data["id"]
+        url = f"/api/v1/volunteer-hours/{entry}/"
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        self.client.force_authenticate(self.user)
+        response = self.client.patch(url, {"hours": "3.0"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        entry = self.submit(self.user, self.me).data["id"]
+        self.review(self.staff, entry)
+        self.client.force_authenticate(self.user)
+        url = f"/api/v1/volunteer-hours/{entry}/"
+        self.assertEqual(self.client.delete(url).status_code, 400)

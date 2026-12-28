@@ -305,6 +305,11 @@ export const api = {
   addVolunteerHours: (body: {
     member: Id; date: string; hours: string; description: string;
   }) => request<VolunteerHoursEntry>('volunteer-hours/', { method: 'POST', body }),
+  editVolunteerHours: (id: Id, body: {
+    member: Id; date: string; hours: string; description: string;
+  }) => request<VolunteerHoursEntry>(`volunteer-hours/${id}/`, { method: 'PATCH', body }),
+  withdrawVolunteerHours: (id: Id) =>
+    request<void>(`volunteer-hours/${id}/`, { method: 'DELETE' }),
   reviewVolunteerHours: (id: Id, action: 'approve' | 'reject') =>
     request<VolunteerHoursEntry>(`volunteer-hours/${id}/${action}/`, { method: 'POST' }),
   myFamily: () => request<Family>('families/me/'),

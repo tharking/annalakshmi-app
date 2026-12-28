@@ -1,4 +1,5 @@
 """Volunteer hours: a person submits them, a coordinator approves them."""
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -51,26 +52,67 @@ class VolunteerHoursView(APIView):
     def post(self, request):
         serializer = VolunteerHoursSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        member = serializer.validated_data["member"]
-        family = get_user_family(request.user)
-        if family is None or member.family_id != family.pk:
-            raise PermissionDenied("That person is not in your family.")
-        me = FamilyMember.objects.filter(user=request.user).first()
-        if me is None or me.pk != member.pk:
-            if not member.is_minor or (me is not None and me.is_minor):
-                raise PermissionDenied(
-                    "You can only add hours for yourself, or for a child "
-                    "if you are an adult.")
-        entry = serializer.validated_data
-        duplicate = VolunteerHours.objects.filter(
-            member=member, date=entry["date"],
-            description__iexact=entry["description"],
-        ).exclude(status=VolunteerHours.Status.REJECTED)
-        if duplicate.exists():
-            raise ValidationError(
-                {"detail": "These hours were already added."})
+        check_can_write(request.user, serializer.validated_data["member"])
+        check_not_duplicate(serializer.validated_data)
         serializer.save()
         return Response(serializer.data, status=201)
+
+
+def check_can_write(user, member):
+    """Yourself, or a child in your family if you are an adult."""
+    family = get_user_family(user)
+    if family is None or member.family_id != family.pk:
+        raise PermissionDenied("That person is not in your family.")
+    me = FamilyMember.objects.filter(user=user, family=family).first()
+    if me is None or me.pk != member.pk:
+        if not member.is_minor or (me is not None and me.is_minor):
+            raise PermissionDenied(
+                "You can only add hours for yourself, or for a child "
+                "if you are an adult.")
+
+
+def check_not_duplicate(values, ignore=None):
+    rows = VolunteerHours.objects.filter(
+        member=values["member"], date=values["date"],
+        description__iexact=values["description"],
+    ).exclude(status=VolunteerHours.Status.REJECTED)
+    if ignore is not None:
+        rows = rows.exclude(pk=ignore.pk)
+    if rows.exists():
+        raise ValidationError({"detail": "These hours were already added."})
+
+
+class VolunteerHoursEntryView(APIView):
+    """PATCH: edit a pending entry. DELETE: withdraw it."""
+    permission_classes = [IsAuthenticated]
+
+    def get_entry(self, request, entry_id):
+        entry = get_object_or_404(
+            VolunteerHours.objects.select_for_update(), pk=entry_id)
+        check_can_write(request.user, entry.member)
+        if entry.status != VolunteerHours.Status.PENDING:
+            raise ValidationError(
+                {"detail": "Only pending entries can be changed."})
+        return entry
+
+    @transaction.atomic
+    def patch(self, request, entry_id):
+        entry = self.get_entry(request, entry_id)
+        serializer = VolunteerHoursSerializer(
+            entry, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        values = {
+            field: serializer.validated_data.get(field, getattr(entry, field))
+            for field in ["member", "date", "description"]}
+        check_can_write(request.user, values["member"])
+        check_not_duplicate(values, ignore=entry)
+        serializer.save()
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def delete(self, request, entry_id):
+        self.get_entry(request, entry_id).delete()
+        return Response(status=204)
 
 
 class PendingVolunteerHoursView(APIView):

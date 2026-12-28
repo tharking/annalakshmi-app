@@ -41,6 +41,7 @@ from apps.core.telemetry_views import (
 from apps.families.hours import (
     PendingVolunteerHoursView,
     ReviewVolunteerHoursView,
+    VolunteerHoursEntryView,
     VolunteerHoursView,
 )
 from apps.families.join_views import (
@@ -458,6 +459,8 @@ api = [
          name="family-invite-create"),
     path("volunteer-hours/", VolunteerHoursView.as_view()),
     path("volunteer-hours/pending/", PendingVolunteerHoursView.as_view()),
+    path("volunteer-hours/<uuid:entry_id>/",
+         VolunteerHoursEntryView.as_view()),
     path("volunteer-hours/<uuid:entry_id>/approve/",
          ReviewVolunteerHoursView.as_view(decision="approved")),
     path("volunteer-hours/<uuid:entry_id>/reject/",
