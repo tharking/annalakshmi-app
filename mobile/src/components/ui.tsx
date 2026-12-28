@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, findNodeHandle, Image, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet,
   Text, TextInput, useWindowDimensions, View, type TextInputProps,
@@ -9,7 +9,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, fonts, radius, shadow, spacing, typography } from '../theme';
 import type { Menu, Shelter } from '../api/types';
 
-export function Screen({ children, scroll = true, footer, onRefresh, refreshing }: {
+export interface ScreenHandle {
+  /** Scroll the screen's list to a content offset (exact-card
+   * landings, e.g. Sewa Feed View Signup). */
+  scrollToOffset: (y: number) => void;
+}
+export const Screen = forwardRef<ScreenHandle, {
   children: React.ReactNode; scroll?: boolean;
   /** Sticky bar pinned under the scroll area (assign/save bars). */
   footer?: React.ReactNode;
@@ -17,12 +22,36 @@ export function Screen({ children, scroll = true, footer, onRefresh, refreshing 
    * web lists rely on polling + foreground refetch. */
   onRefresh?: () => void;
   refreshing?: boolean;
-}) {
+  /** Infinite lists (Sewa Feed): fired when the scroll position
+   * nears the bottom. The caller guards loading / no-more-pages /
+   * error, so repeat fires while parked at the bottom are safe. */
+  onEndReached?: () => void;
+}>(function Screen(
+  { children, scroll = true, footer, onRefresh, refreshing, onEndReached },
+  ref,
+) {
+  const scrollRef = useRef<ScrollView>(null);
+  useImperativeHandle(ref, () => ({
+    scrollToOffset: (y: number) => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y), animated: true });
+    },
+  }), []);
   const inner = <View style={styles.content}>{children}</View>;
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       {scroll ? (
-        <ScrollView contentContainerStyle={styles.scroll}
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll}
+          onScroll={onEndReached ? (e) => {
+            const { contentOffset, contentSize, layoutMeasurement } =
+              e.nativeEvent;
+            // Within one screenful of the bottom: start the next
+            // page before the reader actually runs out of cards.
+            if (contentOffset.y + layoutMeasurement.height
+              >= contentSize.height - layoutMeasurement.height) {
+              onEndReached();
+            }
+          } : undefined}
+          scrollEventThrottle={onEndReached ? 200 : undefined}
           refreshControl={onRefresh ? (
             <RefreshControl refreshing={Boolean(refreshing)}
               onRefresh={onRefresh} tintColor={colors.purple}
@@ -37,7 +66,7 @@ export function Screen({ children, scroll = true, footer, onRefresh, refreshing 
       <ConfirmHost />
     </SafeAreaView>
   );
-}
+});
 
 /**
  * Branding, once. The logo already carries the name and tagline, so no

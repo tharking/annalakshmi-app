@@ -48,6 +48,8 @@ import {
 } from '../screens/NotificationScreens';
 import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
+import { SewaFeedDetailScreen } from '../screens/SewaFeedScreens';
+import { ShelterIssuesScreen } from '../screens/ShelterIssuesScreen';
 import {
   addPushTapListener, completePushEducation, getInitialPushTap,
   preparePushOnByDefault, type PushTapTarget,
@@ -536,6 +538,8 @@ export function RootNavigator() {
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
           <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp preview' }} />
           <MainStack.Screen name="HealthUsage" component={HealthUsageScreen} options={{ title: 'Health & usage' }} />
+          <MainStack.Screen name="SewaFeedDetail" component={SewaFeedDetailScreen} options={{ title: 'Sewa Feed' }} />
+          <MainStack.Screen name="ShelterIssues" component={ShelterIssuesScreen} options={{ title: 'Shelters' }} />
         </MainStack.Navigator>
       )}
     </NavigationContainer>

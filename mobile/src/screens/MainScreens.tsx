@@ -14,6 +14,7 @@ import type {
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
   FilterRow, ListRow, Loading, Notice, RecipeDetails, RoleTiles, Screen,
+  type ScreenHandle,
   ResultCount, ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
 } from '../components/ui';
 import {
@@ -205,12 +206,15 @@ export function GuestAskForm({ party, onDone }: {
 }
 
 function SignupCard({ s, extras, canManage, canManageShelter, isHost,
-  isDelivery, isVolunteer, memberNames, myFamilyName, onDone }: {
+  isDelivery, isVolunteer, memberNames, myFamilyName, onDone,
+  highlighted = false }: {
   s: Shift; extras: SignupExtras; canManage: boolean;
   canManageShelter?: (id?: string | number) => boolean; isHost: boolean;
   isDelivery: boolean; isVolunteer: boolean;
   memberNames: string[]; myFamilyName?: string;
   onDone: () => Promise<void>;
+  /** Exact landing (Sewa Feed View Signup): details start open. */
+  highlighted?: boolean;
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
@@ -240,7 +244,10 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const [prefillLoading, setPrefillLoading] = useState(false);
   const [prefillSource, setPrefillSource] = useState<string | undefined>();
   const edited = useRef({ attendees: false, meal: false, meals: false });
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(highlighted);
+  useEffect(() => {
+    if (highlighted) setDetailOpen(true);
+  }, [highlighted]);
   // Host-submit starts as a one-line summary of the prefill; the
   // long form only opens when the host wants to correct something
   // (or must add the real family name).
@@ -1041,7 +1048,7 @@ const SORT_OPTIONS: [SortKey, string][] = [
 export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
     shelterId?: string; resetAt?: number;
-    date?: string; needs?: string } };
+    date?: string; needs?: string; shiftId?: string } };
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
@@ -1087,8 +1094,11 @@ export function ShiftsScreen({ route }: {
       cookTogether: f === 'cook' || role === 'together',
     };
   };
-  const initial = preset(route?.params?.filter, route?.params?.role,
-    route?.params?.shelterId, route?.params?.needs);
+  const initial = route?.params?.shiftId
+    ? { needs: [] as NeedsKey[], mineSel: [] as MineKey[],
+        shelters: [] as string[], cookTogether: false }
+    : preset(route?.params?.filter, route?.params?.role,
+      route?.params?.shelterId, route?.params?.needs);
   const [needsSel, setNeedsSel] = useState<NeedsKey[]>(initial.needs);
   const [mineSel, setMineSel] = useState<MineKey[]>(initial.mineSel);
   const [shelterSel, setShelterSel] = useState<string[]>(initial.shelters);
@@ -1099,13 +1109,34 @@ export function ShiftsScreen({ route }: {
   const [plusOpen, setPlusOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [showCount, setShowCount] = useState(30);
+  // Exact Signup landing (Sewa Feed View Signup): the card to
+  // expand/highlight/scroll to, fetched directly when the month
+  // list does not carry it (linked shelter, page limit, …).
+  const [targetShiftId, setTargetShiftId] = useState<string | undefined>(
+    route?.params?.shiftId);
+  const [targetCard, setTargetCard] = useState<Shift | undefined>();
+  const [targetError, setTargetError] = useState<string | undefined>();
+  const screenRef = useRef<ScreenHandle>(null);
+  const scrolledFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     // A shortcut that names a view is a fresh entry: filters it
     // does not name reset instead of silently retaining a shelter
     // or role filter from an earlier visit (#15).
-    if (route?.params?.filter || route?.params?.role
+    if (route?.params?.shiftId) {
+      // Exact landing wins over any filter the caller also sent:
+      // clear everything that could hide the target card.
+      setTargetShiftId(route.params.shiftId);
+      setTargetCard(undefined); setTargetError(undefined);
+      scrolledFor.current = undefined;
+      setNeedsSel([]); setMineSel([]); setShelterSel([]);
+      setCookTogether(false); setMatchMode('all');
+      setSortKey('date'); setSortDir('asc');
+      const [dy, dm] = (route.params.date ?? '').split('-').map(Number);
+      if (dy && dm) setMonth({ y: dy, m: dm - 1 });
+    } else if (route?.params?.filter || route?.params?.role
       || route?.params?.shelterId || route?.params?.date
       || route?.params?.needs) {
+      setTargetShiftId(undefined); setTargetCard(undefined);
       const p = preset(route.params.filter, route.params.role,
         route.params.shelterId, route.params.needs);
       setNeedsSel(p.needs); setMineSel(p.mineSel);
@@ -1121,7 +1152,32 @@ export function ShiftsScreen({ route }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route?.params?.filter, route?.params?.role,
     route?.params?.shelterId, route?.params?.date,
-    route?.params?.needs, route?.params?.resetAt]);
+    route?.params?.needs, route?.params?.shiftId,
+    route?.params?.resetAt]);
+  useEffect(() => {
+    if (!targetShiftId) return;
+    let live = true;
+    void (async () => {
+      try {
+        const shift = await api.shift(targetShiftId);
+        const card = shift.primary_shift_id
+          ? await api.shift(shift.primary_shift_id) : shift;
+        if (!live) return;
+        setTargetCard(card); setTargetError(undefined);
+        const [dy, dm] = String(card.date).split('-').map(Number);
+        if (dy && dm) {
+          setMonth((prev) => (prev.y === dy && prev.m === dm - 1
+            ? prev : { y: dy, m: dm - 1 }));
+        }
+      } catch (e) {
+        if (live) {
+          setTargetError(e instanceof Error ? e.message
+            : 'Could not open that Signup.');
+        }
+      }
+    })();
+    return () => { live = false; };
+  }, [targetShiftId, route?.params?.resetAt]);
   const filtersKey = [needsSel.join(','), mineSel.join(','),
     shelterSel.join(','), cookTogether, matchMode, sortKey,
     sortDir].join('|');
@@ -1257,6 +1313,17 @@ export function ShiftsScreen({ route }: {
     (data?.shifts ?? []).map((s) => [String(s.id), s] as const)).values()]
     .filter((s) => !s.primary_shift_id && !s.is_linked
       && String(s.date).startsWith(monthKey));
+  // Exact landing: a fetched target the month list missed (page
+  // limit, linked primary) still gets its card in this month.
+  if (targetCard && String(targetCard.date).startsWith(monthKey)
+    && !sorted.some((s) => String(s.id) === String(targetCard.id))) {
+    sorted.push(targetCard);
+  }
+  const isTarget = (s: Shift) => Boolean(targetShiftId) && (
+    String(s.id) === targetShiftId
+    || String(s.id) === String(targetCard?.id ?? '')
+    || (s.linked_shifts ?? []).some(
+      (g) => String(g.shift_id) === targetShiftId));
   const partyByShift = new Map<string, Party>();
   for (const p of data?.parties ?? []) {
     if (p.shift) partyByShift.set(String(p.shift), p);
@@ -1502,7 +1569,8 @@ export function ShiftsScreen({ route }: {
   );
 
   return (
-    <Screen onRefresh={() => { void bundle.reload(); void monthsState.reload(); }}
+    <Screen ref={screenRef}
+      onRefresh={() => { void bundle.reload(); void monthsState.reload(); }}
       refreshing={bundle.refreshing}>
       {/* Breathing space at top, inside the scroll content so it
           scrolls away — not a fixed header band (Kamal, Dec 25). */}
@@ -1580,6 +1648,7 @@ export function ShiftsScreen({ route }: {
           <TextLink title="Clear all" onPress={clearFilters} />
         </View>
       </>) : null}
+      {targetError ? <Notice message={targetError} tone="error" /> : null}
       {filtersUpdating && !showListLoading ? (
         <View accessibilityRole="progressbar"
           accessibilityLabel="Updating matching months"
@@ -1623,18 +1692,46 @@ export function ShiftsScreen({ route }: {
                   : () => setMonth({ y: curY, m: curM - 1 })} />
           )
           : (<>
-              {visible.slice(0, showCount).map((s) => (
-                <SignupCard key={String(s.id)} s={s} extras={extrasFor(s)}
-                  canManage={canManage(s.shelter?.id)}
-                  canManageShelter={canManage}
-                  isHost={Boolean(user?.family_id && s.cook_family?.id
-                    && String(user.family_id) === String(s.cook_family.id))}
-                  isDelivery={Boolean(user?.family_id && s.delivery_family?.id
-                    && String(user.family_id) === String(s.delivery_family.id))}
-                  isVolunteer={isVolunteer} memberNames={memberNames}
-                  myFamilyName={data?.family?.name}
-                  onDone={bundle.reload} />
-              ))}
+              {visible.slice(0, Math.max(showCount,
+                visible.findIndex(isTarget) + 1)).map((s) => {
+                const card = (
+                  <SignupCard s={s} extras={extrasFor(s)}
+                    canManage={canManage(s.shelter?.id)}
+                    canManageShelter={canManage}
+                    isHost={Boolean(user?.family_id && s.cook_family?.id
+                      && String(user.family_id) === String(s.cook_family.id))}
+                    isDelivery={Boolean(user?.family_id && s.delivery_family?.id
+                      && String(user.family_id) === String(s.delivery_family.id))}
+                    isVolunteer={isVolunteer} memberNames={memberNames}
+                    myFamilyName={data?.family?.name}
+                    highlighted={isTarget(s)}
+                    onDone={bundle.reload} />
+                );
+                if (!isTarget(s)) {
+                  return <React.Fragment key={String(s.id)}>{card}</React.Fragment>;
+                }
+                return (
+                  <View key={String(s.id)}
+                    accessibilityLabel="Signup from Sewa Feed"
+                    onLayout={(e) => {
+                      const key = `${targetShiftId}:${route?.params?.resetAt ?? ''}`;
+                      if (scrolledFor.current === key) return;
+                      scrolledFor.current = key;
+                      const y = e.nativeEvent.layout.y;
+                      setTimeout(() => screenRef.current
+                        ?.scrollToOffset(y - layout.gap * 2), 60);
+                    }}
+                    style={{ borderWidth: 2, borderColor: colors.goldBright,
+                      borderRadius: 22, padding: layout.gap / 2,
+                      backgroundColor: colors.goldTint, gap: layout.gap / 2 }}>
+                    <Text style={{ fontFamily: fonts.bold,
+                      color: colors.maroon, fontSize: layout.small }}>
+                      From Sewa Feed
+                    </Text>
+                    {card}
+                  </View>
+                );
+              })}
               {visibleParties.map((p) => (
                 <PartyOnlyCard key={String(p.id)} party={p}
                   isVolunteer={isVolunteer} onDone={bundle.reload} />
