@@ -395,16 +395,11 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               )}
             </View>
           </HeroCard>
-          {/* Home cleanup (Kamal, Dec 25): no Coming up section.
-              Menu only when not ready, WhatsApp only when off,
-              history once at the bottom. Toggles live on Profile. */}
-          {!next.menu?.length ? (
-            <RelativeWidget layout={layout} title="Menu planning"
-              body="No menu chosen yet. Pick one so supplies scale to your meals."
-              pill="Needs attention"
-              onPress={() => navigation.navigate('MenuPartyCard',
-                { shiftId: next.shift_id })} />
-          ) : null}
+          {/* Home cleanup (Kamal, Dec 25/28): no Coming up
+              section, and no separate menu widget — the hero
+              above already carries the menu line and Menu
+              action. WhatsApp only when off, history once at
+              the bottom. Toggles live on Profile. */}
           {vol.whatsapp_messages_enabled === false ? (
             <RelativeWidget layout={layout} tone="purple"
               title="WhatsApp reminders are off"
@@ -456,10 +451,11 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               </Text>
             ))}
             {rows.map((x) => {
+              // Menu is the host's own business; needing-help
+              // rows only ever ask for host/delivery.
               const need = x.open_roles?.length
                 ? openLabel(x.open_roles).replace('Cook needed', 'Needs host')
                     .replace('Delivery needed', 'Needs delivery')
-                : x.needs_menu ? 'Needs menu'
                 : x.host_family_name ? `Hosted by ${x.host_family_name}` : '';
               return (
                 <Pressable key={x.shift_id} accessibilityRole="button"
@@ -467,17 +463,13 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                   onPress={() => sundays(navigation,
                     help.length ? 'open' : 'cook',
                     help.length ? undefined : 'together', x.shelter.id,
-                    // Land on this Signup: its month, and the
-                    // exact need (incl. needs-menu, which the
-                    // generic open preset excluded).
+                    // Land on this Signup: its month and the
+                    // exact open role.
                     { date: x.date,
-                      needs: help.length ? [
-                        ...(x.open_roles ?? []).map((r) =>
-                          r === 'cook' ? 'needs_host'
-                            : 'needs_delivery'),
-                        ...(x.needs_menu && !x.open_roles?.length
-                          ? ['needs_menu'] : []),
-                      ].join(',') || undefined : undefined })}
+                      needs: help.length ? (x.open_roles ?? []).map((r) =>
+                        r === 'cook' ? 'needs_host'
+                          : 'needs_delivery').join(',') || undefined
+                        : undefined })}
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
                     <FamilyAvatar name={x.host_family_name ?? x.shelter.name}
