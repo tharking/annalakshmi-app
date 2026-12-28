@@ -78,7 +78,7 @@ class ShiftInviteLinksView(APIView):
 
 
 class ShiftInviteLinkShareView(APIView):
-    """POST shifts/{id}/invite-links/share/ (coordinator only).
+    """POST shifts/{id}/invite-links/share/ (coordinator or host).
 
     One-tap shared link (Kamal, Dec 28 2026): create-or-reuse the
     Signup's single shared invitation link and return it for the
@@ -101,7 +101,14 @@ class ShiftInviteLinkShareView(APIView):
         shift = shift_or_404(request, shift_id)
         err = require_coordinator(request, shift.shelter)
         if err:
-            return err
+            # Cook-together folded into contributor: the host
+            # family shares the invitation link instead of an
+            # invite card. Public landing stays safe-fields only.
+            family = get_user_family(request.user)
+            host = services.slot_family(
+                services.primary_of(shift), "cook")
+            if family is None or host is None or family.id != host.id:
+                return err
         try:
             link, raw, reused = \
                 invite_links.get_or_create_shared_invite_link(

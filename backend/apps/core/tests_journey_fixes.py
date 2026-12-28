@@ -48,44 +48,22 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
         join_program(other, self.program)
         return other
 
-    def test_parties_default_future_open_only(self):
+    def test_cook_together_endpoints_removed(self):
         host = self._other_family()
-        future = self._party("Future", 7, host=host)
-        self._party("Past", -7, host=host)
-        self._party("Full status", 7, status="full", host=host)
-        self._party("Cancelled", 7, status="cancelled", host=host)
+        party = self._party("Future", 7, host=host)
         resp = self.client.get("/api/v1/parties/")
-        self.assertEqual([r["id"] for r in resp.data], [str(future.id)])
-        # Explicit view=all still reaches history.
-        resp = self.client.get("/api/v1/parties/?view=all")
-        self.assertEqual(len(resp.data), 4)
-
-    def test_party_join_rejects_past_and_full(self):
-        host = self._other_family()
-        past = self._party("Past", -1, host=host)
-        resp = self.client.post(
-            f"/api/v1/parties/{past.id}/join-requests/", {}, format="json")
-        self.assertEqual(resp.status_code, 409, resp.data)
-        self.assertEqual(resp.data["code"], "party_past")
-
-        full = self._party("Full", 7, capacity=2, host=host)
-        guest, _ = make_family("Guest Family", phone="+14255550603")
-        JoinRequest.objects.create(
-            party=full, family=guest, guest_count=2, status="accepted")
-        resp = self.client.post(
-            f"/api/v1/parties/{full.id}/join-requests/",
-            {"guest_count": 1}, format="json")
-        self.assertEqual(resp.status_code, 409, resp.data)
-        self.assertEqual(resp.data["code"], "party_full")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data, [])
+        for method, url in (
+                ("get", f"/api/v1/parties/{party.id}/"),
+                ("post", "/api/v1/parties/"),
+                ("post", f"/api/v1/parties/{party.id}/join-requests/"),
+                ("get", f"/api/v1/parties/{party.id}/join-requests/")):
+            resp = getattr(self.client, method)(url, {}, format="json")
+            self.assertEqual(resp.status_code, 410, (url, resp.data))
+            self.assertEqual(resp.data["code"], "cook_together_removed")
         self.assertFalse(JoinRequest.objects.filter(
-            party=full, family=self.my_family).exists())
-
-        open_party = self._party("Open", 7, capacity=4, host=host)
-        resp = self.client.post(
-            f"/api/v1/parties/{open_party.id}/join-requests/",
-            {"guest_count": 2}, format="json")
-        self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(resp.data["status"], "accepted")
+            party=party, family=self.my_family).exists())
 
     def test_program_join_with_shelter_slug_creates_no_mapping(self):
         # Signup never maps a family to a shelter; a legacy

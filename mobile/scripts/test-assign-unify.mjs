@@ -64,25 +64,26 @@ const base = {
   url: 'https://example.test/invite/abc',
 };
 assert.equal(
-  inviteShareBlurb({ ...base, hostOpen: true, deliveryOpen: true,
-    contributorOpen: true }),
+  inviteShareBlurb({ ...base, hostOpen: true, deliveryOpen: true }),
   'Namaste! We need a host family to cook 35 meals for '
   + 'Friends of Youth on Sunday, Jan 3, 2027. Can you help? '
   + 'Sign up as host, contributor, or delivery in Annalakshmi: '
   + 'https://example.test/invite/abc — Sewa Seattle');
 // Delivery-only open asks for delivery, not a host.
 assert.equal(
-  inviteShareBlurb({ ...base, hostOpen: false, deliveryOpen: true,
-    contributorOpen: true }),
+  inviteShareBlurb({ ...base, hostOpen: false, deliveryOpen: true }),
   'Namaste! We need a delivery family to deliver 35 meals for '
   + 'Friends of Youth on Sunday, Jan 3, 2027. Can you help? '
   + 'Sign up as contributor or delivery in Annalakshmi: '
   + 'https://example.test/invite/abc — Sewa Seattle');
 // Contributor-only and fully covered stay honest.
 assert.ok(inviteShareBlurb({ ...base, hostOpen: false,
-  deliveryOpen: false, contributorOpen: true })
+  deliveryOpen: false })
   .includes('contributor families'));
+// Contributors are unlimited: even with host+delivery filled the
+// blurb still invites contributor families, never "covered".
 assert.ok(inviteShareBlurb({ ...base, hostOpen: false,
-  deliveryOpen: false, contributorOpen: false })
-  .includes('are covered'));
+  deliveryOpen: false }).includes('contributor families'));
+for (const t of ['of 8', 'seats are full', 'seatsLeft'])
+  assert.ok(!page.includes(t), `no contributor cap: ${t}`);
 console.log('assign unify ok');

@@ -27,7 +27,7 @@ export interface SignupActions {
   isFuture: boolean; isPast: boolean; stage: SignupStage;
   /** Future-only */
   signUp: boolean; assign: boolean; menu: boolean; invite: boolean;
-  joinParty: boolean; substitute: boolean; unlink: boolean;
+  joinContributor: boolean; substitute: boolean; unlink: boolean;
   /** Day-of / past-only */
   delivery: boolean; uploadPics: boolean; hostSubmit: boolean;
   readyForPost: boolean;
@@ -46,7 +46,7 @@ export function sundayActions(
     assign: !isPast && open,
     menu: !isPast && stage === 'confirmed',
     invite: !isPast && stage === 'confirmed',
-    joinParty: !isPast && open,
+    joinContributor: !isPast && open,
     substitute: !isPast && stage === 'confirmed',
     unlink: !isPast && stage === 'confirmed',
     delivery: !isFuture && stage === 'confirmed',

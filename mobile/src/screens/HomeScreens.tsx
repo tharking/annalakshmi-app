@@ -31,8 +31,8 @@ import { picsSharedLine } from '../utils/picsLabel';
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
 /** Every Signup-shaped link lands in the one Signups list, preset. */
-const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
-  role?: 'cook' | 'delivery' | 'together', shelterId?: string,
+const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open',
+  role?: 'cook' | 'delivery' | 'contributor', shelterId?: string,
   exact?: { date?: string; needs?: string; when?: string;
     firstMatch?: boolean }) =>
   navigation.navigate('Tabs',
@@ -216,8 +216,10 @@ function AttentionLine({ children, onPress }: {
 const roleLabel = (role?: string | null) => (
   role === 'cook' ? 'Cooking'
     : role === 'delivery' ? 'Delivering'
+    : role === 'contributor' ? 'Contributing'
     : role === 'cook_delivery' ? 'Cooking and delivering' : '');
 const openLabel = (roles?: string[]) => (roles ?? [])
+  .filter((r) => r === 'cook' || r === 'delivery')
   .map((r) => (r === 'cook' ? 'Cook needed' : 'Delivery needed')).join(' · ');
 const tierLabel = (tier?: string | null) => (
   tier && tier !== 'none'
@@ -354,7 +356,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               {next.menu?.length ? next.menu.join(', ')
                 : 'Menu not chosen yet — tap Menu below to choose.'}
             </Text>
-            {next.open_roles?.length
+            {openLabel(next.open_roles)
               ? <Chip label={openLabel(next.open_roles)} /> : null}
             {next.replacement_requested
               ? <Chip label="Looking for a substitute" /> : null}
@@ -362,12 +364,11 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               <HeroAction layout={layout} title="Menu" variant="light"
                 onPress={() => navigation.navigate('SignupDetail',
                   { shiftId: next.shift_id, section: 'menu' })} />
-              {next.party_id ? (
-                <HeroAction layout={layout} title="Invite card"
-                  variant="outline"
-                  onPress={() => navigation.navigate('SignupDetail',
-                    { shiftId: next.shift_id, section: 'invites' })} />
-              ) : next.role?.includes('delivery') ? (
+              <HeroAction layout={layout} title="Invite others"
+                variant="outline"
+                onPress={() => navigation.navigate('SignupDetail',
+                  { shiftId: next.shift_id, section: 'invites' })} />
+              {next.role?.includes('delivery') ? (
                 <HeroAction layout={layout} title="Delivery"
                   variant="outline"
                   onPress={() => navigation.navigate('SignupDetail',
@@ -409,7 +410,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         && !(vol.waiting_for_pics_items ?? []).length
         && !vol.pending_offers_count ? null : (
         <EmptyState title="No Signup assigned yet"
-          message="When a Signup is offered to your family it appears here and on WhatsApp. Sign up for an open Signup, or cook together with another family."
+          message="When a Signup is offered to your family it appears here and on WhatsApp. Sign up for an open Signup, or join a hosted Signup as a contributor."
           actionTitle="See open Signups"
           onAction={() => sundays(navigation, 'open')} />
       )}

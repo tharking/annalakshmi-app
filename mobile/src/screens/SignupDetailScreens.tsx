@@ -17,6 +17,8 @@ import type {
 import { typography } from '../theme';
 import { displayName } from '../utils/displayName';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
+import { inviteShareBlurb } from '../utils/inviteShareBlurb';
+import { shareOrCopy } from '../utils/share';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -30,7 +32,7 @@ type Nav = NativeStackNavigationProp<MainStackParamList>;
  * (alerts, push, WhatsApp/inbox, Feed, shelter, history) opens
  * that subpage on top, so back returns to this landing.
  * Subpages: People & roles, Menu & supplies, Contributions,
- * Cook together & invites, Invite/assign (organizer), Delivery,
+ * Invites, Invite/assign (organizer), Delivery,
  * Photos, Thank-you post (organizer).
  */
 
@@ -100,7 +102,7 @@ function Header({ s }: { s: Shift }) {
           One grouped Signup: {[
             `${names[0]} (${s.meals_needed ?? 0})`,
             ...linked.map((g) => `${g.name} (${g.meals_needed})`),
-          ].join(' + ')} — one menu, one cooking party, one pickup.
+          ].join(' + ')} — one menu, one grouped Signup, one pickup.
         </Text>
       ) : null}
       {s.shelter?.address ? (
@@ -141,28 +143,47 @@ export function SignupDetailScreen({ route }: {
   const isPast = s?.date ? String(s.date) < localTodayISO() : false;
   const stage = s?.lifecycle_stage;
 
+  const [shareNote, setShareNote] = useState<string | undefined>();
+  const shareInvite = async (data: Shift) => {
+    try {
+      const link = await api.shareShiftInviteLink(
+        data.primary_shift_id ?? data.id);
+      const result = await shareOrCopy(inviteShareBlurb({
+        shelterName: data.shelter?.name ?? data.shelter_name
+          ?? 'the shelter',
+        date: data.date,
+        meals: data.meals_needed ?? 0,
+        hostOpen: !data.cook_family,
+        deliveryOpen: !data.delivery_family,
+        url: link.url,
+      }));
+      setShareNote(result === 'copied'
+        ? 'Invitation copied. Paste it anywhere to share.'
+        : result === 'failed'
+          ? 'Sharing did not open. Try again.' : undefined);
+    } catch {
+      setShareNote('The invitation link was not created.');
+    }
+  };
+
   const openSection = (target: SignupSection, data: Shift) => {
     const id = data.primary_shift_id ?? data.id;
     if (target === 'people') {
       navigation.navigate('SignupPeople', { shiftId: id });
     } else if (target === 'menu' || target === 'supplies') {
-      navigation.navigate('MenuPartyCard',
+      navigation.navigate('MenuSupplies',
         { shiftId: id, section: target });
     } else if (target === 'contributions') {
       navigation.navigate('SignupContributions', { shiftId: id });
     } else if (target === 'invites') {
       if (canManage) navigation.navigate('ShiftManage', { shiftId: id });
-      else if (data.party_id) {
-        navigation.navigate('PartyDetail', { partyId: data.party_id });
-      } else {
-        navigation.navigate('MenuPartyCard',
-          { shiftId: id, section: 'menu' });
-      }
+      else if (isHost) void shareInvite(data);
+      else navigation.navigate('SignupPeople', { shiftId: id });
     } else if (target === 'delivery') {
       navigation.navigate('SignupDelivery', { shiftId: id });
     } else if (target === 'photos') {
       navigation.navigate('PhotoUpload', {
-        shiftId: id, partyId: data.party_id ?? undefined,
+        shiftId: id,
       });
     } else if (target === 'post') {
       if (canManage) {
@@ -172,7 +193,7 @@ export function SignupDetailScreen({ route }: {
         });
       } else {
         navigation.navigate('PhotoUpload', {
-          shiftId: id, partyId: data.party_id ?? undefined,
+          shiftId: id,
         });
       }
     }
@@ -243,6 +264,7 @@ export function SignupDetailScreen({ route }: {
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
       <Header s={s} />
+      {shareNote ? <Notice message={shareNote} /> : null}
       {next ? (
         <Button title={next.title}
           onPress={() => openSection(next!.section, s)} />
@@ -273,12 +295,12 @@ export function SignupDetailScreen({ route }: {
             ? 'Join the team to contribute'
             : 'No payment details yet'}
         onPress={() => openSection('contributions', s)} />
-      <ListRow icon="mail" title="Cook together & invites"
+      <ListRow icon="mail" title="Invites"
         subtitle={canManage
           ? 'Invite or assign families, share invitation link'
-          : s.party_id
-            ? 'Invite card, join asks, guest spots'
-            : 'Invite others to this Signup'}
+          : isHost
+            ? 'Share the invitation link; joining as contributor is instant'
+            : 'See who is on this Signup'}
         onPress={() => openSection('invites', s)} />
       <ListRow icon="car" title="Delivery"
         subtitle={s.delivery_family
@@ -368,10 +390,6 @@ export function SignupPeopleScreen({ route }: {
         <Button title="Invite / assign families"
           onPress={() => navigation.navigate('ShiftManage',
             { shiftId: s.primary_shift_id ?? s.id })} />
-      ) : s.party_id ? (
-        <Button title="Cook together & invites" variant="secondary"
-          onPress={() => navigation.navigate('PartyDetail',
-            { partyId: s.party_id! })} />
       ) : null}
     </Screen>
   );

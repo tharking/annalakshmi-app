@@ -201,40 +201,28 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
 
     def test_other_volunteer_never_sees_private_fields(self):
         # Parties/offers expose families only via PublicFamilySerializer.
-        party = CookingParty.objects.create(
+        CookingParty.objects.create(
             host_family=self.family, title="Cook", date=timezone.localdate() + timedelta(7),
             address="1 Private Ln")
         self.auth(self.other)
         resp = self.client.get("/api/v1/parties/")
         self.assertEqual(resp.status_code, 200)
-        row = [p for p in resp.data if p["id"] == str(party.id)][0]
-        self.assertIsNone(row["address"])  # not accepted yet
+        self.assertEqual(resp.data, [])  # cook-together folded
         blob = str(resp.data)
         for secret in ["@asha.example", "+14255550200", "1 Private Ln"]:
             self.assertNotIn(secret, blob)
 
-    def test_party_address_after_instant_join_and_join_counts(self):
-        join_program(self.family)
-        join_program(self.other.family_member.family)
+    def test_cook_together_join_removed(self):
         party = CookingParty.objects.create(
-            host_family=self.family, title="Cook", date=timezone.localdate() + timedelta(7),
+            host_family=self.family, title="Cook",
+            date=timezone.localdate() + timedelta(7),
             address="1 Private Ln")
         self.auth(self.other)
-        resp = self.client.post(f"/api/v1/parties/{party.id}/join-requests/",
-                                {"guest_count": 2}, format="json")
-        self.assertEqual(resp.status_code, 201)
-        join_id = resp.data["id"]
-        self.assertEqual(resp.data["status"], "accepted")
-        # No host approval step any more.
-        self.auth(self.user)
-        resp = self.client.post(f"/api/v1/join-requests/{join_id}/accept/", {}, format="json")
+        resp = self.client.post(
+            f"/api/v1/parties/{party.id}/join-requests/",
+            {"guest_count": 2}, format="json")
         self.assertEqual(resp.status_code, 410)
-        self.assertTrue(ServiceRecord.objects.filter(
-            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN).exists())
-        # Guest now sees the address.
-        self.auth(self.other)
-        row = self.client.get("/api/v1/parties/").data[0]
-        self.assertEqual(row["address"], "1 Private Ln")
+        self.assertEqual(resp.data["code"], "cook_together_removed")
 
     def test_minor_cannot_be_invited_and_optouts_forced_on(self):
         self.auth(self.user)

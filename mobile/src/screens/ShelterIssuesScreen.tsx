@@ -197,13 +197,13 @@ export function ShelterIssuesScreen() {
         }),
       });
     }
-    const needingMenu = coord?.party_host_pending?.parties_needing_menu ?? 0;
+    const needingMenu = coord?.signup_pending.signups_needing_menu ?? 0;
     if (needingMenu > 0) {
-      const firstMenu = (coord?.party_host_pending?.items ?? [])
+      const firstMenu = (coord?.signup_pending.items ?? [])
         .find((item) => item.needs_menu && item.shift_id);
       issues.push({
         key: 'menu',
-        label: `${needingMenu} cook-together `
+        label: `${needingMenu} hosted `
           + `${plural(needingMenu, 'Signup', 'Signups')} at `
           + `${shelter.name} without a menu`
           + (firstMenu ? ` · first ${formatDate(firstMenu.date)}` : ''),
@@ -214,17 +214,17 @@ export function ShelterIssuesScreen() {
           : () => navigation.navigate('Tabs', {
             screen: 'Shifts',
             params: {
-              filter: 'cook', role: 'together',
+              needs: 'needs_menu', when: 'upcoming',
               shelterId: String(shelter.id), resetAt: Date.now(),
             },
           }),
       });
     }
-    const needingPics = coord?.party_host_pending?.parties_needing_photos ?? 0;
+    const needingPics = coord?.signup_pending.signups_needing_photos ?? 0;
     if (needingPics > 0) {
       issues.push({
         key: 'pics',
-        label: `${needingPics} cook-together `
+        label: `${needingPics} hosted `
           + `${plural(needingPics, 'Signup', 'Signups')} at `
           + `${shelter.name} waiting for pics`,
         onPress: () => navigation.navigate('RecognitionQueue', {

@@ -2,7 +2,7 @@ import { API_BASE_URL, tokenStore } from './base';
 import { trackApiError, trackEvent } from '../utils/telemetry';
 import type {
   AccessSettings,
-  ActionLink, Award, ChannelConfig, ChannelTestResult, ClaimEvent,
+  Award, ChannelConfig, ChannelTestResult, ClaimEvent,
   ClaimEventAction, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
   FamilyJoinRequest, FamilyMember, FamilyMergeResult,
@@ -10,9 +10,9 @@ import type {
   IncomingFamilyJoinRequest,
   ImportConfirm, ImportPreview,
   HomeSummary, HostSubmitPrefill, NudgeResult, OrphanCleanupResult,
-  PartyContributor, Menu, MetaConnectChannel, MetaConnectSelectPayload,
+  Menu, MetaConnectChannel, MetaConnectSelectPayload,
   MetaConnectSelectResult, MetaConnectSession, MetaConnectStart,
-  MetaConnectStatus, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Party, Photo,
+  MetaConnectStatus, MyHistory, MyShelterMapping, Offer, OtpVerifyResponse, Photo,
   Program, ProgramMembership, ProgramSupervisor, Recognition,
   RecognitionPublishResult, RecordableOptInStatus, Replacement, RosterRow, Shelter,
   ShelterClosureResult,
@@ -649,10 +649,10 @@ export const api = {
   /** Months with a Signup matching the Signups filters (#79 pager). */
   shiftMonths: (programSlug?: string, query?: {
     needs?: string; mine?: string; shelter?: string; when?: string;
-    cook_together?: boolean; match?: 'all' | 'any';
+    has_host?: boolean; match?: 'all' | 'any';
   }) => request<{ months: string[] }>(
     `shifts/months/${qs({ program: programSlug, ...query,
-      cook_together: query?.cook_together ? 'true' : undefined })}`),
+      has_host: query?.has_host ? 'true' : undefined })}`),
   /** Generate upcoming Signups (all my shelters, or one shelter).
    * Also offers the soonest open Signup per shelter to the next
    * family, so callers confirm first. */
@@ -686,7 +686,7 @@ export const api = {
     request<Shift>(`shifts/${id}/assign/`,
       { method: 'POST',
         body: { family_id: familyId, role, group_nearby: groupNearby } }),
-  /** Prefill incl. accepted cook-together guest families. */
+  /** Prefill incl. contributor families. */
   hostSubmitPrefill: (id: Id) =>
     request<HostSubmitPrefill>(`shifts/${id}/host-submit/`),
   /** The one Ready/Waiting queue: counts + items, ready first.
@@ -804,25 +804,7 @@ export const api = {
   cancelReplacement: (id: Id) =>
     request<Replacement>(`replacements/${id}/cancel/`, { method: 'POST', body: {} }),
 
-  // --- Parties, menus, delivery, photos
-  parties: (programSlug?: string) => list<Party>(
-    `parties/${qs({ program: programSlug })}`),
-  party: (id: Id) => request<Party>(`parties/${id}/`),
-  /** Join a cook-together as contributor: instant, no host
-   * approval; the host address is shared after joining. */
-  joinPartyAsContributor: (id: Id, guestCount?: number, message?: string) =>
-    request<PartyContributor & { detail?: string }>(`parties/${id}/join-requests/`, {
-      method: 'POST',
-      body: {
-        ...(guestCount ? { guest_count: guestCount } : {}),
-        ...(message ? { message } : {}),
-      },
-    }),
-  partyActionLinks: (id: Id) => list<ActionLink>(`parties/${id}/action-links/`),
-  createPartyActionLink: (id: Id) =>
-    request<ActionLink>(`parties/${id}/action-links/`, { method: 'POST', body: {} }),
-  revokeActionLink: (id: Id) =>
-    request<unknown>(`action-links/${id}/revoke/`, { method: 'POST', body: {} }),
+  // --- Menus, delivery, photos
   /** Staging/local-only WhatsApp simulation links: mint (URL shown
    * once), list metadata, revoke. Backend 404s in production. */
   createSimulationLink: (body: SimulationLinkCreate) =>
@@ -858,17 +840,13 @@ export const api = {
   myDeliveryRuns: () => list<DeliveryRun>('delivery-runs/mine/'),
   updateDeliveryStatus: (id: Id, status: string) =>
     request<DeliveryRun>(`delivery-runs/${id}/status/`, { method: 'PATCH', body: { status } }),
-  photos: (query?: { party?: Id; shift?: Id; delivery_run?: Id }) =>
+  photos: (query?: { shift?: Id; delivery_run?: Id }) =>
     list<Photo>(`photos/${qs(query)}`),
   uploadPhoto: (formData: FormData) =>
     tracked(['photo_uploaded'], () =>
       request<Photo>('photos/', { method: 'POST', formData })),
   deletePhoto: (id: Id) =>
     request<unknown>(`photos/${id}/`, { method: 'DELETE' }),
-  /** Cancel a joined contributor spot (accepted rows only). */
-  cancelContributorSpot: (id: Id) =>
-    request<PartyContributor & { detail?: string }>(
-      `join-requests/${id}/withdraw/`, { method: 'POST', body: {} }),
   nudgeOffer: (id: Id) =>
     request<Offer & { detail?: string; blocked_reason?: string | null }>(
       `offers/${id}/nudge/`, { method: 'POST', body: {} }),

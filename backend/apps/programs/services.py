@@ -525,7 +525,6 @@ def program_roster(program, date_from=None, date_to=None, shelter_id=None,
             "shelter": {"id": str(shift.shelter_id), "name": shift.shelter.name},
             "cook_family": data["cook_family"],
             "delivery_family": data["delivery_family"],
-            "party_id": data["party_id"],
             "delivery_run_status": run.status if run else None,
         })
     return rows

@@ -23,7 +23,6 @@ from apps.programs.models import (
 from apps.shelters.models import CoordinatorAssignment, Shelter
 from apps.shifts.models import (
     CookingParty,
-    JoinRequest,
     Photo,
     ReplacementRequest,
     Shift,
@@ -254,42 +253,20 @@ class SimulationLinkTests(AnnalakshmiAPITestCase):
         self.assertIn("already confirmed",
                       self.public_get(raw).content.decode())
 
-    def test_party_decision_host_and_guest_view(self):
+    def test_party_decision_removed(self):
         party = CookingParty.objects.create(
             host_family=self.family_a, program=self.program,
             shift=self.shift, title="Cook together",
             date=self.shift.date)
-        join = JoinRequest.objects.create(
-            party=party, family=self.family_c, guest_count=2)
-        _data, guest_raw = self.mint(
-            {"kind": "party_decision", "party_id": str(party.id),
-             "family_id": str(self.family_c.id)})
-        page = self.public_get(guest_raw)
-        self.assertIn("pending", page.content.decode().lower())
-        _data, host_raw = self.mint(
-            {"kind": "party_decision", "party_id": str(party.id)})
-        page = self.public_get(host_raw)
-        body = page.content.decode()
-        self.assertIn("Gamma", body)  # first name only
-        self.assertNotIn("+14255552097", body)
-        # Host approval was removed: decision actions are 410 and
-        # the legacy pending row is untouched until cleanup.
-        resp = self.public_post(
-            host_raw, {"action": "accept_join", "join_id": str(join.id)})
-        self.assertEqual(resp.status_code, 410)
-        join.refresh_from_db()
-        self.assertEqual(join.status, JoinRequest.Status.PENDING)
-        resp = self.public_post(
-            guest_raw, {"action": "decline_join", "join_id": str(join.id)})
-        self.assertEqual(resp.status_code, 410)
+        resp = self.mint(
+            {"kind": "party_decision", "party_id": str(party.id)},
+            expect=410)
+        self.assertIn("Join as contributor", resp.data["detail"])
 
     def test_upload_pics(self):
-        party = CookingParty.objects.create(
-            host_family=self.family_a, program=self.program,
-            shift=self.shift, title="Cook together",
-            date=self.shift.date)
         _data, raw = self.mint(
-            {"kind": "upload_pics", "party_id": str(party.id)})
+            {"kind": "upload_pics", "shift_id": str(self.shift.id),
+             "family_id": str(self.family_a.id)})
         page = self.public_get(raw)
         self.assertIn("Upload picture", page.content.decode())
         self.assertIn("Caption (optional)", page.content.decode())
@@ -305,7 +282,7 @@ class SimulationLinkTests(AnnalakshmiAPITestCase):
                 "image": SimpleUploadedFile(
                     "cook.png", PNG_1PX, content_type="image/png")})
             self.assertEqual(resp.status_code, 302)
-        photo = Photo.objects.get(party=party)
+        photo = Photo.objects.get(shift=self.shift)
         self.assertTrue(photo.consent_confirmed)
         self.assertIn("Picture uploaded",
                       self.public_get(raw).content.decode())

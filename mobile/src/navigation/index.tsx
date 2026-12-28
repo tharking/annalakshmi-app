@@ -17,7 +17,7 @@ import { useAuth } from '../context/AuthContext';
 import { OtpVerifyScreen, PublicSignupScreen, SignInScreen } from '../screens/AuthScreens';
 import { AddMembersScreen, FamilyRegistrationScreen } from '../screens/OnboardingScreens';
 import {
-  HomeScreen, MenuPartyCardScreen, ProfilePrivacyScreen, ShiftsScreen,
+  HomeScreen, MenuSuppliesScreen, ProfilePrivacyScreen, ShiftsScreen,
 } from '../screens/MainScreens';
 import { ChannelSettingsScreen, ProgramSettingsScreen } from '../screens/ProgramScreens';
 import {
@@ -36,7 +36,7 @@ import {
 import { HistoryImportScreen } from '../screens/OrganizerToolsScreens';
 import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
-  PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
+  PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import {
   NotificationSettingsScreen, NotificationsScreen, openDeepLinkTarget, PushEducationModal,
@@ -96,7 +96,7 @@ const headerOptions = {
  * the same screen with one segment; it resolves to the default program.
  * The program + shelter are carried through sign-in into joining.
  * Phone-only volunteers never need these links or an account: they use
- * the secure WhatsApp action link for their party.
+ * the secure WhatsApp action link for their Signup.
  */
 const webOrigin = Platform.OS === 'web'
   ? (globalThis as { location?: { origin: string } }).location?.origin
@@ -122,7 +122,7 @@ const linking: LinkingOptions<ParamListBase> = {
 
 /**
  * Tabs follow the role(s) where the user serves: Manage is for
- * organizers. There is ONE Signups list — cook-together, open,
+ * organizers. There is ONE Signups list — open,
  * mine, substitutes and delivery are filters/detail inside it,
  * not separate tabs or lists. Tab labels: Home / Signups /
  * Manage / Profile.
@@ -503,14 +503,13 @@ export function RootNavigator() {
           <MainStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <MainStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group' }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
-          <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="SignupDetail" component={SignupDetailScreen} options={{ title: 'Signup' }} />
           <MainStack.Screen name="SignupPeople" component={SignupPeopleScreen} options={{ title: 'People & roles' }} />
           <MainStack.Screen name="SignupDelivery" component={SignupDeliveryScreen} options={{ title: 'Delivery' }} />
           <MainStack.Screen name="SignupContributions" component={SignupContributionsScreen} options={{ title: 'Contributions' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
           <MainStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notifications' }} />
-          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu & supplies' }} />
+          <MainStack.Screen name="MenuSupplies" component={MenuSuppliesScreen} options={{ title: 'Menu & supplies' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>

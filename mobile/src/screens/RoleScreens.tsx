@@ -767,7 +767,7 @@ export function VolunteersScreen({ route }: {
         ...(email.trim() ? { email: email.trim() } : {}),
       });
       setNotice(name.trim()
-        ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Signups and party links reach them on WhatsApp, no app needed.`
+        ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Signup links reach them on WhatsApp, no app needed.`
         : 'Family added.');
       setName(''); setPhone(''); setEmail('');
       await members.reload();
@@ -1550,7 +1550,7 @@ export function VolunteerDetailScreen(
           + 'may be offered automatically on WhatsApp, starting '
           + 'with the next open Signup. Nearby shelters that '
           + 'still need a family that Signup are grouped into '
-          + 'the same cooking party when they accept.\n'
+          + 'the same Signup when they accept.\n'
           + 'Families who have not served in the longest time '
           + 'are invited first. Invites expire in 3 days.\n'
           + 'Nothing is booked without their reply. You can turn '

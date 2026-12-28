@@ -111,12 +111,11 @@ class PhoneOnlyVolunteerTests(AnnalakshmiAPITestCase):
         self.assertIn("Invite Card", body)
         self.assertIn("A One", body)
         self.assertIn("9 Host Home Ln", body)  # host sees own address
-        self.assertIn("Guest", body)  # requester first name only
+        self.assertNotIn("Guest", body)  # no join queue anymore
         self.assertNotIn("+14255552011", body)
         resp = self.client.get(f"/party/{raw}/?download=1")
         self.assertIn("attachment", resp["Content-Disposition"])
-        # Host approval via link was removed (410); the legacy
-        # pending row is untouched until cleanup runs.
+        # Join approval via link is gone: contributor join is instant.
         resp = self.client.post(
             f"/party/{raw}/join-requests/{join.id}/accept/", {})
         self.assertEqual(resp.status_code, 410)
@@ -150,7 +149,7 @@ class PhoneOnlyVolunteerTests(AnnalakshmiAPITestCase):
                                           family=guest_family)
         self.assertEqual(self.client.post(
             f"/party/{raw}/join-requests/{join.id}/accept/", {}
-        ).status_code, 404)
+        ).status_code, 410)
         join.refresh_from_db()
         self.assertEqual(join.status, "pending")
         # Wrong scope: view-only token cannot upload or manage joins.

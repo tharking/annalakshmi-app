@@ -172,8 +172,8 @@ export interface HistoryRow {
 export const serviceKindLabel = (kind?: string): string => ({
   imported: 'Imported past service',
   cook_delivery: 'Cooked and delivered',
-  cooking_party_join: 'Joined a cooking party',
-  cooking_party_host: 'Hosted a cooking party',
+  cooking_party_join: 'Contributed to a Signup',
+  cooking_party_host: 'Hosted a Signup',
   cook: 'Cooked',
   delivery: 'Delivered',
   service: 'Served',

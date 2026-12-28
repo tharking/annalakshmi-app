@@ -245,38 +245,14 @@ Historical only: the waitlist was removed Dec 24, 2026. Rows are
 kept for history; no new entries are created and old endpoints
 return 410.
 
-### CookingParty
+### CookingParty (internal mirror, legacy)
 
-A group cooking together for a shift, hosted by a family.
-
-| Field | Notes |
-| --- | --- |
-| `shift`, `host_family` | One party per shift (initially) |
-| `menu` | FK to Menu |
-| `host_address` | **Private.** Shared only with the Signup team after a family joins; never in list/public payloads |
-| `capacity` | How many joiner families/spots |
-| `status` | `planned`, `confirmed`, `completed`, `cancelled` |
-| `party_card` | Generated shareable summary (date, shelter, menu, host first name) — no address |
-
-### PartyJoinRequest
-
-| Field | Notes |
-| --- | --- |
-| `party`, `family` | Requester |
-| `status` | See lifecycle below |
-| `message`, `requested_at`, `decided_at` | Join confirms instantly; no host decision |
-| `service_record` | Created on completion; joining counts as a service |
-
-### Menu
-
-Reusable menu library entries.
-
-| Field | Notes |
-| --- | --- |
-| `name`, `description`, `items` | What is cooked |
-| `serves`, `dietary_tags` | Portions; vegetarian/vegan/allergen notes |
-| `recipe_notes`, `shopping_list` | Practical help for the cooking family |
-| `created_by`, `is_active` | Provenance |
+Internal mirror row for a hosted Signup (host address/menu/total
+meals for grouped Signups and historical service records). Not a
+user-facing entity since Dec 28, 2026: joining is instant
+contributor, unlimited, no guest cap or host approval. Legacy
+accepted `JoinRequest` guests were converted to contributor
+`ShiftOffer` rows and pending asks closed by migration 0022.
 
 ### DeliveryRun
 
@@ -329,8 +305,8 @@ delivered. Thank-you level counts Signups served in 12 months.
 | Field | Notes |
 | --- | --- |
 | `family`, `shelter`, `date` | Who, where, when |
-| `kind` | `cook_delivery`, `party_join`, `imported` |
-| `source` | FK to Shift / PartyJoinRequest / ImportRow for audit |
+| `kind` | `cook_delivery`, `cooking_party_join`/`cooking_party_host` (historical), `imported` |
+| `source` | FK to Shift / historical party / ImportRow for audit |
 | `verified_by` | Coordinator who confirmed completion |
 
 ### Award
@@ -402,18 +378,9 @@ stateDiagram-v2
 ```
 
 Accepting (or choosing an alternate) assigns the shift, creates the
-cooking party + delivery run, and withdraws competing offers for that
+delivery run, and withdraws competing offers for that
 shift. Declining records the reason if given — it must not punish the
 family in future ranking beyond the documented fairness rules.
-
-### PartyJoinRequest
-
-```mermaid
-stateDiagram-v2
-    [*] --> accepted: joins instantly (address shared with team)
-    accepted --> completed: party happens (service counts)
-    accepted --> withdrawn: family cancels its join
-```
 
 ### DeliveryRun
 

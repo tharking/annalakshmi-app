@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 
 from apps.core.permissions import get_user_family, is_coordinator
 from apps.core.utils import photo_public_url
-from apps.programs.models import Program, ProgramMembership, get_default_program
+from apps.programs.models import Program, get_default_program
 from apps.programs.permissions import (
     can_access_program,
     can_coordinate_program,
@@ -23,18 +23,14 @@ from apps.shelters.models import Shelter
 
 from . import services
 from .models import (
-    CookingParty,
     DeliveryRun,
-    JoinRequest,
     MenuItem,
     ReplacementRequest,
     Shift,
     ShiftOffer,
 )
 from .serializers import (
-    CookingPartySerializer,
     DeliveryRunSerializer,
-    JoinRequestSerializer,
     MenuItemSerializer,
     PhotoSerializer,
     ShiftOfferSerializer,
@@ -438,7 +434,7 @@ class OfferActionView(APIView):
                 "alternates": ShiftSerializer(alternates, many=True,
                                               context={"request": request}).data,
                 "detail": "No problem. Here are 3 other Signups — pick one with "
-                          "choose another signup, or join a cooking party.",
+                          "choose another Signup, or join one as a contributor.",
             })
         if self.action == "choose-alternate":
             shift_id = request.data.get("shift_id")
@@ -511,167 +507,42 @@ class WaitlistGoneView(APIView):
     def _gone(self):
         return Response(
             {"detail": "The waitlist is no longer available. "
-                       "Pick an open signup or join a cooking party.",
+                       "Pick an open Signup or join one as a contributor.",
              "code": "waitlist_removed"}, status=410)
 
     get = post = delete = lambda self, request, *a, **k: self._gone()
 
 
 
-class PartyListCreateView(APIView):
-    serializer_class = CookingPartySerializer  # for OpenAPI schema
-    """GET/POST parties/ — cooking parties. Address hidden until joined."""
+class CookTogetherGoneView(APIView):
+    """Cook-together was folded into contributor (Kamal, Dec 28
+    2026): joining a hosted Signup is instant Join as contributor,
+    unlimited, with menu/supplies/payment/pics on the Signup.
+    Old party endpoints return 410; the parties list returns []
+    so older app builds render no party cards instead of erroring.
+    """
 
     permission_classes = [IsAuthenticated]
 
-    def get(self, request):
-        qs = CookingParty.objects.select_related(
-            "host_family", "program", "shift__shelter__program").prefetch_related(
-            "menu_items", "join_requests")
-        ids = user_program_ids(request.user)
-        if ids is not None:
-            from django.db.models import Q
-
-            qs = qs.filter(Q(program_id__in=ids)
-                           | Q(program__isnull=True,
-                               shift__shelter__program_id__in=ids))
-        if request.query_params.get("program"):
-            qs = qs.filter(program__slug=request.query_params["program"])
-        # Default list is joinable parties only: future (today counts)
-        # and open. Past/full/completed parties are history, not an
-        # invitation. Explicit ?from=/?status= or ?view=all overrides.
-        if request.query_params.get("view") != "all":
-            if request.query_params.get("from"):
-                try:
-                    qs = qs.filter(date__gte=date_cls.fromisoformat(
-                        request.query_params["from"]))
-                except ValueError:
-                    return Response(
-                        {"detail": "'from' must be YYYY-MM-DD."}, status=400)
-            else:
-                qs = qs.filter(date__gte=timezone.localdate())
-            if request.query_params.get("status"):
-                qs = qs.filter(status=request.query_params["status"])
-            else:
-                qs = qs.filter(status=CookingParty.Status.OPEN)
-        return Response(CookingPartySerializer(
-            qs.order_by("date", "start_time"), many=True,
-                                               context={"request": request}).data)
-
-    def post(self, request):
-        fam, err = _require_family(request)
-        if err:
-            return err
-        serializer = CookingPartySerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        program = None
-        if request.data.get("program_slug"):
-            program = get_object_or_404(Program, slug=request.data["program_slug"],
-                                        is_active=True)
-            if not can_access_program(request.user, program):
-                return Response({"detail": "Not your program."}, status=403)
-        if program is None:
-            membership = fam.program_memberships.filter(
-                status=ProgramMembership.Status.ACTIVE).first()
-            program = membership.program if membership else get_default_program()
-        # Hosting is a volunteer capability: explicit membership required
-        # (a supervisor/coordinator who is not a volunteer cannot host
-        # until they join as one).
-        if not ProgramMembership.objects.filter(
-                program=program, family=fam,
-                status=ProgramMembership.Status.ACTIVE).exists():
-            return Response(
-                {"detail": "Join Annalakshmi as a volunteer first to "
-                           "host a cooking party."}, status=403)
-        party = serializer.save(host_family=fam, program=program)
-        if party.shift_id and party.shift.is_linked:
-            # Parties live on the primary Signup.
-            party.shift = services.primary_of(party.shift)
-            party.total_meals = services.group_total_meals(party.shift)
-            party.save(update_fields=["shift", "total_meals",
-                                      "updated_at"])
-        menu_ids = request.data.get("menu_item_ids") or []
-        if menu_ids:
-            party.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
-        return Response(CookingPartySerializer(party, context={"request": request}).data,
-                        status=201)
-
-
-
-class PartyJoinRequestView(APIView):
-    """POST parties/{id}/join-requests/ — join as contributor,
-    confirmed instantly (no host approval). Creates an accepted
-    JoinRequest and, when the party has a Signup, a contributor
-    offer via confirm_self_signup. Host is notified the family
-    joined; the host address is shared with the team after
-    joining. Blocked 403; past/full (capacity or contributor cap
-    of 8) 409. Re-joining is idempotent (200)."""
-
-    serializer_class = JoinRequestSerializer  # for OpenAPI schema
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, party_id):
-        fam, err = _require_family(request)
-        if err:
-            return err
-        party = get_object_or_404(CookingParty, pk=party_id)
-        party_program = party.program or (
-            party.shift.shelter.program if party.shift_id else None)
-        if party_program is not None and not can_access_program(
-                request.user, party_program):
-            from django.http import Http404
-
-            raise Http404("Party not found.")
-        if party_program is not None and not ProgramMembership.objects.filter(
-                program=party_program, family=fam,
-                status=ProgramMembership.Status.ACTIVE).exists():
-            return Response(
-                {"detail": "Join Annalakshmi as a volunteer first."},
-                status=403)
-        from apps.programs.access import BLOCKED_CODE, BLOCKED_DETAIL, family_blocked
-
-        if party_program is not None and family_blocked(party_program, fam):
-            return Response({"detail": BLOCKED_DETAIL,
-                             "code": BLOCKED_CODE}, status=403)
-        try:
-            join, created = services.join_party_instantly(
-                party, fam,
-                guest_count=request.data.get("guest_count"),
-                message=request.data.get("message"),
-                actor=request.user)
-        except ValueError as exc:
-            code = getattr(exc, "code", "cannot_join")
-            status_code = 403 if code == BLOCKED_CODE else (
-                400 if code in ("invalid_guest_count", "party_host",
-                                "party_not_open", "join_closed")
-                else 409)
-            return Response({"detail": str(exc), "code": code},
-                            status=status_code)
-        detail = ("You are confirmed as a contributor. The host "
-                  "address is now visible to your family."
-                  if created else
-                  "You are already confirmed for this cooking "
-                  "group. The host address is visible to your "
-                  "family.")
-        return Response({**JoinRequestSerializer(join).data,
-                         "detail": detail},
-                        status=201 if created else 200)
-
-
-class JoinRequestActionView(APIView):
-    """POST join-requests/{id}/accept|decline/ — removed (410):
-    joining a cooking party confirms instantly, so the host does
-    not accept or decline anyone."""
-
-    serializer_class = JoinRequestSerializer  # for OpenAPI schema
-    permission_classes = [IsAuthenticated]
-    action = None
-
-    def post(self, request, join_id):
+    def _gone(self):
         return Response(
-            {"detail": "Host approval is no longer available. "
-                       "Joining a cooking party confirms instantly.",
-             "code": "party_join_approval_removed"}, status=410)
+            {"detail": "Cook-together is now Join as contributor "
+                       "on the Signup. No host approval is needed.",
+             "code": "cook_together_removed"}, status=410)
+
+    def get(self, request, *a, **k):
+        if not a and not k:
+            return Response([])
+        return self._gone()
+
+    post = put = patch = delete = lambda self, request, *a, **k: self._gone()
+
+
+
+
+
+
+
 
 class MenuListView(APIView):
     """Shared library + this program's items.
@@ -953,7 +824,7 @@ class PhotoCreateView(APIView):
 
 class SignupHostSubmitView(APIView):
     """GET shifts/<id>/host-submit/ — prefill for the form
-    (attendees from the cook-together party, meal from the menu,
+    (attendees from host + contributors, meal from the menu,
     meals from delivery/target; see services.host_submit_prefill).
     POST — host family (or organizer) confirms pics already
     uploaded + attendees/meal/meals. Waiting -> Ready for post.
@@ -1509,26 +1380,6 @@ class PhotoDetailView(APIView):
         return Response(status=204)
 
 
-class JoinRequestWithdrawView(APIView):
-    """POST join-requests/{id}/withdraw/ — guest family cancels
-    its own join; the host is notified."""
-    serializer_class = JoinRequestSerializer
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, join_id):
-        fam, err = _require_family(request)
-        if err:
-            return err
-        join = get_object_or_404(
-            JoinRequest.objects.select_related(
-                "party__host_family", "family"), pk=join_id, family=fam)
-        try:
-            services.withdraw_join_request(join)
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=400)
-        return Response({**JoinRequestSerializer(join).data,
-                         "detail": "Join cancelled. The host family "
-                                   "has been told."})
 
 
 class OrganizerOfferActionView(APIView):

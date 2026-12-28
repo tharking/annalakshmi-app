@@ -101,7 +101,7 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
     def test_no_filter_months_exclude_past_open(self):
         months = self.months()
         self.assertIn(month(self.past_mine.date), months)
-        self.assertIn(month(self.party_only.date), months)
+        self.assertNotIn(month(self.party_only.date), months)
         self.assertNotIn(month(self.past_open.date), months)
 
     def test_mine_months(self):
@@ -110,7 +110,7 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
         # A legacy pending application is not Mine any more.
         self.assertNotIn(month(self.future_open.date), months)
         self.assertIn(month(self.future_mine_delivery.date), months)
-        self.assertIn(month(self.party_joined.date), months)
+        self.assertNotIn(month(self.party_joined.date), months)
         # Contributor-only Signup is Mine too.
         self.assertIn(month(self.contributor_only.date), months)
         self.assertNotIn(month(self.past_other.date), months)
@@ -130,19 +130,20 @@ class Issue79MonthsTests(AnnalakshmiAPITestCase):
         self.assertIn(month(self.past_mine.date), either)
         self.assertIn(month(self.grouped.date), either)
 
-    def test_shelter_and_cook_together(self):
+    def test_shelter_and_has_host(self):
         self.assertEqual(
             self.months(f"&shelter={self.other_shelter.id}"),
             [month(self.grouped.date)])
-        together = self.months("&cook_together=true")
-        self.assertIn(month(self.future_hosted.date), together)
-        self.assertIn(month(self.party_only.date), together)
-        self.assertNotIn(month(self.future_open.date), together)
+        for query in ("&has_host=true", "&cook_together=true"):
+            together = self.months(query)
+            self.assertIn(month(self.future_hosted.date), together)
+            self.assertNotIn(month(self.party_only.date), together)
+            self.assertNotIn(month(self.future_open.date), together)
 
     def test_when_past_upcoming_months(self):
         upcoming = self.months("&when=upcoming")
         self.assertIn(month(self.future_open.date), upcoming)
-        self.assertIn(month(self.party_only.date), upcoming)
+        self.assertNotIn(month(self.party_only.date), upcoming)
         self.assertNotIn(month(self.past_mine.date), upcoming)
         past = self.months("&when=past")
         self.assertIn(month(self.past_mine.date), past)

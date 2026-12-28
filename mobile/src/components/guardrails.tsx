@@ -122,7 +122,7 @@ export function addDaysISO(dateISO: string, days: number): string {
   return localTodayISO(d);
 }
 
-/** Latest successful cooking party on or before today: a served
+/** Latest successful hosted Signup on or before today: a served
  * record that involved cooking (delivery-only does not count), or
  * a past accepted/completed Signup the family cooked for. */
 export function lastSuccessfulCookingPartyDate(input: {
@@ -172,7 +172,7 @@ export function eligibilityText(input: {
 }): string {
   const subject = input.subject ?? 'your family';
   const last = input.lastCookingPartyDate
-    ? ` Last successful cooking party: ${formatDate(input.lastCookingPartyDate)}.`
+    ? ` Last successful hosted Signup: ${formatDate(input.lastCookingPartyDate)}.`
     : '';
   void input.eligibleFrom;
   return `Eligible for auto-scheduling invites: families who have `

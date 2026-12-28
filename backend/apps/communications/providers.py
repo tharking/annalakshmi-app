@@ -53,7 +53,6 @@ TEMPLATE_SPECS = {
     # Approved Dec 26, 2026: approver first name, requester name;
     # buttons Approve / Decline.
     "family_join_request": (2, 2),
-    "party_join": (4, 0),
     "service_completed": (3, 0),
     # Invite-engine template (docs/whatsapp-templates.md): name,
     # meals, shelter(s), date, elapsed-service phrase; one static
@@ -87,7 +86,7 @@ CONFIG_GATED_KINDS = {
 # the family opt-in policy (optin.can_send_business_message).
 BUSINESS_KINDS = {
     "offer", "signup_invite", "confirmed", "reminder_1month",
-    "reminder_1week", "replacement", "party_join",
+    "reminder_1week", "replacement",
     "service_completed", "signup_update", "signup_pics_needed",
 }
 

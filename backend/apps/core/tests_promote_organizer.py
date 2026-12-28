@@ -19,7 +19,6 @@ from apps.programs.models import (
 from apps.shelters.models import CoordinatorAssignment, Shelter
 from apps.shifts.models import (
     CookingParty,
-    JoinRequest,
     Shift,
     ShiftOffer,
 )
@@ -148,7 +147,7 @@ class AccessSettingsTests(AnnalakshmiAPITestCase):
         resp = self.act("block", "+14255550902")
         self.assertEqual(resp.status_code, 200, resp.data)
 
-    def test_blocked_cannot_ask_join_or_be_assigned(self):
+    def test_blocked_cannot_join_or_be_assigned(self):
         self.block_family()
         auth(self.client, self.family_user)
         resp = self.client.post(
@@ -158,13 +157,14 @@ class AccessSettingsTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.data["code"], "number_blocked")
         host, _ = make_family("Host family", phone="+14255550905")
         join_program(host, self.program)
-        party = CookingParty.objects.create(
+        CookingParty.objects.create(
             host_family=host, program=self.program, shift=self.shift,
             title="Cooking party", date=self.shift.date)
         resp = self.client.post(
-            f"/api/v1/parties/{party.id}/join-requests/", {},
-            format="json")
+            f"/api/v1/shifts/{self.shift.id}/apply/",
+            {"role": "contributor"}, format="json")
         self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "number_blocked")
         auth(self.client, self.organizer)
         resp = self.client.post(
             f"/api/v1/shifts/{self.shift.id}/assign/",
@@ -217,29 +217,18 @@ class AccessSettingsTests(AnnalakshmiAPITestCase):
         self.assertFalse(ShiftOffer.objects.filter(
             family=self.family).exists())
 
-    def test_blocked_family_instant_join_refused(self):
-        host_user = make_user("+14255550905", "Host Parent")
-        host, _ = make_family("Host family", phone="+14255550905",
-                              user=host_user)
-        join_program(host, self.program)
-        party = CookingParty.objects.create(
-            host_family=host, program=self.program, shift=self.shift,
-            title="Cooking party", date=self.shift.date)
+    def test_blocked_contributor_assign_refused(self):
         self.block_family()
-        auth(self.client, self.family_user)
+        auth(self.client, self.organizer)
         resp = self.client.post(
-            f"/api/v1/parties/{party.id}/join-requests/", {},
+            f"/api/v1/shifts/{self.shift.id}/assign/",
+            {"family_id": str(self.family.id), "role": "contributor"},
             format="json")
-        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertIn(resp.status_code, (400, 403, 409), resp.data)
         self.assertIn("blocked", str(resp.data).lower())
-        self.assertFalse(JoinRequest.objects.filter(
-            party=party, family=self.family).exists())
-        # Host accept/decline endpoints are gone.
-        auth(self.client, host_user)
-        resp = self.client.post(
-            f"/api/v1/join-requests/{party.id}/accept/", {},
-            format="json")
-        self.assertEqual(resp.status_code, 410, resp.data)
+        self.assertFalse(ShiftOffer.objects.filter(
+            family=self.family, role="contributor",
+            status="accepted").exists())
 
     def test_blocked_can_still_sign_in_and_see_history(self):
         self.block_family()

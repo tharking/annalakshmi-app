@@ -11,7 +11,6 @@ export interface InviteShareBlurbInput {
   meals: number;
   hostOpen: boolean;
   deliveryOpen: boolean;
-  contributorOpen: boolean;
   url: string;
 }
 
@@ -35,21 +34,15 @@ const joinRoles = (roles: string[]): string => (
 
 export function inviteShareBlurb(input: InviteShareBlurbInput): string {
   const {
-    shelterName, date, meals, hostOpen, deliveryOpen,
-    contributorOpen, url,
+    shelterName, date, meals, hostOpen, deliveryOpen, url,
   } = input;
   const when = longDate(date);
   const mealWord = meals === 1 ? 'meal' : 'meals';
   const openRoles = [
     ...(hostOpen ? ['host'] : []),
-    ...(contributorOpen ? ['contributor'] : []),
+    'contributor',
     ...(deliveryOpen ? ['delivery'] : []),
   ];
-  if (!openRoles.length) {
-    return `Namaste! Host, contributor and delivery for `
-      + `${shelterName} on ${when} are covered. See other ways `
-      + `to help in Annalakshmi: ${url} — Sewa Seattle`;
-  }
   const ask = hostOpen
     ? `We need a host family to cook ${meals} ${mealWord} for `
       + `${shelterName} on ${when}.`

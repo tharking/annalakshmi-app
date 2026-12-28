@@ -25,7 +25,6 @@ interface InviteNav {
 }
 
 interface FilledInfo {
-  contributorOpen: boolean;
   alternates: {
     shift_id: string; date: string; shelter_name: string;
     open_roles: string[];
@@ -66,9 +65,7 @@ export function InviteLandingScreen(
   const openRoles = data?.open_roles ?? [];
   const choices = !data ? []
     : intent !== 'any' && openRoles.includes(intent) ? [intent]
-    : intent !== 'any' && openRoles.includes('contributor')
-      ? ['contributor']
-      : intent !== 'any' ? []
+    : intent !== 'any' ? ['contributor']
       : openRoles;
   useEffect(() => {
     if (choices.length && (!role || !choices.includes(role))) {
@@ -113,7 +110,6 @@ export function InviteLandingScreen(
       if (e instanceof ApiError && e.code === 'role_filled') {
         const body = (e.body ?? {}) as Record<string, unknown>;
         setFilled({
-          contributorOpen: Boolean(body.contributor_open),
           alternates: Array.isArray(body.alternates)
             ? body.alternates as FilledInfo['alternates'] : [],
         });
@@ -246,11 +242,9 @@ export function InviteLandingScreen(
       {filled ? (
         <Card>
           <Text style={typography.heading}>Other ways to help</Text>
-          {filled.contributorOpen ? (
-            <Button title="Join as contributor" disabled={busy}
-              loading={busy}
-              onPress={() => void accept('contributor')} />
-          ) : null}
+          <Button title="Join as contributor" disabled={busy}
+            loading={busy}
+            onPress={() => void accept('contributor')} />
           {filled.alternates.map((alt) => (
             <Pressable key={alt.shift_id}
               accessibilityRole="button"

@@ -381,7 +381,7 @@ class RedeemTests(Phase4Base):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(SignupInviteLink.objects.get().uses, 1)
 
-    def test_contributor_capacity_full_is_role_filled(self):
+    def test_contributor_unlimited_beyond_old_cap(self):
         for index in range(8):
             _user, family = self.make_member(
                 f"Helper{index}", f"+1425555013{index}")
@@ -392,10 +392,8 @@ class RedeemTests(Phase4Base):
         user, _family = self.make_member("Ninth", "+14255550140")
         token = self.create_link().data["token"]
         resp = self.redeem(token, user, role="contributor")
-        self.assertEqual(resp.status_code, 409, resp.data)
-        self.assertEqual(resp.data["code"], "role_filled")
-        self.assertFalse(resp.data["contributor_open"])
-        self.assertEqual(SignupInviteLink.objects.get().uses, 0)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(SignupInviteLink.objects.get().uses, 1)
 
     def test_expired_and_exhausted_links_refuse(self):
         user, _family = self.make_member("First", "+14255550141")

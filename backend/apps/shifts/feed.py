@@ -327,30 +327,6 @@ def emit_joined(shift, family, role, actor=None, occurred_at=None):
         occurred_at=occurred_at)
 
 
-def emit_party_joined(join, occurred_at=None):
-    party = join.party
-    shift = _primary(party.shift) if party.shift_id else None
-    program = party.program or _shift_program(shift)
-    if program is None:
-        return None
-    name = family_display(join.family)
-    host = family_display(party.host_family)
-    detail = _date_label(party.date)
-    if host:
-        detail += f" · hosted by {host}"
-    if shift is not None:
-        detail += f" · {shift.shelter.name}"
-    return emit_event(
-        program, FeedEvent.Kind.PARTY_JOINED,
-        f"{name} joined the cooking party", detail, shift=shift,
-        actor_family=join.family,
-        payload={"date": party.date.isoformat(),
-                 "shelter_name": shift.shelter.name if shift else "",
-                 "total_meals": _total_meals(shift) if shift else 0},
-        dedupe_key=f"party_joined:{join.id}",
-        occurred_at=occurred_at or join.responded_at)
-
-
 def emit_slot_reopened(shift, role, actor=None):
     """Neutral card: never names the family that left."""
     primary = _primary(shift)
@@ -543,7 +519,7 @@ def emit_photos(shift, photos, actor_family=None, actor_user=None,
             party.program if party else None)
     if program is None:
         return None
-    where = primary.shelter.name if primary else "the cooking party"
+    where = primary.shelter.name if primary else "your Signup"
     when = primary.date if primary else (party.date if party else None)
     actor_key = actor_family.id if actor_family else (
         actor_user.id if actor_user else "team")
@@ -1001,7 +977,6 @@ def backfill_feed(program):
         return 0
     from .models import (
         DeliveryRun,
-        JoinRequest,
         ShiftOffer,
         SupplyClaim,
     )
@@ -1039,18 +1014,6 @@ def backfill_feed(program):
             emit_joined(offer.shift, offer.family,
                         offer.accepted_role or offer.role,
                         occurred_at=occurred))
-
-    joins = (JoinRequest.objects.filter(
-        status=JoinRequest.Status.ACCEPTED,
-        party__date__gte=today - timedelta(days=90))
-        .filter(models_q_party_program(program))
-        .exclude(family__is_demo=True)
-        .select_related("party__program", "party__host_family",
-                        "party__shift__shelter__program", "family")
-        .order_by("-responded_at", "-created_at")[:40])
-    for join in joins:
-        add(join.responded_at or join.created_at,
-            lambda join=join: emit_party_joined(join))
 
     # Menu / supplies / contributions currently open.
     open_shifts = [s for s in shifts

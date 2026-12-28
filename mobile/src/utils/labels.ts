@@ -2,7 +2,7 @@
  * Plain-language glossary for Annalakshmi (UX audit §5).
  *
  * One term per concept, in the words volunteers use: Signup, serving,
- * cook together, join, swap. Internal scheduling words (shift, slot,
+ * contributor, join, swap. Internal scheduling words (shift, slot,
  * offer, application, claim, replacement, queue, roster, channel,
  * opt-in, attestation, trial batch, program) must not reach the UI.
  * Exception: organizer-only "Program settings" (Kamal-approved).
@@ -31,13 +31,10 @@ export const terms = {
   weCanCook: 'We can cook',
   weCanDeliver: 'We can deliver',
   weCanCookAndDeliver: 'We can cook and deliver',
-  // Cooking together, never a cooking party.
-  cookTogether: 'Cook together',
   hostFamily: 'Host family',
-  guestFamily: 'Guest family',
+  contributorFamily: 'Contributor family',
   joinAsContributor: 'Join as contributor',
-  contributorsWhoJoined: 'Contributors who joined',
-  menuAndInviteCard: 'Menu and invite card',
+  menuAndSupplies: 'Menu & supplies',
   delivery: 'Delivery',
   deliveringTheFood: 'Delivering the food',
   // People and places.
@@ -203,7 +200,7 @@ const ROLE_LABELS: Record<string, string> = {
   admin: terms.organizer,
   global_admin: terms.organizer,
   host: terms.hostFamily,
-  guest: terms.guestFamily,
+  guest: terms.contributorFamily,
   cook: 'Host',
   contributor: 'Contributor',
   delivery: 'Delivery',

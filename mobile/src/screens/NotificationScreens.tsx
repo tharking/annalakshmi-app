@@ -56,8 +56,8 @@ export function openDeepLinkTarget(
     navigation.navigate('Tabs', {
       screen: 'Shifts',
       params: {
-        filter: (params.filter as 'needs' | 'mine' | 'open' | 'cook')
-          ?? 'mine',
+        filter: (['needs','mine','open'].includes(String(params.filter))
+          ? params.filter as 'needs' | 'mine' | 'open' : 'mine'),
         // Exact Signup when the alert names one: month, expanded
         // highlighted card, not a filtered list to hunt through.
         ...(params.shift_id
