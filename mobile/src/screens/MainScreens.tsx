@@ -37,6 +37,7 @@ import {
   matchingMonthTarget, skipsMonth, stepCalendarMonth,
 } from '../utils/signupMonths';
 import { useShelters } from './OnboardingScreens';
+import { GenerateSignupsButton } from '../components/GenerateSundays';
 import {
   FamilyInviteShareCard, OnboardingResumeCard,
 } from './OnboardingWizardScreens';
@@ -1120,6 +1121,16 @@ export function ShiftsScreen({ route }: {
   const [sortKey, setSortKey] = useState<SortKey>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [plusOpen, setPlusOpen] = useState(false);
+  const [plusMode, setPlusMode] = useState<'menu' | 'add' | 'generate'>('menu');
+  const [addShelter, setAddShelter] = useState<Shelter | undefined>();
+  const [addDate, setAddDate] = useState('');
+  const [addMeals, setAddMeals] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [addNotice, setAddNotice] = useState<string | undefined>();
+  const [addError, setAddError] = useState<string | undefined>();
+  const organizerShelters = useAsync(
+    () => (slug && isOrganizer ? api.shelters(slug, true)
+      : Promise.resolve([] as Shelter[])), [slug, isOrganizer]);
   const [filterOpen, setFilterOpen] = useState(false);
   const [showCount, setShowCount] = useState(30);
   // Exact Signup landing (Sewa Feed View Signup): the card to
@@ -1544,6 +1555,26 @@ export function ShiftsScreen({ route }: {
       ) : null}
     </Pressable>
   );
+  const addSignup = async () => {
+    if (!addShelter) { setAddError('Pick a shelter first.'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(addDate.trim())) {
+      setAddError('Enter the Signup date as YYYY-MM-DD.'); return;
+    }
+    setAddBusy(true); setAddError(undefined); setAddNotice(undefined);
+    try {
+      const shift = await api.createShift({
+        shelter_id: addShelter.id, date: addDate.trim(),
+        ...(addMeals.trim() ? { meals_needed: Number(addMeals) } : {}),
+      });
+      const [y, m] = (shift.date ?? addDate.trim()).split('-').map(Number);
+      if (y && m) setMonth({ y, m: m - 1 });
+      setAddNotice(`Signup added for ${formatDate(shift.date ?? addDate.trim())} at ${addShelter.name}.`);
+      setAddDate(''); setAddMeals('');
+      await bundle.reload();
+    } catch (e) {
+      setAddError(e instanceof Error ? e.message : 'Could not add that Signup.');
+    } finally { setAddBusy(false); }
+  };
   const sheet = (open: boolean, close: () => void,
     title: string, children: React.ReactNode) => (
     <Modal visible={open} transparent animationType="slide"
@@ -1773,7 +1804,10 @@ export function ShiftsScreen({ route }: {
                   onPress={() => setShowCount(showCount + 30)} />
               ) : null}
             </>)}
-      {sheet(plusOpen, () => setPlusOpen(false), 'Add', (<>
+      {sheet(plusOpen, () => { setPlusOpen(false); setPlusMode('menu'); },
+        plusMode === 'add' ? 'Add a signup'
+          : plusMode === 'generate' ? 'Generate signups' : 'Add', (<>
+        {plusMode === 'menu' ? (<>
         {plusRow('Host a signup', 'Cook for an open Signup',
           () => {
             setPlusOpen(false);
@@ -1787,18 +1821,35 @@ export function ShiftsScreen({ route }: {
             setNeedsSel(['needs_delivery']);
           })}
         {isOrganizer ? (<>
-          {plusRow('Add a signup', 'Create one Signup in Manage',
-            () => {
-              setPlusOpen(false);
-              navigation.navigate('Tabs', { screen: 'Manage' });
-            })}
+          {plusRow('Add a signup', 'Create one Signup for a shelter',
+            () => setPlusMode('add'))}
           {plusRow('Generate signups',
-            'Next 12 weeks, in Manage',
-            () => {
-              setPlusOpen(false);
-              navigation.navigate('Tabs', { screen: 'Manage' });
-            })}
+            'Next 12 weeks for all shelters',
+            () => setPlusMode('generate'))}
         </>) : null}
+        </>) : plusMode === 'add' ? (<>
+          <ShelterPicker
+            shelters={(organizerShelters.data ?? []).filter(
+              (sh) => sh.is_active !== false && canManage(sh.id))}
+            selectedId={addShelter?.id}
+            onSelect={setAddShelter} />
+          <TextField required label="Date (YYYY-MM-DD)" value={addDate}
+            onChangeText={setAddDate} autoCapitalize="none"
+            placeholder="2026-12-27" />
+          <TextField label="Meals needed (optional, defaults to shelter)"
+            value={addMeals} onChangeText={setAddMeals}
+            keyboardType="number-pad" />
+          {addNotice ? <Notice message={addNotice} tone="success" /> : null}
+          {addError ? <Notice message={addError} tone="error" /> : null}
+          <Button title="Add Signup" loading={addBusy}
+            onPress={() => void addSignup()} />
+          <Button title="Back" variant="ghost"
+            onPress={() => setPlusMode('menu')} />
+        </>) : (<>
+          <GenerateSignupsButton onDone={() => bundle.reload()} />
+          <Button title="Back" variant="ghost"
+            onPress={() => setPlusMode('menu')} />
+        </>)}
       </>))}
       {sheet(filterOpen, () => setFilterOpen(false),
         'Filter & sort', (<>
@@ -2461,17 +2512,9 @@ export function ProfilePrivacyScreen() {
       ) : null}
       <TextLink title="Change phone number (WhatsApp verified)"
         onPress={() => navigation.navigate('PhoneChange')} />
-      {(isSupervisor || isCoordinator) ? (
-        <TextLink title="Manage shelters, Signups and volunteers"
-          onPress={() => navigation.navigate('Tabs', { screen: 'Manage' })} />
-      ) : null}
       {isSupervisor ? (<>
-        <TextLink title="Program settings"
-          onPress={() => navigation.navigate('ProgramSettings')} />
         <TextLink title="WhatsApp / Facebook / Instagram settings"
           onPress={() => navigation.navigate('ChannelSettings')} />
-        <TextLink title="Add a shelter (setup)"
-          onPress={() => navigation.navigate('ShelterEdit', {})} />
       </>) : null}
       <ReleaseCard />
       <TextLink danger title="Sign out" onPress={async () => {
