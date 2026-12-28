@@ -13,7 +13,9 @@ import {
 import { useAsync } from '../hooks/useAsync';
 import { useAuth } from '../context/AuthContext';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
-import type { MainStackParamList } from '../navigation/types';
+import type {
+  MainStackParamList, VolunteerFilter,
+} from '../navigation/types';
 import { colors, radius, shadow, spacing, typography } from '../theme';
 import {
   isPushRegistrationError, pushPermissionStep,
@@ -50,6 +52,10 @@ export function openDeepLinkTarget(
           ?? 'mine',
         resetAt: Date.now(),
       },
+    });
+  } else if (route === 'volunteers') {
+    navigation.navigate('Volunteers', {
+      filter: params.filter as VolunteerFilter | undefined,
     });
   } else if (route === 'family_profile') {
     navigation.navigate('FamilyProfile');
@@ -227,7 +233,9 @@ export function NotificationsScreen() {
             </View>
           ) : (
             <TextLink title={item.deep_link?.route === 'signups'
-              ? 'View Signup' : 'Open'}
+              ? 'View Signup'
+              : item.deep_link?.route === 'volunteers'
+                ? 'View volunteers' : 'Open'}
               onPress={() => void open(item)} />
           )}
         </Card>

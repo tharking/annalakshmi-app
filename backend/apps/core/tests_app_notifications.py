@@ -9,7 +9,11 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
-from apps.communications.app_notifications import fetch_push_receipts, send_push
+from apps.communications.app_notifications import (
+    _deep_link,
+    fetch_push_receipts,
+    send_push,
+)
 from apps.communications.inbound import handle_button_payload
 from apps.communications.models import (
     AppNotification,
@@ -77,6 +81,20 @@ class AppNotificationTests(AnnalakshmiAPITestCase):
         item = resp.data["notifications"][0]
         self.assertEqual(item["deep_link"]["route"], "signups")
         self.assertNotIn("payload", str(item))
+
+    def test_volunteer_cleanup_alerts_land_on_volunteers_filtered(self):
+        # Cleanup queues are Volunteers filters, like Signup alerts
+        # land on Signups filtered (Dec 28 2026).
+        for kind, ref in [("volunteer_claimed", ""),
+                          ("organizer_alert", "claim_event")]:
+            self.assertEqual(
+                _deep_link(kind, ref, "x"),
+                {"route": "volunteers",
+                 "params": {"filter": "matched_check"}})
+        # Signup organizer alerts still land on Signups Mine.
+        self.assertEqual(
+            _deep_link("organizer_alert", "shift", "x")["route"],
+            "signups")
 
     def test_otp_never_mirrored(self):
         send_whatsapp(

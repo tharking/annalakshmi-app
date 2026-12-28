@@ -1029,6 +1029,7 @@ export interface AttentionCounts {
   unfilled_14d: number;
   duplicate_reviews_open: number; auto_scheduling_requests: number;
   needs_name: number; inactive: number; claim_conflicts_open: number;
+  welcome_waiting?: number;
   total: number;
 }
 export interface HomeShelterQueue {

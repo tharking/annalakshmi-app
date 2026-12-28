@@ -120,6 +120,9 @@ def _actions_from_payload(payload):
 
 
 def _deep_link(kind, reference_type, reference_id):
+    if kind == "volunteer_claimed" or reference_type == "claim_event":
+        return {"route": "volunteers",
+                "params": {"filter": "matched_check"}}
     if kind in ("offer", "signup_invite", "invite_expired",
                 "reminder_1month", "reminder_1week",
                 "replacement"):
@@ -133,8 +136,6 @@ def _deep_link(kind, reference_type, reference_id):
     if kind in ("family_invite", "family_join", "family_join_request",
                 "family_join_decision"):
         return {"route": "family_profile", "params": {}}
-    if kind == "volunteer_claimed":
-        return {"route": "manage", "params": {}}
     if kind in ("intro", "phone_change", "account_update"):
         return {"route": "profile", "params": {}}
     return {"route": "notifications", "params": {}}

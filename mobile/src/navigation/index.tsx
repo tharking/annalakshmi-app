@@ -28,17 +28,12 @@ import {
 import {
   RecognitionQueueScreen, ShelterManageScreen, ShiftManageScreen,
 } from '../screens/CoordinatorScreens';
-import {
-  ClaimEventsScreen, DuplicateReviewsScreen, WhatsAppTrialBatchesScreen,
-} from '../screens/GuardrailScreens';
 import { SimulationLinksScreen } from '../screens/SimulationScreens';
 import { InviteLandingScreen } from '../screens/InviteLinkScreens';
 import {
   FamilyInviteLandingScreen, OnboardingWizardScreen,
 } from '../screens/OnboardingWizardScreens';
-import {
-  FamilyCleanupScreen, HistoryImportScreen,
-} from '../screens/OrganizerToolsScreens';
+import { HistoryImportScreen } from '../screens/OrganizerToolsScreens';
 import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
@@ -527,10 +522,6 @@ export function RootNavigator() {
           <MainStack.Screen name="VolunteerDetail" component={VolunteerDetailScreen} options={{ title: 'Volunteer' }} />
           <MainStack.Screen name="VolunteerImport" component={VolunteerImportScreen} options={{ title: 'Upload volunteers' }} />
           <MainStack.Screen name="HistoryImport" component={HistoryImportScreen} options={{ title: 'Import past meals' }} />
-          <MainStack.Screen name="FamilyCleanup" component={FamilyCleanupScreen} options={{ title: 'Family cleanup' }} />
-          <MainStack.Screen name="WhatsAppTrialBatches" component={WhatsAppTrialBatchesScreen} options={{ title: 'Welcome messages' }} />
-          <MainStack.Screen name="DuplicateReviews" component={DuplicateReviewsScreen} options={{ title: 'Same phone number twice' }} />
-          <MainStack.Screen name="ClaimEvents" component={ClaimEventsScreen} options={{ title: 'Matched records' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
           <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Signup' }} />
           <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts' }} />

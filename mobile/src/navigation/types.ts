@@ -3,6 +3,14 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { SignupFilter, SignupRoleFilter } from '../screens/MainScreens';
 import type { Id } from '../api/types';
 
+/** Volunteers list Show filters. Cleanup queues are filters on
+ * the one list (supervisor-only ones gated in the screen), the
+ * same pattern as Signups alerts landing filtered. */
+export type VolunteerFilter = 'needs_name' | 'inactive'
+  | 'auto_requested' | 'auto_on' | 'organizers'
+  | 'same_phone' | 'matched_check' | 'possible_duplicates'
+  | 'no_phone' | 'welcome_waiting' | 'welcome_stop'
+  | 'marked_cleanup';
 export type SignupParams = {
   programSlug?: string; shelterId?: string; shelterSlug?: string;
 };
@@ -51,16 +59,11 @@ export type MainStackParamList = {
   PhotoUpload: { partyId?: Id; shiftId?: Id };
   // Supervisor / coordinator
   ShelterEdit: { shelterId?: Id } | undefined;
-  Volunteers: { filter?: 'needs_name' | 'inactive'
-    | 'auto_requested' | 'auto_on' | 'organizers' } | undefined;
+  Volunteers: { filter?: VolunteerFilter } | undefined;
   VolunteerDetail: { familyId: Id };
   VolunteerImport: undefined;
   HistoryImport: undefined;
-  FamilyCleanup: undefined;
   // WhatsApp guardrails (supervisor)
-  WhatsAppTrialBatches: undefined;
-  DuplicateReviews: undefined;
-  ClaimEvents: undefined;
   ShelterManage: { shelterId: Id; shelterName?: string;
     /** Deep link to the exact section the work lives in. */
     section?: 'Signups' | 'asks to serve' | 'volunteers' | 'menus'
