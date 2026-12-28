@@ -891,3 +891,154 @@ class SignupInviteLinkRedemption(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.link_id} {self.outcome} {self.role}".strip()
+
+
+class FeedEvent(TimeStampedUUIDModel):
+    """One privacy-safe Sewa Feed activity card for a program.
+
+    ``headline``/``detail``/``payload`` are generated server-side from
+    an allowlist (see apps.shifts.feed): family display names, shelter
+    names, dates, meal totals and menu names only. Never payment
+    handles/amounts, phones/emails, addresses/ZIP, shelter
+    contact/notes, member/minor names, raw attendees/captions,
+    supply line keys/quantities, or free-text reasons.
+    """
+
+    class Kind(models.TextChoices):
+        SIGNUP_CREATED = "signup_created", "Signup created"
+        HOST_JOINED = "host_joined", "Host joined"
+        CONTRIBUTOR_JOINED = "contributor_joined", "Contributor joined"
+        DELIVERY_JOINED = "delivery_joined", "Delivery joined"
+        PARTY_JOINED = "party_joined", "Cooking party joined"
+        SLOT_REOPENED = "slot_reopened", "Slot reopened"
+        SHELTER_LINKED = "shelter_linked", "Shelter linked"
+        SHELTER_UNLINKED = "shelter_unlinked", "Shelter unlinked"
+        MENU_SET = "menu_set", "Menu set"
+        MENU_UPDATED = "menu_updated", "Menu updated"
+        SUPPLIES_OPENED = "supplies_opened", "Supplies opened"
+        CONTRIBUTIONS_OPENED = (
+            "contributions_opened", "Contributions opened")
+        SUPPLY_CLAIMED = "supply_claimed", "Supply claimed"
+        SUPPLY_CONTRIBUTED = "supply_contributed", "Supply contributed"
+        PHOTOS_UPLOADED = "photos_uploaded", "Photos uploaded"
+        DELIVERED = "delivered", "Delivered"
+        THANK_YOU_READY = "thank_you_ready", "Thank-you ready"
+        THANK_YOU_POSTED = "thank_you_posted", "Thank-you posted"
+
+    program = models.ForeignKey(
+        "programs.Program", on_delete=models.CASCADE,
+        related_name="feed_events")
+    # Primary Signup the card points at (null for party-only cards and
+    # after the Signup is deleted; the card text stands on its own).
+    shift = models.ForeignKey(
+        Shift, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="feed_events")
+    actor_family = models.ForeignKey(
+        "families.Family", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="feed_events")
+    actor_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="feed_events")
+    kind = models.CharField(max_length=30, choices=Kind.choices,
+                            db_index=True)
+    headline = models.CharField(max_length=240)
+    detail = models.CharField(max_length=500, blank=True)
+    payload = models.JSONField(default=dict, blank=True)
+    # Idempotency: one card per (program, dedupe_key) when set, so
+    # retries / grouped mirrors / backfill never duplicate a card.
+    dedupe_key = models.CharField(max_length=255, blank=True,
+                                  db_index=True)
+    # Coalescing: repeated activity (photos, supply claims, bulk
+    # generation) folds into the recent card with this key instead of
+    # flooding the feed; last_activity_at bumps it back to the top.
+    coalesce_key = models.CharField(max_length=255, blank=True,
+                                    db_index=True)
+    last_activity_at = models.DateTimeField(
+        default=timezone.now, db_index=True)
+    hidden_at = models.DateTimeField(null=True, blank=True,
+                                     db_index=True)
+    hidden_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="hidden_feed_events")
+    # Consented photos only; consent + Signup are rechecked on read,
+    # so revoking consent (or deleting the photo) removes it here.
+    photos = models.ManyToManyField(
+        Photo, blank=True, related_name="feed_events")
+
+    class Meta:
+        ordering = ["-last_activity_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["program", "hidden_at", "-last_activity_at", "-id"],
+                name="feed_program_activity_idx"),
+            models.Index(fields=["program", "coalesce_key",
+                                 "-last_activity_at"],
+                         name="feed_coalesce_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["program", "dedupe_key"],
+                condition=~models.Q(dedupe_key=""),
+                name="uniq_feed_dedupe_per_program"),
+        ]
+
+    def __str__(self):
+        return f"{self.kind}: {self.headline}"
+
+
+class FeedHeart(TimeStampedUUIDModel):
+    """One user's heart on a feed card (idempotent PUT/DELETE)."""
+
+    event = models.ForeignKey(
+        FeedEvent, on_delete=models.CASCADE, related_name="hearts")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="feed_hearts")
+    family = models.ForeignKey(
+        "families.Family", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="feed_hearts")
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["event", "user"],
+                                    name="uniq_feed_heart_per_user"),
+        ]
+        indexes = [
+            models.Index(fields=["event", "-created_at", "-id"],
+                         name="feed_heart_cursor_idx"),
+        ]
+
+    def __str__(self):
+        return f"heart {self.event_id} by {self.user_id}"
+
+
+class FeedComment(TimeStampedUUIDModel):
+    """A comment on a feed card. Soft-deleted (author or organizer)
+    so counts/previews simply exclude deleted rows."""
+
+    event = models.ForeignKey(
+        FeedEvent, on_delete=models.CASCADE, related_name="comments")
+    author_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="feed_comments")
+    author_family = models.ForeignKey(
+        "families.Family", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="feed_comments")
+    body = models.TextField(max_length=1000)
+    deleted_at = models.DateTimeField(null=True, blank=True,
+                                      db_index=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="deleted_feed_comments")
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["event", "deleted_at", "created_at",
+                                 "id"],
+                         name="feed_comment_cursor_idx"),
+        ]
+
+    def __str__(self):
+        return f"comment {self.id} on {self.event_id}"

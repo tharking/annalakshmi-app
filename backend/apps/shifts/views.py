@@ -937,6 +937,12 @@ class PhotoCreateView(APIView):
             return Response({"detail": "Confirm everyone pictured consented "
                                        "(consent_confirmed=true)."}, status=400)
         photo = serializer.save(uploaded_by=request.user)
+        from . import feed
+
+        feed.emit_photos(
+            serializer.validated_data.get("shift"), [photo],
+            actor_family=get_user_family(request.user),
+            actor_user=request.user, party=party, program=program)
         services.notify_photo_uploaded(
             serializer.validated_data.get("shift"), request.user)
         return Response(PhotoSerializer(
@@ -1016,14 +1022,22 @@ class SignupHostSubmitView(APIView):
         from .models import Photo
         consent = str(request.data.get("consent_confirmed", "")).lower() in (
             "true", "1", "yes")
+        uploaded = []
         for image in request.FILES.getlist("image"):
             if not consent:
                 return Response(
                     {"detail": "Confirm everyone pictured consented."},
                     status=400)
-            Photo.objects.create(
+            uploaded.append(Photo.objects.create(
                 uploaded_by=request.user, shift=shift, image=image,
-                consent_confirmed=True)
+                consent_confirmed=True))
+        if uploaded:
+            from . import feed
+
+            feed.emit_photos(
+                shift, uploaded,
+                actor_family=get_user_family(request.user),
+                actor_user=request.user)
         try:
             services.submit_host_details(
                 shift, request.user,
@@ -1124,6 +1138,8 @@ class SignupMenuView(APIView):
                 {"detail": "That Signup has passed; confirm the meal "
                            "prepared instead of choosing a menu."},
                 status=409)
+        before_names = [m.name for m in shift.menu_items.all()]
+        before_mode = shift.menu_mode
         menu_mode = request.data.get("menu_mode")
         if menu_mode is not None:
             if menu_mode not in ("unset", "in_app", "outside_app"):
@@ -1143,6 +1159,11 @@ class SignupMenuView(APIView):
                     "the host will plan the menu outside the app."
                     if menu_mode == "outside_app" else
                     "the menu choice was reset.")
+                from . import feed
+
+                feed.emit_menu(shift, actor=request.user,
+                               before_names=before_names,
+                               before_mode=before_mode)
                 return Response(ShiftSerializer(
                     shift, context={"request": request}).data)
             if menu_mode == "in_app" and not (
@@ -1160,6 +1181,11 @@ class SignupMenuView(APIView):
                     shift, request.user,
                     f"menu is {names}." if names else
                     "the menu will be planned in the app.")
+                from . import feed
+
+                feed.emit_menu(shift, actor=request.user,
+                               before_names=before_names,
+                               before_mode=before_mode)
                 return Response(ShiftSerializer(
                     shift, context={"request": request}).data)
         ids = request.data.get("menu_item_ids") or []
@@ -1208,6 +1234,13 @@ class SignupMenuView(APIView):
         services.notify_menu_changed(
             shift, request.user,
             "menu is " + ", ".join(m.name for m in items) + ".")
+        from . import feed
+
+        feed.emit_menu(shift, actor=request.user,
+                       before_names=before_names,
+                       before_mode=before_mode)
+        feed.maybe_emit_contributions_opened(shift,
+                                             actor=request.user)
         return Response(ShiftSerializer(
             shift, context={"request": request}).data)
 
@@ -1259,6 +1292,7 @@ class SignupSupplyClaimsView(APIView):
         quantity = " ".join(str(
             request.data.get("quantity")
             or request.data.get("quantity_text") or "").split())[:120]
+        created_claim = False
         with transaction.atomic():
             claim = (SupplyClaim.objects.select_for_update()
                      .filter(shift=shift, line_key=line_key, family=fam,
@@ -1267,9 +1301,14 @@ class SignupSupplyClaimsView(APIView):
                 claim = SupplyClaim.objects.create(
                     shift=shift, line_key=line_key, family=fam,
                     quantity_text=quantity)
+                created_claim = True
             else:
                 claim.quantity_text = quantity
                 claim.save(update_fields=["quantity_text", "updated_at"])
+        if created_claim:
+            from . import feed
+
+            feed.emit_supply(shift, fam, actor=request.user)
         line_label = next(
             (line["label"] for line in
              services.supplies_checklist(shift)
@@ -1310,6 +1349,7 @@ class SignupSupplyClaimActionView(APIView):
                            "an organizer can change this claim."},
                 status=403)
         action = str(request.data.get("action") or "")
+        was_brought = claim.status == SupplyClaim.Status.BROUGHT
         if action == "release":
             claim.status = SupplyClaim.Status.RELEASED
             claim.released_at = timezone.now()
@@ -1331,6 +1371,11 @@ class SignupSupplyClaimActionView(APIView):
             return Response(
                 {"detail": "action must be release, brought, or claimed."},
                 status=400)
+        if action == "brought" and not was_brought:
+            from . import feed
+
+            feed.emit_supply(shift, claim.family,
+                             actor=request.user, contributed=True)
         verbs = {"release": "released their claim on",
                  "brought": "marked as brought",
                  "claimed": "claimed again"}

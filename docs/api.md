@@ -608,3 +608,44 @@ open conflict instead of spamming new ones.
   exists; `/healthz/` stays the live health probe.
 - Retention: `python manage.py cleanup_telemetry` deletes
   telemetry older than 90 days; run daily from cron.
+
+## Sewa Feed (program activity)
+
+All program activity as privacy-safe cards, newest activity first.
+Access: signed in **and** an actual role in the named program
+(volunteer membership, shelter coordinator, program supervisor, or
+global admin). There is no default-program fallback: no role,
+another program, or an unknown slug are all `404`. Blocked
+numbers/families can read but every write is `403`
+(`code: number_blocked`).
+
+| Call | Who | Notes |
+| --- | --- | --- |
+| `GET /programs/<slug>/feed/?cursor=&page_size=` | program role | `{results, next_cursor}`; keyset cursor on `last_activity_at`/`id`, `page_size` default 20, max 50. First fetch lazily backfills recent safe activity (capped, idempotent) when the program has no cards yet |
+| `GET /programs/<slug>/feed/<id>/` | program role | One card |
+| `PUT` / `DELETE /programs/<slug>/feed/<id>/heart/` | program role, not blocked | Idempotent; returns the updated card |
+| `GET /programs/<slug>/feed/<id>/hearts/?cursor=` | program role | `{results: [{name, family_name, avatar_url}], next_cursor}` |
+| `GET /programs/<slug>/feed/<id>/comments/?cursor=` | program role | `{results, next_cursor}`, oldest first |
+| `POST /programs/<slug>/feed/<id>/comments/` `{body}` | program role, not blocked | `201` comment; max 1000 chars; phone numbers, emails and links are refused `400` |
+| `DELETE /programs/<slug>/feed/<id>/comments/<comment_id>/` | author or organizer | `204`, soft delete |
+| `POST /programs/<slug>/feed/<id>/hide/` | organizer | Hides the card for everyone; idempotent |
+
+Card: `{id, kind, headline, detail, created_at, last_activity_at,
+actor: {family_name, avatar_url}, signup: {shift_id, date,
+shelter_name, linked_shelter_names, total_meals} | null,
+photos: [{id, url}], heart_count, hearted_by_me,
+hearts_preview: [{name, family_name, avatar_url}], comment_count,
+comments_preview: [comment], can_heart, can_comment, can_hide}`.
+Comment: `{id, body, created_at, author: {name, family_name,
+avatar_url, is_organizer}, can_delete}`. Names are family display
+names only. Kinds: `signup_created` (bulk generation coalesced per
+shelter/call), `host_joined`, `contributor_joined`,
+`delivery_joined`, `party_joined`, `slot_reopened` (neutral, never
+names the family that left), `shelter_linked`, `shelter_unlinked`,
+`menu_set`, `menu_updated`, `supplies_opened`,
+`contributions_opened` (host + payment handles on file; handles
+never appear), `supply_claimed` / `supply_contributed` (coalesced),
+`photos_uploaded` (coalesced, consented only, consent rechecked on
+read), `delivered`, `thank_you_ready`, `thank_you_posted` (the
+posted/completed transition). Emission is best-effort inside a
+savepoint and suppressed for simulation links and seed/demo runs.

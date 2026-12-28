@@ -531,7 +531,15 @@ export function CheckboxRow({ label, description, value, onChange, disabled }: {
 }
 
 /** Shared loading / empty / error states so every screen behaves the same. */
-export function Loading() { return <View style={styles.state}><ActivityIndicator color={colors.purple} size="large" /></View>; }
+export function Loading({ label }: { label?: string } = {}) {
+  return (
+    <View style={styles.state} accessibilityRole="progressbar"
+      accessibilityLabel={label ?? 'Loading'}>
+      <ActivityIndicator color={colors.purple} size="large" />
+      {label ? <Text style={typography.small}>{label}</Text> : null}
+    </View>
+  );
+}
 /** Empty state always names the next action: pass actionTitle +
  * onAction for the one next step (or a message that says
  * exactly what to do next when the action is already on screen). */

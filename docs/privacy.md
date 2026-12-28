@@ -203,6 +203,31 @@ change nothing.
 - Webhook signatures verified; admin accounts use strong, unique
   credentials with 2FA where the platform supports it.
 
+## Sewa Feed
+
+- The feed is program-internal: only a signed-in volunteer member,
+  coordinator, supervisor, or global admin **of that program** can
+  read it. There is no default-program fallback, and cross-program
+  cards are indistinguishable from missing ones (`404`). Blocked
+  numbers/families are read-only.
+- Cards are generated server-side from an allowlist: family display
+  name, shelter names, dates, meal totals, menu names and counts.
+  Never payment handles or amounts (a "contributions opened" card
+  names the host family only), phones/emails, home or shelter
+  addresses/ZIP, shelter contact/notes, member or minor names, raw
+  attendees or photo captions, supply line keys/quantities, or
+  free-text decline/replacement reasons. A reopened slot card is
+  neutral and never names the family that left.
+- Photos appear only when consent was confirmed, and consent plus
+  Signup belonging are rechecked on every read, so withdrawing
+  consent or deleting a photo removes it from the feed.
+- Hearts/comments show family display names (and an adult's
+  uploaded profile picture when present). Comments refuse phone
+  numbers, email addresses and links; authors can delete their own
+  comments, organizers can delete any comment or hide a card.
+- Simulation links and seed/demo activity never emit feed cards,
+  and demo families are excluded from backfill.
+
 ## Contributor rules
 
 These repeat [CONTRIBUTING.md](../CONTRIBUTING.md) because they matter:

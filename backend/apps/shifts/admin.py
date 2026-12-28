@@ -3,6 +3,9 @@ from django.contrib import admin
 from .models import (
     CookingParty,
     DeliveryRun,
+    FeedComment,
+    FeedEvent,
+    FeedHeart,
     JoinRequest,
     MenuItem,
     Photo,
@@ -111,3 +114,22 @@ class SignupInviteLinkRedemptionAdmin(admin.ModelAdmin):
     list_display = ["link", "family", "role", "outcome",
                     "joined_program", "created_at"]
     list_filter = ["outcome"]
+
+
+@admin.register(FeedEvent)
+class FeedEventAdmin(admin.ModelAdmin):
+    list_display = ["kind", "headline", "program", "shift",
+                    "last_activity_at", "hidden_at"]
+    list_filter = ["kind", "program"]
+    readonly_fields = ["payload", "dedupe_key", "coalesce_key"]
+
+
+@admin.register(FeedHeart)
+class FeedHeartAdmin(admin.ModelAdmin):
+    list_display = ["event", "user", "family", "created_at"]
+
+
+@admin.register(FeedComment)
+class FeedCommentAdmin(admin.ModelAdmin):
+    list_display = ["event", "author_user", "author_family",
+                    "created_at", "deleted_at"]

@@ -99,6 +99,7 @@ class ShiftSerializer(serializers.ModelSerializer):
     delivery_details = serializers.SerializerMethodField()
     contributors = serializers.SerializerMethodField()
     contributor_count = serializers.SerializerMethodField()
+    contributor_family_ids = serializers.SerializerMethodField()
     menu_mode = serializers.SerializerMethodField()
     supply_claims = serializers.SerializerMethodField()
     payment_handles = serializers.SerializerMethodField()
@@ -124,6 +125,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "is_linked", "linked_shifts", "group_basis", "group",
                   "pending_applications", "delivery_details",
                   "contributors", "contributor_count",
+                  "contributor_family_ids",
                   "photo_thumbnails",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
@@ -445,6 +447,14 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_contributor_count(self, obj) -> int:
         return len(self._contributors(obj))
+
+    def get_contributor_family_ids(self, obj) -> list:
+        # Family ids only (no names/phones): lets the app's Mine
+        # filter include contributor-only Signups (#79 follow-up).
+        from .services import contributor_families
+
+        return [str(fam.pk)
+                for fam in contributor_families(self._primary(obj))]
 
     def get_post_caption(self, obj) -> str | None:
         if obj.lifecycle_stage not in ("ready_for_post", "completed"):

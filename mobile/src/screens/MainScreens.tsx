@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Image, Modal, PixelRatio, Pressable, ScrollView, Text, View,
+  ActivityIndicator, Image, Modal, PixelRatio, Pressable,
+  ScrollView, Text, View,
   useWindowDimensions,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -1213,16 +1214,36 @@ export function ShiftsScreen({ route }: {
   const nextTarget = matchingMonths
     ? matchingMonthTarget(matchingMonths, month, 1) : undefined;
   const monthsFailed = Boolean(monthsState.error) && !matchingMonths;
+  // A tap while the matching-months fetch is still in flight (or
+  // after it failed) must not be a dead arrow: queue the step,
+  // refetch, and apply it to the nearest matching month when the
+  // list lands. Calendar stepping is only the last resort after a
+  // failed refetch, so Sep + Mine + next lands on Dec, not Oct.
+  const [pendingStep, setPendingStep] = useState<-1 | 1 | null>(null);
   const stepMonth = (delta: -1 | 1) => {
     if (matchingMonths) {
       const target = delta < 0 ? prevTarget : nextTarget;
       if (target) setMonth(target);
-    } else if (monthsFailed) {
-      setMonth(stepCalendarMonth(month, delta));
+    } else {
+      setPendingStep(delta);
+      void monthsState.reload();
     }
   };
-  const prevDisabled = matchingMonths ? !prevTarget : !monthsFailed;
-  const nextDisabled = matchingMonths ? !nextTarget : !monthsFailed;
+  useEffect(() => {
+    if (!pendingStep) return;
+    if (matchingMonths) {
+      const target = matchingMonthTarget(
+        matchingMonths, month, pendingStep);
+      setPendingStep(null);
+      if (target) setMonth(target);
+    } else if (monthsFailed && !monthsState.refreshing) {
+      setPendingStep(null);
+      setMonth(stepCalendarMonth(month, pendingStep));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStep, matchingMonths, monthsFailed, monthsState.refreshing]);
+  const prevDisabled = matchingMonths ? !prevTarget : false;
+  const nextDisabled = matchingMonths ? !nextTarget : false;
   const monthLabel = (t: { y: number; m: number }) =>
     `${MONTH_NAMES[t.m]} ${t.y}`;
   const skipCaption = matchingMonths
@@ -1263,6 +1284,12 @@ export function ShiftsScreen({ route }: {
         .filter((s) => String(s.date).startsWith(monthKey))
       : [];
     return {
+      // Tag the payload with the month it was fetched for. On a
+      // month change useAsync keeps the previous month's data
+      // until the fetch lands; without the tag the new month
+      // filters that stale data to zero and flashes
+      // "No Signups" before the real list arrives (Kamal).
+      monthKey,
       shifts: [...shifts, ...fetched],
       parties: pick<Party[]>(0, []),
       offers: pick<Offer[]>(1, []),
@@ -1273,6 +1300,14 @@ export function ShiftsScreen({ route }: {
     };
   }, [slug, hasFamily, monthKey], { pollMs: LIST_POLL_MS });
   const data = bundle.data;
+  const bundleStale = !data || data.monthKey !== monthKey;
+  const showListLoading = bundle.loading
+    || (bundleStale && !bundle.error);
+  // Filters apply to the loaded month instantly, but the
+  // matching-months list behind the arrows refetches; say so
+  // instead of silently updating the pager a moment later.
+  const filtersUpdating = monthsState.data?.key !== monthsKey
+    && !monthsState.error;
   // One card per grouped Signup: linked shifts never list separately.
   const sorted = [...new Map(
     (data?.shifts ?? []).map((s) => [String(s.id), s] as const)).values()]
@@ -1336,6 +1371,8 @@ export function ShiftsScreen({ route }: {
     || (id !== undefined && (coordinatorShelterIds.includes(String(id))
       || organizerShelterIds.includes(String(id))));
   const isMineState = (s: Shift) => mine(s)
+    || Boolean(user?.family_id && (s.contributor_family_ids ?? [])
+      .map(String).includes(String(user.family_id)))
     || Boolean(extrasFor(s).application)
     || extrasFor(s).offer?.status === 'offered'
     || Boolean(extrasFor(s).replacement?.is_mine)
@@ -1612,7 +1649,19 @@ export function ShiftsScreen({ route }: {
         </View>
       </>) : null}
       {targetError ? <Notice message={targetError} tone="error" /> : null}
-      {!bundle.loading && !bundle.error ? (
+      {filtersUpdating && !showListLoading ? (
+        <View accessibilityRole="progressbar"
+          accessibilityLabel="Updating matching months"
+          style={{ flexDirection: 'row', alignItems: 'center',
+            gap: layout.gap }}>
+          <ActivityIndicator color={colors.purple} size="small" />
+          <Text style={{ fontFamily: fonts.regular,
+            color: colors.muted, fontSize: layout.small }}>
+            Updating matching months…
+          </Text>
+        </View>
+      ) : null}
+      {!showListLoading && !bundle.error ? (
         <ResultCount>
           {visible.length + visibleParties.length}{' '}
           {visible.length + visibleParties.length === 1 ? 'Signup' : 'Signups'}{' '}
@@ -1620,7 +1669,10 @@ export function ShiftsScreen({ route }: {
           {appliedCount ? ' matching filters' : ''}
         </ResultCount>
       ) : null}
-      {bundle.loading ? <Loading />
+      {showListLoading ? (
+        <Loading label={'Loading Signups for '
+          + `${MONTH_NAMES[month.m]} ${month.y}…`} />
+      )
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
           ? (

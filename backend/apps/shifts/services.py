@@ -410,6 +410,10 @@ def generate_shifts(shelter, weeks=12, start=None):
             defaults={"meals_needed": shelter.meals_needed})
         if was_created:
             created.append(shift)
+    if created:
+        from . import feed
+
+        feed.emit_signup_created(created[0], shifts=created)
     return created
 
 
@@ -899,6 +903,9 @@ def complete_delivery(run, meals=None, organizer_override=False,
         actor=actor, shelters=[g.shelter for g in grouped],
         reference_type="delivery_run", reference_id=primary.id,
         dedupe_prefix=f"delivery_completed_org:{primary.id}")
+    from . import feed
+
+    feed.emit_delivered(run, actor=actor)
     return run
 
 
@@ -2305,6 +2312,10 @@ def unlink_linked_shift(shift, actor=None, note=""):
             program=primary.shelter.program,
             template_kind="signup_update", shift=new_primary,
             reference_type="shift_unlinked")
+    from . import feed
+
+    feed.emit_shelter_unlinked(shift, new_primary, actor=actor,
+                               host=host)
     return {
         "unlinked_shift_id": str(shift.id),
         "unlinked_shelter_id": str(shift.shelter_id),
@@ -2542,6 +2553,10 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
             + group_summary_text(primary),
             reference_id=primary.id, program=primary.shelter.program,
             template_kind="signup_update", shift=primary)
+    from . import feed
+
+    feed.emit_shelter_linked(primary, linked, family=family,
+                             actor=actor)
     return linked
 
 
@@ -2573,6 +2588,10 @@ def ensure_default_menu(primary):
         items = [by_name[n] for n in DEFAULT_MENU_NAMES if n in by_name]
     if items:
         primary.menu_items.set(items)
+        from . import feed
+
+        feed.emit_menu(primary, before_names=[],
+                       before_mode="in_app")
     return items
 
 
@@ -2825,6 +2844,41 @@ def _assign_family(shift, family, role, actor=None, notify=True,
 
 
 
+def _family_slots(primary, family):
+    slots = set()
+    for offer in accepted_offers(primary):
+        if offer.family_id != family.id:
+            continue
+        if offer.role == ShiftOffer.Role.CONTRIBUTOR:
+            slots.add("contributor")
+        for slot in SLOTS:
+            if role_covers(offer.role, slot):
+                slots.add(slot)
+    return slots
+
+
+def _emit_assignment_feed(primary, family, slots_before, actor=None):
+    """One joined card per newly covered slot (grouped mirrors in
+    _assign_family never emit). Retries cover no new slot: silent."""
+    from . import feed
+
+    slots_after = _family_slots(primary, family)
+    new = slots_after - slots_before
+    if "cook" in new:
+        role = (ShiftOffer.Role.COOK_DELIVERY
+                if "delivery" in slots_after
+                else ShiftOffer.Role.COOK)
+        feed.emit_joined(primary, family, role, actor=actor)
+    elif "delivery" in new:
+        feed.emit_joined(primary, family, ShiftOffer.Role.DELIVERY,
+                         actor=actor)
+    elif "contributor" in new and not slots_before:
+        feed.emit_joined(primary, family,
+                         ShiftOffer.Role.CONTRIBUTOR, actor=actor)
+    if "cook" in slots_after:
+        feed.maybe_emit_contributions_opened(primary, actor=actor)
+
+
 @transaction.atomic
 def assign_family(shift, family, role, actor=None, notify=True,
                   group_nearby=True, source=None):
@@ -2846,6 +2900,7 @@ def assign_family(shift, family, role, actor=None, notify=True,
     ensure_family_not_blocked(current.shelter.program, family)
     primary_before = primary_of(current)
     first_team_join = not accepted_offers(primary_before)
+    slots_before = _family_slots(primary_before, family)
     if role == ShiftOffer.Role.CONTRIBUTOR and current.is_linked:
         current = primary_of(current)
     if role == ShiftOffer.Role.DELIVERY and is_grouped(current):
@@ -2857,6 +2912,8 @@ def assign_family(shift, family, role, actor=None, notify=True,
                                    source=source)
         _sync_delivery_run(primary)
         _refresh_group(primary)
+        _emit_assignment_feed(primary, family, slots_before,
+                              actor=actor)
         return offer
     if role_covers(role, "cook") and is_grouped(current):
         cook = slot_family(current, "cook")
@@ -2870,6 +2927,8 @@ def assign_family(shift, family, role, actor=None, notify=True,
     if group_nearby and (first_team_join
                          or role == ShiftOffer.Role.COOK_DELIVERY):
         group_nearby_shifts(current, family, actor=actor, notify=notify)
+    _emit_assignment_feed(primary_of(current), family, slots_before,
+                          actor=actor)
     return offer
 
 
@@ -2953,6 +3012,13 @@ def _alert_organizers_signup(shift, family, role, actor=None):
         logger.exception("organizer signup alert failed")
 
 
+def _slot_reopened(shift, role):
+    if role == ShiftOffer.Role.CONTRIBUTOR:
+        return slot_open(shift, role)
+    return any(slot_family(shift, slot) is None
+               for slot in SLOTS if role_covers(role, slot))
+
+
 @transaction.atomic
 def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
     """Remove whoever holds the given slot(s). Returns affected offers.
@@ -2978,6 +3044,10 @@ def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
             affected += unassign_slot(
                 grouped, role, actor=actor, _in_group=True,
                 notify=notify and grouped.pk == primary.pk)
+        if affected and _slot_reopened(primary, role):
+            from . import feed
+
+            feed.emit_slot_reopened(primary, role, actor=actor)
         return affected
     if role_covers(role, "cook") and is_grouped(shift):
         detach_shift(shift)
@@ -3010,6 +3080,10 @@ def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
     _sync_delivery_run(shift)
     _sync_party(shift)
     _sync_shift_status(shift)
+    if affected and not _in_group and _slot_reopened(shift, role):
+        from . import feed
+
+        feed.emit_slot_reopened(shift, role, actor=actor)
     return affected
 
 
@@ -3101,6 +3175,9 @@ def respond_to_join_request(join, accept):
                 group_total_meals(join.party.shift)
                 if join.party.shift else 0),
             party=join.party, source="cooking_party")
+        from . import feed
+
+        feed.emit_party_joined(join)
     try:
         _notify_family(
             join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
@@ -3318,6 +3395,11 @@ def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=
         actor=actor, shelters=[shift.shelter],
         reference_type="shift", reference_id=shift.id,
         dedupe_prefix=f"host_submit:{shift.id}")
+    from . import feed
+    from .models import FeedEvent
+
+    feed.emit_thank_you(shift, FeedEvent.Kind.THANK_YOU_READY,
+                        actor=actor)
     return shift
 
 
@@ -3356,6 +3438,11 @@ def confirm_sunday_posted(shift, actor, family_name=""):
                 dedupe_key=f"service_completed:{shift.id}:{fam.id}")
         except Exception:
             logger.exception("service completed notice failed")
+    from . import feed
+    from .models import FeedEvent
+
+    feed.emit_thank_you(shift, FeedEvent.Kind.THANK_YOU_POSTED,
+                        actor=actor)
     return shift
 
 
@@ -3806,6 +3893,11 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
             program=shift.shelter.program, reference_id=shift.id,
             shift=shift, reference_type="shift",
             dedupe_key=f"ready_without_pics_host:{shift.id}")
+    from . import feed
+    from .models import FeedEvent
+
+    feed.emit_thank_you(shift, FeedEvent.Kind.THANK_YOU_READY,
+                        actor=actor)
     return shift
 
 
