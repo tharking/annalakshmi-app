@@ -117,11 +117,15 @@ const issues = read('src/screens/ShelterIssuesScreen.tsx');
 for (const needle of [
   'api.shelters(slug, true)', 'api.homeSummary(slug)',
   'Needs attention', 'On track', 'Closed',
-  'Address missing — Add address', "manage('asks to serve')",
-  "'SignupDetail'", "section: 'invites'", "'RecognitionQueue'", "'PartyDetail'",
+  'Address missing — Add address',
+  "'SignupDetail'", "section: 'invites'", "'RecognitionQueue'",
   'Add a shelter', 'isSupervisor', "'ShelterManage'",
   'No organizer yet — Add organizer',
 ]) assert.ok(issues.includes(needle), `issues missing ${needle}`);
+
+assert.ok(!issues.includes('asks to serve'));
+assert.ok(!issues.includes('applications_pending'));
+assert.ok(!issues.includes('pending_join_requests'));
 
 // Navigation + Screen infinite-scroll hook.
 const navTypes = read('src/navigation/types.ts');

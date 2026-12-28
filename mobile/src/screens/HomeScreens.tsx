@@ -224,8 +224,8 @@ const tierLabel = (tier?: string | null) => (
     ? `${tier[0].toUpperCase()}${tier.slice(1)}` : 'No level yet');
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 /** Same rule as Open Signups: past Signups, and today once the
- * service start time has passed, are no longer open to ask for. */
-const stillOpenToAsk = (date: string, startTime?: string | null) => {
+ * service start time has passed, are no longer open to sign up for. */
+const stillOpenToSignUp = (date: string, startTime?: string | null) => {
   const today = localTodayISO();
   if (date > today) return true;
   if (date < today) return false;
@@ -318,23 +318,6 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           ))}
         </Card>
       ) : null}
-      {vol.party_actions.join_requests_pending ? (
-        <Card>
-          <Text style={typography.heading}>Cook together at your home</Text>
-          <Text style={typography.body}>
-            {vol.party_actions.join_requests_pending}{' '}
-            {plural(vol.party_actions.join_requests_pending, 'family', 'families')}{' '}
-            asked to join. As host family, you decide who comes.
-          </Text>
-          {vol.party_actions.items.map((p) => (
-            <Button key={p.party_id} variant="secondary"
-              title={`${p.title} · ${formatDate(p.date)}`}
-              onPress={() => navigation.navigate('PartyDetail',
-                { partyId: p.party_id })} />
-          ))}
-        </Card>
-      ) : null}
-
       {organizerView && next
         ? <SectionTitle>Your family's next Signup</SectionTitle> : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
@@ -424,11 +407,9 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         </>
       ) : (vol.help_signups ?? []).some((x) => x.open_roles?.length)
         && !(vol.waiting_for_pics_items ?? []).length
-        && !vol.pending_offers_count
-        && !vol.party_actions.join_requests_pending
-        && !vol.future_signups.applications.length ? null : (
+        && !vol.pending_offers_count ? null : (
         <EmptyState title="No Signup assigned yet"
-          message="When a Signup is offered to your family it appears here and on WhatsApp. Ask for an open Signup, or cook together with another family."
+          message="When a Signup is offered to your family it appears here and on WhatsApp. Sign up for an open Signup, or cook together with another family."
           actionTitle="See open Signups"
           onAction={() => sundays(navigation, 'open')} />
       )}
@@ -445,23 +426,16 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         // never menu (that duplicates the host's own card).
         const hasAction = Boolean(next
           || (vol.waiting_for_pics_items ?? []).length
-          || vol.pending_offers_count
-          || vol.party_actions.join_requests_pending
-          || vol.future_signups.applications.length);
+          || vol.pending_offers_count);
         const help = hasAction ? [] : (vol.help_signups ?? [])
           .filter((x) => x.open_roles?.length
-            && stillOpenToAsk(x.date, x.start_time)).slice(0, 3);
-        if (!help.length && !vol.future_signups.applications.length) {
+            && stillOpenToSignUp(x.date, x.start_time)).slice(0, 3);
+        if (!help.length) {
           return null;
         }
         return (<>
           <SectionTitle>Signups needing help</SectionTitle>
           <Card>
-            {vol.future_signups.applications.map((a) => (
-              <Text key={a.application_id} style={typography.body}>
-                Asked for: {formatDate(a.date)} · {a.shelter.name} · {roleLabel(a.role)}
-              </Text>
-            ))}
             {help.map((x) => {
               const need = openLabel(x.open_roles)
                 .replace('Cook needed', 'Needs host')
@@ -618,17 +592,28 @@ export function HomeScreen() {
   const sup = organizerView ? data?.supervisor : undefined;
   const coord = organizerView ? data?.coordinator : undefined;
   const vol = data?.volunteer;
-  // Organizer attention only: volunteer offers / party joins have
-  // their own cards below, so they are not repeated here.
+  // Organizer attention only: volunteer offers have their own
+  // card below, so they are not repeated here. The count sums
+  // the lines shown, so a legacy backend total that still
+  // includes legacy approval counts never inflates it.
   const att = organizerView ? data?.attention : undefined;
-  const attentionCount = att?.total
-    ?? ((coord?.totals.pending_actions ?? 0)
-      + (sup && !coord ? sup.pending.pending_actions : 0));
-  // Party items are capped per shelter in the summary; any join
-  // requests beyond the named parties get one fallback line.
-  const partyJoinShown = (coord?.shelters ?? []).reduce(
-    (sum, row) => sum + (row.party_host_pending.items ?? [])
-      .reduce((n, item) => n + item.pending_join_requests, 0), 0);
+  const attentionCount = att
+    ? att.ready_for_post + att.waiting_for_pics
+      + att.recognition_drafts + att.approved_unpublished
+      + att.unfilled_14d + att.duplicate_reviews_open
+      + att.auto_scheduling_requests + att.needs_name
+      + att.inactive + att.claim_conflicts_open
+      + (att.welcome_waiting ?? 0)
+    : coord
+      ? (coord.totals.ready_for_post ?? 0)
+        + (coord.totals.waiting_for_pics ?? 0)
+        + (coord.totals.recognition_pending ?? 0)
+      : sup
+        ? (sup.pending.ready_for_post ?? 0)
+          + (sup.pending.waiting_for_pics ?? 0)
+          + (sup.pending.recognition_drafts ?? 0)
+          + (sup.pending.duplicate_reviews_open ?? 0)
+        : 0;
   const pendingSlug = pendingSignup.programSlug;
   const alreadyInPending = Boolean(pendingSlug && rolePrograms.some(
     (p) => p.slug === pendingSlug));
@@ -661,8 +646,6 @@ export function HomeScreen() {
         onPress={() => setPendingSignup({})} />
     </Card>
   ) : null;
-  const partyJoinHidden = Math.max(0,
-    (coord?.totals.party_join_pending ?? 0) - partyJoinShown);
   return (
     <Screen onRefresh={() => {
         void summary.reload();
@@ -757,38 +740,6 @@ export function HomeScreen() {
                 </Text>
                 {/* One line per job, each landing on the exact
                     section/queue where that job is done. */}
-                {(coord?.shelters ?? [])
-                  .filter((row) => row.queue.applications_pending > 0)
-                  .map((row) => (
-                    <AttentionLine key={`asks-${row.shelter.id}`}
-                      onPress={() => navigation.navigate('ShelterManage',
-                        { shelterId: row.shelter.id,
-                          shelterName: row.shelter.name,
-                          section: 'asks to serve' })}>
-                      {row.queue.applications_pending}{' '}
-                      {plural(row.queue.applications_pending,
-                        'family', 'families')} asked to serve at{' '}
-                      {row.shelter.name} and{' '}
-                      {plural(row.queue.applications_pending,
-                        'is', 'are')} waiting.
-                    </AttentionLine>
-                  ))}
-                {!coord && sup ? sup.shelters
-                  .filter((row) => row.queue.applications_pending > 0)
-                  .map((row) => (
-                    <AttentionLine key={`asks-${row.shelter.id}`}
-                      onPress={() => navigation.navigate('ShelterManage',
-                        { shelterId: row.shelter.id,
-                          shelterName: row.shelter.name,
-                          section: 'asks to serve' })}>
-                      {row.queue.applications_pending}{' '}
-                      {plural(row.queue.applications_pending,
-                        'family', 'families')} asked to serve at{' '}
-                      {row.shelter.name} and{' '}
-                      {plural(row.queue.applications_pending,
-                        'is', 'are')} waiting.
-                    </AttentionLine>
-                  )) : null}
                 {(coord?.totals.ready_for_post
                   ?? sup?.pending.ready_for_post ?? 0) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate(
@@ -823,38 +774,6 @@ export function HomeScreen() {
                     'post', 'posts')} to approve.
                   </AttentionLine>
                 ) : null}
-                {(coord?.shelters ?? []).flatMap((row) => (
-                  row.party_host_pending.items ?? [])
-                  .filter((item) => item.pending_join_requests > 0)
-                  .map((item) => ({ row, item })))
-                  .map(({ item }) => (
-                    <AttentionLine key={`party-${item.party_id}`}
-                      onPress={() => navigation.navigate('PartyDetail',
-                        { partyId: item.party_id })}>
-                      {item.pending_join_requests}{' '}
-                      {plural(item.pending_join_requests,
-                        'family', 'families')} waiting for{' '}
-                      {item.host_family_name} to reply — {item.title},{' '}
-                      {formatDate(item.date)}.
-                    </AttentionLine>
-                  ))}
-                {partyJoinHidden > 0 ? (
-                  <AttentionLine onPress={() => sundays(
-                    navigation, 'cook', 'together')}>
-                    {partyJoinHidden} more{' '}
-                    {plural(partyJoinHidden, 'family', 'families')}{' '}
-                    waiting for a host family to reply.
-                  </AttentionLine>
-                ) : null}
-                {!coord && sup && sup.pending.party_join_pending ? (
-                  <AttentionLine onPress={() => sundays(
-                    navigation, 'cook', 'together')}>
-                    {sup.pending.party_join_pending}{' '}
-                    {plural(sup.pending.party_join_pending,
-                      'family', 'families')} waiting for a host family
-                    to reply.
-                  </AttentionLine>
-                ) : null}
                 {(att?.duplicate_reviews_open
                   ?? sup?.pending.duplicate_reviews_open ?? 0) > 0 ? (
                   <AttentionLine onPress={() => navigation.navigate(
@@ -880,7 +799,7 @@ export function HomeScreen() {
                     'Volunteers', { filter: 'auto_requested' })}>
                     {att!.auto_scheduling_requests}{' '}
                     {plural(att!.auto_scheduling_requests,
-                      'family asked', 'families asked')} for
+                      'family requested', 'families requested')}
                     auto-scheduling.
                   </AttentionLine>
                 ) : null}

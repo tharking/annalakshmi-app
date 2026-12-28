@@ -272,17 +272,16 @@ class SimulationLinkTests(AnnalakshmiAPITestCase):
         body = page.content.decode()
         self.assertIn("Gamma", body)  # first name only
         self.assertNotIn("+14255552097", body)
+        # Host approval was removed: decision actions are 410 and
+        # the legacy pending row is untouched until cleanup.
         resp = self.public_post(
             host_raw, {"action": "accept_join", "join_id": str(join.id)})
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 410)
         join.refresh_from_db()
-        self.assertEqual(join.status, JoinRequest.Status.ACCEPTED)
-        self.assertIn("accepted",
-                      self.public_get(guest_raw).content.decode().lower())
-        # Guest link cannot decide.
+        self.assertEqual(join.status, JoinRequest.Status.PENDING)
         resp = self.public_post(
             guest_raw, {"action": "decline_join", "join_id": str(join.id)})
-        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.status_code, 410)
 
     def test_upload_pics(self):
         party = CookingParty.objects.create(

@@ -253,7 +253,7 @@ A group cooking together for a shift, hosted by a family.
 | --- | --- |
 | `shift`, `host_family` | One party per shift (initially) |
 | `menu` | FK to Menu |
-| `host_address` | **Private.** Shared only with accepted joiners; never in list/public payloads |
+| `host_address` | **Private.** Shared only with the Signup team after a family joins; never in list/public payloads |
 | `capacity` | How many joiner families/spots |
 | `status` | `planned`, `confirmed`, `completed`, `cancelled` |
 | `party_card` | Generated shareable summary (date, shelter, menu, host first name) — no address |
@@ -264,7 +264,7 @@ A group cooking together for a shift, hosted by a family.
 | --- | --- |
 | `party`, `family` | Requester |
 | `status` | See lifecycle below |
-| `message`, `requested_at`, `decided_at`, `decided_by` | Host decides |
+| `message`, `requested_at`, `decided_at` | Join confirms instantly; no host decision |
 | `service_record` | Created on completion; joining counts as a service |
 
 ### Menu
@@ -410,12 +410,9 @@ family in future ranking beyond the documented fairness rules.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> requested
-    requested --> accepted: host accepts (address now shared)
-    requested --> declined: host declines (no address shared)
-    requested --> withdrawn: requester withdraws
+    [*] --> accepted: joins instantly (address shared with team)
     accepted --> completed: party happens (service counts)
-    accepted --> withdrawn: requester drops out
+    accepted --> withdrawn: family cancels its join
 ```
 
 ### DeliveryRun
@@ -478,7 +475,7 @@ creation is never a feed event.
 - A shift has at most one assigned family; competing offers are
   withdrawn on acceptance.
 - A host address is never serialised to anyone except the host,
-  coordinators, and accepted joiners.
+  coordinators, and the joined Signup team.
 - Minors have no login, receive no messages, and are not named/photo'd
   publicly without guardian consent.
 - ServiceRecords are created exactly once per completed service,

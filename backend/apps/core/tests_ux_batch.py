@@ -107,12 +107,9 @@ class FairnessAtAssignTests(UxBatchBase):
         ShiftApplication.objects.create(shift=shift, family=self.fresh)
         # Host is mapped to the shelter (setUp).
         auth(self.client, self.organizer)
+        # Applications list was removed with asks to serve.
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/applications/")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        fairness = resp.data[0]["fairness"]
-        self.assertTrue(fairness["never_served"])
-        self.assertNotIn("distance", fairness)
-        self.assertFalse(fairness["mapped_here"])
+        self.assertEqual(resp.status_code, 410, resp.data)
         resp = self.client.get(
             f"/api/v1/shelters/{self.shelter.id}/volunteers/")
         self.assertEqual(resp.status_code, 200, resp.data)

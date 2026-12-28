@@ -1,8 +1,7 @@
 """Fairness data shown at assign time (organizer decision surfaces).
 
 One shape everywhere a coordinator picks/approves a family — the
-program volunteer pool (assign), a Signup's asks to serve, a
-shelter's mapped volunteers and a claimed
+program volunteer pool (assign), a shelter's mapped volunteers and a claimed
 replacement:
 
     {
