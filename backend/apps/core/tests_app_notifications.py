@@ -137,6 +137,12 @@ class AppNotificationTests(AnnalakshmiAPITestCase):
             {"action": "accept"}, format="json")
         self.assertEqual(resp.status_code, 404)
 
+    def test_push_preference_defaults_on(self):
+        # No preference row yet: push is ON by default, so the
+        # app may show its one-time OS prompt after onboarding.
+        resp = self.client.get("/api/v1/me/notifications/preferences/")
+        self.assertTrue(resp.data["push_enabled"])
+
     def test_read_and_read_all_and_push_preference(self):
         self._send_offer()
         row = AppNotification.objects.get()

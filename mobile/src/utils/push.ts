@@ -4,8 +4,9 @@ import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { api } from '../api/client';
 import {
-  nextPermissionStep, type PermissionStep,
+  nextPermissionStep, pushDefaultAction, type PermissionStep,
 } from './permissionLogic';
+import { storage } from './storage';
 import { colors } from '../theme';
 import { trackEvent } from './telemetry';
 
@@ -29,6 +30,9 @@ export type PushRegistrationResult =
   | 'no_project' // build has no EAS project id yet
   | 'not_granted' // silent path: permission not granted, not asked
   | 'denied' // asked just now, person said no (can ask again)
+  | 'opted_out' // in-app push preference off; not asked/registered
+  | 'already_asked' // default prompt already shown on this device
+  | 'preference_error' // could not read preference; not asked
   | 'settings' // permission off at OS level; fix in phone settings
   | 'token_error' // Expo could not issue a push token
   | 'register_error' // backend did not save the token
@@ -72,11 +76,9 @@ export async function pushPermissionStep(): Promise<PermissionStep> {
   }
 }
 
-/** Register this device for push. `prompt` is true only from the
- * explicit Push toggle tap (just-in-time, rationale on screen).
- * The sign-in path passes prompt:false so signing in never shows
- * a system permission prompt; it only re-registers a device that
- * already granted permission. */
+/** Register this device for push. `prompt` is true from the
+ * explicit Push toggle tap, or from the one-time default-on
+ * prompt after sign-in/onboarding (ensurePushOnByDefault). */
 export async function registerForPushNotifications(
   options?: { prompt?: boolean },
 ): Promise<PushRegistrationResult> {
@@ -120,6 +122,54 @@ export async function registerForPushNotifications(
   } catch {
     return finish('error');
   }
+}
+
+const pushDefaultPromptedKey = (userId: string | number) =>
+  `annalakshmi.pushDefaultPrompted.${userId}`;
+
+/** Push ON by default (Kamal, Dec 28 2026). Called once the
+ * signed-in app is past onboarding. The saved preference
+ * defaults true on the backend; only an explicit toggle-off
+ * makes it false, and that opt-out is never prompted over.
+ * If permission is still undetermined, show the OS prompt once
+ * per user on this device and remember that we asked, so an OS
+ * denial is respected on later launches (the Push toggle on
+ * Notifications can still ask again). A denial never rewrites
+ * the saved preference: allowing notifications later in phone
+ * settings turns push on without touching the toggle. */
+export async function ensurePushOnByDefault(
+  userId: string | number,
+): Promise<PushRegistrationResult> {
+  const finish = (result: PushRegistrationResult) => {
+    trackEvent('push_registration', { status: result, source: 'default' });
+    return result;
+  };
+  let pushEnabled: boolean;
+  try {
+    pushEnabled = (await api.notificationPreferences()).push_enabled;
+  } catch {
+    // Preference unknown (offline?): never prompt over a possible
+    // opt-out. The next launch retries.
+    return finish('preference_error');
+  }
+  const step = await pushPermissionStep();
+  const promptedKey = pushDefaultPromptedKey(userId);
+  const alreadyPrompted = step === 'request'
+    ? (await storage.getItemAsync(promptedKey)) === '1'
+    : false;
+  const action = pushDefaultAction(
+    { pushEnabled, step, alreadyPrompted });
+  if (action === 'opted_out') return finish('opted_out');
+  if (action === 'unsupported') return finish('unsupported');
+  if (action === 'settings') return finish('settings');
+  if (action === 'already_asked') return finish('already_asked');
+  if (action === 'register') {
+    return registerForPushNotifications({ prompt: false });
+  }
+  // Mark before prompting: if the app is killed mid-prompt we
+  // still do not nag on the next launch.
+  await storage.setItemAsync(promptedKey, '1');
+  return registerForPushNotifications({ prompt: true });
 }
 
 /** Foreground presentation + Android channel at launch. Called

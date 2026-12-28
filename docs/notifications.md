@@ -28,11 +28,14 @@ of the same event to the same recipient sends nothing twice.
   body. The inbox deep-links inside the signed-in app instead
   (`deep_link.route`: signups / family_profile / manage /
   profile).
-- **Push is a separate opt-in from WhatsApp, asked just-in-time
-  from the Push toggle only — never on sign-in (see
-  [permissions.md](permissions.md)).** The inbox always
-  exists; `AppNotificationPreference.push_enabled` gates push
-  only. Turning WhatsApp off never turns push on, or vice versa.
+- **Push is ON by default, separate from WhatsApp** (Kamal,
+  Dec 28 2026; see [permissions.md](permissions.md)). The inbox
+  always exists; `AppNotificationPreference.push_enabled`
+  defaults true and gates push only. After sign-in/onboarding
+  the app shows the OS prompt once per user/device unless the
+  preference was turned off in the app; an OS denial is
+  respected and never rewritten as an opt-out. Turning
+  WhatsApp off never turns push on, or vice versa.
 - **Test (555) numbers** get the inbox, never an external push,
   and never a real WhatsApp send (console dev log locally).
 - **Config-gated templates** (`signup_update`, `organizer_alert`,

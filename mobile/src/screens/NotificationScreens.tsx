@@ -201,7 +201,11 @@ export function NotificationsScreen() {
           <ToggleRow label="Push notifications"
             description={pushStep === 'granted'
               ? 'On for this phone.'
-              : 'We ask your phone only when you turn this on.'}
+              : prefs.data?.push_enabled
+                ? 'On by default. Allow notifications to '
+                  + 'receive them on this phone.'
+                : 'Off. Turn this on to get signup offers '
+                  + 'and reminders on this phone.'}
             value={Boolean(prefs.data?.push_enabled)
               && pushStep === 'granted'}
             onChange={(value) => void (async () => {
@@ -235,9 +239,11 @@ export function NotificationsScreen() {
                     + 'phone just now. Your push setting was not '
                     + 'changed. Please try again in a bit.');
                 } else {
-                  // Denied at the prompt / OS settings: do not
-                  // claim push is on anywhere.
-                  await api.setNotificationPreferences(false);
+                  // Denied at the prompt / OS settings: respect
+                  // the OS no and do not claim push is on, but
+                  // do not rewrite it as an in-app opt-out.
+                  // Allowing notifications in phone settings
+                  // later turns push on (preference stays on).
                   setError(PERMISSION_DENIED.notifications);
                 }
                 await prefs.reload();
