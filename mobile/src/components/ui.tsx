@@ -139,13 +139,17 @@ export function TextField({ label, hint, required, ...props }: {
   const [focused, setFocused] = useState(false);
   const shownLabel = label && required && !/\(required\)/i.test(label)
     ? `${label} (required)` : label;
+  const accessibilityLabel = props.accessibilityLabel && required
+    && !/\brequired\b/i.test(props.accessibilityLabel)
+    ? `${props.accessibilityLabel}, required`
+    : props.accessibilityLabel ?? shownLabel;
   const webProps = Platform.OS === 'web' && required
     ? ({ 'aria-required': true } as Record<string, unknown>) : {};
   return (
     <View style={styles.field}>
       {shownLabel ? <Text style={styles.label}>{shownLabel}</Text> : null}
       <TextInput {...props} {...webProps}
-        accessibilityLabel={props.accessibilityLabel ?? shownLabel}
+        accessibilityLabel={accessibilityLabel}
         placeholderTextColor={colors.muted}
         onFocus={(e) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e) => { setFocused(false); props.onBlur?.(e); }}

@@ -560,24 +560,24 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
       </Text>
       <TextField required label="Shelter name" value={form.name}
         onChangeText={(v) => set({ name: v })} />
-      <TextField label="City" value={form.city} onChangeText={(v) => set({ city: v })} />
-      <TextField label="Area" value={form.area} onChangeText={(v) => set({ area: v })} />
+      <TextField label="City (optional)" value={form.city} onChangeText={(v) => set({ city: v })} />
+      <TextField label="Area (optional)" value={form.area} onChangeText={(v) => set({ area: v })} />
       <TextField required label="Address" value={form.address}
         hint="Shown to signed-in volunteers before they sign up."
         onChangeText={(v) => set({ address: v })} />
       <TextField required label="Meals needed each service" value={form.meals_needed}
         onChangeText={(v) => set({ meals_needed: v })} keyboardType="number-pad" />
-      <TextField label="Latitude (approximate, for nearby grouping)"
+      <TextField label="Latitude (optional, approximate, for nearby grouping)"
         value={form.latitude} onChangeText={(v) => set({ latitude: v })}
         keyboardType="numbers-and-punctuation"
         placeholder="e.g. 47.5810 — blank groups by city/area" />
-      <TextField label="Longitude (approximate, for nearby grouping)"
+      <TextField label="Longitude (optional, approximate, for nearby grouping)"
         value={form.longitude} onChangeText={(v) => set({ longitude: v })}
         keyboardType="numbers-and-punctuation"
         placeholder="e.g. -122.1582" />
-      <TextField label="Shelter contact name" value={form.contact_name}
+      <TextField label="Shelter contact name (optional)" value={form.contact_name}
         onChangeText={(v) => set({ contact_name: v })} />
-      <TextField label="Shelter contact phone" value={form.contact_phone}
+      <TextField label="Shelter contact phone (optional)" value={form.contact_phone}
         onChangeText={(v) => set({ contact_phone: v })} keyboardType="phone-pad" />
       <TextField label="Notes for volunteers (optional)" value={form.notes}
         hint="Entry, delivery window, packaging, parking, anything relevant. Leave empty if none."
@@ -834,10 +834,10 @@ export function VolunteersScreen({ route }: {
             login account). Without a name, an existing family with
             that phone is added.
           </Text>
-          <TextField label="Name (for a new phone-only volunteer)"
+          <TextField label="Name (optional, for a new phone-only volunteer)"
             value={name} onChangeText={setName}
             placeholder="e.g. Priya Sharma" />
-          <TextField label="Mobile / WhatsApp number" value={phone}
+          <TextField required label="Mobile / WhatsApp number" value={phone}
             onChangeText={setPhone} keyboardType="phone-pad"
             placeholder="Mobile number" />
           <TextField label="Email (optional)" value={email}
@@ -1370,7 +1370,7 @@ export function VolunteerDetailScreen(
               {editingMember === 'new'
                 ? 'Add a family member' : 'Edit family member'}
             </Text>
-            <TextField label="Name" value={memberForm.name}
+            <TextField required label="Name" value={memberForm.name}
               onChangeText={(v) => setMemberForm(
                 (f) => ({ ...f, name: v }))}
               placeholder="e.g. Rohan Sharma" />
@@ -1794,7 +1794,7 @@ export function VolunteerImportScreen() {
         welcome and can reply LEAVE or STOP to opt out.
       </Text>
       <Button title="Pick a CSV file" variant="secondary" onPress={pickFile} />
-      <TextField label="…or paste CSV here" value={csv} onChangeText={(v) => {
+      <TextField label="…or paste CSV here (optional)" value={csv} onChangeText={(v) => {
         setCsv(v); setPreview(undefined); setResult(undefined);
       }} multiline autoCapitalize="none"
         placeholder={'name,phone,email,shelter\nPriya Sharma,+14255550123,priya@example.com,Sophia\'s Way'} />

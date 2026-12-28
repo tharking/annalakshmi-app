@@ -364,7 +364,7 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
       <GenerateSignupsButton shelterId={shelterId} />
       <Card>
         <Text style={typography.heading}>Add a Signup</Text>
-        <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
+        <TextField required label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
           autoCapitalize="none" placeholder="2026-12-27" />
         <TextField label="Meals needed (optional, defaults to shelter)" value={meals}
           onChangeText={setMeals} keyboardType="number-pad" />
@@ -591,7 +591,7 @@ function MenusSection({ shelterId }: { shelterId: Id }) {
                 </Text>
                 {s.menu_item_detail?.description
                   ? <Text style={typography.small}>{s.menu_item_detail.description}</Text> : null}
-                <TextField label="Serves for this shelter (blank = menu list serves)"
+                <TextField label="Serves for this shelter (optional, blank = menu list serves)"
                   value={overrides[String(s.id)]
                     ?? (s.serves_override ? String(s.serves_override) : '')}
                   onChangeText={(v) => setOverrides(
@@ -1372,8 +1372,8 @@ function RecognitionCard({ post, onDone }: {
         ? <Text style={typography.small}>Rejected: {post.rejection_reason}</Text> : null}
       {editing ? (
         <>
-          <TextField label="Title" value={title} onChangeText={setTitle} />
-          <TextField label="Post text" value={body} onChangeText={setBody} multiline />
+          <TextField required label="Title" value={title} onChangeText={setTitle} />
+          <TextField required label="Post text" value={body} onChangeText={setBody} multiline />
           <Button title="Save" loading={busy} onPress={() => void act(async () => {
             await api.updateRecognition(id, { title, body });
             setEditing(false);
@@ -1493,10 +1493,10 @@ function WaitingForPicsCard({ item, onDone }: {
       <Button title={forceNext ? 'Message host again anyway' : 'Message host'}
         loading={busy} onPress={() => void nudge()} />
       {item.needs_family_name ? (
-        <TextField label="Host family name" value={familyName}
+        <TextField required label="Host family name" value={familyName}
           onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
       ) : null}
-      <TextField label="No pics? Reason (required to mark ready without pics)"
+      <TextField required label="No pics? Reason (required to mark ready without pics)"
         value={reason} onChangeText={setReason}
         placeholder="e.g. Host has no photos, confirmed by phone" />
       <Button title="Mark ready without pics" variant="ghost"
@@ -1661,7 +1661,7 @@ export function RecognitionQueueScreen(
       </View>
       {item.needs_family_name ? (<>
         <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
-        <TextField label="Host family name"
+        <TextField required label="Host family name"
           value={readyNames[item.shift_id] ?? ''}
           onChangeText={(v) => {
             setReadyNames((m) => ({ ...m, [item.shift_id]: v }));

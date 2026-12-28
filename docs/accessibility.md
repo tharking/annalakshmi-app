@@ -20,7 +20,14 @@ below is run and recorded.
 - `TextField` has a `required` prop: "(required)" label suffix,
   required in the accessibility label, `aria-required` on web.
   Volunteer-facing forms swept (onboarding, family profile,
-  shelter form, signup/menu). Organizer dense forms follow.
+  shelter form, signup/menu). Organizer dense forms swept
+  Dec 27, 2026: Coordinator, Guardrail, invite-link, organizer
+  tools, Program/channel settings, Role/volunteer management,
+  and simulation fields that cannot submit blank use `required`;
+  blank-allowed settings and alternatives are labelled optional.
+  Search/filter fields are not marked required. Regression
+  assertions in `test-accessibility.mjs` guard label-only
+  required fields in those organizer screens.
 - Confirm dialog moves accessibility focus to its title and
   announces title + message; photo zoom and Signups sheet are
   modal for assistive tech with labelled close.
