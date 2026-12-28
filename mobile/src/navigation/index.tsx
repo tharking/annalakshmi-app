@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ActivityIndicator, Linking, Platform, View,
+  ActivityIndicator, Linking, Platform, Pressable, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -323,7 +323,36 @@ export function RootNavigator() {
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>
-          <MainStack.Screen name="FamilyProfile" component={FamilyProfileScreen} options={{ title: 'Family profile' }} />
+          <MainStack.Screen name="FamilyProfile" component={FamilyProfileScreen}
+            options={({ navigation, route }) => ({
+              title: 'Family profile',
+              // Explicit back (#158/#160): the native iOS header
+              // arrow left testers stuck on the Profile section
+              // shortcuts. Same chevron, but our own tap target
+              // with a real hit area. Section shortcuts came from
+              // Profile, so return there directly (also clears any
+              // duplicate stack entry that would look stuck); the
+              // full family profile keeps normal back behaviour.
+              headerLeft: () => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Back"
+                  hitSlop={12}
+                  onPress={() => {
+                    if (route.params?.section) {
+                      navigation.navigate('Tabs', { screen: 'Profile' });
+                    } else if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else {
+                      navigation.navigate('Tabs', { screen: 'Profile' });
+                    }
+                  }}
+                  style={{ paddingRight: 8, paddingVertical: 4 }}>
+                  <AppIcon name="chevron-back" size={28}
+                    color={colors.purple} />
+                </Pressable>
+              ),
+            })} />
           <MainStack.Screen name="MyHistory" component={MyHistoryScreen} options={{ title: 'My service history' }} />
           <MainStack.Screen name="PhoneChange" component={PhoneChangeScreen} options={{ title: 'Change phone number' }} />
           <MainStack.Screen name="JoinProgram" component={JoinProgramScreen} options={{ title: 'Join Annalakshmi' }} />
