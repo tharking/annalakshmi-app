@@ -317,6 +317,11 @@ WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
 # apps/programs/secrets.py); set it explicitly in production.
 PROGRAM_SECRETS_ENCRYPTION_KEY = os.environ.get(
     "PROGRAM_SECRETS_ENCRYPTION_KEY", "")
+# Expo push access token (backend only, never EXPO_PUBLIC_*).
+# Optional: required only when the Expo project enforces push
+# security. When set, push send/receipt calls carry it as a
+# Bearer header (apps/communications/app_notifications.py).
+EXPO_ACCESS_TOKEN = os.environ.get("EXPO_ACCESS_TOKEN", "")
 # Fallback program for legacy shelter-only signup links / old rows.
 DEFAULT_PROGRAM_SLUG = os.environ.get("DEFAULT_PROGRAM_SLUG", "sewa-annalakshmi")
 

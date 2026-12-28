@@ -29,7 +29,7 @@ ALLOWED_EVENTS = {
     "invite_accepted", "invite_declined", "invite_skipped",
     "alternate_date_picked", "menu_set", "supply_claimed",
     "photo_uploaded", "otp_requested", "otp_verified",
-    "ota_applied", "api_error",
+    "ota_applied", "api_error", "push_registration",
 }
 # Only these property keys may be stored, values scrubbed + truncated.
 ALLOWED_PROPERTY_KEYS = {"screen", "endpoint", "status", "source", "role"}
