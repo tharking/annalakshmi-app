@@ -636,7 +636,7 @@ export const api = {
   shift: (id: Id) => request<Shift>(`shifts/${id}/`),
   /** Months with a Signup matching the Signups filters (#79 pager). */
   shiftMonths: (programSlug?: string, query?: {
-    needs?: string; mine?: string; shelter?: string;
+    needs?: string; mine?: string; shelter?: string; when?: string;
     cook_together?: boolean; match?: 'all' | 'any';
   }) => request<{ months: string[] }>(
     `shifts/months/${qs({ program: programSlug, ...query,

@@ -33,10 +33,10 @@ const useNav = () => useNavigation<Nav>();
 /** Every Signup-shaped link lands in the one Signups list, preset. */
 const sundays = (navigation: Nav, filter: 'needs' | 'mine' | 'open' | 'cook',
   role?: 'cook' | 'delivery' | 'together', shelterId?: string,
-  exact?: { date?: string; needs?: string }) =>
+  exact?: { date?: string; needs?: string; when?: string }) =>
   navigation.navigate('Tabs',
     { screen: 'Shifts', params: { filter, role, shelterId,
-      date: exact?.date, needs: exact?.needs,
+      date: exact?.date, needs: exact?.needs, when: exact?.when,
       resetAt: Date.now() } });
 
 /** Approved Home redesign (Kamal, Dec 25): every size derives from
@@ -943,7 +943,8 @@ export function HomeScreen() {
               <View style={[styles.heroActions, { gap: layout.gap }]}>
                 <HeroAction layout={layout} title="Assign families"
                   variant="primary"
-                  onPress={() => sundays(navigation, 'needs')} />
+                  onPress={() => sundays(navigation, 'open', undefined,
+                    undefined, { when: 'upcoming' })} />
                 <HeroAction layout={layout} title="Thank-you posts"
                   variant="secondary"
                   onPress={() => navigation.navigate(

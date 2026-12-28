@@ -194,7 +194,7 @@ is connected to the new number instead of duplicated.
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
 | GET | `/shifts` | user | Shifts (filter `shelter`, `from`, `to`, `status`) |
-| GET | `/shifts/months/` | user | Months (`YYYY-MM`, ascending) with a Signup card matching `program`, `needs`, `mine`, `shelter`, `cook_together`, `match=all\|any` filters; Signups pager arrows skip empty months (#79) |
+| GET | `/shifts/months/` | user | Months (`YYYY-MM`, ascending) with a Signup card matching `program`, `needs`, `mine`, `when=upcoming|past`, `shelter`, `cook_together`, `match=all\|any` filters; Signups pager arrows skip empty months (#79) |
 | GET | `/shifts/{id}` | user | Shift detail |
 | POST | `/shifts/generate` | coordinator | Generate signups for a shelter/date range |
 | GET | `/offers/mine` | user | Offers for my family (pending first) |
