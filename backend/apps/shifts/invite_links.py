@@ -493,6 +493,33 @@ def redeem_invite_link_row(link, user, family, role=None):
                SignupInviteLinkRedemption.Outcome.ROLE_FILLED)
         raise _filled_error(primary, chosen) from None
     link.refresh_from_db()
+    # Invite-link status: the link creator hears it was used
+    # (organizers + team are notified by confirm_self_signup).
+    creator = getattr(link, "created_by", None)
+    if creator is not None and creator.id != user.id:
+        from apps.communications.providers import (
+            first_name,
+            send_whatsapp,
+            template_param_text,
+        )
+
+        body = (f"{family.name} joined {primary.shelter.name} on "
+                f"{primary.date:%b %d} through your invite link "
+                f"({chosen.replace('_', ' + ')}). The link has "
+                f"{link.uses} of {link.max_uses} uses.")
+        try:
+            send_whatsapp(
+                creator.phone or "", "", body=body,
+                payload={"template_params": [
+                    first_name(getattr(creator, "name", "")),
+                    template_param_text(body)]},
+                user=creator, reference_type="signup_invite_link",
+                reference_id=link.id, program=link.program,
+                template_kind="organizer_alert",
+                dedupe_key=f"invite_link_redeemed:{link.id}:"
+                           f"{family.id}")
+        except Exception:
+            pass
     return _result(link, services.primary_of(application.shift),
                    offer, already_team=False,
                    joined_program=joined_program)

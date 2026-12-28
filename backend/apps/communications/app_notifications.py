@@ -1,7 +1,8 @@
-"""In-app notifications mirroring WhatsApp messages.
+"""In-app notifications, decoupled from WhatsApp delivery.
 
-Every WhatsApp send (except OTP codes and channel tests) also
-lands in the recipient's in-app inbox with the same buttons.
+Every notice (except OTP codes, channel tests, and minors) lands
+in the recipient's in-app inbox with the same buttons and
+attempts push, whether or not WhatsApp was eligible/sent.
 Tapping a button in the app runs the exact WhatsApp quick-reply
 handler (`inbound.handle_button_payload`), and a WhatsApp tap
 marks the inbox row actioned — whichever channel acts first
@@ -11,10 +12,10 @@ Privacy / policy choices, deliberately narrower than "copy
 everything":
 - OTP codes are never mirrored (an inbox copy would defeat the
   code and leak it to anyone holding the signed-in phone).
-- Policy-blocked WhatsApp attempts (STOP / opted out / manual-
-  only offers / minor with no adult contact) are not mirrored:
-  mirroring them would bypass the opt-out the family chose.
-  Their state is already visible on Home / Signups.
+- WhatsApp opt-outs (STOP / profile off / manual-only) gate the
+  WhatsApp leg only, never the inbox/push: turning WhatsApp off
+  must not silence the app the family still signs into. Minors
+  get neither channel.
 - Secure action links and any URL are stripped from the stored
   body; the inbox deep-links inside the signed-in app instead.
 - Push is a separate opt-in from WhatsApp. Test (555) numbers
@@ -55,6 +56,11 @@ TITLES = {
     "volunteer_claimed": "Volunteer record claimed",
     "signup_confirmed": "New Signup confirmed",
     "phone_change": "Phone number changed",
+    "signup_update": "Signup update",
+    "signup_pics_needed": "Pictures needed for your Signup",
+    "organizer_alert": "Organizer update",
+    "account_update": "Account update",
+    "family_join_decision": "Family join update",
 }
 
 ACTION_LABELS = {
@@ -118,15 +124,18 @@ def _deep_link(kind, reference_type, reference_id):
                 "reminder_1month", "reminder_1week",
                 "replacement"):
         return {"route": "signups", "params": {"filter": "needs"}}
-    if kind in ("confirmed", "service_completed", "signup_confirmed"):
+    if kind in ("confirmed", "service_completed", "signup_confirmed",
+                "signup_update", "signup_pics_needed",
+                "organizer_alert"):
         return {"route": "signups", "params": {"filter": "mine"}}
     if kind == "party_join":
         return {"route": "signups", "params": {"filter": "mine"}}
-    if kind in ("family_invite", "family_join", "family_join_request"):
+    if kind in ("family_invite", "family_join", "family_join_request",
+                "family_join_decision"):
         return {"route": "family_profile", "params": {}}
     if kind == "volunteer_claimed":
         return {"route": "manage", "params": {}}
-    if kind in ("intro", "phone_change"):
+    if kind in ("intro", "phone_change", "account_update"):
         return {"route": "profile", "params": {}}
     return {"route": "notifications", "params": {}}
 
@@ -141,7 +150,8 @@ def _recipient(phone, user):
     if normalized:
         member = (FamilyMember.objects.filter(phone=normalized)
                   .select_related("family", "user").first())
-    if member is not None and member.is_minor:
+    if member is not None and (member.is_minor
+                               or member.relationship == "child"):
         return None, None, None  # minors never get notifications
     resolved_user = user or (member.user if member else None)
     family = member.family if member else None
@@ -151,23 +161,40 @@ def _recipient(phone, user):
 def mirror_whatsapp_send(log, *, phone, template="", body="",
                          payload=None, user=None, reference_type="",
                          reference_id="", program=None,
-                         template_kind=None):
-    """Create the inbox row for one WhatsApp send. Never raises:
-    a notification failure must not break the WhatsApp send."""
+                         template_kind=None, family=None,
+                         dedupe_key="", inbox_actions=None):
+    """Create the inbox row (+push) for one notice, whatever the
+    WhatsApp outcome was. Never raises: a notification failure
+    must not break the dispatch. A dedupe_key makes repeats a
+    no-op (first inbox row wins, no second push)."""
     try:
         kind = template_kind or template or reference_type or "update"
         if kind in NEVER_MIRROR_KINDS:
             return None
         if reference_type in NEVER_MIRROR_REFERENCES:
             return None
-        if log is not None and getattr(log, "status", "") == "blocked":
+        recipient_user, resolved_family, _member = _recipient(phone, user)
+        family = family or resolved_family
+        # Minor phone: _recipient resolves nobody; never mirror.
+        from apps.core.utils import normalize_phone as _np
+        from apps.families.models import FamilyMember as _FM
+
+        _m = (_FM.objects.filter(phone=_np(phone or "")).first()
+              if phone else None)
+        if _m is not None and (_m.is_minor
+                               or _m.relationship == "child"):
             return None
-        recipient_user, family, _member = _recipient(phone, user)
         if family is None and recipient_user is None and not phone:
             return None
         from apps.core.utils import normalize_phone
 
         from .models import AppNotification
+
+        if dedupe_key:
+            existing = AppNotification.objects.filter(
+                dedupe_key=dedupe_key).first()
+            if existing is not None:
+                return existing
 
         notification, created = AppNotification.objects.get_or_create(
             notification_log=log,
@@ -179,7 +206,10 @@ def mirror_whatsapp_send(log, *, phone, template="", body="",
                 "kind": kind,
                 "title": TITLES.get(kind, "Annalakshmi update"),
                 "body": sanitize_body(body),
-                "actions": _actions_from_payload(payload),
+                "actions": (inbox_actions
+                            if inbox_actions is not None
+                            else _actions_from_payload(payload)),
+                "dedupe_key": dedupe_key or "",
                 "deep_link": _deep_link(kind, reference_type,
                                         reference_id),
                 "reference_type": reference_type or "",
@@ -228,8 +258,10 @@ def visible_notifications(user):
                       "reminder_1month",
                              "reminder_1week", "replacement",
                              "party_join", "service_completed",
+                             "signup_update", "signup_pics_needed",
                              "intro", "family_invite", "family_join",
-                             "family_join_request"])
+                             "family_join_request",
+                             "family_join_decision"])
     return AppNotification.objects.filter(query).distinct()
 
 

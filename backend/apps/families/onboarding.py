@@ -622,7 +622,6 @@ def _notify_added_member(family, member):
     template; they claim the record by OTP sign-in)."""
     if member.is_minor or not member.phone:
         return
-    from apps.communications.optin import is_suppressed
     from apps.communications.providers import (
         button_payload,
         first_name,
@@ -631,8 +630,7 @@ def _notify_added_member(family, member):
 
     joined = _joined_programs(family)
     program = joined[0] if joined else None
-    if is_suppressed(member.phone, program):
-        return
+    # WhatsApp-off gates WhatsApp only (centrally); inbox still lands.
     try:
         send_whatsapp(
             member.phone, settings.WHATSAPP_FAMILY_INVITE_TEMPLATE,

@@ -559,7 +559,7 @@ class VolunteerFlowTests(RoleFixture):
         self.assertTrue(NotificationLog.objects.filter(
             phone=self.vol1.phone).exists())
         self.assertTrue(AppNotification.objects.filter(
-            kind="signup_confirmed",
+            kind="organizer_alert",
             recipient_user__in=[self.sup_a, self.coord_a1]).exists())
         # Filled slot: clear 409, no silent pending ask.
         self.as_user(self.vol2)

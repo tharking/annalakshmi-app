@@ -83,9 +83,13 @@ class RemainingJourneyTests(AnnalakshmiAPITestCase):
                 f"/api/v1/shifts/{shift.id}/nudge/", {}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertTrue(resp.data["notification"]["simulation"])
-        self.assertEqual(resp.data["notification"]["status"], "dev")
+        # signup_pics_needed is config-gated (blank until Meta
+        # approves): inbox delivered, WhatsApp blocked, never the
+        # service_completed template.
+        self.assertEqual(resp.data["notification"]["status"],
+                         "blocked")
         self.assertEqual(resp.data["notification"]["template"],
-                         "service_completed")
+                         "signup_pics_needed")
         log = NotificationLog.objects.get(
             reference_type="waiting_for_pics_nudge",
             reference_id=str(shift.id))

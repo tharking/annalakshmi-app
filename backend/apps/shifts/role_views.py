@@ -190,7 +190,7 @@ class ShiftDetailView(APIView):
                     offer.family,
                     f"The {shift.shelter.name} shift on {shift.date:%b %d} "
                     f"has been cancelled. Thank you for being willing.",
-                    program=program, reference_id=shift.id)
+                    program=program, reference_id=shift.id, shift=shift)
                 notified.add(offer.family_id)
         for party in shift.parties.all():
             party.join_requests.filter(status__in=["pending", "accepted"]).update(
@@ -491,7 +491,7 @@ class ApplicationActionView(APIView):
                         f"Thank you for applying for {shift.shelter.name} "
                         f"on {shift.date:%b %d}; that slot is now filled.",
                         program=shift.shelter.program,
-                        reference_id=other.id)
+                        reference_id=other.id, shift=shift)
         else:
             application.status = ShiftApplication.Status.REJECTED
             application.rejection_reason = request.data.get("reason", "")
@@ -501,7 +501,8 @@ class ApplicationActionView(APIView):
                 f"Thank you for applying for {shift.shelter.name} on "
                 f"{shift.date:%b %d}; the coordinator could not place "
                 f"your family this time.",
-                program=shift.shelter.program, reference_id=application.id)
+                program=shift.shelter.program,
+                reference_id=application.id, shift=shift)
         return Response(ShiftApplicationSerializer(application).data)
 
 
@@ -534,6 +535,16 @@ class ApplicationWithdrawView(APIView):
                  "code": "application_closed"}, status=409)
         application.status = ShiftApplication.Status.WITHDRAWN
         application.save(update_fields=["status", "updated_at"])
+        services.notify_organizers(
+            application.shift.shelter.program,
+            f"{family.name} withdrew their ask to serve for "
+            f"{application.shift.shelter.name} on "
+            f"{application.shift.date:%b %d}.",
+            actor=request.user,
+            shelters=[application.shift.shelter],
+            reference_type="shift_application",
+            reference_id=application.id,
+            dedupe_prefix=f"application_withdrawn:{application.id}")
         return Response(ShiftApplicationSerializer(application).data)
 
 
@@ -623,7 +634,7 @@ class ReplacementActionView(APIView):
                 req.requested_by_family,
                 f"{family.name} offered to take your {req.shift.shelter.name} "
                 f"shift on {req.shift.date:%b %d}. Please confirm in the app.",
-                program=program, reference_id=req.id)
+                program=program, reference_id=req.id, shift=req.shift)
         elif self.action == "confirm":
             if not self._is_original_or_coordinator(request, req):
                 return Response(
@@ -652,7 +663,7 @@ class ReplacementActionView(APIView):
                     f"Thank you for offering; the {req.shift.shelter.name} "
                     f"replacement on {req.shift.date:%b %d} is still open "
                     f"for another family.",
-                    program=program, reference_id=req.id)
+                    program=program, reference_id=req.id, shift=req.shift)
         elif self.action == "cancel":
             if not self._is_original_or_coordinator(request, req):
                 return Response(
@@ -661,8 +672,35 @@ class ReplacementActionView(APIView):
             if req.status in (ReplacementRequest.Status.CONFIRMED,
                               ReplacementRequest.Status.CANCELLED):
                 return Response({"detail": "Already closed."}, status=409)
+            claimant = req.claimed_by_family
             req.status = ReplacementRequest.Status.CANCELLED
             req.save(update_fields=["status", "updated_at"])
+            actor_family = get_user_family(request.user)
+            for fam in {req.requested_by_family_id:
+                        req.requested_by_family,
+                        getattr(claimant, "id", None): claimant}.values():
+                if fam is None or (actor_family
+                                   and fam.id == actor_family.id):
+                    continue
+                services.notify_family(
+                    fam,
+                    f"The replacement request for "
+                    f"{req.shift.shelter.name} on "
+                    f"{req.shift.date:%b %d} was cancelled.",
+                    program=program, reference_id=req.id,
+                    shift=req.shift,
+                    reference_type="replacement_request",
+                    dedupe_key=f"replacement_cancelled:{req.id}:"
+                               f"{fam.id}")
+            services.notify_organizers(
+                program,
+                f"The replacement request for "
+                f"{req.shift.shelter.name} on {req.shift.date:%b %d} "
+                "was cancelled.",
+                actor=request.user, shelters=[req.shift.shelter],
+                reference_type="replacement_request",
+                reference_id=req.id,
+                dedupe_prefix=f"replacement_cancelled_org:{req.id}")
         return Response(ReplacementRequestSerializer(
             req, context={"request": request}).data)
 

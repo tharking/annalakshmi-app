@@ -220,7 +220,7 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(offer.terminal_reason, "expired")
         self.assertTrue(AppNotification.objects.filter(
             recipient_user=self.organizer,
-            kind="invite_expired").exists())
+            kind="organizer_alert").exists())
         self.assertTrue(ShiftOffer.objects.filter(
             shift=base, family=third, source="auto",
             status=ShiftOffer.Status.OFFERED).exists())

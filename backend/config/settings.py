@@ -309,6 +309,21 @@ WHATSAPP_REPLACEMENT_TEMPLATE = os.environ.get(
     "WHATSAPP_REPLACEMENT_TEMPLATE", "replacement_needed")
 WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
     "WHATSAPP_PARTY_JOIN_TEMPLATE", "party_join_decision")
+# Config-gated generic templates (docs/whatsapp-templates.md):
+# blank until Meta approves each one. Blank = inbox+push only,
+# no WhatsApp and no borrowing an unrelated approved template.
+# Set e.g. WHATSAPP_SIGNUP_UPDATE_TEMPLATE=signup_update after
+# approval (or the per-program template name).
+WHATSAPP_SIGNUP_UPDATE_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_UPDATE_TEMPLATE", "")
+WHATSAPP_ORGANIZER_ALERT_TEMPLATE = os.environ.get(
+    "WHATSAPP_ORGANIZER_ALERT_TEMPLATE", "")
+WHATSAPP_ACCOUNT_UPDATE_TEMPLATE = os.environ.get(
+    "WHATSAPP_ACCOUNT_UPDATE_TEMPLATE", "")
+WHATSAPP_FAMILY_JOIN_DECISION_TEMPLATE = os.environ.get(
+    "WHATSAPP_FAMILY_JOIN_DECISION_TEMPLATE", "")
+WHATSAPP_SIGNUP_PICS_NEEDED_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_PICS_NEEDED_TEMPLATE", "")
 
 # Per-program channel secrets (WhatsApp/FB/IG tokens entered by a
 # Program Supervisor in the app) are Fernet-encrypted at rest with

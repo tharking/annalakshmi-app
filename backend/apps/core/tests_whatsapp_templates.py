@@ -33,6 +33,17 @@ PARAMS = {
     "party_join": ["Priya", "your request was accepted",
                    "Sunday, January 11", "Porchlight"],
     "service_completed": ["Priya", "Porchlight", "Sunday, January 11"],
+    "signup_invite": ["Priya", "Porchlight", "Sunday, January 11",
+                      "50"],
+    "signup_update": ["Priya", "Porchlight", "Sunday, January 11",
+                      "Your family is no longer assigned."],
+    "organizer_alert": ["Priya", "A Signup needs a family."],
+    "account_update": ["Priya", "Your number was changed."],
+    "family_join_decision": [
+        "Priya", "Sharma family",
+        "approved your request to join their family."],
+    "signup_pics_needed": ["Priya", "Porchlight",
+                           "Sunday, January 11"],
 }
 ACTIONS = {
     "intro": ["yes", "manual", "leave"],
@@ -42,13 +53,15 @@ ACTIONS = {
     "replacement": ["cover", "decline"],
     "family_invite": ["confirm", "stop"],
     "family_join_request": ["approve", "decline"],
+    "signup_invite": ["accept", "other_date", "skip"],
 }
 
 
 class TemplateComponentTests(AnnalakshmiAPITestCase):
     def test_all_templates_build(self):
-        # 11 approved templates, family_join_request approved
-        # Dec 26, 2026 with 2 body params.
+        # 11 approved templates plus signup_invite and the five
+        # config-gated generic templates (blank until Meta
+        # approves each; specs still pin arity/buttons).
         self.assertEqual(set(TEMPLATE_SPECS), set(PARAMS))
         for kind, (want_params, want_buttons) in TEMPLATE_SPECS.items():
             payload = {"template_params": PARAMS[kind],

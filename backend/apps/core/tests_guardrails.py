@@ -523,7 +523,7 @@ class ClaimGuardrailTests(GuardrailFixture):
         self.assertTrue(event.has_sensitive_history)
         self.assertEqual(event.status, "flagged")
         self.assertTrue(NotificationLog.objects.filter(
-            phone=self.supervisor.phone, template="volunteer_claimed",
+            phone=self.supervisor.phone, template="organizer_alert",
             reference_id=str(event.id)).exists())
         # confirm-details endpoint is gone with DOB removal.
         resp = self.client.post(
