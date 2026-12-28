@@ -25,9 +25,23 @@ def photo_public_url(photo):
 def normalize_phone(raw):
     """Normalize to +<digits>. Accepts 4259796969, (425) 979-6969, +1..., 91..."""
     digits = re.sub(r"\D", "", str(raw or ""))
+    if digits.startswith("00"):  # international dialling prefix
+        digits = digits[2:]
     if len(digits) == 10:  # bare US number
         digits = "1" + digits
     return "+" + digits if digits else ""
+
+
+def phone_hash(raw):
+    """Stable hash of a normalized phone, for invite binding:
+    the invite stores this, never the number itself. Format and
+    country-code insensitive via normalize_phone."""
+    import hashlib
+    normalized = normalize_phone(raw)
+    if not normalized:
+        return ""
+    return hashlib.sha256(
+        f"annalakshmi-invite:{normalized}".encode()).hexdigest()
 
 
 def is_test_phone(phone):

@@ -15,6 +15,7 @@ export interface OnboardingProgram {
   brand_name?: string | null; tagline?: string | null;
   logo_url?: string | null; city?: string | null;
   region?: string | null; is_default?: boolean; joined?: boolean;
+  requires_organizer_invite?: boolean;
 }
 
 export interface MemberBubble {
@@ -90,6 +91,7 @@ export interface OnboardingState {
     [key: string]: unknown;
   } | null;
   pending_join_request?: PendingJoinRequest | null;
+  invite_ignored?: boolean;
   same_last_name_suggestions: OtherFamily[];
 }
 

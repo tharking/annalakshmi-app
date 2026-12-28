@@ -76,10 +76,15 @@ class OnboardingProgramPickView(APIView):
 
 
 class OnboardingProgramSkipView(APIView):
+    """Kept for old app versions: program skip no longer exists,
+    joining a program is required (409 program_required)."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        return Response(onboarding.skip_program(request.user))
+        try:
+            return Response(onboarding.skip_program(request.user))
+        except OnboardingError as exc:
+            return _error(exc)
 
 
 class OnboardingFamilySuggestionsView(APIView):

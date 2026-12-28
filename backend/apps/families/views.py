@@ -135,6 +135,16 @@ class FamilyCreateView(APIView):
                     return Response({"detail": "We could not find the Annalakshmi group in "
                                      "that signup link. Check the link and try again.",
                                      "code": "unknown_program"}, status=400)
+                if program.requires_organizer_invite and not (
+                        ProgramMembership.objects.filter(
+                            program=program, family=existing,
+                            status=ProgramMembership.Status.ACTIVE
+                        ).exists()):
+                    return Response(
+                        {"detail": "This program is invite-only. Ask "
+                                   "an organizer to invite your number.",
+                         "code": "organizer_invite_required"},
+                        status=403)
                 ProgramMembership.objects.update_or_create(
                     program=program, family=existing,
                     defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -151,12 +161,19 @@ class FamilyCreateView(APIView):
                                        "You can update it from your family profile."}, status=400)
         if request.data.get("program_slug"):
             from apps.programs.models import Program as _Program
-            if not _Program.objects.filter(
-                    slug=request.data["program_slug"], is_active=True).exists():
+            _program = _Program.objects.filter(
+                slug=request.data["program_slug"], is_active=True).first()
+            if _program is None:
                 return Response(
                     {"detail": "We could not find the Annalakshmi group in "
                                "that signup link. Check the link and try again.",
                      "code": "unknown_program"}, status=400)
+            if _program.requires_organizer_invite:
+                return Response(
+                    {"detail": "This program is invite-only. Ask an "
+                               "organizer to invite your number, then "
+                               "open that invite link.",
+                     "code": "organizer_invite_required"}, status=403)
         # Signup never maps a family to a shelter: legacy
         # shelter_slug/shelter_id/preferred_shelter are accepted
         # for compatibility and ignored. An organizer sets the

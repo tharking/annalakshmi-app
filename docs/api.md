@@ -161,15 +161,15 @@ only — never phone, minors, or address.
 | POST | `/onboarding/name/` | user | `{first_name,last_name}` |
 | GET | `/onboarding/programs/` | user | All active programs for the picker |
 | POST | `/onboarding/program/` | user | `{program_slug?}` pick; empty auto-assigns (link context or single program), else `400 program_required` with `available_programs`. Adds `joined_program`, `auto_assigned` |
-| POST | `/onboarding/program/skip/` | user | Skip program step (resumable) |
+| POST | `/onboarding/program/skip/` | user | No program skip: `409 program_required` (joining a program is required; only family setup may skip) |
 | GET | `/onboarding/family-suggestions/` | user | Same-last-name families, privacy payload |
 | GET | `/onboarding/family-search/?q=` | user | Alias of `/families/search/` |
-| POST | `/families/join-requests/` | user | Ask to join a suggested/searched family; adult members notified on WhatsApp (`family_join_request` template) + in-app; one adult approves; expires after 14 days (`410 request_expired` on a late decision) |
+| POST | `/families/join-requests/` | user | Ask to join a suggested/searched family; adult members notified on WhatsApp (`family_join_request` template) + in-app; one adult approves (may mark the requester under 18: `mark_minor` on approve); expires after 14 days (`410 request_expired` on a late decision) |
 | POST | `/onboarding/family/` | user | Create family group `{last_name?\|family_name?,members?:[{name,phone?,relationship?,is_minor?}],skip_members?}`; a member number already in another family is `409 prompt_join_existing` with privacy-safe `existing_family` and no partial write |
 | POST | `/onboarding/family/skip/` | user | Skip family setup; default one-member family, resumable |
 | POST | `/onboarding/context/` | user | Store link context `{program_slug?\|family_invite_token?\|signup_invite_token?,role?,source?}`; returns state with the confirmation card; nothing joins yet |
 | POST | `/onboarding/confirm/` | user | `{role?}` join exactly what the card showed (program, family invite direct add, or Signup team); adds `confirmation_result` |
-| POST | `/families/me/invites/` | adult member | Family invite link `{invited_name?,invited_phone?}`; 7-day single-use, raw token returned once (`token,url,deep_link,expires_at`); redeeming adds directly, no approval; phone-bound when `invited_phone` is set |
+| POST | `/families/me/invites/` | adult member | Family invite link `{invited_name?,invited_phone?}`; 1-year single-use, raw token returned once (`token,url,deep_link,expires_at`); redeeming adds directly, no approval; bound by number hash when `invited_phone` is set -- a different number (forwarded invite) ignores the invite and onboards as a fresh download |
 | POST | `/programs/{slug}/onboarding-invites/` | organizer | Organizer invite link for a volunteer; redeeming joins the program, family setup follows |
 | GET | `/onboarding/invites/{token}/` | public | Invite landing: kind, status, expiry, program, family privacy payload |
 

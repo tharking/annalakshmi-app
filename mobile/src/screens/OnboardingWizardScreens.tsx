@@ -23,7 +23,8 @@ import { shareOrCopy } from '../utils/share';
 /** Post-auth onboarding wizard (join-family batch). The server
  * state decides the step: name -> context confirmation -> program
  * -> family group. Every mutating call returns full state, so the
- * screen simply renders next_step. Skipping is always available
+ * screen simply renders next_step. Joining a program is
+ * required (no skip); family setup may skip and resume later.
  * and never blocks Home; incomplete setup reprompts on launch. */
 
 const clamp = (v: number, lo: number, hi: number) =>
@@ -451,11 +452,18 @@ export function OnboardingWizardScreen() {
                     .filter(Boolean).join(', ')}
                 </Text>
               ) : null}
-              <Button
-                title={`Join ${program.brand_name ?? program.name}`}
-                loading={busy}
-                onPress={() => void act(
-                  () => api.onboardingProgram(program.slug))} />
+              {program.requires_organizer_invite ? (
+                <Text style={[typography.body, { textAlign: 'center' }]}>
+                  This program is invite-only. Ask an organizer to
+                  invite your number, then open that invite link.
+                </Text>
+              ) : (
+                <Button
+                  title={`Join ${program.brand_name ?? program.name}`}
+                  loading={busy}
+                  onPress={() => void act(
+                    () => api.onboardingProgram(program.slug))} />
+              )}
             </Card>
           ))
         )}
@@ -467,8 +475,10 @@ export function OnboardingWizardScreen() {
               void refreshOnboarding();
             }} />
         ) : null}
-        <Button title="Skip for now" variant="ghost" disabled={busy}
-          onPress={() => void act(() => api.onboardingProgramSkip())} />
+        <Text style={typography.small}>
+          Joining a program is required to continue. Family setup
+          can be skipped later.
+        </Text>
       </Screen>
     );
   }

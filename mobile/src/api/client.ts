@@ -291,11 +291,12 @@ export const api = {
   /** Pending requests to join my family (adult members decide). */
   incomingFamilyJoinRequests: () =>
     list<IncomingFamilyJoinRequest>('families/me/join-requests/'),
-  decideFamilyJoinRequest: (requestId: Id, approve: boolean) =>
-    request<IncomingFamilyJoinRequest>(
-      `families/join-requests/${enc(String(requestId))}/`
-      + `${approve ? 'approve' : 'decline'}/`,
-      { method: 'POST', body: {} }),
+  decideFamilyJoinRequest: (
+    requestId: Id, approve: boolean, markMinor = false,
+  ) => request<IncomingFamilyJoinRequest>(
+    `families/join-requests/${enc(String(requestId))}/`
+    + `${approve ? 'approve' : 'decline'}/`,
+    { method: 'POST', body: { mark_minor: markMinor } }),
   myFamily: () => request<Family>('families/me/'),
   updateMyFamily: (body: Partial<Family>) => request<Family>('families/me/', { method: 'PATCH', body }),
   addMember: (body: FamilyMember) => request<FamilyMember>('families/me/members/', { method: 'POST', body }),
@@ -395,8 +396,7 @@ export const api = {
   accessSettings: (slug: string) =>
     request<AccessSettings>(`programs/${enc(slug)}/access-settings/`),
   updateAccessSettings: (slug: string, body: {
-    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock'
-      | 'beta_add' | 'beta_remove';
+    action: string;
     phone: string; name?: string;
   }) => request<AccessSettings>(
     `programs/${enc(slug)}/access-settings/`,

@@ -225,6 +225,8 @@ def access_settings_payload(program, actor=None):
             actor is not None
             and normalize_phone(actor.phone) == row["phone"])
     return {
+        "requires_organizer_invite": bool(
+            program.requires_organizer_invite),
         "organizers": organizers,
         "blocked_numbers": [{"phone": n} for n in blocked_numbers(program)],
         "beta_numbers": [{"phone": n} for n in beta_numbers(program)],
