@@ -14,9 +14,9 @@ for (const t of ['Volunteers','Thank-you posts','Shelters','Health & usage','Set
 assert.ok(!manage.includes('att?.inactive'));
 assert.ok(manage.includes('badgeCount={att?.ready_for_post ?? 0}'));
 // Setup slimmed of duplicates; occasional jobs stay.
-for (const t of ['Upload volunteers','Volunteers needing attention','Program settings','Add shelter','WhatsApp / Facebook / Instagram'])
+for (const t of ['Upload volunteers','Volunteers needing attention','Add shelter'])
   assert.ok(!setup.includes(`title="${t}"`), t);
-for (const t of ['Import past meals','Family cleanup','Welcome messages','Same phone number twice','Matched records'])
+for (const t of ['Program settings','WhatsApp / Facebook / Instagram','Import past meals','Family cleanup','Welcome messages','Same phone number twice','Matched records'])
   assert.ok(setup.includes(`title="${t}"`), t);
 // Signups + does Add/Generate in place, never bounces to Manage.
 assert.ok(main.includes("setPlusMode('add')"));
@@ -28,6 +28,7 @@ assert.ok(!main.includes("'Next 12 weeks, in Manage'"));
 // Profile duplicates removed; Channel settings keeps its one home.
 assert.ok(!main.includes('Manage shelters, Signups and volunteers'));
 assert.ok(!main.includes('Add a shelter (setup)'));
-assert.equal(main.split('title="Program settings"').length - 1, 1);
-assert.ok(main.includes('WhatsApp / Facebook / Instagram settings'));
+// Program/channel settings moved to Manage > Setup (Profile IA).
+assert.ok(!main.includes('title="Program settings"'));
+assert.ok(!main.includes('ChannelSettings'));
 console.log('manage IA tests passed');

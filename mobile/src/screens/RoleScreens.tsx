@@ -313,7 +313,7 @@ export function ManageHubScreen() {
         onPress={() => navigation.navigate('HealthUsage')} />
       {isSupervisor ? (
         <ListRow tone="green" icon="settings" title="Setup"
-          subtitle="Imports, cleanup, welcome messages"
+          subtitle="Program settings, channels, imports, cleanup"
           badgeCount={(att?.duplicate_reviews_open ?? 0)
             + (att?.claim_conflicts_open ?? 0)}
           onPress={() => navigation.navigate('SetupHub')} />
@@ -337,6 +337,13 @@ export function SetupHubScreen() {
     <Screen>
       <ScreenHeader eyebrow="Organizer" title="Setup"
         subtitle="Occasional jobs, kept out of day-to-day Manage." />
+      <ListRow icon="settings" title="Program settings"
+        subtitle="Organizer access, blocked numbers, signup link, branding"
+        onPress={() => navigation.navigate('ProgramSettings')} />
+      <ListRow icon="logo-whatsapp"
+        title="WhatsApp / Facebook / Instagram"
+        subtitle="Channel connections and message settings"
+        onPress={() => navigation.navigate('ChannelSettings')} />
       <ListRow icon="cloud-upload" title="Import past meals"
         subtitle="Signups served before this app"
         onPress={() => navigation.navigate('HistoryImport')} />

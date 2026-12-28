@@ -71,8 +71,8 @@ Monorepo:
 
 - **Roles are two levels:** Organizer and Volunteer. Exactly five
   organizers today; everyone else is a volunteer. Organizer access
-  changes in exactly one place: organizer Profile > Program
-  settings, by number. No promote/demote anywhere else, and no
+  changes in exactly one place: organizer Manage > Setup >
+  Program settings, by number. No promote/demote anywhere else, and no
   volunteer-facing "become an organizer" flow or copy. That page
   also holds blocked numbers: a blocked number (and its family)
   cannot host, join, or deliver a signup and is never
