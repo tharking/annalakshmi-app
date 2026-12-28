@@ -380,6 +380,9 @@ class SchedulingTests(AnnalakshmiAPITestCase):
         accept_offer(offer)
         self.assertTrue(hasattr(shift, "delivery_run"))
         from apps.shifts.services import complete_delivery
+        # Delivery completes on/after the Signup date (#141).
+        Shift.objects.filter(pk=shift.pk).update(date=self.today)
+        shift.refresh_from_db()
         complete_delivery(shift.delivery_run, meals=55)
         record = ServiceRecord.objects.get(family=fam)
         self.assertEqual(record.meals_served, 55)

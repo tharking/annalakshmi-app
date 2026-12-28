@@ -213,7 +213,10 @@ Only after staging validates end-to-end with actual users:
    fail-loud validation), **fresh** `DJANGO_SECRET_KEY` and
    `PROGRAM_SECRETS_ENCRYPTION_KEY`, `WHATSAPP_PROVIDER=program`
    (supervisors connect their own WhatsApp in-app; see
-   [meta-connect.md](meta-connect.md)), `MEDIA_STORAGE_BACKEND=s3`
+   [meta-connect.md](meta-connect.md)). Until a program's WhatsApp
+   is connected, sign-in codes fail loudly with an error in the app
+   (no silent console fallback), so connect WhatsApp before inviting
+   volunteers. `MEDIA_STORAGE_BACKEND=s3`
    with bucket credentials, no volume, no seed data.
 3. Production deploys: manual approval or deploy on release tag —
    not every push to `main`. Staging keeps auto-deploy.

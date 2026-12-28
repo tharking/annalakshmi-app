@@ -33,7 +33,15 @@ Rules:
 - Rate-limit OTP requests per phone and per IP; responses must not reveal
   whether a phone number is registered.
 - In local dev (`WHATSAPP_PROVIDER=console`) the code is printed in backend
-  logs. Console mode must be impossible to enable in production.
+  logs. Console mode must be impossible to enable in production. Staging
+  shows/prefills the code only with `WHATSAPP_PROVIDER=console` set
+  explicitly; an unresolved provider (e.g. `WHATSAPP_PROVIDER=program`
+  with no program context on a normal sign-in, or console in
+  beta/production) fails the send with `502 whatsapp_send_failed` and
+  no code is issued — the API never claims "Code sent" when nothing
+  was sent. Reminders likewise send only the nearest window: joining
+  within 7 days gets the 1-week reminder only, 8-30 days out gets the
+  1-month reminder.
 - Tokens are stored in secure device storage on mobile. Logging out
   deletes the token server-side (revocation endpoint) and on device.
 - Roles: `volunteer`, shelter `coordinator`, **Program Supervisor**
@@ -178,7 +186,7 @@ join a cooking party instead.
 | --- | --- | --- | --- |
 | GET | `/delivery-runs/mine` | user | My family's upcoming/past runs |
 | GET | `/delivery-runs/{id}` | assigned/coordinator | Run detail incl. shelter delivery instructions |
-| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled"}` |
+| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled", "meals_delivered"?: int}`. `delivered` is refused before the Signup date (`delivery_before_date`); `meals_delivered` must be a positive whole number at most twice the planned total (grouped shelters summed), unless an organizer/coordinator confirms a larger delivery (`invalid_meals_delivered` / `meals_over_limit`) |
 
 ### Photos
 
