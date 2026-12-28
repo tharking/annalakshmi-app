@@ -29,8 +29,7 @@ export function parseInviteToken(url?: string | null): string | undefined {
   return usable(parts[at + 1]);
 }
 
-/** Parse a family-group invite link into its token. Also accepts
- * a bare token pasted into the "I have an invite link" field. */
+/** Parse a family-group invite deep link into its token. */
 export function parseFamilyInviteToken(
   url?: string | null,
 ): string | undefined {

@@ -20,7 +20,6 @@ for (const expected of [
   'Search for other families',
   'Continue and add my family members',
   'If you do not recognise these families',
-  'I have an invite link',
   'Skip for now',
   'Waiting for an answer',
   'Is this you?',
@@ -28,6 +27,8 @@ for (const expected of [
 ]) {
   assert.ok(wizard.includes(expected), `missing copy: ${expected}`);
 }
+assert.ok(!wizard.includes('I have an invite link'),
+  'paste-invite action dropped; deep link only');
 assert.ok(!wizard.includes('Start a family'),
   'rejected copy "Start a family" must not appear');
 
