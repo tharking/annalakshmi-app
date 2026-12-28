@@ -350,6 +350,15 @@ their program through the shelter.
 | `GET /api/v1/programs/<slug>/members/<family_id>/history/` | supervisor/admin | Past+future shifts, offers, service records, counts |
 | `POST /api/v1/programs/<slug>/volunteers/import/preview/` | supervisor/admin | CSV `file` or JSON `{rows}`/`{csv}`; classify create/duplicate_review/error, writes nothing. Returns `suggested_whatsapp_opt_in_basis` to pre-fill for existing-volunteer uploads; rows carry `whatsapp_opt_in_status` preview |
 | `POST /api/v1/programs/<slug>/volunteers/import/confirm/` | supervisor/admin | Create phone-only family/membership (+shelter mapping); duplicate phones are **queued for merge review**, never silently skipped/merged; created/queued/errors report. Attestation: per-row `whatsapp_opt_in_basis` column, or confirm-level `whatsapp_opt_in_basis` / `attest_whatsapp_opt_in:true` covering all rows (supervisor recorded as attester); no basis → opt-in `unknown`. `email`/`city`/`area`/`date_of_birth` columns, if present, are ignored (families carry no contact email or location) |
+Volunteer cleanup is filters on the one Volunteers list (Dec 28
+2026), not Setup screens: same phone twice, matched record check,
+possible duplicates, no phone/name-only, welcome waiting/STOP,
+marked cleanup, with decision/bulk actions in place. Home lines,
+the Manage Volunteers badge and inbox/push alerts land on
+Volunteers with the matching filter, like Signup alerts land on
+Signups filtered. Setup keeps program settings, channels and
+Import past meals only. The endpoints below are unchanged.
+
 | `GET /api/v1/programs/<slug>/duplicate-reviews/?status=open\|all` | supervisor/admin | Merge-review queue for duplicate-phone uploads |
 | `POST /api/v1/programs/<slug>/duplicate-reviews/<id>/resolve/` | supervisor/admin | `{action: merge_into_existing\|create_separate\|discard, note?}`; merge preserves memberships/history, deletes nothing; audit-logged |
 | `GET /api/v1/programs/<slug>/whatsapp-send-batches/` | supervisor/admin | Staged welcome trial batches: status, cumulative metrics (sent/delivered/read/replies/stay/manual-only/program opt-outs/STOPs/blocks-reports/invalid), `chunks[]` (per-chunk metrics, `warning_active`, `warning_reasons[]` with code/chunk_number/count/threshold), batch `warning_reasons`, gate snapshot (`observation_window_hours`, `block_report_threshold_count`, `opt_out_threshold_count`, `invalid_threshold_count`, `opt_out_threshold_percent`), `last_chunk_sent_at`, `observation_unlock_at`, `observation_locked`/`continue_locked`, and `observation{window_hours,enabled,unlock_at,locked,override_by_phone,override_at,override_reason}`. Trial chunks select most recently active volunteers first (latest verified last-served in this program, then no-history, stable queue-order tie-break). Upload confirm returns the batch as `whatsapp_send_batch` |
