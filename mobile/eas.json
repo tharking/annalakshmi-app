@@ -43,7 +43,7 @@
                 "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
             },
             "ios": {
-                "image": "latest"
+                "image": "sdk-54"
             },
             "environment": "preview"
         },
@@ -80,7 +80,7 @@
                 "EAS_PROJECT_ID": "a5030040-f319-4d56-b329-8910eeaabe84"
             },
             "ios": {
-                "image": "latest"
+                "image": "sdk-54"
             },
             "environment": "preview"
         },
