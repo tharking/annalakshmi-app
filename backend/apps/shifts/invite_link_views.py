@@ -77,6 +77,43 @@ class ShiftInviteLinksView(APIView):
             status=201)
 
 
+class ShiftInviteLinkShareView(APIView):
+    """POST shifts/{id}/invite-links/share/ (coordinator only).
+
+    One-tap shared link (Kamal, Dec 28 2026): create-or-reuse the
+    Signup's single shared invitation link and return it for the
+    OS share sheet. No label/max-uses/role input -- any role,
+    365-day expiry, unlimited uses, auto label. Later taps return
+    the SAME url with reused=true and no new row; after a revoke
+    (or expiry) the next tap mints a fresh link/token. A linked
+    shelter resolves to the primary Signup, same as create.
+
+    Response: the organizer link row (id, shift_id, role_intent,
+    label, is_shared, status, expires_at, max_uses=null, uses,
+    remaining_uses=null, revoked_at, created_by, created_at,
+    redemptions) plus token, url, deep_link and reused (bool).
+    201 when created, 200 when reused.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        try:
+            link, raw, reused = \
+                invite_links.get_or_create_shared_invite_link(
+                    shift, created_by=request.user)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        payload = invite_links.organizer_link_payload(
+            link, raw_token=raw)
+        payload["reused"] = reused
+        return Response(payload, status=200 if reused else 201)
+
+
 class InviteLinkActionView(APIView):
     """POST invite-links/{id}/revoke/ | /rotate/ (coordinator of
     the link's shelter only). Rotate returns the new one-time

@@ -339,3 +339,57 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
     def test_future_signup_date_sanity(self):
         self.assertGreaterEqual(self.date, timezone.localdate())
         self.assertEqual(next_sunday().weekday(), 6)
+
+
+class TestFamilyCandidateExclusionTests(
+        ShelterGroupingBase, AnnalakshmiAPITestCase):
+    """Test/fictional families never appear as invite candidates
+    or next auto candidates (Kamal, Dec 28 2026)."""
+
+    def make(self, name, phone, auto=False, is_demo=False):
+        user = User.objects.create_user(phone=phone, name=name)
+        family, _ = make_family(name, phone=phone, user=user)
+        if is_demo:
+            family.is_demo = True
+            family.save(update_fields=["is_demo"])
+        join_program(family, self.program)
+        WhatsAppOptIn.objects.create(
+            program=self.program, family=family,
+            status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Confirmed on WhatsApp", source="inbound_yes",
+            auto_scheduling_enabled=auto)
+        return user, family
+
+    def test_demo_and_fictional_number_families_excluded(self):
+        base = self.shifts["Base Shelter"]
+        _u, real = self.make("Real Family", "+14255550701",
+                             auto=True)
+        # Only a fictional 555-01XX number: a test fixture family.
+        _u, fictional = self.make("Fixture Family",
+                                  "+14255550161", auto=True)
+        _u, demo = self.make("Demo Family", "+14255550702",
+                             auto=True, is_demo=True)
+        # A real number alongside a fictional one stays eligible.
+        _u, mixed = self.make("Mixed Family", "+14255550703",
+                              auto=True)
+        mixed.members.create(name="Mixed Second",
+                             phone="+14255550162")
+
+        candidate_ids = {c["family"].id
+                         for c in invite_candidates(base)}
+        self.assertIn(real.id, candidate_ids)
+        self.assertIn(mixed.id, candidate_ids)
+        self.assertNotIn(fictional.id, candidate_ids)
+        self.assertNotIn(demo.id, candidate_ids)
+
+        self.auth(self.organizer)
+        resp = self.client.get(f"/api/v1/shifts/{base.id}/invites/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        suggested = [r["family_name"]
+                     for r in resp.data["suggestions"]]
+        next_auto = [r["family_name"]
+                     for r in resp.data["next_auto_candidates"]]
+        for names in (suggested, next_auto):
+            self.assertNotIn("Fixture Family", names)
+            self.assertNotIn("Demo Family", names)
+        self.assertIn("Real Family", suggested)

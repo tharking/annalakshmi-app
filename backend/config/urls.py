@@ -155,6 +155,7 @@ from apps.shifts.invite_link_views import (
     InviteLinkActionView,
     InviteLinkLandingView,
     InviteLinkRedeemView,
+    ShiftInviteLinkShareView,
     ShiftInviteLinksView,
 )
 from apps.shifts.month_views import ShiftMonthsView
@@ -493,6 +494,10 @@ api = [
     # per Signup, public landing, signed-in redemption.
     path("shifts/<uuid:shift_id>/invite-links/",
          ShiftInviteLinksView.as_view(), name="shift-invite-links"),
+    # One-tap shared link: create-or-reuse per primary Signup.
+    path("shifts/<uuid:shift_id>/invite-links/share/",
+         ShiftInviteLinkShareView.as_view(),
+         name="shift-invite-link-share"),
     path("invite-links/<uuid:link_id>/revoke/",
          InviteLinkActionView.as_view(action="revoke"),
          name="invite-link-revoke"),

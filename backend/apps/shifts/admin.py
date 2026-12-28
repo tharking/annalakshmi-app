@@ -103,9 +103,10 @@ class VolunteerActionTokenAdmin(admin.ModelAdmin):
 
 @admin.register(SignupInviteLink)
 class SignupInviteLinkAdmin(admin.ModelAdmin):
-    list_display = ["label", "shift", "role_intent", "expires_at",
-                    "uses", "max_uses", "revoked_at", "created_by"]
-    list_filter = ["role_intent", "expires_at"]
+    list_display = ["label", "shift", "role_intent", "is_shared",
+                    "expires_at", "uses", "max_uses", "revoked_at",
+                    "created_by"]
+    list_filter = ["role_intent", "is_shared", "expires_at"]
     readonly_fields = ["token_hash", "uses"]
 
 
