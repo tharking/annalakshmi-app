@@ -85,11 +85,9 @@ class ProfilePictureTests(AnnalakshmiAPITestCase):
         # Primary has no picture; spouse upload is the family
         # bubble everywhere. A minor's name/picture never lists.
         from apps.families.models import FamilyMember
-        from apps.families.serializers import (
-            FamilyMemberSerializer, PublicFamilySerializer)
+        from apps.families.serializers import FamilyMemberSerializer, PublicFamilySerializer
         from apps.programs.models import ProgramMembership, get_default_program
-        from apps.programs.serializers import (
-            ProgramMembershipSerializer)
+        from apps.programs.serializers import ProgramMembershipSerializer
         spouse_user = make_user("+14255550121", "Asha Sharma")
         spouse = FamilyMember.objects.create(
             family=self.family, user=spouse_user, name="Asha Sharma",

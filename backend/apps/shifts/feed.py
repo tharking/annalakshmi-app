@@ -24,7 +24,7 @@ from django.http import Http404
 from django.utils import timezone
 
 from apps.core.permissions import get_user_family
-from apps.core.utils import display_name, photo_public_url, public_media_url
+from apps.core.utils import display_name, photo_public_url
 
 from .models import (
     FeedComment,
