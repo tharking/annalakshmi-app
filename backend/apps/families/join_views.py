@@ -1,7 +1,7 @@
 """API for searching/requesting to join an existing family.
 
 Thin views over join_requests.py. Every response is phone-free:
-search shows family name/city/adult first names, the approver sees
+search shows family name/adult first names, the approver sees
 the requester's name and headcount, the requester sees status.
 """
 from django.shortcuts import get_object_or_404
@@ -16,6 +16,7 @@ from .join_requests import (
     approver_payload,
     create_join_request,
     decide_join_request,
+    expire_stale_join_requests,
     requester_payload,
     search_families,
     withdraw_join_request,
@@ -77,6 +78,7 @@ class MyFamilyJoinRequestsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        expire_stale_join_requests(user=request.user)
         requests = (FamilyJoinRequest.objects
                     .filter(requester_user=request.user)
                     .select_related("target_family")[:10])
@@ -98,6 +100,7 @@ class FamilyJoinRequestsForMeView(APIView):
         if member is None or member.family_id != family.id \
                 or member.is_minor:
             return Response({"results": []})
+        expire_stale_join_requests(target_family=family)
         requests = (FamilyJoinRequest.objects
                     .filter(target_family=family,
                             status=FamilyJoinRequest.Status.PENDING)
@@ -132,7 +135,8 @@ class FamilyJoinRequestActionView(APIView):
             join_request, merge_counts = decide_join_request(
                 join_request, member,
                 approve=self.action == "approve",
-                via=FamilyJoinRequest.DecidedVia.APP)
+                via=FamilyJoinRequest.DecidedVia.APP,
+                mark_minor=bool(request.data.get("mark_minor")))
         except JoinRequestError as exc:
             return _error(exc)
         payload = approver_payload(join_request)

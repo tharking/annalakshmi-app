@@ -6,8 +6,6 @@ record; importing after in-app completion is a duplicate.
 Cook and delivery families still each get full credit.
 Fictional families/shelters only.
 """
-from datetime import timedelta
-
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -21,15 +19,11 @@ from apps.shifts.services import assign_family, complete_delivery
 from .tests import AnnalakshmiAPITestCase, join_program, make_family
 
 
-def next_sunday():
-    today = timezone.localdate()
-    return today + timedelta(days=(6 - today.weekday()) % 7 or 7)
-
-
 class ServiceCreditTests(AnnalakshmiAPITestCase):
     def setUp(self):
         self.program = get_default_program()
-        self.date = next_sunday()
+        # Today: delivery completes on/after the Signup date (#141).
+        self.date = timezone.localdate()
         self.base = Shelter.objects.create(
             name="Credit Base Shelter", program=self.program,
             city="Fictional", area="Fictional", latitude=47.0,

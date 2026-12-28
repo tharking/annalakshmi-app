@@ -1,6 +1,6 @@
-"""Daily auto-scheduling cron: expiry, one-week eligibility scan,
-off-by-default, decline cooldown, dry-run. Fictional 555 numbers;
-console provider, no real WhatsApp sends."""
+"""Daily auto cron (Phase 2 shelter-driven): top-up, off-by-default
+families never invited, no gap/cooldown, expiry retries a later
+Signup, dry-run. Fictional 555 numbers; console provider."""
 from datetime import timedelta
 
 from django.core.management import call_command
@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.communications.models import NotificationLog, WhatsAppOptIn
 from apps.programs.models import Program
-from apps.shelters.models import Shelter
+from apps.shelters.models import Shelter, ShelterVolunteer
 from apps.shifts.models import ServiceRecord, Shift, ShiftOffer
 from apps.shifts.services import next_sundays, run_daily_auto_scheduling
 
@@ -27,8 +27,8 @@ class AutoSchedulingCronTests(AnnalakshmiAPITestCase):
             city="Bellevue", meals_needed=30)
         self.family, _ = make_family("Cron Family", phone="+14255550801")
         join_program(self.family, self.program)
-        self.family.preferred_shelter = self.main
-        self.family.save(update_fields=["preferred_shelter"])
+        ShelterVolunteer.objects.create(
+            shelter=self.main, family=self.family)
         self.record = WhatsAppOptIn.objects.create(
             program=self.program, family=self.family,
             status=WhatsAppOptIn.Status.CONFIRMED,
@@ -40,28 +40,29 @@ class AutoSchedulingCronTests(AnnalakshmiAPITestCase):
             shelter=self.main, date=self.sundays[index],
             meals_needed=self.main.meals_needed)
 
-    def test_eligible_enabled_family_offered_next_sunday(self):
+    def test_enabled_family_invited_to_no_host_signup(self):
         target = self.open_sunday(0)
         report = run_daily_auto_scheduling(today=self.today)
         self.assertEqual(report["offered"], 1, report)
         offer = ShiftOffer.objects.get(family=self.family)
         self.assertEqual(offer.shift, target)
-        self.assertEqual(offer.status, ShiftOffer.Status.OFFERED)
-        # Idempotent: second pass offers nothing new.
+        self.assertEqual(offer.source, "auto")
         report = run_daily_auto_scheduling(today=self.today)
         self.assertEqual(report["offered"], 0, report)
         self.assertEqual(ShiftOffer.objects.filter(
             family=self.family).count(), 1)
 
-    def test_off_by_default_never_scanned(self):
+    def test_off_by_default_never_invited(self):
         self.record.auto_scheduling_enabled = False
         self.record.save(update_fields=["auto_scheduling_enabled"])
         self.open_sunday(1)
         report = run_daily_auto_scheduling(today=self.today)
-        self.assertEqual(report["scanned"], 0, report)
+        self.assertEqual(report["offered"], 0, report)
         self.assertFalse(ShiftOffer.objects.exists())
 
-    def test_waits_one_week_after_last_party(self):
+    def test_no_gap_after_recent_party(self):
+        # Phase 2 deleted the one-week gap: recent families sort
+        # last, they are not blocked.
         ServiceRecord.objects.create(
             family=self.family, shelter=self.main,
             service_date=self.today - timedelta(days=3),
@@ -69,44 +70,39 @@ class AutoSchedulingCronTests(AnnalakshmiAPITestCase):
             kind=ServiceRecord.Kind.COOK_DELIVERY)
         self.open_sunday(2)
         report = run_daily_auto_scheduling(today=self.today)
-        self.assertEqual(report["offered"], 0, report)
-        self.assertEqual(
-            report["skipped"].get("waiting_one_week_after_party"), 1)
-        # Eight days after the party the same scan offers.
-        report = run_daily_auto_scheduling(
-            today=self.today + timedelta(days=5))
         self.assertEqual(report["offered"], 1, report)
 
-    def test_stale_offer_expires_and_retries_later_sunday(self):
+    def test_stale_invite_expires_and_next_signup_invited(self):
         stale_shift = self.open_sunday(1)
         stale_shift.status = Shift.Status.OFFERED
         stale_shift.save(update_fields=["status"])
         stale = ShiftOffer.objects.create(
-            shift=stale_shift, family=self.family)
-        ShiftOffer.objects.filter(pk=stale.pk).update(
-            offered_at=timezone.now() - timedelta(days=4))
+            shift=stale_shift, family=self.family, source="auto",
+            expires_at=timezone.now() - timedelta(hours=1))
         later = self.open_sunday(0)
         report = run_daily_auto_scheduling(today=self.today)
         self.assertEqual(report["expired"], 1, report)
         stale.refresh_from_db()
         self.assertEqual(stale.status, ShiftOffer.Status.EXPIRED)
-        stale_shift.refresh_from_db()
-        self.assertEqual(stale_shift.status, Shift.Status.OPEN)
-        self.assertEqual(report["offered"], 1, report)
         live = ShiftOffer.objects.get(
             family=self.family, status=ShiftOffer.Status.OFFERED)
         self.assertEqual(live.shift, later)
 
-    def test_recent_decline_cooldown(self):
+    def test_no_decline_cooldown_other_signup(self):
+        # Decline is terminal for that Signup only, no 30-day
+        # cooldown for other Signups.
         declined_shift = self.open_sunday(1)
         ShiftOffer.objects.create(
             shift=declined_shift, family=self.family,
             status=ShiftOffer.Status.DECLINED,
+            terminal_reason=ShiftOffer.TerminalReason.DECLINED,
             responded_at=timezone.now() - timedelta(days=2))
         self.open_sunday(2)
         report = run_daily_auto_scheduling(today=self.today)
-        self.assertEqual(report["offered"], 0, report)
-        self.assertEqual(report["skipped"].get("decline_cooldown"), 1)
+        self.assertEqual(report["offered"], 1, report)
+        live = ShiftOffer.objects.get(
+            family=self.family, status=ShiftOffer.Status.OFFERED)
+        self.assertNotEqual(live.shift, declined_shift)
 
     def test_dry_run_changes_and_sends_nothing(self):
         self.open_sunday(1)

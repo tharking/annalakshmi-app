@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Platform, Pressable, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 import { api } from '../api/client';
@@ -14,10 +15,16 @@ import {
 import { FamilyAvatar } from '../components/ProfilePicture';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
+  mappedShelterNamesOf,
 } from '../components/guardrails';
+import { NearbyShelterPicker } from '../components/NearbyShelterPicker';
+import {
+  mappedNamesFromResponse, nearbyMappingNote, nearbyShelters,
+} from '../utils/nearbyShelters';
 import {
   FindYourFamilyCard, IncomingFamilyJoinCard,
 } from '../components/FamilyJoin';
+import { FamilyInviteShareCard } from './OnboardingWizardScreens';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -34,19 +41,21 @@ import {
   groupOffers, HOW_SERVICE_IS_COUNTED, mergePastHistory,
 } from '../utils/historyGroups';
 import { absoluteSignupUrl } from '../utils/signupLink';
+import { partyMenuLine } from '../utils/menuDisplay';
 import {
   ensureCameraPermission, ensurePhotoPermission, isPermissionError,
   openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
   type PermissionKind,
 } from '../utils/permissions';
 import { GuestAskForm } from './MainScreens';
+import { setDiagnosticsOptedOut } from '../utils/telemetry';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
 const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
 const ROLE_LABEL: Record<ShiftRole, string> = {
-  cook: 'Cook', delivery: 'Deliver', cook_delivery: 'Cook and deliver',
+  cook: 'Host', contributor: 'Contributor', delivery: 'Deliver', cook_delivery: 'Host and deliver',
 };
 const roleLabel = (role?: string | null) => (
   role && role in ROLE_LABEL ? ROLE_LABEL[role as ShiftRole] : '');
@@ -82,6 +91,9 @@ export function MySheltersScreen() {
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
   const [busyId, setBusyId] = useState<string | undefined>();
+  const [pickedId, setPickedId] = useState<Id | undefined>();
+  const [zip, setZip] = useState<string | undefined>();
+  const [zipBusy, setZipBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
 
@@ -90,48 +102,126 @@ export function MySheltersScreen() {
   const joinedMappings = (mappings.data ?? [])
     .filter((m) => m.joined ?? m.is_active);
   const joinedCount = joinedMappings.length;
-  const mainMapping = joinedMappings.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
-  const toggle = async (shelterId: Id, name: string, join: boolean,
-    wasMain = false) => {
+  const joinedNames = joinedMappings.map((m) => m.shelter_name);
+  const picked = (shelters.data ?? []).find(
+    (s) => String(s.id) === String(pickedId));
+  const toggle = async (shelterId: Id, name: string, join: boolean) => {
     setBusyId(String(shelterId)); setError(undefined); setNotice(undefined);
     try {
-      if (join) await api.joinShelter(shelterId);
-      else await api.leaveShelter(shelterId);
-      await mappings.reload();
-      await family.reload();
-      setNotice(join
-        ? `Joined ${name}. You can see and ask for open Signups `
-          + 'there. Joining does not change your main shelter. Your '
-          + 'family picks it when turning auto-scheduling on.'
-        : wasMain
-          ? `Left ${name}, your main shelter. Automatic Signup `
-            + 'offers stop until you pick another main shelter '
-            + 'above. You can rejoin any time.'
-          : `Left ${name}. Your main shelter is unchanged. `
-            + 'You can rejoin any time.');
+      if (join) {
+        const result = await api.joinShelter(shelterId);
+        const shelter = (shelters.data ?? []).find(
+          (s) => String(s.id) === String(shelterId));
+        const fromResponse = mappedNamesFromResponse(
+          result as unknown as Record<string, unknown>);
+        const computed = shelter
+          ? [shelter.name, ...nearbyShelters(
+            shelter, shelters.data ?? [])
+            .filter((s) => {
+              const row = byShelter.get(String(s.id));
+              return !row || (row.joined ?? row.is_active);
+            })
+            .map((s) => s.name)]
+          : [name];
+        const mapped = [...new Set([
+          ...joinedNames,
+          ...(fromResponse.length ? fromResponse : computed),
+        ])];
+        await mappings.reload();
+        await family.reload();
+        setNotice(`Your family is mapped to ${mapped.join(', ')}. `
+          + 'You can see and ask for open Signups there, and '
+          + 'leave any one shelter below any time.');
+      } else {
+        const wasLast = joinedCount <= 1;
+        await api.leaveShelter(shelterId);
+        await mappings.reload();
+        await family.reload();
+        setNotice(wasLast
+          ? `Left ${name}. That was your family's last shelter, `
+            + 'so automatic Signup offers stop until you select '
+            + 'a nearby shelter again. You can rejoin any time.'
+          : `Left ${name}. Your family stays mapped to its `
+            + 'other shelters. You can rejoin any time.');
+      }
     } catch (e) { setError(errText(e, 'That did not go through.')); }
     finally { setBusyId(undefined); }
+  };
+  const confirmJoin = async (shelterId: Id, name: string) => {
+    const shelter = (shelters.data ?? []).find(
+      (s) => String(s.id) === String(shelterId));
+    const ok = await confirmAction(`Join ${name}?`,
+      nearbyMappingNote(shelter, shelters.data ?? []),
+      'Join shelter');
+    if (ok) void toggle(shelterId, name, true);
   };
 
   return (
     <Screen>
       <Text style={typography.title}>My shelters</Text>
       <Text style={typography.body}>
-        Join the shelters your family wants to serve at with{' '}
+        Select a nearby shelter your family wants to serve at with{' '}
         {currentProgram?.brand_name ?? currentProgram?.name ?? 'Annalakshmi'}.
-        Joining is your choice and you can leave any time. Your
-        family picks its main shelter and turns
-        auto-scheduling on or off below, no approval needed.
+        Your family will also be mapped to other nearby shelters
+        within 10 miles. You can leave any one shelter any time.
       </Text>
+      {isVolunteer ? (
+        <Card>
+          <Text style={typography.heading}>Shelters we serve</Text>
+          {joinedCount ? (
+            <Text style={typography.body}>
+              {joinedNames.join(', ')}
+            </Text>
+          ) : null}
+          {(shelters.data ?? []).length ? (<>
+            <NearbyShelterPicker shelters={shelters.data ?? []}
+              selectedId={pickedId}
+              onSelect={(s) => { setPickedId(s.id);
+                setError(undefined); }} />
+            <Button
+              title={picked
+                ? `Join ${picked.name} and nearby shelters`
+                : 'Join nearby shelters'}
+              disabled={!picked}
+              loading={picked
+                ? busyId === String(picked.id) : false}
+              onPress={() => picked
+                && void confirmJoin(picked.id, picked.name)} />
+          </>) : null}
+          <Text style={typography.body}>
+            Invites only come for shelters your family is mapped
+            to. Mapped to none? Add your home ZIP, and invites
+            come for the shelter closest to you and other shelters
+            within 10 miles of it. Your ZIP is never shown to
+            other volunteers.
+          </Text>
+          <TextField label="Home ZIP code (optional)"
+            value={zip ?? family.data?.home_zip ?? ''}
+            onChangeText={(v) => setZip(v.replace(/[^0-9]/g, '').slice(0, 5))}
+            keyboardType="number-pad" maxLength={5}
+            placeholder="98012" />
+          <Button title="Save ZIP" variant="secondary" loading={zipBusy}
+            onPress={async () => {
+              setZipBusy(true); setError(undefined);
+              try {
+                await api.updateMyFamily({
+                  home_zip: (zip ?? family.data?.home_zip ?? '').trim(),
+                });
+                await family.reload();
+                setNotice('ZIP saved. The closest shelter and '
+                  + 'shelters within 10 miles of it are used only '
+                  + 'when your family is mapped to no shelters.');
+              } catch (e) { setError(errText(e, 'ZIP did not save.')); }
+              finally { setZipBusy(false); }
+            }} />
+        </Card>
+      ) : null}
       {isVolunteer && !mappings.loading ? (
         <AutoSchedulingStatusCard
           info={family.data?.auto_scheduling}
-          mainShelterId={mainMapping
-            ? String(mainMapping.shelter_id) : undefined}
-          mainShelterName={mainMapping?.shelter_name
-            ?? family.data?.main_shelter_name ?? undefined}
-          joinedShelterNames={joinedMappings.map((m) => m.shelter_name)}
+          mappedShelterNames={mappedShelterNamesOf(family.data,
+            family.data?.auto_scheduling)}
+          joinedShelterNames={joinedNames}
           lastCookingPartyDate={lastSuccessfulCookingPartyDate({
             serviceRecords: (history.data?.programs ?? [])
               .flatMap((entry) => entry.service_records),
@@ -148,7 +238,8 @@ export function MySheltersScreen() {
           <Text style={typography.heading}>Register your family first</Text>
           <Text style={typography.body}>
             A volunteer family joins shelters here. Registering
-            takes a minute, then come back here to join a shelter.
+            takes a minute, then come back here to select a
+            nearby shelter.
           </Text>
           <Button title={hasFamily ? 'Join Annalakshmi' : 'Register your family'}
             onPress={() => navigation.navigate('JoinProgram')} />
@@ -157,13 +248,11 @@ export function MySheltersScreen() {
         <Button title={`See Signups at my ${joinedCount === 1 ? 'shelter' : `${joinedCount} shelters`}`}
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'open',
-              shelterId: mainMapping
-                ? String(mainMapping.shelter_id)
-                : joinedMappings[0]
-                  ? String(joinedMappings[0].shelter_id) : undefined,
+              shelterId: joinedMappings[0]
+                ? String(joinedMappings[0].shelter_id) : undefined,
               resetAt: Date.now() } })} />
       ) : (
-        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Signup yourself. Your family picks its main shelter and turns auto-scheduling on or off above." />
+        <Notice message="Your family is not mapped to a shelter yet. Select a nearby shelter above, or pick an open Signup yourself." />
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -179,9 +268,6 @@ export function MySheltersScreen() {
           : (shelters.data ?? []).map((s) => {
             const mapping = byShelter.get(String(s.id));
             const isJoined = Boolean(mapping?.joined ?? mapping?.is_active);
-            const isMain = isJoined && Boolean(
-              mapping?.is_main_shelter || mapping?.is_main
-              || mapping?.main_shelter);
             return (
               <Card key={String(s.id)}>
                 <Text style={typography.heading}>{s.name}</Text>
@@ -190,17 +276,12 @@ export function MySheltersScreen() {
                   {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
                 </Text>
                 {isJoined ? <Chip label="Joined" selected /> : null}
-                {isMain ? (
-                  <Chip label="Main shelter" selected />
-                ) : null}
                 {isJoined ? (
                   <Button title={`See Signups at ${s.name}`} variant="ghost"
                     onPress={() => navigation.navigate('Tabs',
                       { screen: 'Shifts', params: { filter: 'open',
                         shelterId: String(s.id), resetAt: Date.now() } })} />
                 ) : null}
-                {isJoined && mapping?.preferred && !isMain
-                  ? <Chip label="Ask us first" selected /> : null}
                 <Button
                   title={isJoined ? `Leave ${s.name}` : `Join ${s.name}`}
                   variant={isJoined ? 'danger' : 'secondary'}
@@ -209,16 +290,21 @@ export function MySheltersScreen() {
                   onPress={async () => {
                     if (isJoined) {
                       const ok = await confirmAction(`Leave ${s.name}?`,
-                        isMain
-                          ? 'This is your main shelter. Leaving stops '
-                            + 'automatic Signup offers until you '
-                            + 'pick another main shelter above. '
-                            + 'You can rejoin any time.'
-                          : 'Your family will no longer be joined to this shelter. Your main shelter is unchanged. You can rejoin any time.',
+                        joinedCount <= 1
+                          ? 'This is your family\'s last shelter. '
+                            + 'Automatic Signup offers will stop '
+                            + 'until you select a nearby shelter '
+                            + 'again. You can rejoin any time.'
+                          : 'Your family will no longer be mapped '
+                            + 'to this shelter. It stays mapped to '
+                            + 'its other shelters, and you can '
+                            + 'rejoin any time.',
                         'Leave shelter');
                       if (!ok) return;
+                      void toggle(s.id, s.name, false);
+                    } else {
+                      void confirmJoin(s.id, s.name);
                     }
-                    void toggle(s.id, s.name, !isJoined, isMain);
                   }} />
               </Card>
             );
@@ -267,7 +353,6 @@ export function PartyDetailScreen(
     `Cook together with us — ${p.title ?? 'Annalakshmi'}`,
     `${formatDate(card?.date ?? p.date)}${(card?.start_time ?? p.start_time) ? ` · ${formatTime(card?.start_time ?? p.start_time)}` : ''}`,
     card?.shelter ? `Serving ${card.shelter.name}${card.shelter.city ? `, ${card.shelter.city}` : ''}` : '',
-    (card?.area ?? p.area) ? `Area: ${card?.area ?? p.area}` : '',
     `Host family: ${displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}`,
     menu.length
       ? `Menu: ${menu.map((m) => `${m.name ?? 'item'}${m.batches_needed ? ` (make it ${m.batches_needed} ${plural(m.batches_needed, 'time', 'times')})` : ''}`).join(', ')}`
@@ -276,11 +361,8 @@ export function PartyDetailScreen(
     spotsLeft !== undefined
       ? `${spotsLeft} ${plural(spotsLeft, 'guest spot', 'guest spots')} open` : '',
     // Privacy: share text never carries the street address, even
-    // when this viewer can see it. Area/city only; the address is
-    // shared after the host accepts a family.
-    [card?.area ?? p.area, card?.city ?? p.city].filter(Boolean).length
-      ? `Area: ${[card?.area ?? p.area, card?.city ?? p.city]
-          .filter(Boolean).join(', ')}` : '',
+    // when this viewer can see it; the address is shared after
+    // the host accepts a family.
     'Exact address is shared after the host family accepts you.',
     'New here? Join Annalakshmi, then ask to cook together: '
       + absoluteSignupUrl(currentProgram?.signup_url,
@@ -391,11 +473,6 @@ export function PartyDetailScreen(
         {card?.shelter
           ? <Text style={typography.body}>Serving {card.shelter.name}
               {card.shelter.city ? `, ${card.shelter.city}` : ''}</Text> : null}
-        {(card?.area ?? p.area) || (card?.city ?? p.city)
-          ? <Text style={typography.body}>
-              Area: {[card?.area ?? p.area, card?.city ?? p.city]
-                .filter(Boolean).join(', ')}
-            </Text> : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <FamilyAvatar
             name={displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
@@ -412,6 +489,7 @@ export function PartyDetailScreen(
           ? <Text style={typography.small}>
               {spotsLeft} {plural(spotsLeft, 'guest spot', 'guest spots')} open
             </Text> : null}
+        <Text style={typography.body}>{partyMenuLine(menu)}</Text>
         {p.address
           ? <Text style={typography.body}>Address: {p.address}</Text>
           : <Text style={typography.small}>
@@ -524,10 +602,13 @@ export function PhotoUploadScreen(
 
   const shift = sunday.data?.shift;
   const prefill = sunday.data?.prefill;
+  // Consented count only (#77): an unconsented upload does not
+  // satisfy the pics step. This session's uploads are consented
+  // at upload time, so they count too.
   const photoCount = Math.max(
     photos.data?.length ?? 0,
-    shift?.photo_count ?? 0,
-    prefill?.photo_count ?? 0,
+    shift?.consented_photo_count ?? 0,
+    prefill?.consented_photo_count ?? 0,
   );
   const attendees = prefill?.attendees?.trim()
     || (prefill?.attendee_names ?? []).join(', ')
@@ -549,7 +630,7 @@ export function PhotoUploadScreen(
     {
       key: 'pics', done: photoCount > 0,
       label: photoCount > 0
-        ? `Pics added (${photoCount})` : 'Pics — add at least one below',
+        ? `Pics shared (${photoCount}, with consent)` : 'Pics — add at least one below',
     },
     {
       key: 'attendees', done: Boolean(attendees),
@@ -574,8 +655,10 @@ export function PhotoUploadScreen(
     },
   ] : [];
   const missing = checklist.filter((item) => !item.done);
-  const goToMine = () => navigation.navigate('Tabs',
-    { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
+  const goToMine = () => shiftId
+    ? navigation.navigate('SignupDetail', { shiftId })
+    : navigation.navigate('Tabs',
+      { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
 
   const addAssets = (picked: ImagePicker.ImagePickerAsset[]) => {
     setAssets((current) => [...current, ...picked].slice(0, 8));
@@ -699,8 +782,8 @@ export function PhotoUploadScreen(
             ))}
             <Text style={typography.small}>
               {missing.length === 0
-                ? 'Everything is here. Confirm in Signups (Mine) and this Signup is ready for its thank-you post.'
-                : 'Who attended, the meal, meals and family name are checked and confirmed in Signups (Mine).'}
+                ? 'Everything is here. Go back to this Signup and confirm it is ready for its thank-you post.'
+                : 'Who attended, the meal, meals and family name are checked on this Signup.'}
             </Text>
           </>)}
         </Card>
@@ -713,11 +796,11 @@ export function PhotoUploadScreen(
           <Text style={typography.body}>
             {shiftId
               ? missing.length === 0
-                ? 'Pics and details are complete. Go to Signups (Mine) and confirm this Signup is ready for its thank-you post.'
-                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} in Signups (Mine), then confirm ready for post.`
-              : 'Your photo is saved. See your Signups in Signups (Mine).'}
+                ? 'Pics and details are complete. Go back to this Signup and confirm it is ready for its thank-you post.'
+                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} on this Signup, then confirm ready for post.`
+              : 'Your photo is saved.'}
           </Text>
-          <Button title="Go to Signups — Mine" onPress={goToMine} />
+          <Button title={shiftId ? "Back to this Signup" : "Go to Signups — Mine"} onPress={goToMine} />
           <TextLink title="Upload another photo"
             onPress={() => setJustUploaded(false)} />
         </Card>
@@ -828,9 +911,13 @@ export function MyHistoryScreen() {
   // meals totalled once, linked shelters never listed twice.
   const offerCards = (offers: Offer[]) => groupOffers(offers).map((group) => (
     <Pressable key={group.key} accessibilityRole="button"
-      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. See this Signup in Signups, Mine.`}
-      onPress={() => navigation.navigate('Tabs',
-        { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } })}>
+      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. View Signup.`}
+      onPress={() => group.shiftId
+        ? navigation.navigate('SignupDetail',
+          { shiftId: group.shiftId })
+        : navigation.navigate('Tabs',
+          { screen: 'Shifts',
+            params: { filter: 'mine', resetAt: Date.now() } })}>
       <Card>
         <Text style={typography.body}>
           {formatDate(group.date)}
@@ -933,6 +1020,12 @@ export function MyHistoryScreen() {
                                   {row.recordCount} shelters that day,
                                   meals combined.
                                 </Text>
+                              ) : null}
+                              {row.shiftId ? (
+                                <TextLink title="View Signup"
+                                  onPress={() => navigation.navigate(
+                                    'SignupDetail',
+                                    { shiftId: row.shiftId! })} />
                               ) : null}
                             </Card>))}
                         {merged.declined.length ? (
@@ -1037,7 +1130,7 @@ export function PhoneChangeScreen() {
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      <TextField label="New mobile number (WhatsApp)" value={newPhone}
+      <TextField required label="New mobile number (WhatsApp)" value={newPhone}
         onChangeText={setNewPhone} keyboardType="phone-pad"
         placeholder="Mobile number" />
       <Button title={codeSent ? 'Resend code to new number' : 'Send code to new number'}
@@ -1045,7 +1138,7 @@ export function PhoneChangeScreen() {
         onPress={request} loading={busy} />
       {codeSent ? (
         <>
-          <TextField label="6-digit code" value={code}
+          <TextField required label="6-digit code" value={code}
             onChangeText={(v) => setCode(v.replace(/\D/g, '').slice(0, 6))}
             keyboardType="number-pad" autoComplete="one-time-code"
             placeholder="123456" maxLength={6} />
@@ -1064,6 +1157,10 @@ export function PhoneChangeScreen() {
  */
 export function FamilyProfileScreen() {
   const navigation = useNav();
+  const route = useRoute<RouteProp<MainStackParamList,
+    'FamilyProfile'>>();
+  const only = route.params?.section;
+  const show = (s: string) => !only || only === s;
   const { currentProgram, refreshSession, user, hasFamily } = useAuth();
   const family = useAsync(() => api.myFamily());
   const slug = currentProgram?.slug;
@@ -1073,7 +1170,8 @@ export function FamilyProfileScreen() {
   const [whatsappEnabled, setWhatsappEnabled] =
     useState<boolean | undefined>();
   const [form, setForm] = useState({
-    name: '', city: '', area: '', contact_email: '', home_address: '',
+    name: '', home_address: '', zelle_handle: '', venmo_handle: '',
+    paypal_handle: '', payment_display_name: '',
   });
   const [yourName, setYourName] = useState('');
   // One number per person: their mobile is their WhatsApp. There is
@@ -1081,9 +1179,8 @@ export function FamilyProfileScreen() {
   const [memberEdits, setMemberEdits] = useState<Record<string, {
     name: string; phone: string; is_minor: boolean;
   }>>({});
-  const [consentMemberId, setConsentMemberId] = useState<Id | undefined>();
   const [consent, setConsent] = useState({
-    hide_phone: false, no_tagging: false,
+    hide_phone: false, no_tagging: false, diagnostics_off: false,
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -1095,8 +1192,11 @@ export function FamilyProfileScreen() {
       setForm({
         // Never prefill the placeholder: prompt for the real name.
         name: isPlaceholderFamilyName(f.name) ? '' : (f.name ?? ''),
-        city: f.city ?? '', area: f.area ?? '',
-        contact_email: f.contact_email ?? '', home_address: f.home_address ?? '',
+        home_address: f.home_address ?? '',
+        zelle_handle: f.zelle_handle ?? '',
+        venmo_handle: f.venmo_handle ?? '',
+        paypal_handle: f.paypal_handle ?? '',
+        payment_display_name: f.payment_display_name ?? '',
       });
       setYourName(isPlaceholderPersonName(user?.name)
         ? '' : (user?.name ?? ''));
@@ -1113,21 +1213,25 @@ export function FamilyProfileScreen() {
   }, [family.data]);
 
   const members = family.data?.members ?? [];
-  const adultMembers = members.filter((m) => !m.is_minor);
-  const consentMember = adultMembers.find(
-    (m) => String(m.id) === String(consentMemberId))
-    ?? adultMembers.find((m) => m.is_primary) ?? adultMembers[0];
   const digitsOf = (v?: string) => (v ?? '').replace(/\D/g, '');
-  const ownMemberId = members.find(
-    (m) => m.phone && digitsOf(m.phone) === digitsOf(user?.phone))?.id;
+  const ownMember = members.find(
+    (m) => m.phone && digitsOf(m.phone) === digitsOf(user?.phone));
+  const ownMemberId = ownMember?.id;
+  // Privacy choices are personal (#25): own record only.
+  const consentMember = ownMember && !ownMember.is_minor
+    ? ownMember : undefined;
 
   useEffect(() => {
     if (consentMember) {
-      const next = { hide_phone: false, no_tagging: false };
+      const next = {
+        hide_phone: false, no_tagging: false, diagnostics_off: false,
+      };
       for (const c of consentMember.consents ?? []) {
         if (c.kind in next) next[c.kind as keyof typeof next] = c.granted;
       }
       setConsent(next);
+      // Device gate matches the saved choice immediately.
+      setDiagnosticsOptedOut(next.diagnostics_off);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consentMember?.id, family.data]);
@@ -1173,7 +1277,7 @@ export function FamilyProfileScreen() {
         <FindYourFamilyCard onJoined={() => {
           void family.reload(); void refreshSession();
         }} />
-        <TextField label="Family name" value={form.name}
+        <TextField required label="Family name" value={form.name}
           onChangeText={(v) => setForm((f) => ({ ...f, name: v }))}
           placeholder="e.g. Sharma family" />
         {sectionNotice('register')}
@@ -1198,12 +1302,15 @@ export function FamilyProfileScreen() {
       <IncomingFamilyJoinCard onDecided={() => {
         void family.reload(); void refreshSession();
       }} />
+      {show('family') && ownMember && !ownMember.is_minor
+        ? <FamilyInviteShareCard /> : null}
       {family.data.needs_family_name
         || isPlaceholderFamilyName(family.data.name) ? (
           <FindYourFamilyCard onJoined={() => {
             void family.reload(); void refreshSession();
           }} />
         ) : null}
+      {show('whatsapp') ? (<>
       <Card>
         <Text style={typography.heading}>WhatsApp messages</Text>
         <ToggleRow label="WhatsApp messages"
@@ -1211,7 +1318,7 @@ export function FamilyProfileScreen() {
             ? 'Loading your WhatsApp setting...'
             : whatsapp.error
               ? 'Could not load your WhatsApp setting. Tap Try again below.'
-              : 'Signup offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Signups in the app.'}
+              : 'Signup offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Signups in the app. Changes save as you tap.'}
           value={whatsappEnabled ?? whatsapp.data?.enabled ?? false}
           disabled={whatsapp.loading || Boolean(whatsapp.error)}
           onChange={(v) => {
@@ -1241,29 +1348,40 @@ export function FamilyProfileScreen() {
         ) : null}
         {sectionNotice('whatsapp')}
       </Card>
+      </>) : null}
+      {show('family') ? (<>
       <Card>
-        <Text style={typography.heading}>Family</Text>
+        <Text style={typography.heading}>Family details</Text>
         {family.data.needs_family_name
           || isPlaceholderFamilyName(family.data.name) ? (
             <Notice tone="error"
               message="Add your real family name (for example Sharma family) so thank-you posts do not say My family." />
           ) : null}
-        <TextField label="Family name" value={form.name}
+        <TextField required label="Family name" value={form.name}
           placeholder="e.g. Sharma family"
           onChangeText={(v) => setForm((f) => ({ ...f, name: v }))} />
-        <TextField label="Your name" value={yourName}
+        <TextField required label="Your name" value={yourName}
           placeholder="e.g. Priya Sharma"
           onChangeText={setYourName} />
-        <TextField label="City" value={form.city}
-          onChangeText={(v) => setForm((f) => ({ ...f, city: v }))} />
-        <TextField label="Area" value={form.area}
-          onChangeText={(v) => setForm((f) => ({ ...f, area: v }))} />
-        <TextField label="Contact email" value={form.contact_email}
-          onChangeText={(v) => setForm((f) => ({ ...f, contact_email: v }))}
-          keyboardType="email-address" autoCapitalize="none" />
         <TextField label="Home address (for hosting; shared only after you accept a family who asked to join)"
           value={form.home_address}
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
+        <Text style={typography.small}>
+          Payment details for supply contributions. Shown only to
+          your Signup team and organizers, never publicly or on
+          WhatsApp.
+        </Text>
+        <TextField label="Zelle (email or phone, optional)"
+          value={form.zelle_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, zelle_handle: v }))} />
+        <TextField label="Venmo (optional)" value={form.venmo_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, venmo_handle: v }))} />
+        <TextField label="PayPal (optional)" value={form.paypal_handle}
+          onChangeText={(v) => setForm((f) => ({ ...f, paypal_handle: v }))} />
+        <TextField label="Name on payment account (optional)"
+          value={form.payment_display_name}
+          onChangeText={(v) => setForm(
+            (f) => ({ ...f, payment_display_name: v }))} />
         <Button title="Save" loading={busy}
           onPress={() => void act(async () => {
             if (isPlaceholderFamilyName(form.name)) {
@@ -1279,14 +1397,19 @@ export function FamilyProfileScreen() {
               }
             }
             await api.updateMyFamily({
-              name: form.name.trim(), city: form.city.trim(),
-              area: form.area.trim(), contact_email: form.contact_email.trim(),
+              name: form.name.trim(),
               home_address: form.home_address.trim(),
+              zelle_handle: form.zelle_handle.trim(),
+              venmo_handle: form.venmo_handle.trim(),
+              paypal_handle: form.paypal_handle.trim(),
+              payment_display_name: form.payment_display_name.trim(),
             });
             return 'Saved. Names updated everywhere.';
           }, 'family')} />
         {sectionNotice('family')}
       </Card>
+      </>) : null}
+      {show('members') ? (<>
       <Text style={typography.heading}>Family members</Text>
       {members.length === 0
         ? <EmptyState title="No members yet" message="Next: Add / finish family members below so everyone is thanked." />
@@ -1298,10 +1421,14 @@ export function FamilyProfileScreen() {
             (all) => ({ ...all, [String(m.id)]: { ...edit, ...patch } }));
           return (
             <Card key={String(m.id)}>
-              <Text style={typography.body}>
-                {m.name}{m.is_primary ? ' · main contact' : ''}
-                {m.is_minor ? ' · child under 18, kept private' : ''}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <FamilyAvatar name={m.name}
+                  avatarUrl={m.is_minor ? null : m.avatar_url} size={36} />
+                <Text style={typography.body}>
+                  {m.name}{m.is_primary ? ' · main contact' : ''}
+                  {m.is_minor ? ' · child under 18, kept private' : ''}
+                </Text>
+              </View>
               {m.phone ? (
                 <Text style={typography.small}>
                   Mobile / WhatsApp: {m.phone}
@@ -1384,53 +1511,68 @@ export function FamilyProfileScreen() {
         })}
       <Button title="Add / finish family members" variant="secondary"
         onPress={() => navigation.navigate('AddMembers')} />
-      {consentMember?.id ? (
+      </>) : null}
+      {show('privacy') ? (
+        consentMember?.id ? (
         <Card>
-          <Text style={typography.heading}>Privacy choices</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {adultMembers.filter((m) => m.id).map((m) => (
-              <Chip key={String(m.id)} label={m.name}
-                selected={String(consentMember.id) === String(m.id)}
-                onPress={() => setConsentMemberId(m.id)} />
-            ))}
-          </View>
+          <Text style={typography.heading}>My privacy choices</Text>
           <Text style={typography.small}>
-            For {consentMember.name}. Both choices are off by default:
-            their number is visible to their Signup team and
-            organizers, and tagging in thank-you posts is allowed.
-            Turn a choice on to opt out. Changes save as you tap.
+            All choices are off by default: your number is visible
+            to your Signup team and organizers, and tagging in
+            thank-you posts is allowed. Turn a choice on to opt
+            out, then tap Save. Only you can change your choices.
             Children under 18 are kept private and have no choices
             here. No photo setting: when pics are uploaded, the
-            uploader confirms everyone pictured consented to sharing.
+            uploader confirms everyone pictured consented to
+            sharing. Pickup address is shared only for that Signup
+            with the delivery family, accepted cooking guests, and
+            organizers.
           </Text>
           {([
             ['hide_phone', 'Hide my number from other volunteers in my Signups',
               'Off: the Signup team can see the number. Organizers can always see it to coordinate.'],
             ['no_tagging', 'Do not tag me in thank-you posts',
               'Off: tagging is allowed. Facebook / Instagram usernames are never collected.'],
+            ['diagnostics_off', 'Do not send app diagnostics',
+              'Off: the app sends crash reports and simple usage totals (screens opened, Signups, invites) so organizers can fix problems. Never your number, name, address, messages, or payment details. On: nothing is sent.'],
           ] as const).map(([key, label, description]) => (
             <ToggleRow key={key} label={label} description={description}
               value={consent[key]}
-              onChange={(v) => {
-                const next = { ...consent, [key]: v };
-                setConsent(next);
-                void (async () => {
-                  setBusy(true); setError(undefined); setNotice(undefined);
-                  setNoticeSection('privacy');
-                  try {
-                    await api.updateMemberConsents(consentMember.id!, next);
-                    setNotice('Privacy choices saved.');
-                  } catch (e) {
-                    setConsent(consent); // revert: not saved
-                    setError(errText(e,
-                      'That change did not save. It is back as it was.'));
-                  } finally { setBusy(false); }
-                })();
-              }} />
+              onChange={(v) => setConsent({ ...consent, [key]: v })} />
           ))}
-          {busy ? <Text style={typography.small}>Saving…</Text> : null}
+          <Button title="Save" loading={busy}
+            onPress={() => void (async () => {
+              // #159: success returns to Profile; failure stays
+              // here with the error and entered choices for retry.
+              setBusy(true); setError(undefined); setNotice(undefined);
+              setNoticeSection('privacy');
+              try {
+                await api.updateMemberConsents(consentMember.id!, consent);
+                setDiagnosticsOptedOut(consent.diagnostics_off);
+              } catch (e) {
+                setError(errText(e, 'That did not go through.'));
+                setBusy(false);
+                return;
+              }
+              setBusy(false);
+              if (only === 'privacy') {
+                navigation.navigate('Tabs', { screen: 'Profile' });
+              } else {
+                setNotice('Privacy choices saved.');
+                void family.reload(); void refreshSession();
+              }
+            })()} />
           {sectionNotice('privacy')}
         </Card>
+        ) : (
+          <Card>
+            <Text style={typography.heading}>My privacy choices</Text>
+            <Text style={typography.small}>
+              Sign in with your own number to change your privacy
+              choices. Children under 18 are kept private.
+            </Text>
+          </Card>
+        )
       ) : null}
       {/* History / shelters / phone live in Profile sections. */}
     </Screen>

@@ -15,7 +15,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .app_notifications import perform_action, visible_notifications
+from .app_notifications import (
+    perform_action,
+    resolved_deep_link,
+    visible_notifications,
+)
 from .models import AppNotificationPreference, PushDevice
 
 
@@ -42,7 +46,7 @@ def serialize(notification):
         "actions": [
             {"action": a.get("action"), "label": a.get("label")}
             for a in notification.actions or []],
-        "deep_link": notification.deep_link or {},
+        "deep_link": resolved_deep_link(notification),
         "program_slug": (notification.program.slug
                          if notification.program_id else None),
         "read": notification.read_at is not None,

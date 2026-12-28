@@ -29,10 +29,23 @@ PARAMS = {
     "reminder_1week": ["Priya", "Porchlight", "Sunday, January 11"],
     "replacement": ["Priya", "Porchlight", "Sunday, January 11"],
     "family_invite": ["Priya", "Kamal"],
-    "family_join_request": ["Ananya", "Priya Sharma", "Sharma family"],
+    "family_join_request": ["Ananya", "Priya Sharma"],
     "party_join": ["Priya", "your request was accepted",
                    "Sunday, January 11", "Porchlight"],
     "service_completed": ["Priya", "Porchlight", "Sunday, January 11"],
+    "signup_invite": ["Priya", "216", "Porchlight and nearby shelters",
+                      "Sunday, January 11",
+                      "You have not volunteered in 6 months, which is "
+                      "182 days since your last service."],
+    "signup_update": ["Priya", "Porchlight", "Sunday, January 11",
+                      "Your family is no longer assigned."],
+    "organizer_alert": ["Priya", "A Signup needs a family."],
+    "account_update": ["Priya", "Your number was changed."],
+    "family_join_decision": [
+        "Priya", "Sharma family",
+        "approved your request to join their family."],
+    "signup_pics_needed": ["Priya", "Porchlight",
+                           "Sunday, January 11"],
 }
 ACTIONS = {
     "intro": ["yes", "manual", "leave"],
@@ -47,8 +60,9 @@ ACTIONS = {
 
 class TemplateComponentTests(AnnalakshmiAPITestCase):
     def test_all_templates_build(self):
-        # 10 approved templates + family_join_request, which is
-        # pending Meta approval (in-app decision works without it).
+        # 11 approved templates plus signup_invite and the five
+        # config-gated generic templates (blank until Meta
+        # approves each; specs still pin arity/buttons).
         self.assertEqual(set(TEMPLATE_SPECS), set(PARAMS))
         for kind, (want_params, want_buttons) in TEMPLATE_SPECS.items():
             payload = {"template_params": PARAMS[kind],

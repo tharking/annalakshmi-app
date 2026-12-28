@@ -3,6 +3,9 @@ from django.contrib import admin
 from .models import (
     CookingParty,
     DeliveryRun,
+    FeedComment,
+    FeedEvent,
+    FeedHeart,
     JoinRequest,
     MenuItem,
     Photo,
@@ -12,6 +15,8 @@ from .models import (
     Shift,
     ShiftApplication,
     ShiftOffer,
+    SignupInviteLink,
+    SignupInviteLinkRedemption,
     VolunteerActionToken,
 )
 
@@ -94,3 +99,38 @@ class VolunteerActionTokenAdmin(admin.ModelAdmin):
                     "revoked_at", "use_count", "last_action"]
     list_filter = ["kind", "expires_at"]
     readonly_fields = ["token_hash"]
+
+
+@admin.register(SignupInviteLink)
+class SignupInviteLinkAdmin(admin.ModelAdmin):
+    list_display = ["label", "shift", "role_intent", "is_shared",
+                    "expires_at", "uses", "max_uses", "revoked_at",
+                    "created_by"]
+    list_filter = ["role_intent", "is_shared", "expires_at"]
+    readonly_fields = ["token_hash", "uses"]
+
+
+@admin.register(SignupInviteLinkRedemption)
+class SignupInviteLinkRedemptionAdmin(admin.ModelAdmin):
+    list_display = ["link", "family", "role", "outcome",
+                    "joined_program", "created_at"]
+    list_filter = ["outcome"]
+
+
+@admin.register(FeedEvent)
+class FeedEventAdmin(admin.ModelAdmin):
+    list_display = ["kind", "headline", "program", "shift",
+                    "last_activity_at", "hidden_at"]
+    list_filter = ["kind", "program"]
+    readonly_fields = ["payload", "dedupe_key", "coalesce_key"]
+
+
+@admin.register(FeedHeart)
+class FeedHeartAdmin(admin.ModelAdmin):
+    list_display = ["event", "user", "family", "created_at"]
+
+
+@admin.register(FeedComment)
+class FeedCommentAdmin(admin.ModelAdmin):
+    list_display = ["event", "author_user", "author_family",
+                    "created_at", "deleted_at"]
