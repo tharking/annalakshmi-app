@@ -55,11 +55,12 @@ TEMPLATE_SPECS = {
     "family_join_request": (2, 2),
     "party_join": (4, 0),
     "service_completed": (3, 0),
-    # Invite-engine template (docs/whatsapp-templates.md). Config-
-    # gated: blank template name until Meta approves it, invites
-    # then fall back to the approved offer template on WhatsApp
-    # while the inbox keeps all three invite actions.
-    "signup_invite": (4, 3),
+    # Invite-engine template (docs/whatsapp-templates.md): name,
+    # meals, shelter(s), date, elapsed-service phrase; one static
+    # Open Annalakshmi URL button (no payload component). Config-
+    # gated until Meta approves it; invites then fall back to the
+    # approved offer template while inbox keeps three actions.
+    "signup_invite": (5, 0),
     # Config-gated generic updates (blank default = inbox+push
     # only, no WhatsApp until Meta approves and the name is set).
     # signup_update: name, shelter(s), date, update summary.

@@ -22,7 +22,12 @@ from apps.communications.models import (
 from apps.communications.providers import send_whatsapp
 from apps.families.models import FamilyJoinRequest, FamilyMember
 from apps.shifts import services
-from apps.shifts.models import DeliveryRun, Shift, ShiftOffer
+from apps.shifts.models import (
+    DeliveryRun,
+    ServiceRecord,
+    Shift,
+    ShiftOffer,
+)
 
 from .tests import AnnalakshmiAPITestCase, join_program, make_family
 from .tests_shelter_grouping import ShelterGroupingBase
@@ -228,6 +233,10 @@ class InviteFallbackTests(DecouplingBase):
     @override_settings(WHATSAPP_SIGNUP_INVITE_TEMPLATE="signup_invite")
     def test_invite_configured_signup_invite_arity(self):
         _u, fam, _m = self.make("Invite Two Family", "+14255551212")
+        ServiceRecord.objects.create(
+            family=fam, shelter=self.shifts["Base Shelter"].shelter,
+            service_date=timezone.localdate() - timedelta(days=182),
+            meals_served=50, verified=True)
         offer = ShiftOffer.objects.create(
             shift=self.shifts["Base Shelter"], family=fam)
         with patch(
@@ -238,8 +247,29 @@ class InviteFallbackTests(DecouplingBase):
         sent = json.loads(mock.call_args[0][0].data.decode())
         self.assertEqual(sent["template"]["name"], "signup_invite")
         components = sent["template"]["components"]
-        self.assertEqual(len(components[0]["parameters"]), 4)
-        self.assertEqual(len(components), 4)  # body + 3 buttons
+        params = [p["text"] for p in components[0]["parameters"]]
+        self.assertEqual(len(params), 5)
+        self.assertTrue(params[1].isdigit())  # meals before shelter/date
+        self.assertIn("Base Shelter", params[2])
+        self.assertEqual(params[4],
+                         "You have not volunteered in 6 months, which "
+                         "is 182 days since your last service.")
+        self.assertEqual(len(components), 1)  # static URL button only
+
+    def test_elapsed_service_phrase_neutral_and_capped(self):
+        _u, fam, _m = self.make("Elapsed Family", "+14255551213")
+        phrase = services.signup_invite_elapsed_service_phrase
+        self.assertEqual(
+            phrase(self.program, fam),
+            "No recent service is recorded on your account.")
+        ServiceRecord.objects.create(
+            family=fam, shelter=self.shifts["Base Shelter"].shelter,
+            service_date=timezone.localdate() - timedelta(days=800),
+            meals_served=50, verified=True)
+        self.assertEqual(
+            phrase(self.program, fam),
+            "You have not volunteered in 12+ months, which is "
+            "800 days since your last service.")
 
 
 class EventWiringTests(DecouplingBase):

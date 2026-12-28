@@ -286,6 +286,44 @@ def _family_stats(family_ids, today):
     return {r["family_id"]: r for r in rows}
 
 
+def signup_invite_elapsed_service_phrase(program, family, today=None):
+    """Meta signup_invite {{5}}: elapsed time since last service.
+
+    Uses verified program service records, with completed cooking
+    evidence as a fallback. Months are capped at 12; unavailable
+    history gets a neutral required value, never a blank variable.
+    """
+    today = today or timezone.localdate()
+    if program is None or family is None:
+        return "No recent service is recorded on your account."
+    last = (ServiceRecord.objects.filter(
+        family=family, verified=True, service_date__lte=today)
+        .filter(Q(shelter__program=program)
+                | Q(party__program=program)
+                | Q(shift__shelter__program=program))
+        .aggregate(last=Max("service_date"))["last"])
+    cooking_last = last_successful_cooking_party_date(
+        program, family, today=today)
+    if cooking_last and (last is None or cooking_last > last):
+        last = cooking_last
+    if last is None or last > today:
+        return "No recent service is recorded on your account."
+    days = (today - last).days
+    if days == 0:
+        return "It has been 0 days since your last service."
+    if days == 1:
+        return "It has been 1 day since your last service."
+    if days < 30:
+        return f"It has been {days} days since your last service."
+    months = days // 30
+    if months >= 12:
+        return ("You have not volunteered in 12+ months, which is "
+                f"{days} days since your last service.")
+    unit = "month" if months == 1 else "months"
+    return (f"You have not volunteered in {months} {unit}, which is "
+            f"{days} days since your last service.")
+
+
 def rank_families(shelter=None, today=None, families=None):
     """Stale-first family order: days since last Signup descending,
     never served first; tie-break fewer services in 12 months, then
@@ -1107,8 +1145,9 @@ def _notify_family(family, template, body, reference_id="", program=None,
     if template_kind == "signup_invite" and shift is not None:
         if whatsapp_kind == "signup_invite":
             payload["template_params"] = [
-                first_name(member.name), places, date_text,
-                str(group_total_meals(shift))]
+                first_name(member.name),
+                str(group_total_meals(shift)), places, date_text,
+                signup_invite_elapsed_service_phrase(program, family)]
         else:  # offer fallback arity
             payload["template_params"] = [
                 first_name(member.name), places, date_text]
@@ -1134,7 +1173,6 @@ def _notify_family(family, template, body, reference_id="", program=None,
             else "the cooking group"]
     wa_actions = {
         "offer": ("accept", "decline"),
-        "signup_invite": ("accept", "other_date", "skip"),
         "reminder_1month": ("confirm", "substitute"),
         "reminder_1week": ("confirm", "substitute"),
         "replacement": ("cover", "decline"),
@@ -1647,9 +1685,10 @@ def invite_candidates(shift, auto=False, today=None):
 def send_invite_notification(offer, reminder=False):
     """Inbox+push always; WhatsApp when eligible.
 
-    Uses the `signup_invite` Utility template (date, shelters,
-    meals; Accept / Other date / Skip) only when configured
-    (set once Meta approves it). Until then WhatsApp falls back
+    Uses the `signup_invite` template (name, meals, shelters,
+    date, elapsed-service phrase; static Open Annalakshmi URL
+    button) only when configured (set once Meta approves it as
+    Utility). Until then WhatsApp falls back
     to the approved offer template with offer arity/buttons,
     while the inbox keeps all three invite actions. WhatsApp
     opt-out/unknown/manual-only blocks only the WhatsApp leg.

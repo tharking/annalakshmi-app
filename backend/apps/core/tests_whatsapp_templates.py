@@ -33,8 +33,10 @@ PARAMS = {
     "party_join": ["Priya", "your request was accepted",
                    "Sunday, January 11", "Porchlight"],
     "service_completed": ["Priya", "Porchlight", "Sunday, January 11"],
-    "signup_invite": ["Priya", "Porchlight", "Sunday, January 11",
-                      "50"],
+    "signup_invite": ["Priya", "216", "Porchlight and nearby shelters",
+                      "Sunday, January 11",
+                      "You have not volunteered in 6 months, which is "
+                      "182 days since your last service."],
     "signup_update": ["Priya", "Porchlight", "Sunday, January 11",
                       "Your family is no longer assigned."],
     "organizer_alert": ["Priya", "A Signup needs a family."],
@@ -53,7 +55,6 @@ ACTIONS = {
     "replacement": ["cover", "decline"],
     "family_invite": ["confirm", "stop"],
     "family_join_request": ["approve", "decline"],
-    "signup_invite": ["accept", "other_date", "skip"],
 }
 
 
