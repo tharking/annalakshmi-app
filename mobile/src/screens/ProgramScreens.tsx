@@ -70,7 +70,7 @@ export function isSupervisorOfCurrent(
 
 
 /** Organizer numbers + blocked numbers. This card, on the
- * organizer's Profile > Program settings page, is the only place
+ * organizer's Manage > Setup > Program settings page, is the only place
  * either list changes. */
 function AccessSettingsCard({ slug }: { slug: string }) {
   const access = useAsync(() => api.accessSettings(slug), [slug]);
@@ -82,8 +82,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const act = async (
-    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock'
-      | 'beta_add' | 'beta_remove',
+    action: string,
     phone: string, done: string, name?: string) => {
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
@@ -127,9 +126,9 @@ function AccessSettingsCard({ slug }: { slug: string }) {
             ) : null}
           </View>
         ))}
-      <TextField label="New organizer name" value={orgName}
+      <TextField label="New organizer name (optional)" value={orgName}
         onChangeText={setOrgName} placeholder="e.g. Priya Sharma" />
-      <TextField label="New organizer mobile number" value={orgPhone}
+      <TextField required label="New organizer mobile number" value={orgPhone}
         onChangeText={setOrgPhone} keyboardType="phone-pad"
         placeholder="Mobile number" />
       <Button title="Add organizer" loading={busy}
@@ -138,6 +137,20 @@ function AccessSettingsCard({ slug }: { slug: string }) {
             + 'they sign in from that number.',
           orgName.trim() || undefined)
           .then(() => { setOrgName(''); setOrgPhone(''); })} />
+    </Card>
+    <Card>
+      <Text style={typography.heading}>Who can join</Text>
+      <ToggleRow
+        label="Invite-only program"
+        description={'Off: anyone who downloads the app can join. '
+          + 'On: new volunteers need an organizer, family, or '
+          + 'Signup invite. Existing members are unaffected.'}
+        value={Boolean(data?.requires_organizer_invite)}
+        disabled={busy || access.loading}
+        onChange={(v) => void act(
+          v ? 'require_invite_on' : 'require_invite_off', '',
+          v ? 'Program is now invite-only.'
+            : 'Anyone can join this program now.')} />
     </Card>
     <Card>
       <Text style={typography.heading}>Blocked numbers</Text>
@@ -157,7 +170,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
                 'Number unblocked.')} />
           </View>
         ))}
-      <TextField label="Mobile number to block" value={blockPhone}
+      <TextField required label="Mobile number to block" value={blockPhone}
         onChangeText={setBlockPhone} keyboardType="phone-pad"
         placeholder="Mobile number" />
       <Button title="Block number" variant="danger" loading={busy}
@@ -189,7 +202,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
                 'Removed from the beta list.')} />
           </View>
         ))}
-      <TextField label="Mobile number to invite to beta" value={betaPhone}
+      <TextField required label="Mobile number to invite to beta" value={betaPhone}
         onChangeText={setBetaPhone} keyboardType="phone-pad"
         placeholder="Mobile number" />
       <Button title="Add to beta list" loading={busy}
@@ -287,17 +300,17 @@ export function ProgramSettingsScreen() {
                   : `Copy this signup link: ${url}`));
           }} />
       </Card>
-      <TextField label="Group name" value={form.name}
+      <TextField required label="Group name" value={form.name}
         onChangeText={(v) => set({ name: v })} />
-      <TextField label="Brand name (shown to volunteers)" value={form.brand_name}
+      <TextField label="Brand name (optional, shown to volunteers)" value={form.brand_name}
         onChangeText={(v) => set({ brand_name: v })} />
-      <TextField label="Tagline" value={form.tagline}
+      <TextField label="Tagline (optional)" value={form.tagline}
         onChangeText={(v) => set({ tagline: v })} />
-      <TextField label="City" value={form.city}
+      <TextField label="City (optional)" value={form.city}
         onChangeText={(v) => set({ city: v })} />
-      <TextField label="Region" value={form.region}
+      <TextField label="Region (optional)" value={form.region}
         onChangeText={(v) => set({ region: v })} />
-      <TextField label="Description" value={form.description} multiline
+      <TextField label="Description (optional)" value={form.description} multiline
         onChangeText={(v) => set({ description: v })} />
       <TextField label="Logo URL (optional)" value={form.logo_url}
         onChangeText={(v) => set({ logo_url: v })} autoCapitalize="none" />
@@ -316,7 +329,7 @@ export function ProgramSettingsScreen() {
       </Card>
       <Card>
         <Text style={typography.heading}>Test numbers</Text>
-        <TextField label="Test numbers (comma separated)"
+        <TextField label="Test numbers (optional, comma separated)"
           value={testNumbers} onChangeText={setTestNumbers}
           keyboardType="phone-pad" autoCapitalize="none" />
         <Text style={typography.small}>
@@ -989,33 +1002,33 @@ export function ChannelSettingsScreen() {
           value={Boolean(form.whatsapp_enabled)}
           onChange={(v) => set('whatsapp_enabled', v)}
           description="Signup invitations, reminders and codes send from this number." />
-        <TextField label="Display number" value={text('whatsapp_display_number')}
+        <TextField label="Display number (optional)" value={text('whatsapp_display_number')}
           onChangeText={(v) => set('whatsapp_display_number', v)}
           keyboardType="phone-pad" placeholder="+1 425 555 0100" />
-        <TextField label="Phone number ID (Meta)" value={text('whatsapp_phone_number_id')}
+        <TextField label="Phone number ID (Meta, optional)" value={text('whatsapp_phone_number_id')}
           onChangeText={(v) => set('whatsapp_phone_number_id', v)} autoCapitalize="none" />
-        <TextField label="WhatsApp Business account ID"
+        <TextField label="WhatsApp Business account ID (optional)"
           value={text('whatsapp_business_account_id')}
           onChangeText={(v) => set('whatsapp_business_account_id', v)}
           autoCapitalize="none" />
-        <TextField label="OTP template name" value={text('whatsapp_otp_template')}
+        <TextField label="OTP template name (optional)" value={text('whatsapp_otp_template')}
           onChangeText={(v) => set('whatsapp_otp_template', v)} autoCapitalize="none"
           hint="Blank uses the deployment default template." />
-        <TextField label="Signup invitation template name" value={text('whatsapp_offer_template')}
+        <TextField label="Signup invitation template name (optional)" value={text('whatsapp_offer_template')}
           onChangeText={(v) => set('whatsapp_offer_template', v)} autoCapitalize="none" />
-        <TextField label="Invite template name (signup_invite, once approved)"
+        <TextField label="Invite template name (optional, signup_invite, once approved)"
           value={text('whatsapp_signup_invite_template')}
           onChangeText={(v) => set('whatsapp_signup_invite_template', v)}
           autoCapitalize="none" />
-        <TextField label="Reminder (1 month) template"
+        <TextField label="Reminder (1 month) template (optional)"
           value={text('whatsapp_reminder_1month_template')}
           onChangeText={(v) => set('whatsapp_reminder_1month_template', v)}
           autoCapitalize="none" />
-        <TextField label="Reminder (1 week) template"
+        <TextField label="Reminder (1 week) template (optional)"
           value={text('whatsapp_reminder_1week_template')}
           onChangeText={(v) => set('whatsapp_reminder_1week_template', v)}
           autoCapitalize="none" />
-        <TextField label="Welcome / introduction template name"
+        <TextField label="Welcome / introduction template name (optional)"
           value={text('whatsapp_intro_template')}
           onChangeText={(v) => set('whatsapp_intro_template', v)}
           autoCapitalize="none"
@@ -1023,19 +1036,19 @@ export function ChannelSettingsScreen() {
       </Card>
       <Card>
         <Text style={typography.heading}>Welcome message groups</Text>
-        <TextField label="Welcome message group size"
+        <TextField required label="Welcome message group size"
           value={text('whatsapp_trial_batch_size')}
           onChangeText={(v) => set('whatsapp_trial_batch_size', v)}
           keyboardType="number-pad"
           hint="Welcomes for an uploaded list send in batches of this size (default 10), pausing for your review between batches. The next batch never auto-sends." />
-        <TextField label="Opt-out warning threshold (% of sent)"
+        <TextField required label="Opt-out warning threshold (% of sent)"
           value={text('whatsapp_trial_opt_out_threshold_percent')}
           onChangeText={(v) => set(
             'whatsapp_trial_opt_out_threshold_percent', v)}
           keyboardType="number-pad"
           hint="Additional per-chunk trigger: warn when a chunk's program opt-out/STOP rate is above this share of sent (default 25%). Clean the list, or the WhatsApp account might get blocked. Continuing past a warning needs explicit confirmation, re-acknowledged on every Continue." />
         {gateFields.map(([key, label, hint]) => (
-          <TextField key={key} label={label} value={text(key)}
+          <TextField required key={key} label={label} value={text(key)}
             onChangeText={(v) => set(key, v)}
             keyboardType="number-pad" hint={hint} />
         ))}
@@ -1050,19 +1063,19 @@ export function ChannelSettingsScreen() {
         <ToggleRow label="Facebook posting enabled"
           value={Boolean(form.facebook_enabled)}
           onChange={(v) => set('facebook_enabled', v)} />
-        <TextField label="Facebook Page ID" value={text('facebook_page_id')}
+        <TextField label="Facebook Page ID (optional)" value={text('facebook_page_id')}
           onChangeText={(v) => set('facebook_page_id', v)} autoCapitalize="none" />
-        <TextField label="Facebook handle" value={text('facebook_handle')}
+        <TextField label="Facebook handle (optional)" value={text('facebook_handle')}
           onChangeText={(v) => set('facebook_handle', v)} autoCapitalize="none"
           placeholder="@SewaSeattle" />
         <ToggleRow label="Instagram posting enabled"
           value={Boolean(form.instagram_enabled)}
           onChange={(v) => set('instagram_enabled', v)} />
-        <TextField label="Instagram business account ID"
+        <TextField label="Instagram business account ID (optional)"
           value={text('instagram_business_account_id')}
           onChangeText={(v) => set('instagram_business_account_id', v)}
           autoCapitalize="none" />
-        <TextField label="Instagram handle" value={text('instagram_handle')}
+        <TextField label="Instagram handle (optional)" value={text('instagram_handle')}
           onChangeText={(v) => set('instagram_handle', v)} autoCapitalize="none"
           placeholder="@sewa.seattle" />
         <ToggleRow label="Live posting (off = preview mode, log only)"
@@ -1081,7 +1094,7 @@ export function ChannelSettingsScreen() {
           does not enable the account either.
         </Text>
         {SECRET_FIELDS.map(([key, label]) => (
-          <TextField key={key} label={label} value={secrets[key] ?? ''}
+          <TextField key={key} label={`${label} (optional)`} value={secrets[key] ?? ''}
             onChangeText={(v) => setSecrets(s => ({ ...s, [key]: v }))}
             autoCapitalize="none" secureTextEntry hint={secretStatus(key)} />
         ))}

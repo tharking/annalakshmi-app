@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, findNodeHandle, Image, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet,
   Text, TextInput, useWindowDimensions, View, type TextInputProps,
@@ -9,7 +9,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, fonts, radius, shadow, spacing, typography } from '../theme';
 import type { Menu, Shelter } from '../api/types';
 
-export function Screen({ children, scroll = true, footer, onRefresh, refreshing }: {
+export interface ScreenHandle {
+  /** Scroll the screen's list to a content offset (exact-card
+   * landings, e.g. Sewa Feed View Signup). */
+  scrollToOffset: (y: number) => void;
+}
+export const Screen = forwardRef<ScreenHandle, {
   children: React.ReactNode; scroll?: boolean;
   /** Sticky bar pinned under the scroll area (assign/save bars). */
   footer?: React.ReactNode;
@@ -17,12 +22,36 @@ export function Screen({ children, scroll = true, footer, onRefresh, refreshing 
    * web lists rely on polling + foreground refetch. */
   onRefresh?: () => void;
   refreshing?: boolean;
-}) {
+  /** Infinite lists (Sewa Feed): fired when the scroll position
+   * nears the bottom. The caller guards loading / no-more-pages /
+   * error, so repeat fires while parked at the bottom are safe. */
+  onEndReached?: () => void;
+}>(function Screen(
+  { children, scroll = true, footer, onRefresh, refreshing, onEndReached },
+  ref,
+) {
+  const scrollRef = useRef<ScrollView>(null);
+  useImperativeHandle(ref, () => ({
+    scrollToOffset: (y: number) => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y), animated: true });
+    },
+  }), []);
   const inner = <View style={styles.content}>{children}</View>;
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       {scroll ? (
-        <ScrollView contentContainerStyle={styles.scroll}
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll}
+          onScroll={onEndReached ? (e) => {
+            const { contentOffset, contentSize, layoutMeasurement } =
+              e.nativeEvent;
+            // Within one screenful of the bottom: start the next
+            // page before the reader actually runs out of cards.
+            if (contentOffset.y + layoutMeasurement.height
+              >= contentSize.height - layoutMeasurement.height) {
+              onEndReached();
+            }
+          } : undefined}
+          scrollEventThrottle={onEndReached ? 200 : undefined}
           refreshControl={onRefresh ? (
             <RefreshControl refreshing={Boolean(refreshing)}
               onRefresh={onRefresh} tintColor={colors.purple}
@@ -37,7 +66,7 @@ export function Screen({ children, scroll = true, footer, onRefresh, refreshing 
       <ConfirmHost />
     </SafeAreaView>
   );
-}
+});
 
 /**
  * Branding, once. The logo already carries the name and tagline, so no
@@ -139,13 +168,17 @@ export function TextField({ label, hint, required, ...props }: {
   const [focused, setFocused] = useState(false);
   const shownLabel = label && required && !/\(required\)/i.test(label)
     ? `${label} (required)` : label;
+  const accessibilityLabel = props.accessibilityLabel && required
+    && !/\brequired\b/i.test(props.accessibilityLabel)
+    ? `${props.accessibilityLabel}, required`
+    : props.accessibilityLabel ?? shownLabel;
   const webProps = Platform.OS === 'web' && required
     ? ({ 'aria-required': true } as Record<string, unknown>) : {};
   return (
     <View style={styles.field}>
       {shownLabel ? <Text style={styles.label}>{shownLabel}</Text> : null}
       <TextInput {...props} {...webProps}
-        accessibilityLabel={props.accessibilityLabel ?? shownLabel}
+        accessibilityLabel={accessibilityLabel}
         placeholderTextColor={colors.muted}
         onFocus={(e) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e) => { setFocused(false); props.onBlur?.(e); }}
@@ -234,7 +267,7 @@ export function statusTone(label: string): ChipTone {
   if (/needs a family|needs attention|needs a check|unassigned|open roles|looking for/.test(l)) return 'needs';
   if (/waiting|not confirmed|not set|pending|asked/.test(l)) return 'waiting';
   if (/cook confirmed|driver confirmed|partial/.test(l)) return 'partial';
-  if (/confirmed|on track|joined|completed|approved|last used|on this shelter|main shelter|^on$/.test(l)) return 'confirmed';
+  if (/confirmed|on track|joined|completed|approved|last used|on this shelter|^on$/.test(l)) return 'confirmed';
   if (/platinum|gold|silver|award/.test(l)) return 'award';
   return 'neutral';
 }
@@ -371,9 +404,10 @@ export function IconLabel({ icon, label }: {
 /** Shelter radio list, minimal: search + first five, show-all on
  * demand, so signup is not a wall of shelters before the form.
  * The selected shelter always stays visible. */
-export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
+export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote, label = 'Shelter' }: {
   shelters: Shelter[]; selectedId?: Shelter['id'];
   onSelect: (s: Shelter) => void; offlineNote?: boolean;
+  label?: string;
 }) {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -382,12 +416,14 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
     || s.name.toLowerCase().includes(q)
     || (s.city ?? '').toLowerCase().includes(q));
   const visible = showAll || q ? matches : matches.slice(0, 5);
-  const selected = shelters.find((s) => s.id === selectedId);
-  const rows = selected && !visible.some((s) => s.id === selected.id)
+  const selected = shelters.find(
+    (s) => String(s.id) === String(selectedId));
+  const rows = selected && !visible.some(
+    (s) => String(s.id) === String(selected.id))
     ? [selected, ...visible] : visible;
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>Shelter</Text>
+      <Text style={styles.label}>{label}</Text>
       {offlineNote ? <Text style={styles.warning}>
         Could not reach the server, so this is the starting shelter list. Your choice is confirmed when you are back online.
       </Text> : null}
@@ -400,8 +436,11 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
       {rows.map((s) => (
         <Pressable key={String(s.id)} onPress={() => onSelect(s)} accessibilityRole="radio"
           accessibilityLabel={s.city ? `${s.name}, ${s.city}` : s.name}
-          accessibilityState={{ selected: s.id === selectedId }}
-          style={[styles.shelterRow, s.id === selectedId && styles.shelterSelected]}>
+          accessibilityState={{
+            selected: String(s.id) === String(selectedId) }}
+          style={[styles.shelterRow,
+            String(s.id) === String(selectedId)
+            && styles.shelterSelected]}>
           <Text style={typography.body}>{s.name}</Text>
           {s.city ? <Text style={typography.small}>{s.city}</Text> : null}
         </Pressable>
@@ -498,7 +537,15 @@ export function CheckboxRow({ label, description, value, onChange, disabled }: {
 }
 
 /** Shared loading / empty / error states so every screen behaves the same. */
-export function Loading() { return <View style={styles.state}><ActivityIndicator color={colors.purple} size="large" /></View>; }
+export function Loading({ label }: { label?: string } = {}) {
+  return (
+    <View style={styles.state} accessibilityRole="progressbar"
+      accessibilityLabel={label ?? 'Loading'}>
+      <ActivityIndicator color={colors.purple} size="large" />
+      {label ? <Text style={typography.small}>{label}</Text> : null}
+    </View>
+  );
+}
 /** Empty state always names the next action: pass actionTitle +
  * onAction for the one next step (or a message that says
  * exactly what to do next when the action is already on screen). */

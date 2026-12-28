@@ -54,7 +54,7 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   links. Signup is minimal: branding, phone number, Go, then the
   WhatsApp code. No shelter pick and no organizer-access flow for
   volunteers. Organizer access changes only in organizer
-  Profile > Program settings, which also holds blocked numbers.
+  Manage > Setup > Program settings, which also holds blocked numbers.
   Volunteers can host an open signup, sign up to deliver, or
   request to join an existing Signup. A host must accept a
   join request before their address is shared, and joining

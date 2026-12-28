@@ -301,9 +301,9 @@ class ClaimThenSelfServiceTests(SelfServiceFixture):
         self.assertEqual((log.old_phone, log.new_phone),
                          ("+14255553099", "+14255553098"))
         self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255553098", template="phone_change").exists())
+            phone="+14255553098", template="account_update").exists())
         self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255553099", template="phone_change").exists())
+            phone="+14255553099", template="account_update").exists())
         # Login with the new number: same account, same family/history.
         backdate_otp()
         resp = self.login_via_api("+14255553098")

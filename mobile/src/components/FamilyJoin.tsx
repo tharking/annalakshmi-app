@@ -6,7 +6,9 @@ import type {
 } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { typography } from '../theme';
-import { Button, Card, Chip, confirmAction, Notice, TextField } from './ui';
+import {
+  Button, Card, Chip, confirmAction, Notice, TextField, ToggleRow,
+} from './ui';
 
 /** Find/request to join an existing family, and approve/decline
  * requests to join yours. Search shows family name and adult
@@ -220,6 +222,7 @@ export function IncomingFamilyJoinCard({ onDecided }: {
   const [busyId, setBusyId] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
+  const [minorMarks, setMinorMarks] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     try {
@@ -250,7 +253,9 @@ export function IncomingFamilyJoinCard({ onDecided }: {
     if (!ok) return;
     setBusyId(String(request.id)); setError(undefined);
     try {
-      await api.decideFamilyJoinRequest(request.id, approve);
+      await api.decideFamilyJoinRequest(
+        request.id, approve,
+        approve && Boolean(minorMarks[String(request.id)]));
       setNotice(approve
         ? `${request.requester_name} is now part of your family.`
         : `Declined ${request.requester_name}.`);
@@ -288,6 +293,11 @@ export function IncomingFamilyJoinCard({ onDecided }: {
             Approve only if this is your family member. You can also
             answer from the WhatsApp message we sent.
           </Text>
+          <ToggleRow
+            label={`${request.requester_name} is under 18`}
+            value={Boolean(minorMarks[String(request.id)])}
+            onChange={(v) => setMinorMarks((prev) => ({
+              ...prev, [String(request.id)]: v }))} />
           <Button title={`Approve ${request.requester_name}`}
             loading={busyId === String(request.id)}
             onPress={() => void decide(request, true)} />

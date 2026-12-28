@@ -133,7 +133,7 @@ class OptInAttestationTests(GuardrailFixture):
         self.assertGreaterEqual(len(templates), 2)
         self.assertEqual(send_due_reminders(today=self.today), 1)
         # Volunteer list row carries member names + fairness for the
-        # simplified row (family, members, days since, 12m, main).
+        # simplified row (family, members, days since, 12m).
         auth(self.client, self.supervisor)
         listing = self.client.get(
             f"/api/v1/programs/{self.program.slug}/members/")
@@ -143,7 +143,7 @@ class OptInAttestationTests(GuardrailFixture):
         self.assertIn("days_since_last_served", row["fairness"])
         self.assertIn("services_last_12m", row["fairness"])
         self.assertNotIn("distance", row["fairness"])
-        self.assertIn("prefers_this_shelter", row["fairness"])
+        self.assertIn("mapped_here", row["fairness"])
 
     def test_member_names_skip_phone_as_name_members(self):
         # A member whose name is their phone has no name to show
@@ -523,7 +523,7 @@ class ClaimGuardrailTests(GuardrailFixture):
         self.assertTrue(event.has_sensitive_history)
         self.assertEqual(event.status, "flagged")
         self.assertTrue(NotificationLog.objects.filter(
-            phone=self.supervisor.phone, template="volunteer_claimed",
+            phone=self.supervisor.phone, template="organizer_alert",
             reference_id=str(event.id)).exists())
         # confirm-details endpoint is gone with DOB removal.
         resp = self.client.post(

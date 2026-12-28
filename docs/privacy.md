@@ -70,18 +70,25 @@ touching serializers.
 ### Finding and joining an existing family
 
 A signed-up user can search families by family name or an adult
-member's name and ask to join; an adult member of that family
-approves or declines (in-app or WhatsApp) before anything merges.
-Search is signed-in only and returns family name, city, and adult
-first names only — never a phone number, email, home address, or a
+member's name, see same-last-name suggestions during onboarding, and
+ask to join; an adult member of that family approves or declines
+(in-app or WhatsApp) before anything merges. Search and suggestions
+are signed-in only and return family name and adult first
+names/avatar only — never a phone number, email, home address, or a
 child's name — and a phone-like query matches nothing, so search
 cannot be used to look a number up or confirm one exists. The
-approver sees the requester's name, relationship, note, and how
-many adults/children would join, never the requester's phone or
-children's names. Approval merges the requester's own one-adult
-family record and history into the target family (one number, one
-family); a family with another adult is never merged by one person
-asking. Decline/withdraw change nothing.
+approver sees the requester's name and how many adults/children
+would join, never the requester's phone or children's names.
+Approval merges the requester's own one-adult family record and
+history into the target family (one number, one family), connecting
+to a name-only record with the same name when one is waiting; an
+unanswered request expires after 14 days. A family invite link
+(7-day, single-use, optionally bound to one number) is the one
+direct-add path: the inviting adult already consented. Established
+(multi-adult) families are never merged by a volunteer action —
+adding such a number prompts joining that family instead, and only
+an organizer can merge established families. Decline/withdraw/expire
+change nothing.
 
 ## Minors
 
@@ -131,7 +138,11 @@ asking. Decline/withdraw change nothing.
   messages, post captions, or public APIs.
 - Generic invite links (Phase 4) are bearer links with a
   hashed token, 7-day/Signup-date expiry, max uses, and
-  revoke/rotate. The public landing shows only date, shelter
+  revoke/rotate. The one-tap shared link is the exception: one
+  per Signup, reused on every tap, 365-day expiry, unlimited
+  uses, revocable (next tap mints a fresh one). It is scoped to
+  that one dated Signup, so the long expiry only ever reaches
+  that Signup's landing. The public landing shows only date, shelter
   names + meals, total meals, open roles, and host family
   name: never a home or shelter address, phone, contact, or
   payment handle. Blocked numbers are refused on redeem, and
@@ -153,14 +164,22 @@ asking. Decline/withdraw change nothing.
 
 ## Profile picture
 
-- Optional, Profile page only, never asked at signup. Without an
+- Optional, added from Profile, never asked at signup. Without an
   upload, an animated Annalakshmi character is assigned from the
   person's name (deterministic, generated on device, no data
   leaves the phone).
-- An uploaded picture belongs to the signed-in adult, is shown
-  only on their own Profile, and is not shown in volunteer lists,
-  party cards, or thank-you posts. Change/remove deletes the old
-  file. Minors have no login and cannot have a profile picture.
+- Uploading is consent for in-app use, stated on the Profile card
+  before upload: the picture is the bubble beside the adult's
+  name/family for signed-in volunteers (Signups host/delivery/
+  contributor circles, Sewa Feed hearts/comments, onboarding
+  family bubbles, volunteer/family lists, Home needing-help).
+  Family bubble prefers the primary adult's upload, else any
+  adult member's. It is never on public/unauthenticated pages
+  (invite landing shows host family name only), share cards,
+  WhatsApp, or thank-you posts. Change/remove deletes the old
+  file and the character returns everywhere. Minors have no
+  login, cannot have a profile picture, and are never listed by
+  name or picture to other volunteers.
 
 ## Device permissions
 
@@ -195,6 +214,33 @@ asking. Decline/withdraw change nothing.
   actions on family data are audit-logged.
 - Webhook signatures verified; admin accounts use strong, unique
   credentials with 2FA where the platform supports it.
+
+## Sewa Feed
+
+- The feed is program-internal: only a signed-in volunteer member,
+  coordinator, supervisor, or global admin **of that program** can
+  read it. There is no default-program fallback, and cross-program
+  cards are indistinguishable from missing ones (`404`). Blocked
+  numbers/families are read-only.
+- Cards are generated server-side from an allowlist: family display
+  name, shelter names, dates, meal totals, menu names and counts.
+  Never payment handles or amounts (a "contributions opened" card
+  names the host family only), phones/emails, home or shelter
+  addresses/ZIP, shelter contact/notes, member or minor names, raw
+  attendees or photo captions, supply line keys/quantities, or
+  free-text decline/replacement reasons. A reopened slot card is
+  neutral and never names the family that left.
+- Photos appear only when consent was confirmed, and consent plus
+  Signup belonging are rechecked on every read, so withdrawing
+  consent or deleting a photo removes it from the feed.
+- Hearts/comments show family display names (and an adult's
+  uploaded profile picture when present). Comments refuse phone
+  numbers, email addresses and links; authors can delete their own
+  comments. Organizers, the Signup host, and people/families in
+  an activity can delete its card; organizers can delete any
+  comment. Signup creation itself never appears in the feed.
+- Simulation links and seed/demo activity never emit feed cards,
+  and demo families are excluded from backfill.
 
 ## Contributor rules
 

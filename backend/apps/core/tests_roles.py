@@ -326,8 +326,13 @@ class SupervisorVolunteerManagementTests(RoleFixture):
         self.assertNotIn("home_address", resp.data)
         self.assertEqual(self.client.patch(
             url, {"home_address": "secret"}, format="json").status_code, 400)
-        self.assertEqual(self.client.patch(
-            url, {"primary_phone": "+14255551012"}, format="json").status_code, 409)
+        # #143: fam1's primary is linked to a login, so changing
+        # primary_phone here is refused outright (400), even onto
+        # another family's number.
+        resp = self.client.patch(
+            url, {"primary_phone": "+14255551012"}, format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertEqual(resp.data["code"], "use_phone_change")
         # Hard delete blocked by history.
         ServiceRecord.objects.create(family=self.fam1, shelter=self.shelter_a1,
                                      service_date=self.today)
@@ -474,12 +479,16 @@ class CoordinatorShiftTests(RoleFixture):
         self.client.post(f"/api/v1/shelters/{self.shelter_a1.id}/volunteers/",
                          {"family_id": str(self.fam3.id), "eligible": False},
                          format="json")
+        # A legacy preferred flag in the request is ignored: no
+        # main shelter, and the response reports it false.
+        self.assertFalse(resp.data["preferred"])
+        self.assertFalse(resp.data["is_main_shelter"])
         ranked = rank_families(shelter=self.shelter_a1)
-        # Phase 2: no mapped/preferred ranking boost; stale-first
-        # only. Ineligible mapping still excluded.
+        # No ranking boost; stale-first only. Ineligible mapping
+        # still excluded.
         by_id = {r["family"].id: r for r in ranked}
         self.assertTrue(by_id[self.fam2.id]["mapped_here"])
-        self.assertTrue(by_id[self.fam2.id]["preferred_here"])
+        self.assertNotIn("preferred_here", by_id[self.fam2.id])
         self.assertNotIn("preferred volunteer",
                          " ".join(by_id[self.fam2.id]["reasons"]))
         self.assertNotIn(self.fam3.id, by_id)
@@ -554,7 +563,7 @@ class VolunteerFlowTests(RoleFixture):
         self.assertTrue(NotificationLog.objects.filter(
             phone=self.vol1.phone).exists())
         self.assertTrue(AppNotification.objects.filter(
-            kind="signup_confirmed",
+            kind="organizer_alert",
             recipient_user__in=[self.sup_a, self.coord_a1]).exists())
         # Filled slot: clear 409, no silent pending ask.
         self.as_user(self.vol2)
@@ -771,7 +780,7 @@ class BackendGapFixTests(RoleFixture):
         self.assertEqual(
             [(m["shelter_id"], m["preferred"], m["is_active"])
              for m in row["shelter_mappings"]],
-            [(str(self.shelter_a1.id), True, True)])
+            [(str(self.shelter_a1.id), False, True)])
         self.assertEqual(
             [m["shelter_id"] for m in rows["Family Two"]["shelter_mappings"]],
             [str(self.shelter_a2.id)])
@@ -831,7 +840,10 @@ class BackendGapFixTests(RoleFixture):
                                            str(self.shelter_a2.id),
                                            str(self.shelter_b1.id)})
         self.assertTrue(by_shelter[str(self.shelter_a1.id)]["joined"])
-        self.assertTrue(by_shelter[str(self.shelter_a1.id)]["preferred"])
+        # Deprecated preferred flag always reports false now.
+        self.assertFalse(by_shelter[str(self.shelter_a1.id)]["preferred"])
+        self.assertFalse(
+            by_shelter[str(self.shelter_a1.id)]["is_main_shelter"])
         self.assertFalse(by_shelter[str(self.shelter_a2.id)]["joined"])
         self.assertEqual(by_shelter[str(self.shelter_b1.id)]["program_slug"],
                          "program-b")

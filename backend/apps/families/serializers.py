@@ -57,6 +57,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
     is_minor = serializers.ReadOnlyField()
     profile_complete = serializers.ReadOnlyField()
     consents = ConsentSerializer(many=True, read_only=True)
+    avatar_url = serializers.SerializerMethodField()
     # Declared explicitly: the model defaults made phone required in
     # DRF even though it is labelled optional in the app, so a spouse
     # or child without a phone could not be added at all.
@@ -123,11 +124,19 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
                   "whatsapp_id",
                   "profile_details_source",
                   "is_primary", "is_minor", "is_minor_override",
-                  "profile_complete", "consents",
+                  "profile_complete", "consents", "avatar_url",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "family", "phone_verified",
-                            "profile_details_source",
+                            "profile_details_source", "avatar_url",
                             "created_at", "updated_at"]
+
+    def get_avatar_url(self, obj) -> str | None:
+        # Adult member's own upload for the family-member bubble.
+        # Minors never have/show a picture.
+        if obj.is_minor:
+            return None
+        from apps.core.utils import adult_avatar_url
+        return adult_avatar_url(getattr(obj, "user", None))
 
 
 class PublicFamilySerializer(serializers.ModelSerializer):
@@ -143,23 +152,12 @@ class PublicFamilySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_avatar_url(self, obj) -> str | None:
-        """Primary adult's uploaded profile picture, if any.
-
-        Shown beside the family on Signups (host/cook/delivery/
-        joiners). Minors never contribute a picture; with none the
-        app renders the family's animated character placeholder."""
-        from apps.core.utils import public_media_url
-        members = obj.members.select_related("user").order_by(
-            "-is_primary", "name")
-        for member in members:
-            if member.is_minor:
-                continue
-            user = member.user
-            if user is not None and user.profile_picture:
-                return public_media_url(user.profile_picture.url)
-            if member.is_primary:
-                break
-        return None
+        """Family bubble: primary adult's upload preferred, else
+        any adult member's. Shown beside the family to signed-in
+        volunteers (Signups, feed, lists); minors never contribute;
+        with none the app renders the character placeholder."""
+        from apps.core.utils import family_avatar_url
+        return family_avatar_url(obj)
 
     def get_name(self, obj) -> str:
         from apps.core.utils import display_name
@@ -175,10 +173,14 @@ class FamilySerializer(serializers.ModelSerializer):
 
     members = FamilyMemberSerializer(many=True, read_only=True)
     needs_family_name = serializers.SerializerMethodField()
-    # Organizer-set main shelter + auto-scheduling state (read-only
-    # here; preferred_shelter stays as the compatible stored field).
+    # Mapped shelters (nearby set) + auto-scheduling state,
+    # read-only here. main_shelter_id/name and preferred_shelter
+    # stay one release as deprecated nulls: no main shelter.
+    mapped_shelter_ids = serializers.SerializerMethodField()
+    mapped_shelter_names = serializers.SerializerMethodField()
     main_shelter_id = serializers.SerializerMethodField()
     main_shelter_name = serializers.SerializerMethodField()
+    preferred_shelter = serializers.SerializerMethodField()
     auto_scheduling = serializers.SerializerMethodField()
     name = serializers.CharField(
         max_length=160,
@@ -198,34 +200,32 @@ class FamilySerializer(serializers.ModelSerializer):
             from apps.programs.models import ProgramMembership
             from apps.shifts.services import auto_scheduling_payload
 
-            # Main shelter's program wins; otherwise the family's
-            # first active program membership.
-            program = None
-            if obj.preferred_shelter_id:
-                program = obj.preferred_shelter.program
-            if program is None:
-                membership = obj.program_memberships.filter(
-                    status=ProgramMembership.Status.ACTIVE
-                ).select_related("program").order_by(
-                    "created_at").first()
-                program = membership.program if membership else None
+            # The family's first active program membership.
+            membership = obj.program_memberships.filter(
+                status=ProgramMembership.Status.ACTIVE
+            ).select_related("program").order_by(
+                "created_at").first()
+            program = membership.program if membership else None
             cache[obj.pk] = (auto_scheduling_payload(program, obj)
                              if program is not None else None)
         return cache[obj.pk]
 
-    def get_main_shelter_id(self, obj) -> str | None:
+    def get_mapped_shelter_ids(self, obj) -> list:
         auto = self._auto_payload(obj)
-        if auto is not None:
-            return auto["main_shelter_id"]
-        return (str(obj.preferred_shelter_id)
-                if obj.preferred_shelter_id else None)
+        return auto["mapped_shelter_ids"] if auto is not None else []
+
+    def get_mapped_shelter_names(self, obj) -> list:
+        auto = self._auto_payload(obj)
+        return auto["mapped_shelter_names"] if auto is not None else []
+
+    def get_main_shelter_id(self, obj) -> str | None:
+        return None  # deprecated, one release
 
     def get_main_shelter_name(self, obj) -> str | None:
-        auto = self._auto_payload(obj)
-        if auto is not None:
-            return auto["main_shelter_name"]
-        return (obj.preferred_shelter.name
-                if obj.preferred_shelter_id else None)
+        return None  # deprecated, one release
+
+    def get_preferred_shelter(self, obj) -> str | None:
+        return None  # deprecated, one release
 
     def get_auto_scheduling(self, obj) -> dict | None:
         return self._auto_payload(obj)
@@ -272,15 +272,15 @@ class FamilySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "needs_family_name", "home_address",
                   "zelle_handle", "venmo_handle", "paypal_handle",
                   "payment_display_name",
-                  "home_zip", "preferred_shelter", "main_shelter_id",
-                  "main_shelter_name", "auto_scheduling",
+                  "home_zip", "preferred_shelter",
+                  "mapped_shelter_ids", "mapped_shelter_names",
+                  "main_shelter_id", "main_shelter_name",
+                  "auto_scheduling",
                   "target_services_per_year", "is_demo", "is_active", "members",
                   "created_at", "updated_at"]
-        # preferred_shelter is the stored organizer-set main
-        # shelter: read-only here so a family can never set its
-        # own main shelter (organizer-only).
         read_only_fields = ["id", "needs_family_name", "is_demo",
                             "preferred_shelter",
+                            "mapped_shelter_ids", "mapped_shelter_names",
                             "main_shelter_id", "main_shelter_name",
                             "auto_scheduling",
                             "created_at", "updated_at"]
@@ -299,5 +299,7 @@ class FamilySerializer(serializers.ModelSerializer):
             data.pop("home_address", None)
             data.pop("home_zip", None)
             data.pop("auto_scheduling", None)
+            data.pop("mapped_shelter_ids", None)
+            data.pop("mapped_shelter_names", None)
             data["members"] = []
         return data

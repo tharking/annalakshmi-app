@@ -99,6 +99,7 @@ class ShiftSerializer(serializers.ModelSerializer):
     delivery_details = serializers.SerializerMethodField()
     contributors = serializers.SerializerMethodField()
     contributor_count = serializers.SerializerMethodField()
+    contributor_family_ids = serializers.SerializerMethodField()
     menu_mode = serializers.SerializerMethodField()
     supply_claims = serializers.SerializerMethodField()
     payment_handles = serializers.SerializerMethodField()
@@ -124,6 +125,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "is_linked", "linked_shifts", "group_basis", "group",
                   "pending_applications", "delivery_details",
                   "contributors", "contributor_count",
+                  "contributor_family_ids",
                   "photo_thumbnails",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
@@ -392,7 +394,7 @@ class ShiftSerializer(serializers.ModelSerializer):
         primary = self._primary(obj)
         if primary.pk in cache:
             return cache[primary.pk]
-        from apps.core.utils import display_name, public_media_url
+        from apps.core.utils import display_name, family_avatar_url
 
         from .services import slot_family
 
@@ -421,10 +423,9 @@ class ShiftSerializer(serializers.ModelSerializer):
                 if not name:
                     continue
                 seen_members.add(member.pk)
-                avatar = None
-                user = getattr(member, "user", None)
-                if user is not None and user.profile_picture:
-                    avatar = public_media_url(user.profile_picture.url)
+                from apps.core.utils import adult_avatar_url
+                avatar = adult_avatar_url(
+                    getattr(member, "user", None))
                 adults.append({"name": name, "avatar_url": avatar,
                                "role": role,
                                "family_name": display_name(fam.name)})
@@ -435,7 +436,8 @@ class ShiftSerializer(serializers.ModelSerializer):
                 # one contributing circle under its family name.
                 seen_families.add(fam.pk)
                 people.append({
-                    "name": display_name(fam.name), "avatar_url": None,
+                    "name": display_name(fam.name),
+                    "avatar_url": family_avatar_url(fam),
                     "role": role, "family_name": display_name(fam.name)})
         cache[primary.pk] = people
         return people
@@ -445,6 +447,14 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_contributor_count(self, obj) -> int:
         return len(self._contributors(obj))
+
+    def get_contributor_family_ids(self, obj) -> list:
+        # Family ids only (no names/phones): lets the app's Mine
+        # filter include contributor-only Signups (#79 follow-up).
+        from .services import contributor_families
+
+        return [str(fam.pk)
+                for fam in contributor_families(self._primary(obj))]
 
     def get_post_caption(self, obj) -> str | None:
         if obj.lifecycle_stage not in ("ready_for_post", "completed"):

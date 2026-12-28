@@ -154,16 +154,14 @@ def classify_volunteer_rows(program, rows, default_basis=""):
 def _apply_shelter_and_membership(program, family, shelter, actor,
                                   joined_via="supervisor_csv"):
     if shelter is not None:
+        # The CSV shelter is a nearby pick: map the family to it
+        # plus its direct 10-mile neighbors (sticky leaves kept).
         from apps.shelters.models import ShelterVolunteer
+        from apps.shelters.nearby import map_family_to_nearby
 
-        ShelterVolunteer.objects.update_or_create(
-            shelter=shelter, family=family,
-            defaults={"is_active": True, "eligible": True,
-                      "source": ShelterVolunteer.Source.IMPORT,
-                      "added_by": actor})
-        if family.preferred_shelter_id is None:
-            family.preferred_shelter = shelter
-            family.save(update_fields=["preferred_shelter", "updated_at"])
+        map_family_to_nearby(
+            family, shelter, actor=actor,
+            source=ShelterVolunteer.Source.IMPORT, picked_eligible=True)
     ProgramMembership.objects.update_or_create(
         program=program, family=family,
         defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -255,8 +253,7 @@ def confirm_volunteer_rows(program, rows, actor, default_basis=""):
         # this phone later signs up via OTP, the record is claimed
         # (linked) with history/memberships preserved.
         family = Family.objects.create(
-            name=entry["family_name"], created_by=None,
-            preferred_shelter=shelter)
+            name=entry["family_name"], created_by=None)
         FamilyMember.objects.create(
             family=family, user=None, name=entry["name"],
             relationship=FamilyMember.Relationship.SELF,
@@ -400,18 +397,10 @@ def supervisor_family_payload(family, program):
         program=program, is_active=True)
         .values_list("user__phone", flat=True))
 
-    # Fairness prefers_this_shelter vs the family's preferred
-    # shelter when one is set (and in this program); the assign
-    # pool endpoint takes an explicit ?shelter= for the Signup
-    # being assigned.
-    preferred = family.preferred_shelter
-    if preferred is not None and preferred.program_id != program.id:
-        preferred = None
-
     return {
         "family_id": str(family.id), "name": family.name,
-        "preferred_shelter_id": str(family.preferred_shelter_id)
-        if family.preferred_shelter_id else None,
+        # Deprecated, one release: no main/preferred shelter.
+        "preferred_shelter_id": None,
         "primary_name": primary.name if primary else "",
         "primary_phone": primary.phone if primary else "",
         "member_count": family.members.count(),
@@ -437,12 +426,15 @@ def supervisor_family_payload(family, program):
         # WhatsApp opt-in status/basis/attester: opted-out and
         # unknown volunteers receive no shift messages (see optin.py).
         "whatsapp_opt_in": opt_in_payload(program, family),
-        # Auto-scheduling mode/main shelter/offered Signup/last
+        # Auto-scheduling mode/mapped shelters/offered Signup/last
         # service, flat aliases plus the nested shape.
         "auto_scheduling": auto,
-        "main_shelter_id": auto["main_shelter_id"],
-        "main_shelter_name": auto["main_shelter_name"],
-        "main_shelter": auto["main_shelter"],
+        "mapped_shelter_ids": auto["mapped_shelter_ids"],
+        "mapped_shelter_names": auto["mapped_shelter_names"],
+        # Deprecated main-shelter fields, one release: nulls.
+        "main_shelter_id": None,
+        "main_shelter_name": None,
+        "main_shelter": None,
         "offered_sunday": auto["offered_sunday"],
         "next_offered_sunday": auto["next_offered_sunday"],
         "last_successful_cooking_party_date":
@@ -456,15 +448,15 @@ def supervisor_family_payload(family, program):
             "shelter_name": m.shelter.name,
             "shelter_slug": m.shelter.slug,
             "eligible": m.eligible,
-            "preferred": m.preferred,
-            "is_main_shelter":
-                str(m.shelter_id) == auto["main_shelter_id"],
-            "is_main": str(m.shelter_id) == auto["main_shelter_id"],
+            # Deprecated main-shelter fields, one release.
+            "preferred": False,
+            "is_main_shelter": False,
+            "is_main": False,
             "is_active": m.is_active,
             "source": m.source,
         } for m in family.shelter_mappings.select_related("shelter")
             if m.shelter.program_id == program.id],
-        "fairness": fairness_for_family(family, shelter=preferred),
+        "fairness": fairness_for_family(family),
         "past_cook_photos": past_cook_photos_by_family(
             program, [family.id], limit=20)[family.id],
     }

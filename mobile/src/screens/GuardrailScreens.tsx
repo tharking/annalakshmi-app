@@ -1,7 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { MainStackParamList } from '../navigation/types';
 import { Text, View } from 'react-native';
 import { api, ApiError } from '../api/client';
 import type {
@@ -12,20 +9,17 @@ import {
   BatchSummary, batchGate, formatCountdown,
 } from '../components/guardrails';
 import {
-  Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState,
-  Loading, Notice, ResultCount, Screen, TextField,
+  Button, Card, CheckboxRow, Chip, confirmAction, Notice,
+  ResultCount, TextField,
 } from '../components/ui';
-import { useAuth } from '../context/AuthContext';
-import { useAsync } from '../hooks/useAsync';
 import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 
-type Nav = NativeStackNavigationProp<MainStackParamList>;
 const errText = (e: unknown, fallback: string) =>
   (e instanceof Error ? e.message : fallback);
 
 /* ------------------------------------------------------------------ */
-/* Welcome messages                                               */
+/* Welcome batch card (Volunteers welcome-waiting filter)                                               */
 /* ------------------------------------------------------------------ */
 
 const BATCH_STATUS_PLAIN: Record<string, string> = {
@@ -187,7 +181,7 @@ function CleanupSection({ slug, batch, members, onBatch }: {
   );
 }
 
-function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
+export function WelcomeBatchCard({ slug, batch, members, onBatch, onRefresh }: {
   slug: string; batch: WhatsAppSendBatch;
   members: ProgramMembership[];
   onBatch: (batch: WhatsAppSendBatch) => void;
@@ -303,7 +297,7 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
                 label="I understand I am sending before the observation window ends"
                 description="Replies, opt-outs and blocks from this group may not have arrived yet. Sending anyway can put the WhatsApp account at risk, and this override is recorded with my name."
                 value={overrideAck} onChange={setOverrideAck} />
-              <TextField label="Reason for sending early (required, recorded)"
+              <TextField required label="Reason for sending early (required, recorded)"
                 value={overrideReason} onChangeText={setOverrideReason}
                 multiline placeholder="e.g. Shelter Signup this weekend needs these volunteers now" />
               <Button title="Override and send next group" variant="danger"
@@ -333,90 +327,6 @@ function BatchCard({ slug, batch, members, onBatch, onRefresh }: {
   );
 }
 
-/** Organizer: staged welcome message groups. First chunk sends on
- * upload, then sending pauses for review (observation window when
- * the API reports one); the next chunk never auto-sends. */
-export function WhatsAppTrialBatchesScreen() {
-  const navigation = useNavigation<Nav>();
-  const { currentProgram } = useAuth();
-  const slug = currentProgram?.slug;
-  const batchesAsync = useAsync(
-    () => (slug ? api.whatsappSendBatches(slug) : Promise.resolve([])), [slug]);
-  const membersAsync = useAsync(
-    () => (slug ? api.programMembers(slug) : Promise.resolve([])), [slug]);
-  const [batches, setBatches] = useState<WhatsAppSendBatch[]>([]);
-  const [showCompleted, setShowCompleted] = useState(false);
-  useEffect(() => {
-    if (batchesAsync.data) setBatches(batchesAsync.data);
-  }, [batchesAsync.data]);
-
-  if (!currentProgram) {
-    return <Screen><EmptyState title="Choose where you serve first"
-      message="Pick your group, then this appears here."
-      actionTitle="Choose where you serve"
-      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
-  }
-  const replace = (updated: WhatsAppSendBatch) => setBatches(
-    (all) => all.map((b) => (b.id === updated.id ? updated : b)));
-  const byNewest = [...batches].sort((a, b) => String(
-    b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
-  const activeBatches = byNewest.filter((b) => b.status !== 'completed');
-  const completedBatches = byNewest.filter(
-    (b) => b.status === 'completed');
-  return (
-    <Screen>
-      <Text style={typography.title}>Welcome messages</Text>
-      <Text style={typography.body}>
-        Welcome messages for uploaded volunteers send in small groups
-        to protect the WhatsApp account: the first group sends, then
-        sending pauses while you check replies and anyone who asked
-        to stop. The next group never sends on its own.
-      </Text>
-      <Button title="Refresh" variant="ghost"
-        onPress={() => void batchesAsync.reload()} />
-      {batchesAsync.loading && batches.length === 0 ? <Loading />
-        : batchesAsync.error && batches.length === 0
-          ? <ErrorState message={batchesAsync.error}
-              onRetry={batchesAsync.reload} />
-          : batches.length === 0
-            ? <EmptyState title="No welcome message groups yet"
-                message="Upload volunteers who agreed to WhatsApp messages and the first welcome message group will appear here."
-                actionTitle="Upload volunteers"
-                onAction={() => navigation.navigate('VolunteerImport')} />
-            : (<>
-              {activeBatches.length === 0 ? (
-                <Text style={typography.body}>
-                  No welcome group is waiting on you. Completed groups
-                  are below.
-                </Text>
-              ) : activeBatches.map((batch) => (
-                <BatchCard key={batch.id} slug={currentProgram.slug}
-                  batch={batch} members={membersAsync.data ?? []}
-                  onBatch={replace}
-                  onRefresh={() => void batchesAsync.reload()} />
-              ))}
-              {completedBatches.length ? (<>
-                <Button variant="ghost"
-                  title={showCompleted
-                    ? `Hide completed groups (${completedBatches.length})`
-                    : `Completed groups (${completedBatches.length}) — show`}
-                  onPress={() => setShowCompleted(!showCompleted)} />
-                {showCompleted ? completedBatches.map((batch) => (
-                  <BatchCard key={batch.id} slug={currentProgram.slug}
-                    batch={batch} members={membersAsync.data ?? []}
-                    onBatch={replace}
-                    onRefresh={() => void batchesAsync.reload()} />
-                )) : null}
-              </>) : null}
-            </>)}
-      {membersAsync.error ? (
-        <Notice tone="error"
-          message={`Volunteer list for cleanup could not load: ${membersAsync.error}`} />
-      ) : null}
-    </Screen>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Duplicate-phone merge review                                        */
 /* ------------------------------------------------------------------ */
@@ -437,7 +347,7 @@ const duplicateStatus = (review: DuplicatePhoneReview) => (
       ?? (review.status === 'discarded'
         ? 'uploaded row discarded' : 'resolved')}`);
 
-function DuplicateCard({ slug, review, onResolved }: {
+export function DuplicateReviewCard({ slug, review, onResolved }: {
   slug: string; review: DuplicatePhoneReview;
   onResolved: (review: DuplicatePhoneReview, message: string) => void;
 }) {
@@ -529,69 +439,6 @@ function DuplicateCard({ slug, review, onResolved }: {
   );
 }
 
-/** Organizer: duplicate-phone uploads queued for merge review. */
-export function DuplicateReviewsScreen() {
-  const navigation = useNavigation<Nav>();
-  const { currentProgram } = useAuth();
-  const slug = currentProgram?.slug;
-  const [filter, setFilter] = useState<'open' | 'all'>('open');
-  const [notice, setNotice] = useState<string | undefined>();
-  const reviewsAsync = useAsync(
-    () => (slug ? api.duplicateReviews(slug, filter) : Promise.resolve([])),
-    [slug, filter]);
-  const [reviews, setReviews] = useState<DuplicatePhoneReview[]>([]);
-  useEffect(() => { setReviews([]); }, [filter]);
-  useEffect(() => {
-    if (reviewsAsync.data) setReviews(reviewsAsync.data);
-  }, [reviewsAsync.data]);
-
-  if (!currentProgram) {
-    return <Screen><EmptyState title="Choose where you serve first"
-      message="Pick your group, then this appears here."
-      actionTitle="Choose where you serve"
-      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
-  }
-  const onResolved = (updated: DuplicatePhoneReview, message: string) => {
-    setNotice(message);
-    setReviews((all) => (filter === 'open'
-      ? all.filter((r) => r.id !== updated.id)
-      : all.map((r) => (r.id === updated.id ? updated : r))));
-  };
-  return (
-    <Screen>
-      <Text style={typography.title}>Same phone number twice</Text>
-      <Text style={typography.body}>
-        Uploaded rows whose phone already belongs to a volunteer wait
-        here for your decision — they are never skipped, merged, or
-        duplicated on their own. Merging keeps the existing family
-        and its history; nothing is deleted by a merge.
-      </Text>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Chip label="Waiting for your decision" selected={filter === 'open'}
-          onPress={() => setFilter('open')} />
-        <Chip label="All" selected={filter === 'all'}
-          onPress={() => setFilter('all')} />
-      </View>
-      {reviewsAsync.loading && reviews.length === 0 ? <Loading />
-        : reviewsAsync.error && reviews.length === 0
-          ? <ErrorState message={reviewsAsync.error}
-              onRetry={reviewsAsync.reload} />
-          : reviews.length === 0
-            ? <EmptyState
-                title={filter === 'open'
-                  ? 'Nothing waiting here' : 'No checks yet'}
-                message="Uploads where the same phone number appears twice will wait here for your decision. Next: upload volunteers or check the volunteer list."
-                actionTitle="See volunteers"
-                onAction={() => navigation.navigate('Volunteers')} />
-            : reviews.map((review) => (
-              <DuplicateCard key={review.id} slug={currentProgram.slug}
-                review={review} onResolved={onResolved} />
-            ))}
-    </Screen>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Claim events                                                        */
 /* ------------------------------------------------------------------ */
@@ -603,7 +450,7 @@ const CLAIM_STATUS_LABEL: Record<string, string> = {
   cleared: 'Checked — fine',
 };
 
-function ClaimCard({ slug, event, onUpdated }: {
+export function ClaimEventCard({ slug, event, onUpdated }: {
   slug: string; event: ClaimEvent;
   onUpdated: (event: ClaimEvent, message: string) => void;
 }) {
@@ -731,89 +578,3 @@ function ClaimCard({ slug, event, onUpdated }: {
   );
 }
 
-/** Organizer: volunteers who signed in and matched an old record.
- * Normal matches need no action; only name mismatches with past
- * service to check are queued by default. */
-export function ClaimEventsScreen() {
-  const navigation = useNavigation<Nav>();
-  const { currentProgram } = useAuth();
-  const slug = currentProgram?.slug;
-  const eventsAsync = useAsync(
-    () => (slug ? api.claimEvents(slug) : Promise.resolve([])), [slug]);
-  const [events, setEvents] = useState<ClaimEvent[]>([]);
-  // Open on what needs a check, not the whole history.
-  const [filter, setFilter] = useState('needs_review');
-  const [notice, setNotice] = useState<string | undefined>();
-  useEffect(() => {
-    if (eventsAsync.data) setEvents(eventsAsync.data);
-  }, [eventsAsync.data]);
-
-  if (!currentProgram) {
-    return <Screen><EmptyState title="Choose where you serve first"
-      message="Pick your group, then this appears here."
-      actionTitle="Choose where you serve"
-      onAction={() => navigation.navigate('ProgramSelect')} /></Screen>;
-  }
-  const visible = events.filter((e) => {
-    if (filter === 'all') return true;
-    if (filter === 'needs_review') return e.needs_review;
-    return e.status === filter;
-  });
-  const count = (f: string) => events.filter((e) => (
-    f === 'all' ? true
-      : f === 'needs_review' ? e.needs_review : e.status === f)).length;
-  const filters: [string, string][] = [
-    ['needs_review', `Needs a check (${count('needs_review')})`],
-    ['all', `All (${count('all')})`],
-    ['flagged', `Marked for a check (${count('flagged')})`],
-    ['cleared', `Checked — fine (${count('cleared')})`],
-    ['link_revoked', `Sign-in link off (${count('link_revoked')})`],
-  ];
-  return (
-    <Screen>
-      <Text style={typography.title}>Matched volunteer records</Text>
-      <Text style={typography.body}>
-        Volunteers who signed in with their phone and matched their
-        old record and history. The WhatsApp code proves they hold
-        the phone, so a normal match needs no action — only check a
-        name that does not match, or a record with past service to
-        look at.
-      </Text>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {filters.map(([value, label]) => (
-          <Chip key={value} label={label} selected={filter === value}
-            onPress={() => setFilter(value)} />
-        ))}
-      </View>
-      {eventsAsync.loading && events.length === 0 ? <Loading />
-        : eventsAsync.error && events.length === 0
-          ? <ErrorState message={eventsAsync.error}
-              onRetry={eventsAsync.reload} />
-          : visible.length === 0
-            ? <EmptyState
-                title={filter === 'needs_review'
-                  ? 'Nothing needs a check'
-                  : 'No matched records here'}
-                message={filter === 'needs_review'
-                  ? 'Every match so far looks fine. See All for the '
-                    + 'full list, or check the volunteer list.'
-                  : 'When a volunteer signs in and matches their old '
-                    + 'record, it appears here. Next: check volunteers.'}
-                actionTitle={filter === 'needs_review'
-                  ? 'See all matched records' : 'See volunteers'}
-                onAction={() => (filter === 'needs_review'
-                  ? setFilter('all')
-                  : navigation.navigate('Volunteers'))} />
-            : visible.map((event) => (
-              <ClaimCard key={event.id} slug={currentProgram.slug}
-                event={event}
-                onUpdated={(updated, message) => {
-                  setNotice(message);
-                  setEvents((all) => all.map(
-                    (e) => (e.id === updated.id ? updated : e)));
-                }} />
-            ))}
-    </Screen>
-  );
-}

@@ -651,7 +651,9 @@ def perform_action(token, action, data, files=None):
     (confirmation, welcome, OTP) are forced to the console provider:
     a simulation must never message a real volunteer.
     """
-    with force_console_whatsapp():
+    from .feed import feed_suppressed
+
+    with force_console_whatsapp(), feed_suppressed():
         return _perform_action(token, action, data, files)
 
 

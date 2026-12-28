@@ -59,6 +59,10 @@ class Program(TimeStampedUUIDModel):
     # knob left; gap/cap/wait/cadence deleted). Off pauses all
     # auto invites; organizer invites and manual signup still work.
     auto_scheduling_enabled = models.BooleanField(default=True)
+    # Kamal, Dec 27 2026: when ON, new volunteers can only join via
+    # an organizer/family/Signup invite. Default OFF: anyone who
+    # downloads the app may join. Existing members unaffected.
+    requires_organizer_invite = models.BooleanField(default=False)
     # Organizer-controlled test numbers: prefilled sign-in code, no
     # WhatsApp sent. In production ONLY numbers on this explicit
     # list get that treatment; staging/local also accept the
@@ -267,6 +271,18 @@ class ProgramChannelConfig(TimeStampedUUIDModel):
     whatsapp_replacement_template = models.CharField(
         max_length=120, blank=True)
     whatsapp_party_join_template = models.CharField(
+        max_length=120, blank=True)
+    # Config-gated generic templates: blank until Meta approves
+    # (blank = inbox+push only for that kind).
+    whatsapp_signup_update_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_organizer_alert_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_account_update_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_family_join_decision_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_signup_pics_needed_template = models.CharField(
         max_length=120, blank=True)
     # WhatsApp opt-in strictness for this program (supervisor-editable
     # in channel settings; see communications/optin.py).

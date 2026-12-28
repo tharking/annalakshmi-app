@@ -25,9 +25,15 @@ import type {
   WhatsAppSendBatch,
   ShiftInvitesPayload,
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
-  InviteLinkRoleIntent, HealthUsage,
+  InviteLinkRoleIntent, SharedInviteLink, HealthUsage,
+  FeedComment, FeedEvent, FeedPage, FeedPerson,
   VolunteerHoursEntry,
 } from './types';
+import type {
+  CreateFamilyGroupBody, FamilyInvite, OnboardingContextBody,
+  OnboardingInviteLanding, OnboardingProgram, OnboardingState,
+  OtherFamily,
+} from './onboardingTypes';
 
 export {
   API_BASE_URL, APP_ENVIRONMENT, IS_STAGING, IS_SIMULATION_ENV,
@@ -50,8 +56,9 @@ function friendlyMessage(status: number, body: unknown): string {
     for (const key of ['detail', 'message', 'error']) {
       if (typeof b[key] === 'string') return b[key] as string;
     }
-    // DRF field errors: { phone: ["..."] }
-    const first = Object.entries(b)[0];
+    // DRF field errors: { phone: ["..."] }. `code` is the stable
+    // machine code, never the human message.
+    const first = Object.entries(b).find(([key]) => key !== 'code');
     if (first) {
       const [field, value] = first;
       const text = Array.isArray(value) ? String(value[0]) : String(value);
@@ -152,6 +159,61 @@ export const api = {
           ...(programSlug ? { program_slug: programSlug } : {}) },
       })),
   me: () => request<User>('auth/me/'),
+  // --- Onboarding join-family wizard. Mutating calls return the
+  // full state; the wizard renders next_step from the server.
+  onboardingState: () => request<OnboardingState>('onboarding/state/'),
+  onboardingName: (firstName: string, lastName: string) =>
+    request<OnboardingState>('onboarding/name/', {
+      method: 'POST',
+      body: { first_name: firstName, last_name: lastName },
+    }),
+  onboardingPrograms: () =>
+    list<OnboardingProgram>('onboarding/programs/'),
+  /** Empty body = auto-assign the single/default program. A 400
+   * program_required carries available_programs for the picker. */
+  onboardingProgram: (programSlug?: string) =>
+    request<OnboardingState>('onboarding/program/', {
+      method: 'POST',
+      body: programSlug ? { program_slug: programSlug } : {},
+    }),
+  onboardingProgramSkip: () =>
+    request<OnboardingState>('onboarding/program/skip/', {
+      method: 'POST', body: {},
+    }),
+  onboardingFamilySuggestions: () =>
+    request<{ results: OtherFamily[] }>(
+      'onboarding/family-suggestions/'),
+  onboardingFamilySearch: (q: string) =>
+    request<{ results: OtherFamily[] }>(
+      `onboarding/family-search/${qs({ q })}`),
+  onboardingCreateFamilyGroup: (body: CreateFamilyGroupBody) =>
+    request<OnboardingState>('onboarding/family/', {
+      method: 'POST', body,
+    }),
+  onboardingFamilySkip: () =>
+    request<OnboardingState>('onboarding/family/skip/', {
+      method: 'POST', body: {},
+    }),
+  /** Invite/program context is confirmed BEFORE joining: this only
+   * records what was opened; onboardingConfirm does the joining. */
+  onboardingContext: (body: OnboardingContextBody) =>
+    request<OnboardingState>('onboarding/context/', {
+      method: 'POST', body,
+    }),
+  onboardingConfirm: (role?: string) =>
+    request<OnboardingState>('onboarding/confirm/', {
+      method: 'POST', body: role ? { role } : {},
+    }),
+  /** Adult member invites someone into their own family group;
+   * the link joins directly, no approval step. */
+  createFamilyInvite: (body: {
+    invited_name?: string; invited_phone?: string;
+  } = {}) => request<FamilyInvite>('families/me/invites/', {
+    method: 'POST', body,
+  }),
+  onboardingInviteLanding: (token: string) =>
+    request<OnboardingInviteLanding>(
+      `onboarding/invites/${enc(token)}/`, { auth: false }),
   // --- In-app notifications mirroring WhatsApp (same actions)
   myNotifications: () =>
     request<AppNotificationsResponse>('me/notifications/'),
@@ -231,11 +293,12 @@ export const api = {
   /** Pending requests to join my family (adult members decide). */
   incomingFamilyJoinRequests: () =>
     list<IncomingFamilyJoinRequest>('families/me/join-requests/'),
-  decideFamilyJoinRequest: (requestId: Id, approve: boolean) =>
-    request<IncomingFamilyJoinRequest>(
-      `families/join-requests/${enc(String(requestId))}/`
-      + `${approve ? 'approve' : 'decline'}/`,
-      { method: 'POST', body: {} }),
+  decideFamilyJoinRequest: (
+    requestId: Id, approve: boolean, markMinor = false,
+  ) => request<IncomingFamilyJoinRequest>(
+    `families/join-requests/${enc(String(requestId))}/`
+    + `${approve ? 'approve' : 'decline'}/`,
+    { method: 'POST', body: { mark_minor: markMinor } }),
   volunteerHours: () => request<VolunteerHoursEntry[]>('volunteer-hours/'),
   pendingVolunteerHours: () =>
     request<VolunteerHoursEntry[]>('volunteer-hours/pending/'),
@@ -269,8 +332,46 @@ export const api = {
   /** Role-first Home payload: sections only for roles held here. */
   homeSummary: (slug: string) =>
     request<HomeSummary>(`programs/${enc(slug)}/home-summary/`),
+  /** Sewa Feed timeline: cursor pages, newest activity first. */
+  feed: (slug: string, cursor?: string | null, pageSize = 10) =>
+    request<FeedPage<FeedEvent>>(
+      `programs/${enc(slug)}/feed/${qs({
+        cursor: cursor ?? undefined, page_size: pageSize })}`),
+  feedEvent: (slug: string, eventId: Id) =>
+    request<FeedEvent>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/`),
+  heartFeedEvent: (slug: string, eventId: Id) =>
+    request<FeedEvent | { heart_count: number; hearted_by_me: boolean }>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/heart/`,
+      { method: 'PUT', body: {} }),
+  unheartFeedEvent: (slug: string, eventId: Id) =>
+    request<FeedEvent | { heart_count: number; hearted_by_me: boolean }>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/heart/`,
+      { method: 'DELETE' }),
+  feedHearts: (slug: string, eventId: Id, cursor?: string | null) =>
+    request<FeedPage<FeedPerson>>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/hearts/${
+        qs({ cursor: cursor ?? undefined })}`),
+  feedComments: (slug: string, eventId: Id, cursor?: string | null) =>
+    request<FeedPage<FeedComment>>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/comments/${
+        qs({ cursor: cursor ?? undefined })}`),
+  addFeedComment: (slug: string, eventId: Id, body: string) =>
+    request<FeedComment>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/comments/`,
+      { method: 'POST', body: { body } }),
+  deleteFeedComment: (slug: string, eventId: Id, commentId: Id) =>
+    request<unknown>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/comments/${
+        enc(String(commentId))}/`,
+      { method: 'DELETE' }),
+  deleteFeedEvent: (slug: string, eventId: Id) =>
+    request<unknown>(
+      `programs/${enc(slug)}/feed/${enc(String(eventId))}/`,
+      { method: 'DELETE' }),
   /** Family turns its own auto-scheduling on/off, no organizer
-   * approval; mainShelterId picks the main shelter in-flow. */
+   * approval; nearbyShelterId selects a nearby shelter in-flow
+   * (it and its direct 10-mile neighbors get mapped). */
   /** Family profile WhatsApp toggle: on by default (sign-in /
    * welcome-no-opt-out); off stops program messages. */
   myWhatsAppMessages: (slug: string) =>
@@ -282,16 +383,19 @@ export const api = {
         method: 'POST', body: { enabled },
       }),
   setMyAutoScheduling: (slug: string, enabled: boolean,
-    mainShelterId?: Id) =>
+    nearbyShelterId?: Id) =>
     request<{
       detail?: string; auto_scheduling?: AutoSchedulingInfo;
-      main_shelter_id?: Id | null; main_shelter_name?: string | null;
+      mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
       offered_sunday?: OfferedSignup | null;
       offer_created?: boolean; offer_reason?: string | null;
       request_pending?: boolean;
     }>(`programs/${enc(slug)}/me/auto-scheduling/`, {
       method: 'POST', body: { enabled,
-        ...(mainShelterId ? { main_shelter_id: mainShelterId } : {}) },
+        // Alias sent during the backend transition so either
+        // contract maps the picked nearby shelter.
+        ...(nearbyShelterId ? { nearby_shelter_id: nearbyShelterId,
+          main_shelter_id: nearbyShelterId } : {}) },
     }),
 
   // --- Program volunteers. The members list is readable by the
@@ -314,7 +418,7 @@ export const api = {
     request<SupervisorFamily>(`programs/${enc(slug)}/members/${familyId}/`),
   updateProgramMember: (slug: string, familyId: Id, body: Partial<{
     name: string;
-    preferred_shelter_id: string | null; primary_name: string; primary_phone: string;
+    primary_name: string; primary_phone: string;
   }>) => request<SupervisorFamily>(
     `programs/${enc(slug)}/members/${familyId}/`, { method: 'PATCH', body }),
   /** Organizer family-members section: add/edit/remove members.
@@ -338,13 +442,12 @@ export const api = {
     request<unknown>(
       `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/`,
       { method: 'DELETE' }),
-  /** Organizer access + blocked numbers. Profile > Program
+  /** Organizer access + blocked numbers. Manage > Setup > Program
    * settings is the only place either list changes. */
   accessSettings: (slug: string) =>
     request<AccessSettings>(`programs/${enc(slug)}/access-settings/`),
   updateAccessSettings: (slug: string, body: {
-    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock'
-      | 'beta_add' | 'beta_remove';
+    action: string;
     phone: string; name?: string;
   }) => request<AccessSettings>(
     `programs/${enc(slug)}/access-settings/`,
@@ -378,16 +481,18 @@ export const api = {
    * auto-scheduling level. Basis mandatory, audit-logged. Overriding
    * a STOP opt-out is 409 opted_out_cannot_override: only the
    * volunteer re-opts-in (START / confirm link / claim+consent). */
-  /** Choosing auto-scheduling also requires the main shelter:
-   * main_shelter_id is sent with status 'auto' and the response
-   * carries the Signup offered from it, when one was offered. */
+  /** Choosing auto-scheduling also requires a mapped shelter:
+   * nearby_shelter_id is sent with status 'auto' (the picked
+   * shelter and its direct 10-mile neighbors get mapped) and the
+   * response carries the Signup offered, when one was offered. */
   recordWhatsAppOptIn: (slug: string, familyId: Id,
-    status: RecordableOptInStatus, basis: string, mainShelterId?: Id) =>
+    status: RecordableOptInStatus, basis: string,
+    nearbyShelterId?: Id) =>
     request<{
       family_id: string; whatsapp_opt_in: WhatsAppOptIn;
       auto_scheduling?: AutoSchedulingInfo;
       offer_created?: boolean; offer_reason?: string | null;
-      main_shelter_id?: Id | null; main_shelter_name?: string | null;
+      mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
       offered_sunday?: OfferedSignup | null;
       next_offered_sunday?: OfferedSignup | null;
       last_successful_cooking_party_date?: string | null;
@@ -396,8 +501,11 @@ export const api = {
     }>(
       `programs/${enc(slug)}/members/${familyId}/whatsapp-opt-in/`,
       { method: 'POST', body: { status, basis,
-        ...(mainShelterId !== undefined && mainShelterId !== null
-          ? { main_shelter_id: mainShelterId } : {}) } }),
+        // Alias sent during the backend transition so either
+        // contract maps the picked nearby shelter.
+        ...(nearbyShelterId !== undefined && nearbyShelterId !== null
+          ? { nearby_shelter_id: nearbyShelterId,
+            main_shelter_id: nearbyShelterId } : {}) } }),
   duplicateReviews: (slug: string, status: 'open' | 'all' = 'open') =>
     list<DuplicatePhoneReview>(
       `programs/${enc(slug)}/duplicate-reviews/${qs({ status })}`),
@@ -505,24 +613,27 @@ export const api = {
   shelterVolunteers: (shelterId: Id) =>
     list<ShelterVolunteer>(`shelters/${shelterId}/volunteers/`),
   addShelterVolunteer: (shelterId: Id, body: {
-    family_id: Id; eligible?: boolean; preferred?: boolean; notes?: string;
+    family_id: Id; eligible?: boolean; notes?: string;
   }) => request<ShelterVolunteer>(`shelters/${shelterId}/volunteers/`,
     { method: 'POST', body }),
   updateShelterVolunteer: (shelterId: Id, familyId: Id, body: Partial<{
-    eligible: boolean; preferred: boolean; is_active: boolean; notes: string;
+    eligible: boolean; is_active: boolean; notes: string;
   }>) => request<ShelterVolunteer>(
     `shelters/${shelterId}/volunteers/${familyId}/`, { method: 'PATCH', body }),
   removeShelterVolunteer: (shelterId: Id, familyId: Id) =>
     request<unknown>(`shelters/${shelterId}/volunteers/${familyId}/`,
       { method: 'DELETE' }),
+  /** Joining maps the family to this shelter and every other
+   * active shelter within 10 miles of it; the response may list
+   * the mapped shelters. */
   joinShelter: (shelterId: Id) =>
     request<ShelterVolunteer>(`shelters/${shelterId}/join/`,
       { method: 'POST', body: {} }),
+  /** Leaving is per-shelter and sticks: auto-mapping never
+   * resurrects a shelter the family left. */
   leaveShelter: (shelterId: Id) =>
     request<{ detail?: string; shelter_id?: string;
-      main_shelter_cleared?: boolean;
-      main_shelter_id?: string | null;
-      main_shelter_name?: string | null }>(
+      mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[] }>(
       `shelters/${shelterId}/leave/`, { method: 'POST', body: {} }),
   shelterMenus: (shelterId: Id) =>
     list<ShelterMenuSelection>(`shelters/${shelterId}/menus/`),
@@ -544,6 +655,13 @@ export const api = {
     limit?: number; offset?: number;
   }) => list<Shift>(`shifts/${qs({ program: programSlug, ...query })}`),
   shift: (id: Id) => request<Shift>(`shifts/${id}/`),
+  /** Months with a Signup matching the Signups filters (#79 pager). */
+  shiftMonths: (programSlug?: string, query?: {
+    needs?: string; mine?: string; shelter?: string; when?: string;
+    cook_together?: boolean; match?: 'all' | 'any';
+  }) => request<{ months: string[] }>(
+    `shifts/months/${qs({ program: programSlug, ...query,
+      cook_together: query?.cook_together ? 'true' : undefined })}`),
   /** Generate upcoming Signups (all my shelters, or one shelter).
    * Also offers the soonest open Signup per shelter to the next
    * family, so callers confirm first. */
@@ -626,9 +744,16 @@ export const api = {
   shiftInvites: (id: Id) =>
     request<ShiftInvitesPayload>(`shifts/${id}/invites/`),
   /** Invite several families to one Signup at once. */
-  inviteFamilies: (id: Id, familyIds: Id[]) =>
+  inviteFamilies: (id: Id, familyIds: Id[], role?: ShiftRole,
+    overrideTerminal?: boolean) =>
     request<ShiftInvitesPayload>(`shifts/${id}/invites/`,
-      { method: 'POST', body: { family_ids: familyIds } }),
+      { method: 'POST', body: { family_ids: familyIds,
+        ...(role ? { role } : {}),
+        ...(overrideTerminal ? { override_terminal: true } : {}) } }),
+  /** Reminder to every pending invite (same-day guard server-side). */
+  remindPendingInvites: (id: Id) =>
+    request<ShiftInvitesPayload>(`shifts/${id}/invites/remind/`,
+      { method: 'POST', body: {} }),
   /** Generic invite links for one Signup (organizer only).
    * Create/rotate return the one-time token + share URLs. */
   shiftInviteLinks: (id: Id) =>
@@ -639,6 +764,10 @@ export const api = {
     max_uses?: number;
   }) => request<InviteLink>(`shifts/${id}/invite-links/`,
     { method: 'POST', body }),
+  /** One-tap share: create-or-reuse this Signup's shared link. */
+  shareShiftInviteLink: (id: Id) =>
+    request<SharedInviteLink>(`shifts/${id}/invite-links/share/`,
+      { method: 'POST', body: {} }),
   revokeInviteLink: (linkId: Id) =>
     request<InviteLink>(`invite-links/${linkId}/revoke/`,
       { method: 'POST', body: {} }),

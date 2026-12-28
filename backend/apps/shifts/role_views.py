@@ -116,6 +116,11 @@ class ShiftCreateView(APIView):
             shift.menu_mode = "in_app"
             shift.save(update_fields=["menu_mode", "updated_at"])
             shift.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
+        from . import feed
+
+        if menu_ids:
+            feed.emit_menu(shift, actor=request.user,
+                           before_names=[], before_mode="unset")
         return Response(ShiftSerializer(shift, context={"request": request}).data,
                         status=201)
 
@@ -190,7 +195,7 @@ class ShiftDetailView(APIView):
                     offer.family,
                     f"The {shift.shelter.name} shift on {shift.date:%b %d} "
                     f"has been cancelled. Thank you for being willing.",
-                    program=program, reference_id=shift.id)
+                    program=program, reference_id=shift.id, shift=shift)
                 notified.add(offer.family_id)
         for party in shift.parties.all():
             party.join_requests.filter(status__in=["pending", "accepted"]).update(
@@ -222,10 +227,10 @@ class ShiftInvitesView(APIView):
     def _payload(self, shift):
         primary = services.primary_of(shift)
         pending = services.pending_invite_count(primary)
-        suggestions = []
-        for cand in services.invite_candidates(primary, auto=False):
+
+        def row(cand):
             fam = cand["family"]
-            suggestions.append({
+            return {
                 "family_id": str(fam.id),
                 "family_name": fam.name,
                 "days_since_last_signup":
@@ -235,13 +240,24 @@ class ShiftInvitesView(APIView):
                 "last_served": (cand["last_served"].isoformat()
                                 if cand["last_served"] else None),
                 "auto_scheduling_on": cand["auto_on"],
-            })
+            }
+
+        suggestions = [row(c) for c in
+                       services.invite_candidates(primary, auto=False)]
+        # Next families auto-scheduling would invite (host still
+        # open) once pending invites expire/decline: auto-eligible,
+        # stale-first, same order the daily top-up uses.
+        host_open = services.slot_family(primary, "cook") is None
+        next_auto = ([row(c) for c in
+                      services.invite_candidates(primary, auto=True)[:3]]
+                     if host_open else [])
         return {
             "shift_id": str(primary.id),
             "date": primary.date.isoformat(),
             "shelter_name": primary.shelter.name,
             "invites": services.invite_status_rows(primary),
             "suggestions": suggestions,
+            "next_auto_candidates": next_auto,
             "pending_count": pending,
             "pending_target": services.AUTO_PENDING_TARGET,
             "over_pending_target":
@@ -285,7 +301,12 @@ class ShiftInvitesView(APIView):
                 families.append(family)
         created, invite_skipped = services.invite_families(
             primary, families, source=ShiftOffer.Source.ORGANIZER,
-            invited_by=request.user, role=role)
+            invited_by=request.user, role=role,
+            # Explicit organizer lookup/add may re-invite a family
+            # whose earlier invite declined/expired; suggestions
+            # and auto invites still never do.
+            override_terminal=bool(
+                request.data.get("override_terminal")))
         payload = self._payload(primary)
         payload["created"] = [str(o.id) for o in created]
         payload["created_count"] = len(created)
@@ -296,6 +317,31 @@ class ShiftInvitesView(APIView):
                 f"pending invite for this Signup (auto target is "
                 f"{services.AUTO_PENDING_TARGET}).")
         return Response(payload, status=201 if created else 200)
+
+
+class ShiftInviteRemindView(APIView):
+    """POST shifts/{id}/invites/remind/ — organizer reminder to
+    every pending invite for this Signup (same-day guard in
+    services.remind_pending_invites)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        primary = services.primary_of(shift)
+        if primary.date < timezone.localdate():
+            return Response(
+                {"detail": "That Signup has passed, so pending "
+                           "invites can no longer be reminded."},
+                status=409)
+        sent, skipped = services.remind_pending_invites(primary)
+        payload = ShiftInvitesView()._payload(primary)
+        payload["reminded_count"] = sent
+        payload["reminder_skipped_count"] = skipped
+        return Response(payload)
 
 
 class ShiftAssignView(APIView):
@@ -427,7 +473,7 @@ class MyApplicationsView(APIView):
         rows = list(qs)
         from .fairness import fairness_for_families
 
-        # Own fairness; prefers_this_shelter is per-Signup shelter
+        # Own fairness; mapped_here is per-Signup shelter
         # and recomputed by the serializer against each row's
         # shelter, so the bulk stats map is safe to reuse.
         context = {"request": request, "fairness_by_family":
@@ -491,7 +537,7 @@ class ApplicationActionView(APIView):
                         f"Thank you for applying for {shift.shelter.name} "
                         f"on {shift.date:%b %d}; that slot is now filled.",
                         program=shift.shelter.program,
-                        reference_id=other.id)
+                        reference_id=other.id, shift=shift)
         else:
             application.status = ShiftApplication.Status.REJECTED
             application.rejection_reason = request.data.get("reason", "")
@@ -501,7 +547,8 @@ class ApplicationActionView(APIView):
                 f"Thank you for applying for {shift.shelter.name} on "
                 f"{shift.date:%b %d}; the coordinator could not place "
                 f"your family this time.",
-                program=shift.shelter.program, reference_id=application.id)
+                program=shift.shelter.program,
+                reference_id=application.id, shift=shift)
         return Response(ShiftApplicationSerializer(application).data)
 
 
@@ -534,6 +581,16 @@ class ApplicationWithdrawView(APIView):
                  "code": "application_closed"}, status=409)
         application.status = ShiftApplication.Status.WITHDRAWN
         application.save(update_fields=["status", "updated_at"])
+        services.notify_organizers(
+            application.shift.shelter.program,
+            f"{family.name} withdrew their ask to serve for "
+            f"{application.shift.shelter.name} on "
+            f"{application.shift.date:%b %d}.",
+            actor=request.user,
+            shelters=[application.shift.shelter],
+            reference_type="shift_application",
+            reference_id=application.id,
+            dedupe_prefix=f"application_withdrawn:{application.id}")
         return Response(ShiftApplicationSerializer(application).data)
 
 
@@ -623,7 +680,7 @@ class ReplacementActionView(APIView):
                 req.requested_by_family,
                 f"{family.name} offered to take your {req.shift.shelter.name} "
                 f"shift on {req.shift.date:%b %d}. Please confirm in the app.",
-                program=program, reference_id=req.id)
+                program=program, reference_id=req.id, shift=req.shift)
         elif self.action == "confirm":
             if not self._is_original_or_coordinator(request, req):
                 return Response(
@@ -652,7 +709,7 @@ class ReplacementActionView(APIView):
                     f"Thank you for offering; the {req.shift.shelter.name} "
                     f"replacement on {req.shift.date:%b %d} is still open "
                     f"for another family.",
-                    program=program, reference_id=req.id)
+                    program=program, reference_id=req.id, shift=req.shift)
         elif self.action == "cancel":
             if not self._is_original_or_coordinator(request, req):
                 return Response(
@@ -661,8 +718,35 @@ class ReplacementActionView(APIView):
             if req.status in (ReplacementRequest.Status.CONFIRMED,
                               ReplacementRequest.Status.CANCELLED):
                 return Response({"detail": "Already closed."}, status=409)
+            claimant = req.claimed_by_family
             req.status = ReplacementRequest.Status.CANCELLED
             req.save(update_fields=["status", "updated_at"])
+            actor_family = get_user_family(request.user)
+            for fam in {req.requested_by_family_id:
+                        req.requested_by_family,
+                        getattr(claimant, "id", None): claimant}.values():
+                if fam is None or (actor_family
+                                   and fam.id == actor_family.id):
+                    continue
+                services.notify_family(
+                    fam,
+                    f"The replacement request for "
+                    f"{req.shift.shelter.name} on "
+                    f"{req.shift.date:%b %d} was cancelled.",
+                    program=program, reference_id=req.id,
+                    shift=req.shift,
+                    reference_type="replacement_request",
+                    dedupe_key=f"replacement_cancelled:{req.id}:"
+                               f"{fam.id}")
+            services.notify_organizers(
+                program,
+                f"The replacement request for "
+                f"{req.shift.shelter.name} on {req.shift.date:%b %d} "
+                "was cancelled.",
+                actor=request.user, shelters=[req.shift.shelter],
+                reference_type="replacement_request",
+                reference_id=req.id,
+                dedupe_prefix=f"replacement_cancelled_org:{req.id}")
         return Response(ReplacementRequestSerializer(
             req, context={"request": request}).data)
 

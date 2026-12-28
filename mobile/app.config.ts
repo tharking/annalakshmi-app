@@ -29,6 +29,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: env('IOS_BUNDLE_IDENTIFIER', 'org.sewaseattle.annalakshmi'),
+    googleServicesFile: './GoogleService-Info.plist',
     infoPlist: {
       // Only standard HTTPS/TLS encryption is used, so the app is
       // exempt from export-compliance documentation. Declaring it
@@ -39,6 +40,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: env('ANDROID_PACKAGE', 'org.sewaseattle.annalakshmi'),
+    googleServicesFile: './google-services.json',
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#FFF8E7',

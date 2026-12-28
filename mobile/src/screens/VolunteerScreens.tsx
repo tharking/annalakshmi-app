@@ -15,10 +15,16 @@ import {
 import { FamilyAvatar } from '../components/ProfilePicture';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
+  mappedShelterNamesOf,
 } from '../components/guardrails';
+import { NearbyShelterPicker } from '../components/NearbyShelterPicker';
+import {
+  mappedNamesFromResponse, nearbyMappingNote, nearbyShelters,
+} from '../utils/nearbyShelters';
 import {
   FindYourFamilyCard, IncomingFamilyJoinCard,
 } from '../components/FamilyJoin';
+import { FamilyInviteShareCard } from './OnboardingWizardScreens';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
@@ -85,6 +91,7 @@ export function MySheltersScreen() {
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
   const [busyId, setBusyId] = useState<string | undefined>();
+  const [pickedId, setPickedId] = useState<Id | undefined>();
   const [zip, setZip] = useState<string | undefined>();
   const [zipBusy, setZipBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -95,48 +102,98 @@ export function MySheltersScreen() {
   const joinedMappings = (mappings.data ?? [])
     .filter((m) => m.joined ?? m.is_active);
   const joinedCount = joinedMappings.length;
-  const mainMapping = joinedMappings.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
-  const toggle = async (shelterId: Id, name: string, join: boolean,
-    wasMain = false) => {
+  const joinedNames = joinedMappings.map((m) => m.shelter_name);
+  const picked = (shelters.data ?? []).find(
+    (s) => String(s.id) === String(pickedId));
+  const toggle = async (shelterId: Id, name: string, join: boolean) => {
     setBusyId(String(shelterId)); setError(undefined); setNotice(undefined);
     try {
-      if (join) await api.joinShelter(shelterId);
-      else await api.leaveShelter(shelterId);
-      await mappings.reload();
-      await family.reload();
-      setNotice(join
-        ? `Joined ${name}. You can see and ask for open Signups `
-          + 'there. Joining does not change your main shelter. Your '
-          + 'family picks it when turning auto-scheduling on.'
-        : wasMain
-          ? `Left ${name}, your main shelter. Automatic Signup `
-            + 'offers stop until you pick another main shelter '
-            + 'above. You can rejoin any time.'
-          : `Left ${name}. Your main shelter is unchanged. `
-            + 'You can rejoin any time.');
+      if (join) {
+        const result = await api.joinShelter(shelterId);
+        const shelter = (shelters.data ?? []).find(
+          (s) => String(s.id) === String(shelterId));
+        const fromResponse = mappedNamesFromResponse(
+          result as unknown as Record<string, unknown>);
+        const computed = shelter
+          ? [shelter.name, ...nearbyShelters(
+            shelter, shelters.data ?? [])
+            .filter((s) => {
+              const row = byShelter.get(String(s.id));
+              return !row || (row.joined ?? row.is_active);
+            })
+            .map((s) => s.name)]
+          : [name];
+        const mapped = [...new Set([
+          ...joinedNames,
+          ...(fromResponse.length ? fromResponse : computed),
+        ])];
+        await mappings.reload();
+        await family.reload();
+        setNotice(`Your family is mapped to ${mapped.join(', ')}. `
+          + 'You can see and ask for open Signups there, and '
+          + 'leave any one shelter below any time.');
+      } else {
+        const wasLast = joinedCount <= 1;
+        await api.leaveShelter(shelterId);
+        await mappings.reload();
+        await family.reload();
+        setNotice(wasLast
+          ? `Left ${name}. That was your family's last shelter, `
+            + 'so automatic Signup offers stop until you select '
+            + 'a nearby shelter again. You can rejoin any time.'
+          : `Left ${name}. Your family stays mapped to its `
+            + 'other shelters. You can rejoin any time.');
+      }
     } catch (e) { setError(errText(e, 'That did not go through.')); }
     finally { setBusyId(undefined); }
+  };
+  const confirmJoin = async (shelterId: Id, name: string) => {
+    const shelter = (shelters.data ?? []).find(
+      (s) => String(s.id) === String(shelterId));
+    const ok = await confirmAction(`Join ${name}?`,
+      nearbyMappingNote(shelter, shelters.data ?? []),
+      'Join shelter');
+    if (ok) void toggle(shelterId, name, true);
   };
 
   return (
     <Screen>
       <Text style={typography.title}>My shelters</Text>
       <Text style={typography.body}>
-        Join the shelters your family wants to serve at with{' '}
+        Select a nearby shelter your family wants to serve at with{' '}
         {currentProgram?.brand_name ?? currentProgram?.name ?? 'Annalakshmi'}.
-        Joining is your choice and you can leave any time. Your
-        family picks its main shelter and turns
-        auto-scheduling on or off below, no approval needed.
+        Your family will also be mapped to other nearby shelters
+        within 10 miles. You can leave any one shelter any time.
       </Text>
       {isVolunteer ? (
         <Card>
-          <Text style={typography.heading}>Shelters we can serve</Text>
+          <Text style={typography.heading}>Shelters we serve</Text>
+          {joinedCount ? (
+            <Text style={typography.body}>
+              {joinedNames.join(', ')}
+            </Text>
+          ) : null}
+          {(shelters.data ?? []).length ? (<>
+            <NearbyShelterPicker shelters={shelters.data ?? []}
+              selectedId={pickedId}
+              onSelect={(s) => { setPickedId(s.id);
+                setError(undefined); }} />
+            <Button
+              title={picked
+                ? `Join ${picked.name} and nearby shelters`
+                : 'Join nearby shelters'}
+              disabled={!picked}
+              loading={picked
+                ? busyId === String(picked.id) : false}
+              onPress={() => picked
+                && void confirmJoin(picked.id, picked.name)} />
+          </>) : null}
           <Text style={typography.body}>
-            Pick one or more shelters below. Invites only come for
-            shelters you picked. Pick none and add your home ZIP,
-            and invites come for the shelter closest to you. Your
-            ZIP is never shown to other volunteers.
+            Invites only come for shelters your family is mapped
+            to. Mapped to none? Add your home ZIP, and invites
+            come for the shelter closest to you and other shelters
+            within 10 miles of it. Your ZIP is never shown to
+            other volunteers.
           </Text>
           <TextField label="Home ZIP code (optional)"
             value={zip ?? family.data?.home_zip ?? ''}
@@ -151,8 +208,9 @@ export function MySheltersScreen() {
                   home_zip: (zip ?? family.data?.home_zip ?? '').trim(),
                 });
                 await family.reload();
-                setNotice('ZIP saved. Closest shelter is used only '
-                  + 'when you have picked no shelters.');
+                setNotice('ZIP saved. The closest shelter and '
+                  + 'shelters within 10 miles of it are used only '
+                  + 'when your family is mapped to no shelters.');
               } catch (e) { setError(errText(e, 'ZIP did not save.')); }
               finally { setZipBusy(false); }
             }} />
@@ -161,11 +219,9 @@ export function MySheltersScreen() {
       {isVolunteer && !mappings.loading ? (
         <AutoSchedulingStatusCard
           info={family.data?.auto_scheduling}
-          mainShelterId={mainMapping
-            ? String(mainMapping.shelter_id) : undefined}
-          mainShelterName={mainMapping?.shelter_name
-            ?? family.data?.main_shelter_name ?? undefined}
-          joinedShelterNames={joinedMappings.map((m) => m.shelter_name)}
+          mappedShelterNames={mappedShelterNamesOf(family.data,
+            family.data?.auto_scheduling)}
+          joinedShelterNames={joinedNames}
           lastCookingPartyDate={lastSuccessfulCookingPartyDate({
             serviceRecords: (history.data?.programs ?? [])
               .flatMap((entry) => entry.service_records),
@@ -182,7 +238,8 @@ export function MySheltersScreen() {
           <Text style={typography.heading}>Register your family first</Text>
           <Text style={typography.body}>
             A volunteer family joins shelters here. Registering
-            takes a minute, then come back here to join a shelter.
+            takes a minute, then come back here to select a
+            nearby shelter.
           </Text>
           <Button title={hasFamily ? 'Join Annalakshmi' : 'Register your family'}
             onPress={() => navigation.navigate('JoinProgram')} />
@@ -191,13 +248,11 @@ export function MySheltersScreen() {
         <Button title={`See Signups at my ${joinedCount === 1 ? 'shelter' : `${joinedCount} shelters`}`}
           onPress={() => navigation.navigate('Tabs',
             { screen: 'Shifts', params: { filter: 'open',
-              shelterId: mainMapping
-                ? String(mainMapping.shelter_id)
-                : joinedMappings[0]
-                  ? String(joinedMappings[0].shelter_id) : undefined,
+              shelterId: joinedMappings[0]
+                ? String(joinedMappings[0].shelter_id) : undefined,
               resetAt: Date.now() } })} />
       ) : (
-        <Notice message="You have not joined a shelter yet. Join one below if you like, or pick an open Signup yourself. Your family picks its main shelter and turns auto-scheduling on or off above." />
+        <Notice message="Your family is not mapped to a shelter yet. Select a nearby shelter above, or pick an open Signup yourself." />
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -213,9 +268,6 @@ export function MySheltersScreen() {
           : (shelters.data ?? []).map((s) => {
             const mapping = byShelter.get(String(s.id));
             const isJoined = Boolean(mapping?.joined ?? mapping?.is_active);
-            const isMain = isJoined && Boolean(
-              mapping?.is_main_shelter || mapping?.is_main
-              || mapping?.main_shelter);
             return (
               <Card key={String(s.id)}>
                 <Text style={typography.heading}>{s.name}</Text>
@@ -224,17 +276,12 @@ export function MySheltersScreen() {
                   {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
                 </Text>
                 {isJoined ? <Chip label="Joined" selected /> : null}
-                {isMain ? (
-                  <Chip label="Main shelter" selected />
-                ) : null}
                 {isJoined ? (
                   <Button title={`See Signups at ${s.name}`} variant="ghost"
                     onPress={() => navigation.navigate('Tabs',
                       { screen: 'Shifts', params: { filter: 'open',
                         shelterId: String(s.id), resetAt: Date.now() } })} />
                 ) : null}
-                {isJoined && mapping?.preferred && !isMain
-                  ? <Chip label="Ask us first" selected /> : null}
                 <Button
                   title={isJoined ? `Leave ${s.name}` : `Join ${s.name}`}
                   variant={isJoined ? 'danger' : 'secondary'}
@@ -243,16 +290,21 @@ export function MySheltersScreen() {
                   onPress={async () => {
                     if (isJoined) {
                       const ok = await confirmAction(`Leave ${s.name}?`,
-                        isMain
-                          ? 'This is your main shelter. Leaving stops '
-                            + 'automatic Signup offers until you '
-                            + 'pick another main shelter above. '
-                            + 'You can rejoin any time.'
-                          : 'Your family will no longer be joined to this shelter. Your main shelter is unchanged. You can rejoin any time.',
+                        joinedCount <= 1
+                          ? 'This is your family\'s last shelter. '
+                            + 'Automatic Signup offers will stop '
+                            + 'until you select a nearby shelter '
+                            + 'again. You can rejoin any time.'
+                          : 'Your family will no longer be mapped '
+                            + 'to this shelter. It stays mapped to '
+                            + 'its other shelters, and you can '
+                            + 'rejoin any time.',
                         'Leave shelter');
                       if (!ok) return;
+                      void toggle(s.id, s.name, false);
+                    } else {
+                      void confirmJoin(s.id, s.name);
                     }
-                    void toggle(s.id, s.name, !isJoined, isMain);
                   }} />
               </Card>
             );
@@ -603,8 +655,10 @@ export function PhotoUploadScreen(
     },
   ] : [];
   const missing = checklist.filter((item) => !item.done);
-  const goToMine = () => navigation.navigate('Tabs',
-    { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
+  const goToMine = () => shiftId
+    ? navigation.navigate('SignupDetail', { shiftId })
+    : navigation.navigate('Tabs',
+      { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
 
   const addAssets = (picked: ImagePicker.ImagePickerAsset[]) => {
     setAssets((current) => [...current, ...picked].slice(0, 8));
@@ -728,8 +782,8 @@ export function PhotoUploadScreen(
             ))}
             <Text style={typography.small}>
               {missing.length === 0
-                ? 'Everything is here. Confirm in Signups (Mine) and this Signup is ready for its thank-you post.'
-                : 'Who attended, the meal, meals and family name are checked and confirmed in Signups (Mine).'}
+                ? 'Everything is here. Go back to this Signup and confirm it is ready for its thank-you post.'
+                : 'Who attended, the meal, meals and family name are checked on this Signup.'}
             </Text>
           </>)}
         </Card>
@@ -742,11 +796,11 @@ export function PhotoUploadScreen(
           <Text style={typography.body}>
             {shiftId
               ? missing.length === 0
-                ? 'Pics and details are complete. Go to Signups (Mine) and confirm this Signup is ready for its thank-you post.'
-                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} in Signups (Mine), then confirm ready for post.`
-              : 'Your photo is saved. See your Signups in Signups (Mine).'}
+                ? 'Pics and details are complete. Go back to this Signup and confirm it is ready for its thank-you post.'
+                : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} on this Signup, then confirm ready for post.`
+              : 'Your photo is saved.'}
           </Text>
-          <Button title="Go to Signups — Mine" onPress={goToMine} />
+          <Button title={shiftId ? "Back to this Signup" : "Go to Signups — Mine"} onPress={goToMine} />
           <TextLink title="Upload another photo"
             onPress={() => setJustUploaded(false)} />
         </Card>
@@ -857,9 +911,13 @@ export function MyHistoryScreen() {
   // meals totalled once, linked shelters never listed twice.
   const offerCards = (offers: Offer[]) => groupOffers(offers).map((group) => (
     <Pressable key={group.key} accessibilityRole="button"
-      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. See this Signup in Signups, Mine.`}
-      onPress={() => navigation.navigate('Tabs',
-        { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } })}>
+      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. View Signup.`}
+      onPress={() => group.shiftId
+        ? navigation.navigate('SignupDetail',
+          { shiftId: group.shiftId })
+        : navigation.navigate('Tabs',
+          { screen: 'Shifts',
+            params: { filter: 'mine', resetAt: Date.now() } })}>
       <Card>
         <Text style={typography.body}>
           {formatDate(group.date)}
@@ -962,6 +1020,12 @@ export function MyHistoryScreen() {
                                   {row.recordCount} shelters that day,
                                   meals combined.
                                 </Text>
+                              ) : null}
+                              {row.shiftId ? (
+                                <TextLink title="View Signup"
+                                  onPress={() => navigation.navigate(
+                                    'SignupDetail',
+                                    { shiftId: row.shiftId! })} />
                               ) : null}
                             </Card>))}
                         {merged.declined.length ? (
@@ -1238,6 +1302,8 @@ export function FamilyProfileScreen() {
       <IncomingFamilyJoinCard onDecided={() => {
         void family.reload(); void refreshSession();
       }} />
+      {show('family') && ownMember && !ownMember.is_minor
+        ? <FamilyInviteShareCard /> : null}
       {family.data.needs_family_name
         || isPlaceholderFamilyName(family.data.name) ? (
           <FindYourFamilyCard onJoined={() => {
@@ -1355,10 +1421,14 @@ export function FamilyProfileScreen() {
             (all) => ({ ...all, [String(m.id)]: { ...edit, ...patch } }));
           return (
             <Card key={String(m.id)}>
-              <Text style={typography.body}>
-                {m.name}{m.is_primary ? ' · main contact' : ''}
-                {m.is_minor ? ' · child under 18, kept private' : ''}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <FamilyAvatar name={m.name}
+                  avatarUrl={m.is_minor ? null : m.avatar_url} size={36} />
+                <Text style={typography.body}>
+                  {m.name}{m.is_primary ? ' · main contact' : ''}
+                  {m.is_minor ? ' · child under 18, kept private' : ''}
+                </Text>
+              </View>
               {m.phone ? (
                 <Text style={typography.small}>
                   Mobile / WhatsApp: {m.phone}
@@ -1471,11 +1541,27 @@ export function FamilyProfileScreen() {
               onChange={(v) => setConsent({ ...consent, [key]: v })} />
           ))}
           <Button title="Save" loading={busy}
-            onPress={() => void act(async () => {
-              await api.updateMemberConsents(consentMember.id!, consent);
-              setDiagnosticsOptedOut(consent.diagnostics_off);
-              return 'Privacy choices saved.';
-            }, 'privacy')} />
+            onPress={() => void (async () => {
+              // #159: success returns to Profile; failure stays
+              // here with the error and entered choices for retry.
+              setBusy(true); setError(undefined); setNotice(undefined);
+              setNoticeSection('privacy');
+              try {
+                await api.updateMemberConsents(consentMember.id!, consent);
+                setDiagnosticsOptedOut(consent.diagnostics_off);
+              } catch (e) {
+                setError(errText(e, 'That did not go through.'));
+                setBusy(false);
+                return;
+              }
+              setBusy(false);
+              if (only === 'privacy') {
+                navigation.navigate('Tabs', { screen: 'Profile' });
+              } else {
+                setNotice('Privacy choices saved.');
+                void family.reload(); void refreshSession();
+              }
+            })()} />
           {sectionNotice('privacy')}
         </Card>
         ) : (

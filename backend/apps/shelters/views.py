@@ -107,7 +107,17 @@ class ShelterListCreateView(APIView):
             CoordinatorAssignment.objects.update_or_create(
                 user_id=user_id, shelter=shelter,
                 defaults={"is_active": True})
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+        # Nearby auto-attach: families actively serving shelters
+        # within 10 miles are mapped to the new shelter too
+        # (sticky leaves respected; no coordinates = nobody, and
+        # coordinates_missing flags it for the organizer).
+        from .nearby import attach_families_to_shelter
+
+        added = attach_families_to_shelter(shelter, actor=request.user)
+        data = serializer.data
+        data["nearby_families_added"] = len(added)
+        data["nearby_families_added_names"] = [f.name for f in added]
+        return Response(data, status=status.HTTP_201_CREATED)
 
 
 class ShelterDetailView(APIView):
@@ -145,9 +155,27 @@ class ShelterDetailView(APIView):
                 status=403)
         data = {k: v for k, v in request.data.items()
                 if k not in ("program", "program_slug", "slug")}
+        was_active = shelter.is_active
+        old_coords = (shelter.latitude, shelter.longitude)
         serializer = ShelterSerializer(
             shelter, data=data, partial=True,
             context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(serializer.data)
+        shelter.refresh_from_db()
+        # Re-run nearby auto-attach when the shelter reopens or
+        # its coordinates change (including first coordinates
+        # added): families serving shelters within 10 miles join
+        # this shelter's roster, sticky leaves respected.
+        added = []
+        if shelter.is_active and (
+                not was_active
+                or (shelter.latitude, shelter.longitude) != old_coords):
+            from .nearby import attach_families_to_shelter
+
+            added = attach_families_to_shelter(
+                shelter, actor=request.user)
+        data = serializer.data
+        data["nearby_families_added"] = len(added)
+        data["nearby_families_added_names"] = [f.name for f in added]
+        return Response(data)

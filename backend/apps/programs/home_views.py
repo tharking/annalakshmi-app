@@ -27,9 +27,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.communications.models import WhatsAppOptIn
+from apps.communications.models import WhatsAppOptIn, WhatsAppSendBatchItem
 from apps.core.permissions import get_user_family
-from apps.core.utils import photo_public_url
+from apps.core.utils import family_avatar_url, photo_public_url
 from apps.recognition.models import RecognitionPost
 from apps.recognition.services import award_rankings
 from apps.shelters.models import Shelter
@@ -101,8 +101,14 @@ def _shift_ref(shift, role=None, offer_id=None):
             1 for o in shift.offers.all()
             if o.status == ShiftOffer.Status.ACCEPTED
             and o.role == ShiftOffer.Role.CONTRIBUTOR),
-        "needs_menu": bool(shift.parties.all()) and not shift.menu_items.all(),
+        # outside_app means the host handles the menu elsewhere;
+        # it is never a missing-menu prompt.
+        "needs_menu": bool(shift.parties.all())
+        and shift.menu_mode != "outside_app"
+        and not shift.menu_items.all(),
         "host_family_name": (party.host_family.name if party else None),
+        "host_family_avatar_url": (
+            family_avatar_url(party.host_family) if party else None),
     }
 
 
@@ -114,7 +120,7 @@ def _upcoming_shifts(program, shelter_ids=None, today=None, days=HORIZON_DAYS):
                                primary_shift__isnull=True)
           .exclude(status=Shift.Status.CANCELLED)
           .select_related("shelter")
-          .prefetch_related("offers", "menu_items", "parties__host_family",
+          .prefetch_related("offers", "menu_items", "parties__host_family__members__user",
                             "linked_shifts__shelter")
           .order_by("date", "shelter__name"))
     if shelter_ids is not None:
@@ -158,7 +164,8 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
     for party in qs:
         pending = sum(1 for r in party.join_requests.all()
                       if r.status == JoinRequest.Status.PENDING)
-        needs_menu = not party.menu_items.all()
+        needs_menu = not party.menu_items.all() and not (
+            party.shift_id and party.shift.menu_mode == "outside_app")
         # Photos are due after service; flag only past parties here via
         # the caller's window (upcoming parties cannot have photos yet).
         needs_photos = party.date < today and party.id not in photo_party_ids
@@ -167,7 +174,10 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
             need_menu += int(needs_menu)
             need_photos += int(needs_photos)
             items.append({
-                "party_id": str(party.id), "title": party.title,
+                "party_id": str(party.id),
+                "shift_id": (str(party.shift_id)
+                             if party.shift_id else None),
+                "title": party.title,
                 "date": party.date.isoformat(),
                 "host_family_name": party.host_family.name,
                 "shelter_name": (party.shift.shelter.name
@@ -344,30 +354,18 @@ def _volunteer_section(program, family, today):
         .order_by("shift__date"))
     open_shifts = [s for s in _upcoming_shifts(program, today=today)
                    if _open_roles(s)][:5]
-    # Home cleanup (Kamal, Dec 25): next 3 Signups needing help in
-    # the next 3 months; if none, next 3 joinable with other hosts.
+    # Issue #79 (Kamal, Dec 28): Home leads with the family's next
+    # Signup and its history. Only when there is no next Signup and
+    # no action left on the last one (pics/details, a pending offer
+    # or application, party join requests) does Home show the next
+    # 3 Signups needing a host or delivery. Menu is never a
+    # needing-help reason here: it duplicates the host's own
+    # Signup card actions.
     own_shift_ids = {o.shift_id for o in accepted}
     upcoming_3m = _upcoming_shifts(program, today=today, days=92)
-
-    def _needs_help(s):
-        if s.id in own_shift_ids:
-            return False
-        if _open_roles(s):
-            return True
-        party = next(iter(s.parties.all()), None)
-        return bool(party) and not s.menu_items.all()
-
-    help_shifts = [s for s in upcoming_3m if _needs_help(s)][:3]
+    help_candidates = [s for s in upcoming_3m
+                       if s.id not in own_shift_ids and _open_roles(s)][:3]
     joinable_shifts = []
-    if not help_shifts:
-        for s in upcoming_3m:
-            if s.id in own_shift_ids or _open_roles(s):
-                continue
-            party = next(iter(s.parties.all()), None)
-            if party and party.host_family_id != family.id:
-                joinable_shifts.append(s)
-            if len(joinable_shifts) >= 3:
-                break
     from apps.communications.optin import whatsapp_messages_enabled
     from apps.shifts.services import auto_scheduling_payload
 
@@ -388,12 +386,31 @@ def _volunteer_section(program, family, today):
                 g.meals_needed for g in shift.linked_shifts.all()),
         })
     waiting_items.sort(key=lambda i: i["date"])
+    party_actions = _party_pending(program, host_family=family,
+                                   today=today)
+    has_action = bool(
+        next_shift or waiting_items or pending or len(applications)
+        or party_actions["join_requests_pending"])
+    help_shifts = [] if has_action else help_candidates
+    # Last own Signup card (host/delivery on a primary Signup), so
+    # the Home history link lands on a Mine month that has the card.
+    # Imported service without a Signup does not count here.
+    last_signup = ShiftOffer.objects.filter(
+        family=family, shift__shelter__program=program,
+        shift__primary_shift__isnull=True, shift__date__lt=today,
+        role__in=[ShiftOffer.Role.COOK, ShiftOffer.Role.DELIVERY,
+                  ShiftOffer.Role.COOK_DELIVERY],
+        status__in=[ShiftOffer.Status.ACCEPTED,
+                    ShiftOffer.Status.COMPLETED],
+    ).exclude(shift__status=Shift.Status.CANCELLED).order_by(
+        "-shift__date").values("shift_id", "shift__date").first()
+    last_signup_date = (last_signup["shift__date"]
+                        if last_signup else None)
     return {
         "family_name": family.name,
         "waiting_for_pics_items": waiting_items,
-        # Read-only for the volunteer: mode + main shelter are set
-        # by an organizer; no eligibility wait after the last
-        # successful cooking party.
+        # Auto-scheduling mode + mapped shelters; no eligibility
+        # wait after the last successful cooking party.
         "auto_scheduling": auto_scheduling_payload(
             program, family, today=today),
         "next_shift": next_shift,
@@ -415,6 +432,10 @@ def _volunteer_section(program, family, today):
                 else None,
             "award_tier": tier,
             "pending_post_services": len(pending_shifts),
+            "last_signup_date": (last_signup_date.isoformat()
+                                 if last_signup_date else None),
+            "last_signup_shift_id": (str(last_signup["shift_id"])
+                                     if last_signup else None),
         },
         "future_signups": {
             "applications_pending": len(applications),
@@ -424,8 +445,7 @@ def _volunteer_section(program, family, today):
                 for a in applications[:5]],
             "open_shifts": [_shift_ref(s) for s in open_shifts],
         },
-        "party_actions": _party_pending(program, host_family=family,
-                                        today=today),
+        "party_actions": party_actions,
         "whatsapp_messages_enabled": whatsapp_messages_enabled(
             program, family),
         "help_signups": [_shift_ref(s) for s in help_shifts],
@@ -730,6 +750,7 @@ def _attention_counts(program, shelter_ids, today):
         "needs_name": 0,
         "inactive": 0,
         "claim_conflicts_open": 0,
+        "welcome_waiting": 0,
     }
     if shelter_ids is None:
         counts["auto_scheduling_requests"] = WhatsAppOptIn.objects.filter(
@@ -739,6 +760,9 @@ def _attention_counts(program, shelter_ids, today):
         memberships = ProgramMembership.objects.filter(
             program=program, status=ProgramMembership.Status.ACTIVE
         ).select_related("family")
+        counts["welcome_waiting"] = WhatsAppSendBatchItem.objects.filter(
+            batch__program=program,
+            status=WhatsAppSendBatchItem.Status.QUEUED).count()
         counts["needs_name"] = sum(
             1 for m in memberships
             if is_placeholder_family_name(m.family.name))

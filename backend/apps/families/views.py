@@ -135,6 +135,16 @@ class FamilyCreateView(APIView):
                     return Response({"detail": "We could not find the Annalakshmi group in "
                                      "that signup link. Check the link and try again.",
                                      "code": "unknown_program"}, status=400)
+                if program.requires_organizer_invite and not (
+                        ProgramMembership.objects.filter(
+                            program=program, family=existing,
+                            status=ProgramMembership.Status.ACTIVE
+                        ).exists()):
+                    return Response(
+                        {"detail": "This program is invite-only. Ask "
+                                   "an organizer to invite your number.",
+                         "code": "organizer_invite_required"},
+                        status=403)
                 ProgramMembership.objects.update_or_create(
                     program=program, family=existing,
                     defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -142,7 +152,8 @@ class FamilyCreateView(APIView):
                               "added_by": request.user})
                 # Legacy shelter_slug/shelter_id/preferred_shelter
                 # on signup are ignored: signup never maps a family
-                # to a shelter (organizer sets the main shelter).
+                # to a shelter (the family picks a nearby shelter
+                # later).
                 data = FamilySerializer(
                     existing, context={"request": request}).data
                 data["joined_program_slug"] = program.slug
@@ -151,16 +162,23 @@ class FamilyCreateView(APIView):
                                        "You can update it from your family profile."}, status=400)
         if request.data.get("program_slug"):
             from apps.programs.models import Program as _Program
-            if not _Program.objects.filter(
-                    slug=request.data["program_slug"], is_active=True).exists():
+            _program = _Program.objects.filter(
+                slug=request.data["program_slug"], is_active=True).first()
+            if _program is None:
                 return Response(
                     {"detail": "We could not find the Annalakshmi group in "
                                "that signup link. Check the link and try again.",
                      "code": "unknown_program"}, status=400)
+            if _program.requires_organizer_invite:
+                return Response(
+                    {"detail": "This program is invite-only. Ask an "
+                               "organizer to invite your number, then "
+                               "open that invite link.",
+                     "code": "organizer_invite_required"}, status=403)
         # Signup never maps a family to a shelter: legacy
         # shelter_slug/shelter_id/preferred_shelter are accepted
-        # for compatibility and ignored. An organizer sets the
-        # main shelter when switching the family to auto-scheduling.
+        # for compatibility and ignored. The family picks a nearby
+        # shelter later.
         data = {k: v for k, v in request.data.items()
                 if k not in ("program_slug", "shelter_slug",
                              "shelter_id", "preferred_shelter")}
@@ -223,10 +241,33 @@ class MyFamilyView(APIView):
         fam = _own_family_or_404(request)
         if fam is None:
             return Response({"detail": "No family yet."}, status=404)
+        had_handles = bool(fam.zelle_handle or fam.venmo_handle
+                           or fam.paypal_handle)
         serializer = FamilySerializer(fam, data=request.data, partial=True,
                                       context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        has_handles = bool(fam.zelle_handle or fam.venmo_handle
+                           or fam.paypal_handle)
+        if has_handles and not had_handles:
+            # Contributions open for upcoming Signups this family
+            # hosts. The feed card never carries the handles.
+            from django.utils import timezone as _tz
+
+            from apps.shifts import feed
+            from apps.shifts.models import ShiftOffer
+
+            offers = (ShiftOffer.objects.filter(
+                family=fam, status=ShiftOffer.Status.ACCEPTED,
+                role__in=[ShiftOffer.Role.COOK,
+                          ShiftOffer.Role.COOK_DELIVERY],
+                shift__primary_shift__isnull=True,
+                shift__date__gte=_tz.localdate())
+                .select_related("shift__shelter__program")
+                .order_by("shift__date")[:20])
+            for offer in offers:
+                feed.maybe_emit_contributions_opened(
+                    offer.shift, actor=request.user)
         return Response(serializer.data)
 
 
@@ -294,6 +335,29 @@ class FamilyMemberListCreateView(APIView):
             return Response(payload, status=200)
         confirmed = request.data.get("confirm_merge") in (
             True, "true", "True", "1", 1)
+        if existing is not None:
+            from .join_requests import (
+                family_is_established,
+                privacy_family_payload,
+            )
+
+            if family_is_established(existing.family,
+                                     exclude_member_id=existing.pk):
+                # Established-family merge is organizer-only
+                # (Dec 27 2026): never pull a person out of a
+                # multi-adult family by adding their number.
+                # Prompt joining that existing family instead.
+                return Response(
+                    {"detail": "That number already belongs to "
+                               f"{existing.family.name}, which has "
+                               "other adult members. Join that "
+                               "existing family instead, or ask an "
+                               "organizer to merge the families.",
+                     "code": "prompt_join_existing",
+                     "prompt_join_existing": True,
+                     "established_family": True,
+                     "existing_family": privacy_family_payload(
+                         existing.family)}, status=409)
         if (existing is not None or user is not None) and not confirmed:
             # Never merge silently: the person adding must confirm
             # that two records become one family first.
@@ -313,9 +377,15 @@ class FamilyMemberListCreateView(APIView):
                     f"({who}). Adding it here links that login to "
                     "your family. Confirm to continue, or leave the "
                     "number blank.")
+            from .join_requests import privacy_family_payload
+
             return Response(
                 {"detail": detail, "code": "needs_merge_confirm",
-                 "needs_merge_confirm": True}, status=409)
+                 "needs_merge_confirm": True,
+                 "prompt_join_existing": existing is not None,
+                 "existing_family": (
+                     privacy_family_payload(existing.family)
+                     if existing is not None else None)}, status=409)
         if existing is not None:
             counts = merge_families(fam, existing.family,
                                     actor=request.user)

@@ -108,6 +108,69 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(row["status"], "accepted")
         self.assertEqual(row["accepted_role"], "contributor")
 
+    def test_organizer_lookup_override_reinvites_declined(self):
+        base = self.shifts["Base Shelter"]
+        _u, declined = self.make("Declined Again Family",
+                                 "+14255550650")
+        ShiftOffer.objects.create(
+            shift=base, family=declined,
+            status=ShiftOffer.Status.DECLINED,
+            terminal_reason=ShiftOffer.TerminalReason.DECLINED,
+            responded_at=timezone.now())
+        self.auth(self.organizer)
+        # Without explicit override: still terminal, never re-invited.
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/",
+            {"family_ids": [str(declined.id)], "role": "cook"},
+            format="json")
+        self.assertEqual(resp.data["created_count"], 0, resp.data)
+        # Explicit organizer lookup/add overrides terminal only.
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/",
+            {"family_ids": [str(declined.id)], "role": "cook",
+             "override_terminal": True}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["created_count"], 1)
+        offer = ShiftOffer.objects.get(
+            family=declined, status=ShiftOffer.Status.OFFERED)
+        self.assertEqual(offer.role, "cook")
+        self.assertEqual(offer.source, "organizer")
+
+    def test_remind_all_pending_same_day_guard_and_next_auto(self):
+        base = self.shifts["Base Shelter"]
+        _u1, pending = self.make("Pending Family", "+14255550660")
+        _u2, fresh = self.make("Fresh Family", "+14255550661")
+        _u3, auto_next = self.make("Auto Next Family",
+                                   "+14255550662", auto=True)
+        old = ShiftOffer.objects.create(
+            shift=base, family=pending, source="organizer",
+            expires_at=timezone.now() + timedelta(days=2))
+        ShiftOffer.objects.filter(pk=old.pk).update(
+            offered_at=timezone.now() - timedelta(days=1, hours=1))
+        ShiftOffer.objects.create(
+            shift=base, family=fresh, source="organizer",
+            expires_at=timezone.now() + timedelta(days=3))
+        self.auth(self.organizer)
+        resp = self.client.get(f"/api/v1/shifts/{base.id}/invites/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIn("Auto Next Family",
+                      [r["family_name"] for r in
+                       resp.data["next_auto_candidates"]])
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/remind/", {},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        # Yesterday's invite reminded; today's invite skipped.
+        self.assertEqual(resp.data["reminded_count"], 1)
+        self.assertEqual(resp.data["reminder_skipped_count"], 1)
+        old.refresh_from_db()
+        self.assertEqual(old.reminders_sent, 1)
+        # Second click same day reminds nobody again.
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/remind/", {},
+            format="json")
+        self.assertEqual(resp.data["reminded_count"], 0)
+
     def test_organizer_invite_beyond_three_warns(self):
         base = self.shifts["Base Shelter"]
         ids = []
@@ -220,7 +283,7 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(offer.terminal_reason, "expired")
         self.assertTrue(AppNotification.objects.filter(
             recipient_user=self.organizer,
-            kind="invite_expired").exists())
+            kind="organizer_alert").exists())
         self.assertTrue(ShiftOffer.objects.filter(
             shift=base, family=third, source="auto",
             status=ShiftOffer.Status.OFFERED).exists())
@@ -276,3 +339,57 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
     def test_future_signup_date_sanity(self):
         self.assertGreaterEqual(self.date, timezone.localdate())
         self.assertEqual(next_sunday().weekday(), 6)
+
+
+class TestFamilyCandidateExclusionTests(
+        ShelterGroupingBase, AnnalakshmiAPITestCase):
+    """Test/fictional families never appear as invite candidates
+    or next auto candidates (Kamal, Dec 28 2026)."""
+
+    def make(self, name, phone, auto=False, is_demo=False):
+        user = User.objects.create_user(phone=phone, name=name)
+        family, _ = make_family(name, phone=phone, user=user)
+        if is_demo:
+            family.is_demo = True
+            family.save(update_fields=["is_demo"])
+        join_program(family, self.program)
+        WhatsAppOptIn.objects.create(
+            program=self.program, family=family,
+            status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Confirmed on WhatsApp", source="inbound_yes",
+            auto_scheduling_enabled=auto)
+        return user, family
+
+    def test_demo_and_fictional_number_families_excluded(self):
+        base = self.shifts["Base Shelter"]
+        _u, real = self.make("Real Family", "+14255550701",
+                             auto=True)
+        # Only a fictional 555-01XX number: a test fixture family.
+        _u, fictional = self.make("Fixture Family",
+                                  "+14255550161", auto=True)
+        _u, demo = self.make("Demo Family", "+14255550702",
+                             auto=True, is_demo=True)
+        # A real number alongside a fictional one stays eligible.
+        _u, mixed = self.make("Mixed Family", "+14255550703",
+                              auto=True)
+        mixed.members.create(name="Mixed Second",
+                             phone="+14255550162")
+
+        candidate_ids = {c["family"].id
+                         for c in invite_candidates(base)}
+        self.assertIn(real.id, candidate_ids)
+        self.assertIn(mixed.id, candidate_ids)
+        self.assertNotIn(fictional.id, candidate_ids)
+        self.assertNotIn(demo.id, candidate_ids)
+
+        self.auth(self.organizer)
+        resp = self.client.get(f"/api/v1/shifts/{base.id}/invites/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        suggested = [r["family_name"]
+                     for r in resp.data["suggestions"]]
+        next_auto = [r["family_name"]
+                     for r in resp.data["next_auto_candidates"]]
+        for names in (suggested, next_auto):
+            self.assertNotIn("Fixture Family", names)
+            self.assertNotIn("Demo Family", names)
+        self.assertIn("Real Family", suggested)

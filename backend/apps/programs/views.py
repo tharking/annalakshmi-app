@@ -209,10 +209,16 @@ class ProgramAccessSettingsView(APIView):
                 beta_add(program, request.user, phone)
             elif action == "beta_remove":
                 beta_remove(program, request.user, phone)
+            elif action in ("require_invite_on", "require_invite_off"):
+                program.requires_organizer_invite = (
+                    action == "require_invite_on")
+                program.save(update_fields=[
+                    "requires_organizer_invite", "updated_at"])
             else:
                 return Response(
                     {"detail": "Choose add_organizer, remove_organizer, "
-                               "block, unblock, beta_add, or beta_remove.",
+                               "block, unblock, beta_add, beta_remove, "
+                               "require_invite_on, or require_invite_off.",
                      "code": "action_required"}, status=400)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
@@ -226,10 +232,10 @@ class ProgramJoinView(APIView):
     Joining via a signup link: my family becomes a member of this
     program only. Signup never maps the family to a shelter: a
     legacy shelter_id/shelter_slug in the body is accepted for
-    compatibility and ignored (no shelter mapping, no preferred
-    shelter change). An organizer sets the main shelter later when
-    switching the family to auto-scheduling; joining a shelter
-    explicitly stays available via shelters/{id}/join/.
+    compatibility and ignored (no shelter mapping). The family
+    picks a nearby shelter later (shelters/{id}/join/ or the
+    auto-scheduling turn-on), which maps its 10-mile neighbors
+    too.
     """
 
     serializer_class = ProgramMembershipSerializer
@@ -247,6 +253,15 @@ class ProgramJoinView(APIView):
         if user_blocked(program, request.user, family):
             return Response({"detail": BLOCKED_DETAIL,
                              "code": BLOCKED_CODE}, status=403)
+        if program.requires_organizer_invite and not (
+                ProgramMembership.objects.filter(
+                    program=program, family=family,
+                    status=ProgramMembership.Status.ACTIVE).exists()):
+            return Response(
+                {"detail": "This program is invite-only. Ask an "
+                           "organizer to invite your number, then "
+                           "open that invite link.",
+                 "code": "organizer_invite_required"}, status=403)
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -294,16 +309,26 @@ class ProgramMembersView(APIView):
             status=ProgramMembership.Status.ACTIVE)
         q = (request.query_params.get("q") or "").strip()
         if q:
-            qs = qs.filter(family__name__icontains=q)
-        qs = qs.select_related(
-            "family", "family__preferred_shelter", "program"
-        ).prefetch_related(
+            # Volunteer search: family name, member name, or a
+            # shelter the family is actively mapped to (there is
+            # no main shelter to search by).
+            from django.db.models import Q
+
+            qs = qs.filter(
+                Q(family__name__icontains=q)
+                | Q(family__members__name__icontains=q)
+                | Q(family__shelter_mappings__shelter__name__icontains=q,
+                    family__shelter_mappings__is_active=True,
+                    family__shelter_mappings__eligible=True,
+                    family__shelter_mappings__shelter__program=program)
+            ).distinct()
+        qs = qs.select_related("family", "program").prefetch_related(
             "family__members", "family__shelter_mappings__shelter",
             "family__whatsapp_opt_ins")
         rows = list(qs)
         # Assign pool fairness (bulk). ?shelter=<id> (a shelter in
-        # this program) sets prefers_this_shelter vs that shelter;
-        # without it that flag is false.
+        # this program) sets mapped_here vs that shelter; without
+        # it that flag is false.
         shelter = None
         shelter_id = request.query_params.get("shelter")
         if shelter_id:
@@ -416,6 +441,15 @@ class ProgramMembersView(APIView):
         if user_blocked(program, request.user, family):
             return Response({"detail": BLOCKED_DETAIL,
                              "code": BLOCKED_CODE}, status=403)
+        if program.requires_organizer_invite and not (
+                ProgramMembership.objects.filter(
+                    program=program, family=family,
+                    status=ProgramMembership.Status.ACTIVE).exists()):
+            return Response(
+                {"detail": "This program is invite-only. Ask an "
+                           "organizer to invite your number, then "
+                           "open that invite link.",
+                 "code": "organizer_invite_required"}, status=403)
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,

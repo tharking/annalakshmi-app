@@ -18,12 +18,28 @@ from django.db import IntegrityError, transaction
 
 from .models import Consent, Family, FamilyMember
 
-_FILL_FIELDS = ("home_address", "preferred_shelter")
+_FILL_FIELDS = ("home_address",)
 _MEMBER_FILL = ("name", "phone", "whatsapp_id")
 
 
 def _merge_member_into(existing, absorbed):
     """Fold absorbed member into the surviving same-person member."""
+    # Detach unique identity fields from the absorbed record first,
+    # so transferring phone/user onto the surviving record cannot
+    # trip the one-number-one-family / one-login constraints.
+    detach = []
+    if absorbed.user_id and not existing.user_id:
+        detach.append("user")
+    if absorbed.phone and not existing.phone:
+        detach.append("phone")
+    absorbed_user_id, absorbed_phone = absorbed.user_id, absorbed.phone
+    if detach:
+        if "user" in detach:
+            absorbed.user = None
+        if "phone" in detach:
+            absorbed.phone = ""
+        absorbed.save(update_fields=[*detach, "updated_at"])
+        absorbed.user_id, absorbed.phone = absorbed_user_id, absorbed_phone
     changed = []
     if absorbed.user_id and not existing.user_id:
         existing.user_id = absorbed.user_id
@@ -82,6 +98,19 @@ def merge_families(surviving, absorbed, actor=None):
                 same = surviving.members.filter(phone=member.phone).first()
             if same is None and member.user_id:
                 same = surviving.members.filter(user_id=member.user_id).first()
+            if same is None:
+                # Same person recorded twice, one side name-only
+                # (parent added the name, kid later signed up):
+                # case-insensitive exact name + same minor flag
+                # folds into one record, history together.
+                for candidate in surviving.members.filter(
+                        name__iexact=member.name):
+                    if bool(candidate.is_minor_override) == bool(
+                            member.is_minor_override) and not (
+                            candidate.phone and member.phone
+                            and candidate.phone != member.phone):
+                        same = candidate
+                        break
             if same is not None:
                 _merge_member_into(same, member)
             else:

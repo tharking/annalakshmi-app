@@ -276,8 +276,9 @@ WHATSAPP_TEMPLATE_LANGUAGE = os.environ.get("WHATSAPP_TEMPLATE_LANGUAGE", "en_US
 # Defaults preserve the names the code has always sent.
 WHATSAPP_OTP_TEMPLATE = os.environ.get("WHATSAPP_OTP_TEMPLATE", "annalakshmi_otp")
 WHATSAPP_OFFER_TEMPLATE = os.environ.get("WHATSAPP_OFFER_TEMPLATE", "sunday_cooking_slot")
-# Invite-engine Utility template (date, shelters, meals; Accept /
-# Other date / Skip). Empty until Meta approves `signup_invite`:
+# Invite-engine template (name, meals, shelters, date, elapsed
+# service phrase; static Open Annalakshmi URL button). Empty until
+# Meta approves `signup_invite` as Utility:
 # invites then fall back to WHATSAPP_OFFER_TEMPLATE + inbox/push.
 # Set WHATSAPP_SIGNUP_INVITE_TEMPLATE=signup_invite once approved.
 WHATSAPP_SIGNUP_INVITE_TEMPLATE = os.environ.get(
@@ -309,6 +310,21 @@ WHATSAPP_REPLACEMENT_TEMPLATE = os.environ.get(
     "WHATSAPP_REPLACEMENT_TEMPLATE", "replacement_needed")
 WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
     "WHATSAPP_PARTY_JOIN_TEMPLATE", "party_join_decision")
+# Config-gated generic templates (docs/whatsapp-templates.md):
+# blank until Meta approves each one. Blank = inbox+push only,
+# no WhatsApp and no borrowing an unrelated approved template.
+# Set e.g. WHATSAPP_SIGNUP_UPDATE_TEMPLATE=signup_update after
+# approval (or the per-program template name).
+WHATSAPP_SIGNUP_UPDATE_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_UPDATE_TEMPLATE", "")
+WHATSAPP_ORGANIZER_ALERT_TEMPLATE = os.environ.get(
+    "WHATSAPP_ORGANIZER_ALERT_TEMPLATE", "")
+WHATSAPP_ACCOUNT_UPDATE_TEMPLATE = os.environ.get(
+    "WHATSAPP_ACCOUNT_UPDATE_TEMPLATE", "")
+WHATSAPP_FAMILY_JOIN_DECISION_TEMPLATE = os.environ.get(
+    "WHATSAPP_FAMILY_JOIN_DECISION_TEMPLATE", "")
+WHATSAPP_SIGNUP_PICS_NEEDED_TEMPLATE = os.environ.get(
+    "WHATSAPP_SIGNUP_PICS_NEEDED_TEMPLATE", "")
 
 # Per-program channel secrets (WhatsApp/FB/IG tokens entered by a
 # Program Supervisor in the app) are Fernet-encrypted at rest with
@@ -317,6 +333,11 @@ WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
 # apps/programs/secrets.py); set it explicitly in production.
 PROGRAM_SECRETS_ENCRYPTION_KEY = os.environ.get(
     "PROGRAM_SECRETS_ENCRYPTION_KEY", "")
+# Expo push access token (backend only, never EXPO_PUBLIC_*).
+# Optional: required only when the Expo project enforces push
+# security. When set, push send/receipt calls carry it as a
+# Bearer header (apps/communications/app_notifications.py).
+EXPO_ACCESS_TOKEN = os.environ.get("EXPO_ACCESS_TOKEN", "")
 # Fallback program for legacy shelter-only signup links / old rows.
 DEFAULT_PROGRAM_SLUG = os.environ.get("DEFAULT_PROGRAM_SLUG", "sewa-annalakshmi")
 

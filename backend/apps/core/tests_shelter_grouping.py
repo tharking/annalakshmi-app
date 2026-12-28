@@ -270,6 +270,8 @@ class PrimarySundayTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         # Queue after delivery: one waiting item, count 1.
         from apps.shifts.services import complete_delivery
 
+        Shift.objects.filter(pk__in=[base.pk, near.pk]).update(
+            date=timezone.localdate())
         complete_delivery(DeliveryRun.objects.get(shift=base))
         resp = self.client.get("/api/v1/shifts/queue/")
         self.assertEqual(resp.status_code, 200, resp.data)
@@ -298,6 +300,8 @@ class PrimarySundayTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertFalse(CookingParty.objects.filter(shift=near).exists())
         # Delivery completes once, on the primary; stage propagates,
         # per-shelter service records keep their own meals.
+        Shift.objects.filter(pk__in=[base.pk, near.pk]).update(
+            date=timezone.localdate())
         complete_delivery(DeliveryRun.objects.get(shift=base))
         base.refresh_from_db()
         near.refresh_from_db()
@@ -696,6 +700,8 @@ class HostUnlinkTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         near.refresh_from_db()
         self.assertEqual(near.primary_shift_id, base.id)
         # Once delivered, unlinking would rewrite history: refused.
+        Shift.objects.filter(pk__in=[base.pk, near.pk]).update(
+            date=timezone.localdate())
         complete_delivery(DeliveryRun.objects.get(shift=base))
         resp = self.client.post(
             f"/api/v1/shifts/{near.id}/unlink/", {}, format="json")
@@ -791,7 +797,9 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
             reference_type="shift_unlinked", user=self.organizer)
         self.assertIn("Base Shelter", log.body)
         self.assertIn("now needs a family", log.body)
-        self.assertIn("Near Shelter is now the main shelter", log.body)
+        # Grouped language only: no "main shelter" copy.
+        self.assertIn("stay grouped together", log.body)
+        self.assertNotIn("main shelter", log.body)
         self.assertIn("85 to 45", log.body)
 
         base.refresh_from_db()
@@ -809,7 +817,8 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(base.host_attendees, "")
         self.assertFalse(base.menu_items.exists())
         self.assertEqual(base.photos.count(), 0)
-        self.assertIn("main shelter", base.notes)
+        self.assertIn("grouped Signup", base.notes)
+        self.assertNotIn("main shelter", base.notes)
         # Promoted primary inherits party/run/menu/pics/host details.
         self.assertIsNone(near.primary_shift_id)
         self.assertTrue(near.is_primary)
@@ -882,13 +891,13 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(party.title, "Cooking for Near Shelter")
         self.assertEqual(
             DeliveryRun.objects.get(shift=near).family, self.host)
-        # Host told the new total + main shelter; organizer not echoed.
+        # Host told the new total; organizer not echoed.
         self.assertTrue(NotificationLog.objects.filter(
             reference_type="shift_unlinked",
             body__contains="you now cook 35 meals").exists())
         self.assertTrue(NotificationLog.objects.filter(
             reference_type="shift_unlinked",
-            body__contains="Near Shelter is now the main shelter"
+            body__contains="remaining grouped shelters"
         ).exists())
         self.assertFalse(NotificationLog.objects.filter(
             reference_type="shift_unlinked",

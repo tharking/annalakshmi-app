@@ -160,18 +160,21 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     membership_status = serializers.CharField(source="status", read_only=True)
     shelter_mappings = serializers.SerializerMethodField()
     # Assign-time fairness: last served / services 12m /
-    # prefers_this_shelter vs ?shelter=<id> on the members list
-    # when given (false for the program-wide pool).
+    # mapped_here vs ?shelter=<id> on the members list when given
+    # (false for the program-wide pool).
     fairness = serializers.SerializerMethodField()
     member_names = serializers.SerializerMethodField()
     past_cook_photos = serializers.SerializerMethodField()
     whatsapp_opt_in_status = serializers.SerializerMethodField()
     whatsapp_scheduling_mode = serializers.SerializerMethodField()
-    # Auto-scheduling: organizer-set mode + main shelter, the Signup
-    # currently offered, and the last-service date (no eligibility wait). Visible
-    # to organizers on the members list and to the volunteer on
-    # their own join response.
+    # Auto-scheduling: mode + mapped shelters (nearby set, no main
+    # shelter), the Signup currently offered, and the last-service
+    # date (no eligibility wait). Visible to organizers on the
+    # members list and to the volunteer on their own join response.
+    # main_shelter_id/name stay one release as deprecated nulls.
     auto_scheduling = serializers.SerializerMethodField()
+    mapped_shelter_ids = serializers.SerializerMethodField()
+    mapped_shelter_names = serializers.SerializerMethodField()
     main_shelter_id = serializers.SerializerMethodField()
     main_shelter_name = serializers.SerializerMethodField()
     offered_sunday = serializers.SerializerMethodField()
@@ -192,6 +195,7 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
                   "past_cook_photos",
                   "whatsapp_opt_in_status",
                   "whatsapp_scheduling_mode", "auto_scheduling",
+                  "mapped_shelter_ids", "mapped_shelter_names",
                   "main_shelter_id", "main_shelter_name",
                   "offered_sunday",
                   "last_successful_cooking_party_date",
@@ -248,6 +252,8 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         members = cached if cached is not None else obj.family.members.all()
         names = []
         for member in members:
+            if member.is_minor:
+                continue  # minors are never listed by name
             # No fallback: a phone-as-name member has no name to
             # show or search, not a shared "Volunteer family" label
             # (that made 175 staging families match one search).
@@ -341,11 +347,17 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     def get_auto_scheduling(self, obj) -> dict:
         return self._auto_payload(obj)
 
+    def get_mapped_shelter_ids(self, obj) -> list:
+        return self._auto_payload(obj)["mapped_shelter_ids"]
+
+    def get_mapped_shelter_names(self, obj) -> list:
+        return self._auto_payload(obj)["mapped_shelter_names"]
+
     def get_main_shelter_id(self, obj) -> str | None:
-        return self._auto_payload(obj)["main_shelter_id"]
+        return None  # deprecated, one release
 
     def get_main_shelter_name(self, obj) -> str | None:
-        return self._auto_payload(obj)["main_shelter_name"]
+        return None  # deprecated, one release
 
     def get_offered_sunday(self, obj) -> dict | None:
         return self._auto_payload(obj)["offered_sunday"]
@@ -365,16 +377,16 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         """This family's shelter mappings within this program only
         (inactive/left rows included, flagged by is_active; coordinator
         notes are not exposed here)."""
-        main_shelter_id = self._auto_payload(obj)["main_shelter_id"]
         return [{
             "id": str(m.id),
             "shelter_id": str(m.shelter_id),
             "shelter_name": m.shelter.name,
             "shelter_slug": m.shelter.slug,
             "eligible": m.eligible,
-            "preferred": m.preferred,
-            "is_main_shelter": str(m.shelter_id) == main_shelter_id,
-            "is_main": str(m.shelter_id) == main_shelter_id,
+            # Deprecated main-shelter fields, one release.
+            "preferred": False,
+            "is_main_shelter": False,
+            "is_main": False,
             "is_active": m.is_active,
             "source": m.source,
         } for m in obj.family.shelter_mappings.all()
@@ -416,6 +428,11 @@ class ChannelConfigSerializer(serializers.ModelSerializer):
             "whatsapp_intro_template",
             "whatsapp_service_completed_template",
             "whatsapp_replacement_template", "whatsapp_party_join_template",
+            "whatsapp_signup_update_template",
+            "whatsapp_organizer_alert_template",
+            "whatsapp_account_update_template",
+            "whatsapp_family_join_decision_template",
+            "whatsapp_signup_pics_needed_template",
             "whatsapp_opt_in_strictness", "whatsapp_trial_batch_size",
             "whatsapp_trial_opt_out_threshold_percent",
             "whatsapp_trial_observation_hours",

@@ -1,13 +1,16 @@
 import React from 'react';
 import {
-  ActivityIndicator, Linking, Platform, View,
+  ActivityIndicator, Linking, Platform, Pressable, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   NavigationContainer, createNavigationContainerRef,
   getPathFromState, type LinkingOptions, type ParamListBase,
 } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import {
+  createNativeStackNavigator,
+  type NativeStackNavigationProp,
+} from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AppIcon } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
@@ -25,28 +28,43 @@ import {
 import {
   RecognitionQueueScreen, ShelterManageScreen, ShiftManageScreen,
 } from '../screens/CoordinatorScreens';
-import {
-  ClaimEventsScreen, DuplicateReviewsScreen, WhatsAppTrialBatchesScreen,
-} from '../screens/GuardrailScreens';
 import { SimulationLinksScreen } from '../screens/SimulationScreens';
 import { InviteLandingScreen } from '../screens/InviteLinkScreens';
 import {
-  FamilyCleanupScreen, HistoryImportScreen,
-} from '../screens/OrganizerToolsScreens';
+  FamilyInviteLandingScreen, OnboardingWizardScreen,
+} from '../screens/OnboardingWizardScreens';
+import { HistoryImportScreen } from '../screens/OrganizerToolsScreens';
 import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import { VolunteerHoursScreen } from '../screens/VolunteerHoursScreen';
-import { NotificationsScreen } from '../screens/NotificationScreens';
+import {
+  NotificationSettingsScreen, NotificationsScreen, openDeepLinkTarget, PushEducationModal,
+} from '../screens/NotificationScreens';
+import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
-import { registerForPushNotifications } from '../utils/push';
+import { SewaFeedDetailScreen } from '../screens/SewaFeedScreens';
+import { ShelterIssuesScreen } from '../screens/ShelterIssuesScreen';
+import {
+  SignupContributionsScreen, SignupDeliveryScreen,
+  SignupDetailScreen, SignupPeopleScreen,
+} from '../screens/SignupDetailScreens';
+import {
+  addPushTapListener, completePushEducation, getInitialPushTap,
+  preparePushOnByDefault, type PushTapTarget,
+} from '../utils/push';
 import { flushTelemetry, trackScreenView } from '../utils/telemetry';
 import { colors, fonts } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
 import {
-  inviteTokenFromWebUrl, parseInviteToken,
+  familyInviteTokenFromWebUrl, inviteTokenFromWebUrl,
+  parseFamilyInviteToken, parseInviteToken,
 } from '../utils/inviteLink';
+import {
+  parseSignupDetailLink, signupDetailFromWebUrl,
+} from '../utils/signupDetailLink';
+import type { SignupSection } from './types';
 import {
   replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
 } from '../utils/safeUrl';
@@ -88,8 +106,12 @@ const linking: LinkingOptions<ParamListBase> = {
   prefixes: ['annalakshmi://', ...(webOrigin ? [webOrigin] : [])],
   config: {
     screens: {
+      // Family invite first: invite/family/<token> must not be
+      // read as a Signup invite with token "family".
+      FamilyInviteLanding: 'invite/family/:token',
       InviteLanding: 'invite/:token',
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
+      SignupDetail: 'signup-detail/:shiftId/:section?',
       SignIn: 'signin', OtpVerify: 'verify',
     },
   },
@@ -179,9 +201,17 @@ export function RootNavigator() {
     user, restoring, hasAnyRole, rolePrograms, programChosen,
     finishOnboarding, setPendingSignup, pendingSignup,
     pendingInvite, setPendingInvite,
+    pendingFamilyInvite, setPendingFamilyInvite,
+    onboarding, onboardingDeferred, onboardingWizardRequested,
+    resumeOnboardingWizard,
   } = useAuth();
   const routedInviteToken = React.useRef<string | undefined>(
     undefined);
+  const routedFamilyInviteToken = React.useRef<string | undefined>(
+    undefined);
+  const [pendingSignupDetail, setPendingSignupDetail] =
+    React.useState<{ shiftId: string; section?: SignupSection }
+      | undefined>();
   // A signed-in user opening a signup link keeps the pending join:
   // parse the web pathname once and surface it on Home to join or
   // clear, instead of dropping it because linking is auth-only.
@@ -201,6 +231,12 @@ export function RootNavigator() {
     if (inviteToken && inviteToken !== pendingInvite?.token) {
       setPendingInvite({ token: inviteToken });
     }
+    const familyToken = familyInviteTokenFromWebUrl();
+    if (familyToken && familyToken !== pendingFamilyInvite?.token) {
+      setPendingFamilyInvite({ token: familyToken });
+    }
+    const detail = signupDetailFromWebUrl();
+    if (detail) setPendingSignupDetail(detail);
     // Once on mount only: the URL does not change under us.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -211,7 +247,7 @@ export function RootNavigator() {
     if (Platform.OS !== 'web' || !user) return;
     const path = (globalThis as { location?: { pathname: string } })
       .location?.pathname ?? '';
-    if (/^\/(verify|signin|signup|invite)(\/|$)/.test(path)) replaceWebUrl('/');
+    if (/^\/(verify|signin|signup|signup-detail|invite)(\/|$)/.test(path)) replaceWebUrl('/');
     else stripSensitiveWebUrl();
   }, [user]);
   // Linking rewrites the URL from state after mount; strip again
@@ -221,6 +257,16 @@ export function RootNavigator() {
   });
   React.useEffect(() => {
     const capture = (url?: string | null) => {
+      const detail = parseSignupDetailLink(url);
+      if (detail) {
+        setPendingSignupDetail(detail);
+        return;
+      }
+      const familyToken = parseFamilyInviteToken(url);
+      if (familyToken) {
+        setPendingFamilyInvite({ token: familyToken });
+        return;
+      }
       const token = parseInviteToken(url);
       if (token) setPendingInvite({ token });
     };
@@ -234,26 +280,145 @@ export function RootNavigator() {
   // main app is up (existing volunteer one-tap, or a new
   // volunteer right after onboarding finishes). During
   // onboarding it simply waits in pendingInvite.
+  // A required confirmation (e.g. existing number logging into
+  // its family) surfaces even when nothing else blocks.
+  const showWizard = Boolean(user && onboarding
+    && !onboardingDeferred
+    && (onboarding.blocking || onboardingWizardRequested
+      || onboarding.confirmation?.required
+      || onboarding.next_step === 'confirm_context'));
   React.useEffect(() => {
+    // While the wizard is up, a Signup invite is onboarding
+    // context (confirm before joining), not a direct redeem.
+    if (showWizard) return;
     if (!user || !hasAnyRole || !pendingInvite?.token) return;
     if (routedInviteToken.current === pendingInvite.token) return;
     if (!navigationRef.isReady()) return;
     routedInviteToken.current = pendingInvite.token;
     navigationRef.navigate('InviteLanding',
       { token: pendingInvite.token });
-  }, [user, hasAnyRole, pendingInvite]);
+  }, [user, hasAnyRole, pendingInvite, showWizard]);
   React.useEffect(() => {
     if (!pendingInvite) routedInviteToken.current = undefined;
   }, [pendingInvite]);
+  // A family invite opened while signed in goes through the
+  // wizard confirmation, even for a complete account. Once per
+  // token, so "Not now" is not overridden by this effect.
   React.useEffect(() => {
-    // Never prompt on sign-in: only re-register an already-granted
-    // device. The prompt lives behind the Push toggle.
-    if (user) {
-      void registerForPushNotifications({ prompt: false });
-      // Flush pre-sign-in telemetry queue (app_open / OTP events).
-      void flushTelemetry();
+    if (!user || !onboarding || !pendingFamilyInvite?.token) return;
+    if (routedFamilyInviteToken.current
+      === pendingFamilyInvite.token) return;
+    routedFamilyInviteToken.current = pendingFamilyInvite.token;
+    if (!onboarding.blocking) resumeOnboardingWizard();
+  }, [user, onboarding, pendingFamilyInvite,
+    resumeOnboardingWizard]);
+  React.useEffect(() => {
+    if (!pendingFamilyInvite) {
+      routedFamilyInviteToken.current = undefined;
     }
-  }, [user]);
+  }, [pendingFamilyInvite]);
+  const pushDefaultForUser = React.useRef<string | undefined>(
+    undefined);
+  const [pushEducationUserId, setPushEducationUserId] =
+    React.useState<string | undefined>();
+  const [pushEducationBusy, setPushEducationBusy] =
+    React.useState(false);
+  const needsProgramSelection = Boolean(user) && hasAnyRole
+    && rolePrograms.length > 1 && !programChosen;
+  const pastOnboarding = Boolean(user && !showWizard
+    && !needsProgramSelection && (hasAnyRole || onboarding));
+  React.useEffect(() => {
+    if (!user) {
+      pushDefaultForUser.current = undefined;
+      setPushEducationUserId(undefined);
+      setPushEducationBusy(false);
+      return;
+    }
+    // Flush pre-sign-in telemetry queue (app_open / OTP events).
+    void flushTelemetry();
+    // Push is ON by default, but never prompt during onboarding.
+    // Once past it, register an already-granted device silently
+    // or show the education screen; only Allow there can show
+    // the OS prompt. Invite landings go first, then this runs
+    // when their pending token clears. Once per user per launch:
+    // preparePushOnByDefault respects opt-out, a previous
+    // education/prompt answer, and a final OS denial.
+    if (!pastOnboarding || pendingInvite?.token
+      || pendingFamilyInvite?.token) return;
+    const userKey = String(user.id);
+    if (pushDefaultForUser.current === userKey) return;
+    pushDefaultForUser.current = userKey;
+    void preparePushOnByDefault(user.id).then((result) => {
+      if (result === 'education') {
+        setPushEducationUserId(userKey);
+      }
+    }).catch(() => {
+      // Push setup never blocks entering the app; next launch
+      // retries because no education choice was recorded.
+      pushDefaultForUser.current = undefined;
+    });
+  }, [user, pastOnboarding, pendingInvite, pendingFamilyInvite]);
+  const finishPushEducation = React.useCallback(
+    async (allow: boolean) => {
+      if (!pushEducationUserId || pushEducationBusy) return;
+      setPushEducationBusy(true);
+      try {
+        await completePushEducation(pushEducationUserId, allow);
+      } catch {
+        // Even if recording/registration fails, do not trap the
+        // person on this screen. Granted permission re-registers
+        // silently next launch; otherwise Notifications can ask.
+      } finally {
+        setPushEducationBusy(false);
+        setPushEducationUserId(undefined);
+      }
+    }, [pushEducationUserId, pushEducationBusy]);
+  // Push tap deep link: a tapped push carries notification_id +
+  // deep_link {route, params} from the backend. Route it through
+  // the same target logic as an inbox tap. Taps that arrive
+  // signed out / mid-onboarding wait in pendingPushTap until the
+  // main app is up; cold-start and live listener dedupe by tapKey.
+  const [pendingPushTap, setPendingPushTap] =
+    React.useState<PushTapTarget | undefined>();
+  const handledPushTapKey = React.useRef<string | undefined>(
+    undefined);
+  React.useEffect(() => {
+    const capture = (target: PushTapTarget | null) => {
+      if (target) setPendingPushTap(target);
+    };
+    void getInitialPushTap().then(capture).catch(() => {});
+    return addPushTapListener(capture);
+  }, []);
+  React.useEffect(() => {
+    if (!pendingPushTap || !user || !hasAnyRole || showWizard) {
+      return;
+    }
+    if (handledPushTapKey.current === pendingPushTap.tapKey) {
+      setPendingPushTap(undefined);
+      return;
+    }
+    if (!navigationRef.isReady()) return;
+    handledPushTapKey.current = pendingPushTap.tapKey;
+    const target = pendingPushTap;
+    setPendingPushTap(undefined);
+    if (target.notificationId) {
+      void api.markNotificationRead(target.notificationId)
+        .catch(() => { /* read state is best-effort */ });
+    }
+    openDeepLinkTarget(
+      navigationRef as unknown as
+        NativeStackNavigationProp<MainStackParamList>,
+      target.deepLink);
+  }, [pendingPushTap, user, hasAnyRole, showWizard]);
+  React.useEffect(() => {
+    if (!pendingSignupDetail || !user || !hasAnyRole || showWizard) {
+      return;
+    }
+    if (!navigationRef.isReady()) return;
+    const target = pendingSignupDetail;
+    setPendingSignupDetail(undefined);
+    navigationRef.navigate('SignupDetail', target);
+  }, [pendingSignupDetail, user, hasAnyRole, showWizard]);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
       <ActivityIndicator color={colors.purple} size="large" />
@@ -265,8 +430,6 @@ export function RootNavigator() {
   //  signed in, no roles/memberships -> join-program path
   //  otherwise -> role-driven main app (supervisor/coordinator with no
   //  family goes straight to their capabilities, no registration wall)
-  const needsProgramSelection = Boolean(user) && hasAnyRole
-    && rolePrograms.length > 1 && !programChosen;
   // Each stack's initial screen stays FIRST in its stack. The
   // conditional stacks share one NativeStackNavigator component,
   // so the router/state carry across the sign-in transition and
@@ -275,6 +438,7 @@ export function RootNavigator() {
   // the first route name. InviteLanding first therefore mounted
   // it with no token right after sign-in (PR136 e2e smoke).
   return (
+    <>
     <NavigationContainer ref={navigationRef}
       linking={user ? undefined : linking}
       onReady={() => {
@@ -287,16 +451,37 @@ export function RootNavigator() {
       {!user ? (
         <AuthStack.Navigator screenOptions={headerOptions} initialRouteName="PublicSignup">
           <AuthStack.Screen name="PublicSignup" component={PublicSignupScreen} options={{ title: 'Annalakshmi', headerShown: false }} />
+          <AuthStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group', headerShown: false }} />
           <AuthStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup', headerShown: false }} />
           <AuthStack.Screen name="SignIn" component={SignInScreen} options={{ title: 'Continue', headerShown: false }} />
           <AuthStack.Screen name="OtpVerify" component={OtpVerifyScreen} options={{ title: 'WhatsApp code', headerShown: false }} />
         </AuthStack.Navigator>
+      ) : showWizard ? (
+        <OnboardingStack.Navigator screenOptions={headerOptions} initialRouteName="OnboardingWizard">
+          <OnboardingStack.Screen name="OnboardingWizard" component={OnboardingWizardScreen} options={{ title: 'Welcome to Annalakshmi', headerShown: false }} />
+          <OnboardingStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group' }} />
+          <OnboardingStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
+          <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
+            {() => <JoinProgramScreen onFinish={finishOnboarding} />}
+          </OnboardingStack.Screen>
+          <OnboardingStack.Screen name="FamilyRegistration" options={{ title: 'Your family' }}>
+            {({ navigation }) => (
+              <FamilyRegistrationScreen navigation={navigation}
+                onFinish={finishOnboarding} />)}
+          </OnboardingStack.Screen>
+          <OnboardingStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
+            {() => <AddMembersScreen onDone={finishOnboarding} />}
+          </OnboardingStack.Screen>
+        </OnboardingStack.Navigator>
       ) : needsProgramSelection ? (
         <MainStack.Navigator screenOptions={headerOptions}>
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen}
             options={{ title: 'Choose where you serve' }} />
         </MainStack.Navigator>
-      ) : !hasAnyRole ? (
+      ) : !hasAnyRole && !onboarding ? (
+        // Legacy join flow only when the backend has no onboarding
+        // state yet. With state, skipped/pending/complete users
+        // reach Home (alert + Profile resume), never a wall.
         <OnboardingStack.Navigator screenOptions={headerOptions} initialRouteName="JoinProgram">
           <OnboardingStack.Screen name="JoinProgram" options={{ title: 'Join Annalakshmi' }}>
             {() => <JoinProgramScreen onFinish={finishOnboarding} />}
@@ -317,14 +502,49 @@ export function RootNavigator() {
         <MainStack.Navigator screenOptions={headerOptions} initialRouteName="Tabs">
           <MainStack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
           <MainStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
+          <MainStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group' }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
+          <MainStack.Screen name="SignupDetail" component={SignupDetailScreen} options={{ title: 'Signup' }} />
+          <MainStack.Screen name="SignupPeople" component={SignupPeopleScreen} options={{ title: 'People & roles' }} />
+          <MainStack.Screen name="SignupDelivery" component={SignupDeliveryScreen} options={{ title: 'Delivery' }} />
+          <MainStack.Screen name="SignupContributions" component={SignupContributionsScreen} options={{ title: 'Contributions' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
-          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu and invite card' }} />
+          <MainStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notifications' }} />
+          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu & supplies' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>
-          <MainStack.Screen name="FamilyProfile" component={FamilyProfileScreen} options={{ title: 'Family profile' }} />
+          <MainStack.Screen name="FamilyProfile" component={FamilyProfileScreen}
+            options={({ navigation, route }) => ({
+              title: 'Family profile',
+              // Explicit back (#158/#160): the native iOS header
+              // arrow left testers stuck on the Profile section
+              // shortcuts. Same chevron, but our own tap target
+              // with a real hit area. Section shortcuts came from
+              // Profile, so return there directly (also clears any
+              // duplicate stack entry that would look stuck); the
+              // full family profile keeps normal back behaviour.
+              headerLeft: () => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Back"
+                  hitSlop={12}
+                  onPress={() => {
+                    if (route.params?.section) {
+                      navigation.navigate('Tabs', { screen: 'Profile' });
+                    } else if (navigation.canGoBack()) {
+                      navigation.goBack();
+                    } else {
+                      navigation.navigate('Tabs', { screen: 'Profile' });
+                    }
+                  }}
+                  style={{ paddingRight: 8, paddingVertical: 4 }}>
+                  <AppIcon name="chevron-back" size={28}
+                    color={colors.purple} />
+                </Pressable>
+              ),
+            })} />
           <MainStack.Screen name="VolunteerHours" component={VolunteerHoursScreen} options={{ title: 'Volunteer hours' }} />
           <MainStack.Screen name="MyHistory" component={MyHistoryScreen} options={{ title: 'My service history' }} />
           <MainStack.Screen name="PhoneChange" component={PhoneChangeScreen} options={{ title: 'Change phone number' }} />
@@ -336,20 +556,24 @@ export function RootNavigator() {
           <MainStack.Screen name="VolunteerDetail" component={VolunteerDetailScreen} options={{ title: 'Volunteer' }} />
           <MainStack.Screen name="VolunteerImport" component={VolunteerImportScreen} options={{ title: 'Upload volunteers' }} />
           <MainStack.Screen name="HistoryImport" component={HistoryImportScreen} options={{ title: 'Import past meals' }} />
-          <MainStack.Screen name="FamilyCleanup" component={FamilyCleanupScreen} options={{ title: 'Family cleanup' }} />
-          <MainStack.Screen name="WhatsAppTrialBatches" component={WhatsAppTrialBatchesScreen} options={{ title: 'Welcome messages' }} />
-          <MainStack.Screen name="DuplicateReviews" component={DuplicateReviewsScreen} options={{ title: 'Same phone number twice' }} />
-          <MainStack.Screen name="ClaimEvents" component={ClaimEventsScreen} options={{ title: 'Matched records' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
-          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Manage Signup' }} />
+          <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Invite / assign' }} />
           <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts' }} />
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Program settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />
           <MainStack.Screen name="SetupHub" component={SetupHubScreen} options={{ title: 'Setup' }} />
           <MainStack.Screen name="SimulationLinks" component={SimulationLinksScreen} options={{ title: 'WhatsApp preview' }} />
           <MainStack.Screen name="HealthUsage" component={HealthUsageScreen} options={{ title: 'Health & usage' }} />
+          <MainStack.Screen name="SewaFeedDetail" component={SewaFeedDetailScreen} options={{ title: 'Sewa Feed' }} />
+          <MainStack.Screen name="ShelterIssues" component={ShelterIssuesScreen} options={{ title: 'Shelters' }} />
         </MainStack.Navigator>
       )}
     </NavigationContainer>
+    <PushEducationModal
+      visible={Boolean(pushEducationUserId)}
+      busy={pushEducationBusy}
+      onAllow={() => void finishPushEducation(true)}
+      onNotNow={() => void finishPushEducation(false)} />
+    </>
   );
 }

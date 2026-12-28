@@ -75,7 +75,7 @@ class ChainedJourneyTests(AnnalakshmiAPITestCase):
         self.assertTrue(NotificationLog.objects.filter(
             phone=host_phone).exists())
         self.assertTrue(AppNotification.objects.filter(
-            kind="signup_confirmed").exists())
+            kind="organizer_alert").exists())
 
         # Menu selection is visible on the party invite card.
         dal = MenuItem.objects.get(name="Dal Tadka")

@@ -178,28 +178,13 @@ def auto_scheduling_eligibility(program, family, today=None,
     }
 
 
-def main_shelter_for_family(program, family):
-    """The organizer-set main shelter for auto-scheduling.
+def mapped_shelters_for_family(program, family):
+    """Active shelters the family is mapped to in this program
+    (its nearby set). There is no main shelter; auto-scheduling
+    needs at least one mapped shelter and offers across all."""
+    from apps.shelters.nearby import mapped_shelters
 
-    Stored compatibly in the existing fields: the family's
-    preferred shelter (when it is in this program), else its active
-    preferred shelter mapping in this program (legacy rows)."""
-    if family is None:
-        return None
-    preferred_id = getattr(family, "preferred_shelter_id", None)
-    if preferred_id:
-        preferred = family.preferred_shelter
-        if program is None or preferred.program_id == program.id:
-            return preferred
-    if program is None:
-        return None
-    from apps.shelters.models import ShelterVolunteer
-
-    mapping = (ShelterVolunteer.objects.filter(
-        family=family, shelter__program=program, is_active=True,
-        preferred=True).select_related("shelter")
-        .order_by("-updated_at").first())
-    return mapping.shelter if mapping else None
+    return mapped_shelters(program, family)
 
 
 def offered_sunday_payload(offer):
@@ -232,15 +217,17 @@ def pending_offer_for_family(program, family, today=None):
 
 
 def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
-                            offered_offer=_UNSET, main_shelter=_UNSET):
+                            offered_offer=_UNSET):
     """One auto-scheduling shape for organizer and volunteer APIs:
-    mode, main shelter, currently offered Signup, pending family
-    request, and the last-service date (no eligibility wait). The family or an
-    organizer changes the mode; only an organizer sets the main
-    shelter."""
+    mode, mapped shelters (the family's nearby set; there is no
+    main shelter), currently offered Signup, pending family
+    request, and the last-service date (no eligibility wait). The
+    family or an organizer changes the mode and picks a nearby
+    shelter, which maps the family to its 10-mile neighbors too.
+    main_shelter_id/name/main_shelter stay one release as
+    deprecated nulls for old clients."""
     today = today or timezone.localdate()
-    if main_shelter is _UNSET:
-        main_shelter = main_shelter_for_family(program, family)
+    mapped = mapped_shelters_for_family(program, family)
     if offered_offer is _UNSET:
         offered_offer = pending_offer_for_family(program, family, today)
     opted_out = False
@@ -260,12 +247,12 @@ def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
         "auto_scheduling_requested": bool(requested_at and opted_out),
         "auto_scheduling_requested_at": (
             requested_at.isoformat() if requested_at else None),
-        "main_shelter_id": str(main_shelter.id) if main_shelter else None,
-        "main_shelter_name": main_shelter.name if main_shelter else None,
-        "main_shelter": ({"id": str(main_shelter.id),
-                          "name": main_shelter.name,
-                          "slug": main_shelter.slug}
-                         if main_shelter else None),
+        "mapped_shelter_ids": [str(s.id) for s in mapped],
+        "mapped_shelter_names": [s.name for s in mapped],
+        # Deprecated, one release: always null now.
+        "main_shelter_id": None,
+        "main_shelter_name": None,
+        "main_shelter": None,
         "offered_sunday": offered,
         "next_offered_sunday": offered,
     }
@@ -286,14 +273,52 @@ def _family_stats(family_ids, today):
     return {r["family_id"]: r for r in rows}
 
 
+def signup_invite_elapsed_service_phrase(program, family, today=None):
+    """Meta signup_invite {{5}}: elapsed time since last service.
+
+    Uses verified program service records, with completed cooking
+    evidence as a fallback. Months are capped at 12; unavailable
+    history gets a neutral required value, never a blank variable.
+    """
+    today = today or timezone.localdate()
+    if program is None or family is None:
+        return "No recent service is recorded on your account."
+    last = (ServiceRecord.objects.filter(
+        family=family, verified=True, service_date__lte=today)
+        .filter(Q(shelter__program=program)
+                | Q(party__program=program)
+                | Q(shift__shelter__program=program))
+        .aggregate(last=Max("service_date"))["last"])
+    cooking_last = last_successful_cooking_party_date(
+        program, family, today=today)
+    if cooking_last and (last is None or cooking_last > last):
+        last = cooking_last
+    if last is None or last > today:
+        return "No recent service is recorded on your account."
+    days = (today - last).days
+    if days == 0:
+        return "It has been 0 days since your last service."
+    if days == 1:
+        return "It has been 1 day since your last service."
+    if days < 30:
+        return f"It has been {days} days since your last service."
+    months = days // 30
+    if months >= 12:
+        return ("You have not volunteered in 12+ months, which is "
+                f"{days} days since your last service.")
+    unit = "month" if months == 1 else "months"
+    return (f"You have not volunteered in {months} {unit}, which is "
+            f"{days} days since your last service.")
+
+
 def rank_families(shelter=None, today=None, families=None):
     """Stale-first family order: days since last Signup descending,
     never served first; tie-break fewer services in 12 months, then
-    name. No score boosts (mapped/preferred), no decline cooldown,
+    name. No score boosts, no decline cooldown,
     no upcoming penalty (Phase 2). Mapped-ineligible families for
     this shelter are excluded. Returns [{family, score, reasons,
     services_last_12m, last_served, days_since_last_signup,
-    manual_only, mapped_here, preferred_here}] best-first; score is
+    manual_only, mapped_here}] best-first; score is
     days since last Signup (9999 when never) for legacy callers."""
     today = today or timezone.localdate()
     qs = families if families is not None else Family.objects.filter(is_active=True)
@@ -347,7 +372,6 @@ def rank_families(shelter=None, today=None, families=None):
             "last_successful_cooking_party_date": last_cooking.get(fam.id),
             "auto_scheduling_eligible_from": None,
             "mapped_here": bool(mapping and mapping.eligible),
-            "preferred_here": bool(mapping and mapping.preferred),
         })
     return sorted(ranked, key=lambda r: (
         0 if r["never_served"] else 1,
@@ -491,12 +515,14 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
 
 
 @transaction.atomic
-def offer_next_open_sunday_to_family(program, family, main_shelter,
+def offer_next_open_sunday_to_family(program, family,
                                      actor=None, today=None):
     """When auto-scheduling is switched on for a family, invite it
-    to the earliest future no-host Signup at its main shelter that
-    still has pending-invite room (top-up-to-3). No gap, no cap,
-    no cooldown. Returns {offer, created, reason, eligibility...}.
+    to the earliest future no-host Signup across ALL its mapped
+    shelters that still has pending-invite room (top-up-to-3). No
+    main shelter, no gap, no cap, no cooldown. Returns {offer,
+    created, reason, eligibility...}; reason is
+    "no_mapped_shelter" when the family has no mapped shelter.
     """
     today = today or timezone.localdate()
     eligibility = auto_scheduling_eligibility(program, family, today=today)
@@ -507,8 +533,6 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         result.update(reason=reason, offer=offer, created=created)
         return result
 
-    if main_shelter is None:
-        return done("no_main_shelter")
     if not program.auto_scheduling_enabled:
         return done("program_auto_scheduling_off")
     # Family-level reasons first, so the organizer hears
@@ -540,6 +564,9 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         return done({"opt_in_unknown": "unknown",
                      "opted_out": "opted_out"}.get(
                          wa_reason, wa_reason))
+    mapped = mapped_shelters_for_family(program, family)
+    if not mapped:
+        return done("no_mapped_shelter")
     existing = (ShiftOffer.objects.filter(
         family=family, source=ShiftOffer.Source.AUTO,
         status=ShiftOffer.Status.OFFERED, shift__date__gte=today)
@@ -550,10 +577,10 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
     # Existing open Signups only (generation is the organizer
     # generate action); the daily cron tops up offered ones too.
     candidates = (Shift.objects.filter(
-        shelter=main_shelter, primary_shift__isnull=True,
+        shelter__in=mapped, primary_shift__isnull=True,
         date__gte=today, status=Shift.Status.OPEN)
         .select_related("shelter", "shelter__program")
-        .order_by("date"))
+        .order_by("date", "shelter__name"))
     for shift in candidates:
         if slot_family(shift, "cook") is not None:
             continue
@@ -593,25 +620,94 @@ def alternate_shifts(offer, limit=3):
     return same[:limit]
 
 
+class DeliveryCompletionError(ValueError):
+    """Delivery completion refused; `code` says why
+    (delivery_before_date, invalid_meals_delivered,
+    meals_over_limit) so the app can tell the family the real
+    reason instead of guessing."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+def validate_meals_delivered(meals, planned_total,
+                             organizer_override=False):
+    """Meals delivered must be a positive whole number, at most
+    twice the Signup's planned total (grouped shelters summed).
+    An organizer/coordinator may override the cap (never the
+    positive-whole-number rule) when a genuinely larger delivery
+    happened. Returns the validated count (None stays None)."""
+    if meals is None:
+        return None
+    if isinstance(meals, bool) or not isinstance(meals, int) \
+            or meals <= 0:
+        raise DeliveryCompletionError(
+            "Meals delivered must be a positive whole number.",
+            code="invalid_meals_delivered")
+    limit = planned_total * 2
+    if meals > limit and not organizer_override:
+        raise DeliveryCompletionError(
+            f"Meals delivered ({meals}) is more than twice the "
+            f"planned total ({planned_total}). Ask an organizer "
+            "to confirm a larger delivery.",
+            code="meals_over_limit")
+    return meals
+
+
+class AcceptOfferError(ValueError):
+    """Invite accept refused; `code` says why (signup_passed,
+    role_filled, offer_not_open) so app and WhatsApp replies can
+    tell the family the real reason instead of guessing."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+@transaction.atomic
 def accept_offer(offer, group_nearby=True, role=None):
     """Family accepts an invite and picks a role: host (cook),
     host+delivery, contributor, or delivery. First host wins;
     other invitees may still accept contributor/delivery.
     Nearby shelters club on first team join (group_nearby=False
-    opts out)."""
-    chosen = role or offer.role
-    if chosen not in ShiftOffer.Role.values:
+    opts out).
+
+    Race-safe (issue #138): the primary Signup row is locked and
+    the date/slot re-checked inside the transaction, as
+    confirm_self_signup does, so a second family accepting at the
+    same moment is told the role is filled instead of silently
+    displacing the first. The past-date check lives here too
+    (issue #142) so the app and WhatsApp paths share it."""
+    if role is not None and role not in ShiftOffer.Role.values:
         raise ValueError(f"role must be one of {ShiftOffer.Role.values}")
-    primary = primary_of(offer.shift)
+    primary = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(
+            pk=primary_of(offer.shift).pk)
+    locked_offer = ShiftOffer.objects.select_for_update().select_related(
+        "shift", "family").get(pk=offer.pk)
+    chosen = role or locked_offer.role
+    if locked_offer.status != ShiftOffer.Status.OFFERED:
+        raise AcceptOfferError(
+            "This offer is no longer open.", code="offer_not_open")
+    if primary.date < timezone.localdate():
+        raise AcceptOfferError(
+            "That Signup has passed, so it can no longer be "
+            "confirmed.", code="signup_passed")
     if not slot_open(primary, chosen):
-        raise ValueError(
+        if chosen == ShiftOffer.Role.CONTRIBUTOR:
+            raise AcceptOfferError(
+                "Contributor spots are already filled for this "
+                "Signup. Another date may still be open.",
+                code="role_filled")
+        raise AcceptOfferError(
             "That role is already filled. Contributor or another "
-            "date may still be open.")
-    if chosen != offer.role:
-        offer.role = chosen
-        offer.save(update_fields=["role", "updated_at"])
-    assign_family(offer.shift, offer.family, chosen, notify=False,
-                  group_nearby=group_nearby)
+            "date may still be open.", code="role_filled")
+    if chosen != locked_offer.role:
+        locked_offer.role = chosen
+        locked_offer.save(update_fields=["role", "updated_at"])
+    assign_family(locked_offer.shift, locked_offer.family, chosen,
+                  notify=False, group_nearby=group_nearby)
     offer.refresh_from_db()
     shift = offer.shift
     _notify_family(offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
@@ -621,6 +717,14 @@ def accept_offer(offer, group_nearby=True, role=None):
                    + " Reminders will follow.",
                    reference_id=offer.id, program=shift.shelter.program,
                    template_kind="confirmed", shift=shift)
+    notify_organizers(
+        shift.shelter.program,
+        f"{offer.family.name} accepted the invite "
+        f"({chosen.replace('_', ' + ')}) for "
+        f"{shift.shelter.name} on {shift.date:%b %d}.",
+        shelters=[shift.shelter], reference_type="shift_offer",
+        reference_id=offer.id,
+        dedupe_prefix=f"invite_accepted:{offer.id}")
     return offer
 
 
@@ -639,6 +743,14 @@ def decline_offer(offer, reason=""):
                 status=ShiftOffer.Status.ACCEPTED).exists()):
         offer.shift.status = Shift.Status.OPEN
         offer.shift.save(update_fields=["status", "updated_at"])
+    verb = "skipped" if reason == "skip" else "declined"
+    notify_organizers(
+        offer.shift.shelter.program,
+        f"{offer.family.name} {verb} the invite for "
+        f"{offer.shift.shelter.name} on {offer.shift.date:%b %d}.",
+        shelters=[offer.shift.shelter],
+        reference_type="shift_offer", reference_id=offer.id,
+        dedupe_prefix=f"invite_{verb}:{offer.id}")
     return alternate_shifts(offer)
 
 
@@ -684,13 +796,21 @@ def record_service_credit(family, shelter, service_date, kind,
 
 
 @transaction.atomic
-def complete_delivery(run, meals=None):
+def complete_delivery(run, meals=None, organizer_override=False,
+                      today=None, actor=None):
     """Mark the primary delivery delivered; record verified service.
 
     Grouped: one run on the primary, stage propagates to linked,
     offers complete on every grouped shift, and a service record
     lands per shelter with that shelter's own meals (per-shelter
-    meals preserved; a solo Signup uses meals_delivered)."""
+    meals preserved; a solo Signup uses meals_delivered).
+
+    Integrity (issue #141): a delivery cannot be completed before
+    the Signup date (for anyone, organizers included — a future
+    verified service record would feed meal totals and awards),
+    and the meal count (supplied now or preset on the run) must be
+    a positive whole number within twice the planned total,
+    unless an organizer overrides the cap."""
     primary = primary_of(run.shift)
     if run.shift_id != primary.pk:
         existing = DeliveryRun.objects.filter(shift=primary).first()
@@ -698,12 +818,23 @@ def complete_delivery(run, meals=None):
             run = existing
         else:
             run.shift = primary
+    grouped = grouped_shifts(primary)
+    if primary.date > (today or timezone.localdate()):
+        raise DeliveryCompletionError(
+            f"This Signup is on {primary.date:%b %d}; delivery can "
+            "be marked delivered on or after that date.",
+            code="delivery_before_date")
+    effective_meals = meals if meals is not None \
+        else run.meals_delivered
+    validate_meals_delivered(
+        effective_meals,
+        sum(g.meals_needed for g in grouped),
+        organizer_override=organizer_override)
     run.status = DeliveryRun.Status.DELIVERED
     run.delivered_at = timezone.now()
     if meals is not None:
         run.meals_delivered = meals
     run.save()
-    grouped = grouped_shifts(primary)
     # Lifecycle: delivered Signup waits for host pics/details, then
     # organizer post, only then Completed.
     primary.status = Shift.Status.WAITING_FOR_PICS
@@ -726,13 +857,50 @@ def complete_delivery(run, meals=None):
                 family, grouped_shift.shelter, grouped_shift.date,
                 ServiceRecord.Kind.COOK_DELIVERY, meals_served,
                 shift=grouped_shift)
+    places = ", ".join(g.shelter.name for g in grouped)
+    notify_team_families(
+        primary,
+        f"Delivery is complete for {places} on "
+        f"{primary.date:%b %d}. Thank you for serving. Pictures "
+        "and Signup details are needed next for the thank-you "
+        "post.",
+        actor=actor,
+        exclude_family_ids=[cook.id] if cook else [],
+        reference_type="delivery_run",
+        dedupe_prefix=f"delivery_completed:{primary.id}")
+    if cook is not None and _actor_family_id(actor) != cook.id:
+        _notify_family(
+            cook, "",
+            f"Thank you for cooking for {places} on "
+            f"{primary.date:%b %d}. Please open the app to add "
+            "your pictures and Signup details for the thank-you "
+            "post.",
+            reference_id=primary.id,
+            program=primary.shelter.program,
+            template_kind="signup_pics_needed", shift=primary,
+            reference_type="delivery_run",
+            dedupe_key=f"pics_needed:{primary.id}:{cook.id}")
+    notify_organizers(
+        primary.shelter.program,
+        f"Delivery is complete for {places} on "
+        f"{primary.date:%b %d} ({run.meals_delivered or ''} "
+        "meals). The Signup is waiting for pictures/details.",
+        actor=actor, shelters=[g.shelter for g in grouped],
+        reference_type="delivery_run", reference_id=primary.id,
+        dedupe_prefix=f"delivery_completed_org:{primary.id}")
+    from . import feed
+
+    feed.emit_delivered(run, actor=actor)
     return run
 
 
 def send_due_reminders(today=None):
     """1-month and 1-week reminders for accepted offers. Returns count sent.
 
-    Run daily from cron / a management command in production.
+    Only the nearest window fires (issue #139): a family joining
+    within 7 days gets the 1-week reminder only, never both at
+    once; the 1-month window is 8-30 days out. Run daily from
+    cron / a management command in production.
     """
     today = today or timezone.localdate()
     sent = 0
@@ -742,24 +910,9 @@ def send_due_reminders(today=None):
         "shift", "shift__shelter", "family")
     for offer in offers:
         days = (offer.shift.date - today).days
-        if days <= 30 and offer.reminder_1month_sent_at is None:
-            log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1MONTH_TEMPLATE,
-                           f"Reminder: your family cooks for {offer.shift.shelter.name} "
-                           f"on Sunday {offer.shift.date:%b %d} (about a month away). "
-                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}."
-                           + group_summary_text(offer.shift) + " "
-                           "Need a substitute? Reply and we will help.",
-                           reference_id=offer.id,
-                           program=offer.shift.shelter.program,
-                           template_kind="reminder_1month",
-                           shift=offer.shift)
-            # Policy-blocked (opted out / unknown opt-in): not sent,
-            # not marked — a later re-opt-in still gets the reminder.
-            if log is not None and log.status != "blocked":
-                offer.reminder_1month_sent_at = timezone.now()
-                offer.save(update_fields=["reminder_1month_sent_at", "updated_at"])
-                sent += 1
-        if days <= 7 and offer.reminder_1week_sent_at is None:
+        if days <= 7:
+            if offer.reminder_1week_sent_at is not None:
+                continue
             log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1WEEK_TEMPLATE,
                            f"Reminder: your family cooks for {offer.shift.shelter.name} "
                            f"this Signup {offer.shift.date:%b %d}. "
@@ -769,10 +922,30 @@ def send_due_reminders(today=None):
                            reference_id=offer.id,
                            program=offer.shift.shelter.program,
                            template_kind="reminder_1week",
-                           shift=offer.shift)
-            if log is not None and log.status != "blocked":
+                           shift=offer.shift,
+                           dedupe_key=f"reminder_1week:{offer.id}")
+            # WhatsApp-blocked: inbox landed once (deduped), but
+            # do not mark sent — a later re-opt-in still gets the
+            # WhatsApp reminder inside the window.
+            if log is not None and log.status not in ("blocked", "failed"):
                 offer.reminder_1week_sent_at = timezone.now()
                 offer.save(update_fields=["reminder_1week_sent_at", "updated_at"])
+                sent += 1
+        elif days <= 30 and offer.reminder_1month_sent_at is None:
+            log = _notify_family(offer.family, settings.WHATSAPP_REMINDER_1MONTH_TEMPLATE,
+                           f"Reminder: your family cooks for {offer.shift.shelter.name} "
+                           f"on Sunday {offer.shift.date:%b %d}. "
+                           f"Menu: {', '.join(m.name for m in offer.shift.menu_items.all()) or 'to be chosen'}."
+                           + group_summary_text(offer.shift) + " "
+                           "Need a substitute? Reply and we will help.",
+                           reference_id=offer.id,
+                           program=offer.shift.shelter.program,
+                           template_kind="reminder_1month",
+                           shift=offer.shift,
+                           dedupe_key=f"reminder_1month:{offer.id}")
+            if log is not None and log.status not in ("blocked", "failed"):
+                offer.reminder_1month_sent_at = timezone.now()
+                offer.save(update_fields=["reminder_1month_sent_at", "updated_at"])
                 sent += 1
     return sent
 
@@ -789,6 +962,13 @@ def request_replacement(offer, note=""):
                     ReplacementRequest.Status.CLAIMED],
         defaults={"offer": offer, "note": note or "",
                   "status": ReplacementRequest.Status.OPEN})
+    notify_organizers(
+        offer.shift.shelter.program,
+        f"{offer.family.name} needs a substitute for "
+        f"{offer.shift.shelter.name} on {offer.shift.date:%b %d}.",
+        shelters=[offer.shift.shelter],
+        reference_type="replacement_request", reference_id=req.id,
+        dedupe_prefix=f"substitute_requested:{req.id}")
     return req
 
 
@@ -829,56 +1009,98 @@ def _blocked_log(family, template, body, phone, reason, reference_id,
 
 def _notify_family(family, template, body, reference_id="", program=None,
                    template_kind=None, shift=None, party=None,
-                   reference_type="shift_offer"):
-    """Business-initiated shift message, policy-checked.
+                   reference_type="shift_offer", dedupe_key="",
+                   whatsapp_block_reason=""):
+    """One family notice through the central dispatch.
 
-    Opt-in enforcement (communications/optin.py): opted-out always
-    blocked; unknown blocked; attested blocked under a program's
-    confirmation_required strictness. Blocked attempts are logged
-    (status=blocked) for supervisor visibility and nothing is sent.
-    The first message to a non-user volunteer is preceded once by an
-    introduction (program name, why, STOP). Minors never receive
-    WhatsApp directly — routed to the adult primary contact.
-    Returns the NotificationLog (sent or blocked) or None.
+    Inbox+push always land for the adult contact (WhatsApp-off
+    never silences the app); WhatsApp sends only when the central
+    eligibility check passes (adult, not STOP/opted-out/blocked/
+    555, opt-in policy, configured template). The first WhatsApp
+    to a non-user volunteer is preceded once by an introduction.
+    Minors never receive either channel: routed to the adult
+    contact, or inbox-only to an adult login with no phone.
+    Returns the NotificationLog (sent/dev/blocked/failed).
     """
     from apps.communications.optin import (
         adult_contact,
-        can_send_business_message,
-        is_manual_only,
+        get_opt_in,
         welcome_body,
     )
+    from apps.communications.providers import (
+        template_param_text,
+        whatsapp_eligibility,
+    )
+    from apps.communications.resolution import resolve_template
 
     if program is None:
         if shift is not None:
             program = shift.shelter.program
         elif party is not None:
-            program = party.program
+            program = party.program or (
+                party.shift.shelter.program if party.shift_id else None)
         else:
             membership = family.program_memberships.filter(
                 status="active").select_related("program").first()
             program = membership.program if membership else None
+    if shift is not None:
+        shift = primary_of(shift)
+    elif party is not None and party.shift_id:
+        shift = primary_of(party.shift)
     member, minor_only = adult_contact(family)
     if member is None:
-        if minor_only is not None:
-            return _blocked_log(family, template, body, minor_only.phone,
-                                "minor_no_adult_contact", reference_id,
-                                program, reference_type=reference_type)
-        return None
-    # Auto-scheduling opt-out (manual-only): no offer messages, but
-    # confirmations/reminders for shifts they chose still go out.
-    if template_kind == "offer" and is_manual_only(program, family):
-        return _blocked_log(family, template, body, member.phone,
-                            "auto_scheduling_opt_out", reference_id,
-                            program, reference_type=reference_type)
-    allowed, reason, record = can_send_business_message(
-        program, family, phone=member.phone)
-    if not allowed:
-        return _blocked_log(family, template, body, member.phone, reason,
-                            reference_id, program,
-                            reference_type=reference_type)
-    # First business message to a non-user volunteer: introduction
-    # first (once, tracked on the opt-in record).
-    if record is not None and record.intro_sent_at is None and \
+        # Adult login without a phone still gets inbox+push.
+        adult_login = next(
+            (m for m in family.members.all()
+             if m.user_id and not m.is_minor
+             and m.relationship != "child"), None)
+        if adult_login is not None:
+            from apps.communications.app_notifications import _deep_link
+
+            return send_whatsapp(
+                "", template, body=body, user=adult_login.user,
+                reference_type=reference_type,
+                reference_id=reference_id, program=program,
+                template_kind=template_kind, family=family,
+                dedupe_key=dedupe_key,
+                whatsapp_block_reason="no_adult_phone",
+                deep_link=_deep_link(
+                    template_kind or "", reference_type, reference_id,
+                    shift_id=shift.id if shift is not None else None))
+        return _blocked_log(
+            family, template or template_kind or "", body,
+            minor_only.phone if minor_only else "",
+            "minor_no_adult_contact" if minor_only
+            else "no_adult_contact",
+            reference_id, program, reference_type=reference_type)
+    # Invite fallback: signup_invite template not configured yet ->
+    # WhatsApp uses the approved offer template (3 params, accept/
+    # decline buttons); the inbox keeps all three invite actions.
+    whatsapp_kind = template_kind
+    inbox_actions = None
+    if template_kind == "signup_invite" and not resolve_template(
+            program, "signup_invite", fallback=""):
+        whatsapp_kind = "offer"
+        template = resolve_template(
+            program, "offer",
+            fallback=settings.WHATSAPP_OFFER_TEMPLATE)
+        inbox_actions = [
+            {"kind": "signup_invite", "action": action,
+             "label": label,
+             "payload": button_payload(
+                 "signup_invite", action, reference_id)}
+            for action, label in (
+                ("accept", "Yes, we can serve"),
+                ("other_date", "Other date"),
+                ("skip", "Skip"))]
+    eligible, _reason, _resolved = whatsapp_eligibility(
+        member.phone, template_kind=template_kind, program=program,
+        template=template, user=member.user, family=family,
+        reference_type=reference_type, whatsapp_kind=whatsapp_kind,
+        whatsapp_block_reason=whatsapp_block_reason)
+    record = get_opt_in(program, family) if program else None
+    if eligible and record is not None \
+            and record.intro_sent_at is None and \
             not family.members.filter(user__isnull=False).exists():
         intro = send_whatsapp(
             member.phone, settings.WHATSAPP_INTRO_TEMPLATE,
@@ -888,77 +1110,279 @@ def _notify_family(family, template, body, reference_id="", program=None,
                          button_payload("intro", a, family.id)
                          for a in ("yes", "manual", "leave")]},
             user=member.user, reference_type="program_intro",
-            reference_id=record.id, program=program, template_kind="intro")
+            reference_id=record.id, program=program,
+            template_kind="intro", family=family)
         if intro.status in ("sent", "dev"):
             record.intro_sent_at = timezone.now()
             record.save(update_fields=["intro_sent_at", "updated_at"])
-    # Phone-only volunteers (no login account) get a secure action
-    # link in the WhatsApp message: invite card, photo upload, and
-    # join-request approval without the app. Generated at send time;
-    # the console provider logs it in dev like any message body.
-    if shift is not None:
-        shift = primary_of(shift)
-    if shift is not None or party is not None:
+    # Secure action link only rides an actual WhatsApp to a
+    # phone-only family; the inbox body is URL-stripped anyway.
+    if eligible and (shift is not None or party is not None):
         from .action_links import create_action_link, family_has_login
 
         if not family_has_login(family):
-            if party is None and shift is not None:
-                party = primary_of(shift).parties.order_by(
+            link_party = party
+            if link_party is None and shift is not None:
+                link_party = shift.parties.order_by(
                     "created_at").first()
-                if party is not None and party.host_family_id != family.id:
-                    party = None
+                if link_party is not None and \
+                        link_party.host_family_id != family.id:
+                    link_party = None
             _, _, url = create_action_link(
-                family, party=party, shift=shift, program=program)
+                family, party=link_party, shift=shift, program=program)
             body = (f"{body}\n\nNo app needed — your secure link to "
                     f"view the invite card, upload pictures, and "
                     f"approve join requests: {url}")
-    # Sends from the shift program's own WhatsApp account when
-    # configured; env account is the fallback (resolution.py).
     payload = {}
+    places = (", ".join(g.shelter.name for g in grouped_shifts(shift))
+              if shift is not None else "your Signup")
+    date_text = (f"Sunday, {shift.date:%B %d}" if shift is not None
+                 else f"Sunday, {party.date:%B %d}" if party is not None
+                 else "your Signup date")
     if template_kind == "signup_invite" and shift is not None:
-        # signup_invite template params: name, shelters, date, meals.
-        # Fallback offer template takes the first three; extra params
-        # are trimmed by template name below.
-        places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
-        if template == getattr(settings, "WHATSAPP_SIGNUP_INVITE_TEMPLATE", "") \
-                and template:
+        if whatsapp_kind == "signup_invite":
             payload["template_params"] = [
-                first_name(member.name), places,
-                f"Sunday, {shift.date:%B %d}",
-                str(group_total_meals(shift))]
-        else:
+                first_name(member.name),
+                str(group_total_meals(shift)), places, date_text,
+                signup_invite_elapsed_service_phrase(program, family)]
+        else:  # offer fallback arity
             payload["template_params"] = [
-                first_name(member.name), places,
-                f"Sunday, {shift.date:%B %d}"]
-    elif template_kind in ("offer", "confirmed", "reminder_1month",
-                         "reminder_1week", "replacement",
-                         "service_completed") and shift is not None:
-        places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
+                first_name(member.name), places, date_text]
+    elif template_kind == "signup_update":
         payload["template_params"] = [
-            first_name(member.name), places,
-            f"Sunday, {shift.date:%B %d}"]
+            first_name(member.name), places, date_text,
+            template_param_text(body)]
+    elif template_kind == "signup_pics_needed":
+        payload["template_params"] = [
+            first_name(member.name), places, date_text]
+    elif template_kind in ("offer", "confirmed", "reminder_1month",
+                           "reminder_1week", "replacement",
+                           "service_completed") and shift is not None:
+        payload["template_params"] = [
+            first_name(member.name), places, date_text]
     elif template_kind == "party_join" and party is not None:
         payload["template_params"] = [
             first_name(member.name),
             "your request was not accepted" if "not accepted" in body
             else "your request was accepted",
             f"Sunday, {party.date:%B %d}",
-            party.shift.shelter.name if party.shift else "the cooking group"]
-    actions = {
+            party.shift.shelter.name if party.shift
+            else "the cooking group"]
+    wa_actions = {
         "offer": ("accept", "decline"),
-        "signup_invite": ("accept", "other_date", "skip"),
         "reminder_1month": ("confirm", "substitute"),
         "reminder_1week": ("confirm", "substitute"),
         "replacement": ("cover", "decline"),
-    }.get(template_kind or "")
-    if actions:
+    }.get(whatsapp_kind or "")
+    if wa_actions:
         payload["button_payloads"] = [
-            button_payload(template_kind, a, reference_id)
-            for a in actions]
-    return send_whatsapp(member.phone, template, body=body, payload=payload,
-                         user=member.user, reference_type=reference_type,
-                         reference_id=reference_id, program=program,
-                         template_kind=template_kind)
+            button_payload(whatsapp_kind, a, reference_id)
+            for a in wa_actions]
+    from apps.communications.app_notifications import _deep_link
+
+    return send_whatsapp(
+        member.phone, template, body=body, payload=payload,
+        user=member.user, reference_type=reference_type,
+        reference_id=reference_id, program=program,
+        template_kind=template_kind, family=family,
+        dedupe_key=dedupe_key, inbox_actions=inbox_actions,
+        whatsapp_kind=whatsapp_kind,
+        whatsapp_block_reason=whatsapp_block_reason,
+        deep_link=_deep_link(
+            template_kind or "", reference_type, reference_id,
+            shift_id=shift.id if shift is not None else None))
+
+
+def notify_family(family, body, program=None, reference_id="",
+                  shift=None, party=None, reference_type="shift_offer",
+                  dedupe_key=""):
+    """Generic Signup update to one family (signup_update template,
+    config-gated; inbox+push until Meta approves it). Never the
+    sunday_confirmed template: a cancellation is not a confirmation."""
+    return _notify_family(
+        family, "", body, reference_id=reference_id, program=program,
+        template_kind="signup_update", shift=shift, party=party,
+        reference_type=reference_type, dedupe_key=dedupe_key)
+
+
+def _actor_family_id(actor):
+    if actor is None:
+        return None
+    from apps.core.permissions import get_user_family
+
+    fam = get_user_family(actor)
+    return fam.id if fam else None
+
+
+def notify_team_families(shift, body, actor=None, exclude_family_ids=(),
+                         reference_type="shift", dedupe_prefix=""):
+    """Signup update to every accepted team family except the
+    actor's family (and explicit exclusions), deduped per family
+    when dedupe_prefix is given. Best-effort; returns count."""
+    primary = primary_of(shift)
+    excluded = {str(x) for x in exclude_family_ids if x}
+    actor_fam = _actor_family_id(actor)
+    if actor_fam:
+        excluded.add(str(actor_fam))
+    sent = 0
+    seen = set()
+    for fam in team_families(primary):
+        if str(fam.id) in excluded or fam.id in seen:
+            continue
+        seen.add(fam.id)
+        try:
+            notify_family(
+                fam, body, program=primary.shelter.program,
+                reference_id=primary.id, shift=primary,
+                reference_type=reference_type,
+                dedupe_key=(f"{dedupe_prefix}:{fam.id}"
+                            if dedupe_prefix else ""))
+            sent += 1
+        except Exception:
+            logger.exception("team notification failed")
+    return sent
+
+
+def organizer_recipients(program, shelters=()):
+    """Program supervisors + shelter coordinators, deduped by user."""
+    from apps.programs.models import ProgramSupervisor
+    from apps.shelters.models import CoordinatorAssignment
+
+    users = {}
+    if program is not None:
+        for row in ProgramSupervisor.objects.filter(
+                program=program, is_active=True).select_related("user"):
+            users[row.user_id] = row.user
+    shelter_ids = [s.id for s in shelters if s is not None]
+    if shelter_ids:
+        for row in CoordinatorAssignment.objects.filter(
+                shelter_id__in=shelter_ids,
+                is_active=True).select_related("user"):
+            users[row.user_id] = row.user
+    return list(users.values())
+
+
+def notify_organizers(program, body, actor=None, shelters=(),
+                      reference_type="organizer_alert",
+                      reference_id="", dedupe_prefix="",
+                      shift=None, section=None):
+    """Organizer alert: inbox+push always, WhatsApp only when the
+    organizer_alert template is configured and the organizer is
+    eligible. Actor excluded, recipients deduped. Returns count."""
+    from apps.communications.app_notifications import _deep_link
+    from apps.communications.providers import template_param_text
+
+    sent = 0
+    for user in organizer_recipients(program, shelters):
+        if actor is not None and user.id == actor.id:
+            continue
+        try:
+            send_whatsapp(
+                user.phone or "", "", body=body,
+                payload={"template_params": [
+                    first_name(getattr(user, "name", "")),
+                    template_param_text(body)]},
+                user=user, reference_type=reference_type,
+                reference_id=reference_id, program=program,
+                template_kind="organizer_alert",
+                dedupe_key=(f"{dedupe_prefix}:{user.id}"
+                            if dedupe_prefix else ""),
+                deep_link=_deep_link(
+                    "organizer_alert", reference_type, reference_id,
+                    shift_id=(primary_of(shift).id
+                              if shift is not None else None),
+                    section=section))
+            sent += 1
+        except Exception:
+            logger.exception("organizer notification failed")
+    return sent
+
+def notify_menu_changed(shift, actor, summary):
+    """Menu decision/change -> team families except the actor's."""
+    primary = primary_of(shift)
+    return notify_team_families(
+        primary,
+        f"Menu update for {primary.shelter.name} on "
+        f"{primary.date:%b %d}: {summary} Open the app for the "
+        "menu and supplies list.",
+        actor=actor, reference_type="shift_menu")
+
+
+def notify_supply_changed(shift, actor, summary):
+    """Supply claim/release/brought/checkoff -> team except actor."""
+    primary = primary_of(shift)
+    return notify_team_families(
+        primary,
+        f"Supplies update for {primary.shelter.name} on "
+        f"{primary.date:%b %d}: {summary} Open the app for the "
+        "supplies list.",
+        actor=actor, reference_type="shift_supplies")
+
+
+def notify_photo_uploaded(shift, actor):
+    """First photo(s) of the day -> organizers + host (actor's
+    family excluded). Deduped per Signup per day so a batch of
+    uploads is one notice, not twenty."""
+    if shift is None:
+        return 0
+    primary = primary_of(shift)
+    day = timezone.localdate().isoformat()
+    sent = notify_organizers(
+        primary.shelter.program,
+        f"Pictures were uploaded for {primary.shelter.name} on "
+        f"{primary.date:%b %d}. Open the app to review them for "
+        "the thank-you post.",
+        actor=actor, shelters=[primary.shelter],
+        reference_type="shift_photo", reference_id=primary.id,
+        dedupe_prefix=f"photo_uploaded_org:{primary.id}:{day}")
+    cook = slot_family(primary, "cook")
+    if cook is not None and _actor_family_id(actor) != cook.id:
+        notify_family(
+            cook,
+            f"Pictures were uploaded for your Signup at "
+            f"{primary.shelter.name} on {primary.date:%b %d}. "
+            "Open the app to confirm the details for the "
+            "thank-you post.",
+            program=primary.shelter.program,
+            reference_id=primary.id, shift=primary,
+            reference_type="shift_photo",
+            dedupe_key=f"photo_uploaded_host:{primary.id}:{day}")
+        sent += 1
+    return sent
+
+
+def notify_delivery_status(run, actor, status):
+    """Delivery status change (cooking/en route/confirmed/
+    cancelled) -> team except actor, organizers on cancel.
+    Delivered is handled by complete_delivery."""
+    primary = primary_of(run.shift)
+    labels = {
+        "cooking": "Cooking has started",
+        "en_route": "The delivery is on its way",
+        "confirmed": "The shelter confirmed the delivery",
+        "cancelled": "The delivery was cancelled",
+        "planned": "The delivery is planned",
+    }
+    label = labels.get(status)
+    if label is None:
+        return 0
+    sent = notify_team_families(
+        primary,
+        f"{label} for {primary.shelter.name} on "
+        f"{primary.date:%b %d}.",
+        actor=actor, reference_type="delivery_run",
+        dedupe_prefix=f"delivery_status:{primary.id}:{status}:"
+                      f"{timezone.localdate().isoformat()}")
+    if status == "cancelled":
+        sent += notify_organizers(
+            primary.shelter.program,
+            f"The delivery for {primary.shelter.name} on "
+            f"{primary.date:%b %d} was cancelled. Please check "
+            "the Signup in the app.",
+            actor=actor, shelters=[primary.shelter],
+            reference_type="delivery_run", reference_id=primary.id,
+            dedupe_prefix=f"delivery_cancelled_org:{primary.id}")
+    return sent
 
 
 # --- Assignment core: cook / delivery slots ---------------------------
@@ -1135,11 +1559,15 @@ def invite_expires_at(shift, offered_at=None):
 
 
 def create_invite(shift, family, role=ShiftOffer.Role.COOK_DELIVERY,
-                  source=ShiftOffer.Source.AUTO, invited_by=None):
+                  source=ShiftOffer.Source.AUTO, invited_by=None,
+                  override_terminal=False):
     """Create a pending invite, enforcing never-re-invite and one
-    live invite per family + Signup. Returns None if blocked."""
+    live invite per family + Signup. Returns None if blocked.
+    override_terminal is organizer-only explicit lookup/add of a
+    family whose earlier invite declined/expired (Kamal Dec 28);
+    auto invites never override."""
     primary = primary_of(shift)
-    if has_terminal_invite(family, primary):
+    if not override_terminal and has_terminal_invite(family, primary):
         return None
     if ShiftOffer.objects.filter(
             shift__in=grouped_shifts(primary), family=family,
@@ -1153,7 +1581,8 @@ def create_invite(shift, family, role=ShiftOffer.Role.COOK_DELIVERY,
 
 # --- Invite engine Phase 2: eligibility, candidates, sending -------
 
-def invite_ineligibility_reason(shift, family, auto=False, today=None):
+def invite_ineligibility_reason(shift, family, auto=False, today=None,
+                                override_terminal=False):
     """Why `family` cannot be invited to this Signup, or "" if it can.
 
     Shared by organizer invites, auto top-up and organizer
@@ -1182,10 +1611,10 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None):
             family=family, shelter_id__in=shelter_ids,
             is_active=True, eligible=False).exists():
         return "ineligible_shelter"
-    # Shelter match (Phase 5, auto + organizer): picks win, else
-    # closest shelter by coarse home ZIP, else legacy main, else
-    # unrestricted. Grouped Signup matches if any grouped shelter
-    # is in the serve set.
+    # Shelter match (Phase 5, auto + organizer): mapped picks win,
+    # else closest shelter by coarse home ZIP plus its 10-mile
+    # neighbors, else unrestricted. Grouped Signup matches if any
+    # grouped shelter is in the serve set.
     from apps.shelters.closest import serve_shelter_ids
 
     serve_ids = serve_shelter_ids(program, family)
@@ -1223,7 +1652,7 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None):
             user__isnull=False).exists():
         return {"opt_in_unknown": "unknown",
                 "opted_out": "opted_out"}.get(wa_reason, wa_reason)
-    if has_terminal_invite(family, primary):
+    if not override_terminal and has_terminal_invite(family, primary):
         return "terminal_invite"
     if ShiftOffer.objects.filter(
             shift__in=grouped, family=family,
@@ -1240,18 +1669,50 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None):
     return ""
 
 
+def test_family_ids(families):
+    """Ids of test/fictional families among `families`: flagged
+    is_demo, or holding only fictional phone numbers (555-01XX /
+    seed 555-010-xxxx, which can never belong to a real person).
+    A family with any real number, or no number at all, is not
+    excluded -- no guessing from names."""
+    from apps.core.utils import is_fictional_phone
+    from apps.families.models import FamilyMember
+
+    families = list(families)
+    phones = {}
+    for family_id, phone in (FamilyMember.objects
+                             .filter(family_id__in=[f.id for f in families])
+                             .exclude(phone="")
+                             .values_list("family_id", "phone")):
+        phones.setdefault(family_id, []).append(phone)
+    return {fam.id for fam in families
+            if fam.is_demo
+            or (phones.get(fam.id)
+                and all(is_fictional_phone(p)
+                        for p in phones[fam.id]))}
+
+
 def invite_candidates(shift, auto=False, today=None):
     """Eligible families for this Signup, stale-first (never served
     first, then days since last Signup descending). Each row:
     {family, days_since_last_signup, never_served,
-    services_last_12m, last_served, auto_on}."""
+    services_last_12m, last_served, auto_on}.
+
+    Test/fictional families (is_demo, or only fictional 555
+    numbers) never appear here, so suggestions, next auto
+    candidates and the daily auto top-up all skip them. An
+    organizer who explicitly looks a family up can still invite
+    it by id; only the candidate pool excludes them."""
     from apps.communications.optin import is_auto_scheduling_enabled
 
     primary = primary_of(shift)
     ranked = rank_families(shelter=primary.shelter, today=today)
+    test_ids = test_family_ids([row["family"] for row in ranked])
     out = []
     for row in ranked:
         fam = row["family"]
+        if fam.id in test_ids:
+            continue
         if invite_ineligibility_reason(primary, fam, auto=auto,
                                        today=today):
             continue
@@ -1267,60 +1728,19 @@ def invite_candidates(shift, auto=False, today=None):
     return out
 
 
-def _inbox_invite(offer, body):
-    """Push + in-app inbox copy of an invite when WhatsApp cannot
-    carry it (template not approved yet is handled by the fallback
-    template; this covers WhatsApp opt-out/unknown). Home pending
-    invites already surface the same invite. Never raises."""
-    try:
-        from apps.communications.app_notifications import send_push
-        from apps.communications.models import AppNotification
-        from apps.communications.optin import adult_contact
-        from apps.communications.providers import button_payload
-
-        member, _minor = adult_contact(offer.family)
-        if member is None:
-            return None
-        notification = AppNotification.objects.create(
-            recipient_user=member.user,
-            recipient_phone=member.phone or "",
-            family=offer.family,
-            program=offer.shift.shelter.program,
-            kind="signup_invite",
-            title="A Signup is available for your family",
-            body=body,
-            actions=[
-                {"kind": "signup_invite", "action": action,
-                 "label": label,
-                 "payload": button_payload(
-                     "signup_invite", action, offer.id)}
-                for action, label in (
-                    ("accept", "Yes, we can serve"),
-                    ("other_date", "Other date"),
-                    ("skip", "Skip"))],
-            deep_link={"route": "signups",
-                       "params": {"filter": "needs"}},
-            reference_type="shift_offer",
-            reference_id=str(offer.id))
-        send_push(notification)
-        return notification
-    except Exception:
-        logger.exception("inbox invite fallback failed")
-        return None
-
-
 def send_invite_notification(offer, reminder=False):
-    """WhatsApp + push + Home for one pending invite.
+    """Inbox+push always; WhatsApp when eligible.
 
-    Uses the `signup_invite` Utility template (date, shelters,
-    meals; Accept / Other date / Skip) only when it is configured
-    (WHATSAPP_SIGNUP_INVITE_TEMPLATE / per-program template name,
-    set once Meta approves it). Until then falls back to the
-    existing approved offer template + inbox mirror, and to an
-    inbox+push copy when WhatsApp itself is blocked (opted out /
-    unknown). Never sends to a blocked/minor-only family: invites
-    are not created for them in the first place.
+    Uses the `signup_invite` template (name, meals, shelters,
+    date, elapsed-service phrase; static Open Annalakshmi URL
+    button) only when configured (set once Meta approves it as
+    Utility). Until then WhatsApp falls back
+    to the approved offer template with offer arity/buttons,
+    while the inbox keeps all three invite actions. WhatsApp
+    opt-out/unknown/manual-only blocks only the WhatsApp leg.
+    Deduped per invite + reminder round.
     """
+    from apps.communications.optin import is_manual_only
     from apps.communications.resolution import resolve_template
 
     shift = primary_of(offer.shift)
@@ -1335,28 +1755,21 @@ def send_invite_notification(offer, reminder=False):
         f"or delivery, choose another date, or skip. "
         f"This invite expires in 3 days.")
     template = resolve_template(program, "signup_invite", fallback="")
-    if not template:
-        template = resolve_template(
-            program, "offer",
-            fallback=settings.WHATSAPP_OFFER_TEMPLATE)
-    from apps.communications.optin import is_manual_only
-
+    block = ""
     if offer.source == ShiftOffer.Source.AUTO and \
             is_manual_only(program, offer.family):
-        # Auto turned off after the invite: no WhatsApp auto
-        # message; inbox/Home copy only.
-        _inbox_invite(offer, body)
-        return None
-    log = _notify_family(
+        block = "auto_scheduling_opt_out"
+    round_key = (f"reminder{offer.reminders_sent or 0}"
+                 if reminder else "initial")
+    return _notify_family(
         offer.family, template, body, reference_id=offer.id,
-        program=program, template_kind="signup_invite", shift=shift)
-    if log is None or getattr(log, "status", "") == "blocked":
-        _inbox_invite(offer, body)
-    return log
-
+        program=program, template_kind="signup_invite", shift=shift,
+        dedupe_key=f"signup_invite:{offer.id}:{round_key}",
+        whatsapp_block_reason=block)
 
 def invite_families(shift, families, source, invited_by=None,
-                    role=ShiftOffer.Role.COOK_DELIVERY, today=None):
+                    role=ShiftOffer.Role.COOK_DELIVERY, today=None,
+                    override_terminal=False):
     """Create + send invites for eligible families only.
     Returns (created_offers, skipped[{family_id, reason}])."""
     primary = primary_of(shift)
@@ -1364,11 +1777,18 @@ def invite_families(shift, families, source, invited_by=None,
     for family in families:
         reason = invite_ineligibility_reason(
             primary, family,
-            auto=(source == ShiftOffer.Source.AUTO), today=today)
+            auto=(source == ShiftOffer.Source.AUTO), today=today,
+            override_terminal=bool(
+                override_terminal
+                and source == ShiftOffer.Source.ORGANIZER))
         offer = None
         if not reason:
-            offer = create_invite(primary, family, role=role,
-                                  source=source, invited_by=invited_by)
+            offer = create_invite(
+                primary, family, role=role, source=source,
+                invited_by=invited_by,
+                override_terminal=bool(
+                    override_terminal
+                    and source == ShiftOffer.Source.ORGANIZER))
             if offer is None:
                 reason = "already_invited_or_team"
         if offer is None:
@@ -1389,6 +1809,40 @@ def pending_invite_count(shift):
     return ShiftOffer.objects.filter(
         shift__in=grouped_shifts(primary),
         status=ShiftOffer.Status.OFFERED).count()
+
+
+def remind_pending_invites(shift, now=None):
+    """Organizer 'remind all pending' for one Signup. Same-day
+    guard: a family invited or reminded today is skipped, so the
+    button cannot spam. Returns (sent, skipped)."""
+    primary = primary_of(shift)
+    now = now or timezone.now()
+    sent = skipped = 0
+    pending = (ShiftOffer.objects.filter(
+        shift__in=grouped_shifts(primary),
+        status=ShiftOffer.Status.OFFERED)
+        .select_related("shift", "shift__shelter", "family")
+        .order_by("offered_at"))
+    for offer in pending:
+        if offer_expires_at(offer) <= now:
+            skipped += 1
+            continue
+        last_touch = offer.last_offer_reminder_at or offer.offered_at
+        if last_touch and timezone.localtime(last_touch).date() \
+                == timezone.localtime(now).date():
+            skipped += 1
+            continue
+        try:
+            send_invite_notification(offer, reminder=True)
+        except Exception:
+            skipped += 1
+            continue
+        offer.last_offer_reminder_at = now
+        offer.reminders_sent = (offer.reminders_sent or 0) + 1
+        offer.save(update_fields=["last_offer_reminder_at",
+                                  "reminders_sent", "updated_at"])
+        sent += 1
+    return sent, skipped
 
 
 def top_up_auto_invites(shift, today=None, dry_run=False):
@@ -1729,36 +2183,20 @@ def _notify_organizers_unlinked(primary, unlinked, host, meals_removed,
                                 previous_total, new_total, actor=None,
                                 promoted=None):
     """Tell the program's organizers a removed shelter needs a family
-    again: program supervisors + coordinators of the removed, primary
-    and (when the primary itself was removed) promoted shelters,
-    deduped, never the actor, suppressed numbers skipped. Best-effort
-    (a failed send never undoes the removal); returns how many
-    organizers were messaged."""
-    from apps.communications.optin import is_suppressed
-    from apps.programs.models import ProgramSupervisor
-    from apps.shelters.models import CoordinatorAssignment
-
+    again (organizer_alert: inbox+push, WhatsApp when configured),
+    deduped, never the actor. Returns how many were notified."""
     program = primary.shelter.program
-    recipients = {}
-    for supervision in ProgramSupervisor.objects.filter(
-            program=program, is_active=True).select_related("user"):
-        recipients[supervision.user_id] = supervision.user
-    shelter_ids = {unlinked.shelter_id, primary.shelter_id}
+    shelters = [unlinked.shelter, primary.shelter]
     if promoted is not None:
-        shelter_ids.add(promoted.shelter_id)
-    for assignment in CoordinatorAssignment.objects.filter(
-            shelter_id__in=shelter_ids,
-            is_active=True).select_related("user"):
-        recipients[assignment.user_id] = assignment.user
+        shelters.append(promoted.shelter)
     host_name = host.name if host else "The host family"
     if promoted is not None:
         body = (
             f"Update: {host_name} removed {unlinked.shelter.name} "
-            f"({meals_removed} meals), the main shelter, from the "
-            f"grouped Signup on {primary.date:%b %d}, so "
-            f"{unlinked.shelter.name} now needs a family. "
-            f"{promoted.shelter.name} is now the main shelter for "
-            f"the remaining grouped Signup. The grouped total drops "
+            f"({meals_removed} meals) from the grouped Signup on "
+            f"{primary.date:%b %d}, so {unlinked.shelter.name} now "
+            f"needs a family. The remaining shelters stay grouped "
+            f"together on one Signup. The grouped total drops "
             f"from {previous_total} to {new_total} meals; the rest "
             f"of the Signup is unchanged.")
     else:
@@ -1769,23 +2207,9 @@ def _notify_organizers_unlinked(primary, unlinked, host, meals_removed,
             f"{unlinked.shelter.name} now needs a family. The grouped "
             f"total drops from {previous_total} to {new_total} meals; "
             f"the rest of the Signup is unchanged.")
-    notified = 0
-    for user in recipients.values():
-        if actor is not None and user.id == actor.id:
-            continue
-        if not user.phone or is_suppressed(user.phone, program):
-            continue
-        try:
-            send_whatsapp(
-                user.phone, settings.WHATSAPP_CONFIRMED_TEMPLATE,
-                body=body, user=user, reference_type="shift_unlinked",
-                reference_id=unlinked.id, program=program,
-                template_kind="confirmed")
-            notified += 1
-        except Exception:  # notification must never break the unlink
-            continue
-    return notified
-
+    return notify_organizers(
+        program, body, actor=actor, shelters=shelters,
+        reference_type="shift_unlinked", reference_id=unlinked.id)
 
 @transaction.atomic
 def unlink_linked_shift(shift, actor=None, note=""):
@@ -1871,13 +2295,13 @@ def unlink_linked_shift(shift, actor=None, note=""):
                 not was_primary
                 and (host is None or offer.family_id != host.id)):
             _notify_family(
-                offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                offer.family, "",
                 f"Update: {shift.shelter.name} on {shift.date:%b %d} "
                 f"was unlinked from the grouped Signup and now needs "
                 f"a family, so your family is no longer assigned to "
                 f"it. Thank you for being willing to serve.",
                 reference_id=shift.id, program=primary.shelter.program,
-                template_kind="confirmed", shift=shift,
+                template_kind="signup_update", shift=shift,
                 reference_type="shift_unlinked")
     shift.replacement_requests.filter(status__in=[
         ReplacementRequest.Status.OPEN,
@@ -1919,10 +2343,10 @@ def unlink_linked_shift(shift, actor=None, note=""):
     shift.status = Shift.Status.OPEN
     if was_primary:
         default_note = (
-            f"Removed as the main shelter from the grouped Signup "
-            f"({meals_removed} meals removed; "
-            f"{new_primary.shelter.name} is now the main shelter, "
-            f"new total {new_total}).")
+            f"Removed from the grouped Signup "
+            f"({meals_removed} meals removed; the remaining "
+            f"shelters stay grouped together, new total "
+            f"{new_total}).")
     else:
         default_note = (
             f"Unlinked from the grouped Signup at "
@@ -1949,10 +2373,9 @@ def unlink_linked_shift(shift, actor=None, note=""):
         if was_primary:
             host_body = (
                 f"Update: {shift.shelter.name} ({meals_removed} "
-                f"meals), the main shelter, was removed from your "
-                f"grouped Signup on {primary.date:%b %d}, so you now "
-                f"cook {new_total} meals in total and "
-                f"{new_primary.shelter.name} is now the main shelter. "
+                f"meals) was removed from your grouped Signup on "
+                f"{primary.date:%b %d}, so you now cook {new_total} "
+                f"meals in total for the remaining grouped shelters. "
                 f"{shift.shelter.name} will be offered to another "
                 f"family. Thank you for serving.")
         else:
@@ -1963,11 +2386,15 @@ def unlink_linked_shift(shift, actor=None, note=""):
                 f"meals in total. {shift.shelter.name} will be "
                 f"offered to another family. Thank you for serving.")
         _notify_family(
-            host, settings.WHATSAPP_CONFIRMED_TEMPLATE, host_body,
+            host, "", host_body,
             reference_id=new_primary.id,
             program=primary.shelter.program,
-            template_kind="confirmed", shift=new_primary,
+            template_kind="signup_update", shift=new_primary,
             reference_type="shift_unlinked")
+    from . import feed
+
+    feed.emit_shelter_unlinked(shift, new_primary, actor=actor,
+                               host=host)
     return {
         "unlinked_shift_id": str(shift.id),
         "unlinked_shelter_id": str(shift.shelter_id),
@@ -2173,14 +2600,14 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
             offer.save(update_fields=["shift", "expires_at", "updated_at"])
             if notify and offer.family_id != family.id:
                 _notify_family(
-                    offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                    offer.family, "",
                     f"Update: {candidate.shelter.name} on "
                     f"{candidate.date:%b %d} is now grouped with "
                     f"{primary.shelter.name}. Your invite is still "
                     "open; you can accept a role or skip.",
                     reference_id=offer.id,
                     program=primary.shelter.program,
-                    template_kind="confirmed", shift=primary)
+                    template_kind="signup_update", shift=primary)
         if cook is not None:
             cook_role = (ShiftOffer.Role.COOK_DELIVERY
                          if delivery is not None and delivery.id == cook.id
@@ -2200,11 +2627,15 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
     _propagate_status(primary)
     if notify:
         _notify_family(
-            family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+            family, "",
             "Nearby shelters grouped with your Signup:"
             + group_summary_text(primary),
             reference_id=primary.id, program=primary.shelter.program,
-            template_kind="confirmed", shift=primary)
+            template_kind="signup_update", shift=primary)
+    from . import feed
+
+    feed.emit_shelter_linked(primary, linked, family=family,
+                             actor=actor)
     return linked
 
 
@@ -2236,6 +2667,10 @@ def ensure_default_menu(primary):
         items = [by_name[n] for n in DEFAULT_MENU_NAMES if n in by_name]
     if items:
         primary.menu_items.set(items)
+        from . import feed
+
+        feed.emit_menu(primary, before_names=[],
+                       before_mode="in_app")
     return items
 
 
@@ -2440,12 +2875,12 @@ def _assign_family(shift, family, role, actor=None, notify=True,
             offer.save(update_fields=["status", "responded_at", "updated_at"])
         if notify:
             _notify_family(
-                offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                offer.family, "",
                 f"Update: your family is no longer assigned to cook/deliver "
                 f"for {shift.shelter.name} on {shift.date:%b %d}. "
                 f"Thank you for being willing to serve.",
                 reference_id=offer.id, program=shift.shelter.program,
-                template_kind="confirmed", shift=shift)
+                template_kind="signup_update", shift=shift)
     offer = ShiftOffer.objects.filter(
         shift=shift, family=family, role=role,
         status__in=[ShiftOffer.Status.OFFERED,
@@ -2488,6 +2923,41 @@ def _assign_family(shift, family, role, actor=None, notify=True,
 
 
 
+def _family_slots(primary, family):
+    slots = set()
+    for offer in accepted_offers(primary):
+        if offer.family_id != family.id:
+            continue
+        if offer.role == ShiftOffer.Role.CONTRIBUTOR:
+            slots.add("contributor")
+        for slot in SLOTS:
+            if role_covers(offer.role, slot):
+                slots.add(slot)
+    return slots
+
+
+def _emit_assignment_feed(primary, family, slots_before, actor=None):
+    """One joined card per newly covered slot (grouped mirrors in
+    _assign_family never emit). Retries cover no new slot: silent."""
+    from . import feed
+
+    slots_after = _family_slots(primary, family)
+    new = slots_after - slots_before
+    if "cook" in new:
+        role = (ShiftOffer.Role.COOK_DELIVERY
+                if "delivery" in slots_after
+                else ShiftOffer.Role.COOK)
+        feed.emit_joined(primary, family, role, actor=actor)
+    elif "delivery" in new:
+        feed.emit_joined(primary, family, ShiftOffer.Role.DELIVERY,
+                         actor=actor)
+    elif "contributor" in new and not slots_before:
+        feed.emit_joined(primary, family,
+                         ShiftOffer.Role.CONTRIBUTOR, actor=actor)
+    if "cook" in slots_after:
+        feed.maybe_emit_contributions_opened(primary, actor=actor)
+
+
 @transaction.atomic
 def assign_family(shift, family, role, actor=None, notify=True,
                   group_nearby=True, source=None):
@@ -2509,6 +2979,7 @@ def assign_family(shift, family, role, actor=None, notify=True,
     ensure_family_not_blocked(current.shelter.program, family)
     primary_before = primary_of(current)
     first_team_join = not accepted_offers(primary_before)
+    slots_before = _family_slots(primary_before, family)
     if role == ShiftOffer.Role.CONTRIBUTOR and current.is_linked:
         current = primary_of(current)
     if role == ShiftOffer.Role.DELIVERY and is_grouped(current):
@@ -2520,6 +2991,8 @@ def assign_family(shift, family, role, actor=None, notify=True,
                                    source=source)
         _sync_delivery_run(primary)
         _refresh_group(primary)
+        _emit_assignment_feed(primary, family, slots_before,
+                              actor=actor)
         return offer
     if role_covers(role, "cook") and is_grouped(current):
         cook = slot_family(current, "cook")
@@ -2533,6 +3006,8 @@ def assign_family(shift, family, role, actor=None, notify=True,
     if group_nearby and (first_team_join
                          or role == ShiftOffer.Role.COOK_DELIVERY):
         group_nearby_shifts(current, family, actor=actor, notify=notify)
+    _emit_assignment_feed(primary_of(current), family, slots_before,
+                          actor=actor)
     return offer
 
 
@@ -2585,49 +3060,42 @@ def confirm_self_signup(shift, family, role, actor=None, message="",
                 other.family,
                 f"Thank you for applying for {locked.shelter.name} "
                 f"on {locked.date:%b %d}; that slot is now filled.",
-                program=locked.shelter.program, reference_id=other.id)
-    _alert_organizers_signup(locked, family, role)
+                program=locked.shelter.program, reference_id=other.id,
+                shift=locked)
+    _alert_organizers_signup(locked, family, role, actor=actor)
+    notify_team_families(
+        locked,
+        f"{family.name} joined your Signup team "
+        f"({role.replace('_', ' + ')}) for {locked.shelter.name} "
+        f"on {locked.date:%b %d}.",
+        actor=actor, exclude_family_ids=[family.id],
+        reference_type="shift",
+        dedupe_prefix=f"team_joined:{locked.id}:{family.id}")
     return application
 
 
-def _alert_organizers_signup(shift, family, role):
-    """App-inbox alert to program supervisors + shelter
-    coordinators when a family instant-confirms (issue #87).
-    Inbox only: no WhatsApp to organizers. Never raises."""
+def _alert_organizers_signup(shift, family, role, actor=None):
+    """Organizer alert when a family instant-confirms: inbox+push,
+    WhatsApp when organizer_alert is configured. Actor excluded."""
     try:
-        from apps.communications.app_notifications import send_push
-        from apps.communications.models import AppNotification
-        from apps.programs.models import ProgramSupervisor
-        from apps.shelters.models import CoordinatorAssignment
-
-        users = {}
-        for row in ProgramSupervisor.objects.filter(
-                program=shift.shelter.program, is_active=True
-        ).select_related("user"):
-            users[row.user_id] = row.user
-        for row in CoordinatorAssignment.objects.filter(
-                shelter=shift.shelter).select_related("user"):
-            users[row.user_id] = row.user
-        body = (f"{family.name} signed up ({role.replace('_', ' + ')}) "
-                f"for {shift.shelter.name} on {shift.date:%b %d}. "
-                f"Confirmed automatically; unassign in the app if "
-                f"this needs to change.")
-        for user in users.values():
-            notification = AppNotification.objects.create(
-                recipient_user=user,
-                recipient_phone=getattr(user, "phone", "") or "",
-                program=shift.shelter.program,
-                kind="signup_confirmed",
-                title="New Signup confirmed",
-                body=body,
-                deep_link={"route": "signups",
-                           "params": {"filter": "mine"}},
-                reference_type="shift",
-                reference_id=str(shift.id))
-            send_push(notification)
+        notify_organizers(
+            shift.shelter.program,
+            f"{family.name} signed up ({role.replace('_', ' + ')}) "
+            f"for {shift.shelter.name} on {shift.date:%b %d}. "
+            "Confirmed automatically; unassign in the app if this "
+            "needs to change.",
+            actor=actor, shelters=[shift.shelter],
+            reference_type="shift", reference_id=shift.id,
+            dedupe_prefix=f"signup_confirmed:{shift.id}:{family.id}")
     except Exception:  # alert must never break the signup
         logger.exception("organizer signup alert failed")
 
+
+def _slot_reopened(shift, role):
+    if role == ShiftOffer.Role.CONTRIBUTOR:
+        return slot_open(shift, role)
+    return any(slot_family(shift, slot) is None
+               for slot in SLOTS if role_covers(role, slot))
 
 
 @transaction.atomic
@@ -2655,6 +3123,10 @@ def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
             affected += unassign_slot(
                 grouped, role, actor=actor, _in_group=True,
                 notify=notify and grouped.pk == primary.pk)
+        if affected and _slot_reopened(primary, role):
+            from . import feed
+
+            feed.emit_slot_reopened(primary, role, actor=actor)
         return affected
     if role_covers(role, "cook") and is_grouped(shift):
         detach_shift(shift)
@@ -2679,21 +3151,19 @@ def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
         affected.append(offer)
         if notify:
             _notify_family(
-                offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                offer.family, "",
                 f"Update: your family is no longer assigned for "
                 f"{shift.shelter.name} on {shift.date:%b %d}.",
                 reference_id=offer.id, program=shift.shelter.program,
-                template_kind="confirmed", shift=shift)
+                template_kind="signup_update", shift=shift)
     _sync_delivery_run(shift)
     _sync_party(shift)
     _sync_shift_status(shift)
+    if affected and not _in_group and _slot_reopened(shift, role):
+        from . import feed
+
+        feed.emit_slot_reopened(shift, role, actor=actor)
     return affected
-
-
-def notify_family(family, body, program=None, reference_id="", shift=None):
-    return _notify_family(family, settings.WHATSAPP_CONFIRMED_TEMPLATE, body,
-                   reference_id=reference_id, program=program,
-                   template_kind="confirmed", shift=shift)
 
 
 @transaction.atomic
@@ -2708,6 +3178,31 @@ def confirm_replacement(req, actor=None):
     if req.status != ReplacementRequest.Status.CLAIMED \
             or req.claimed_by_family_id is None:
         raise ValueError("Only a claimed replacement can be confirmed.")
+    if req.role == ShiftOffer.Role.CONTRIBUTOR \
+            and req.claimed_by_family_id != req.requested_by_family_id:
+        # Issue #140: _assign_family only releases families whose
+        # role overlaps a single-family slot (host/delivery), so a
+        # contributor swap must release the original explicitly.
+        # Release before assigning so a swap at the contributor
+        # cap is not refused; check blocked first so a refused
+        # assign cannot strand the team without the original.
+        # The whole confirm is one transaction, so a later failure
+        # rolls the release back too.
+        from apps.programs.access import ensure_family_not_blocked
+
+        ensure_family_not_blocked(
+            req.shift.shelter.program, req.claimed_by_family)
+        primary = primary_of(req.shift)
+        Shift.objects.select_for_update().get(pk=primary.pk)
+        ShiftOffer.objects.filter(
+            shift__in=grouped_shifts(primary),
+            family=req.requested_by_family,
+            role=ShiftOffer.Role.CONTRIBUTOR,
+            status=ShiftOffer.Status.ACCEPTED,
+        ).update(status=ShiftOffer.Status.CANCELLED,
+                 responded_at=timezone.now(),
+                 replacement_requested_at=None,
+                 updated_at=timezone.now())
     assign_family(req.shift, req.claimed_by_family, req.role, actor=actor)
     req.status = ReplacementRequest.Status.CONFIRMED
     req.confirmed_by = actor
@@ -2759,6 +3254,9 @@ def respond_to_join_request(join, accept):
                 group_total_meals(join.party.shift)
                 if join.party.shift else 0),
             party=join.party, source="cooking_party")
+        from . import feed
+
+        feed.emit_party_joined(join)
     try:
         _notify_family(
             join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
@@ -2966,6 +3464,21 @@ def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=
         "host_attendees", "host_meal", "host_meals_count",
         "host_submitted_at", "host_submitted_by", "status", "updated_at"])
     _propagate_status(shift)
+    cook = slot_family(shift, "cook")
+    notify_organizers(
+        shift.shelter.program,
+        f"{cook.name if cook else 'The host family'} submitted "
+        f"pictures and details for {shift.shelter.name} on "
+        f"{shift.date:%b %d}. The Signup is ready for the "
+        "thank-you post.",
+        actor=actor, shelters=[shift.shelter],
+        reference_type="shift", reference_id=shift.id,
+        dedupe_prefix=f"host_submit:{shift.id}")
+    from . import feed
+    from .models import FeedEvent
+
+    feed.emit_thank_you(shift, FeedEvent.Kind.THANK_YOU_READY,
+                        actor=actor)
     return shift
 
 
@@ -2988,6 +3501,27 @@ def confirm_sunday_posted(shift, actor, family_name=""):
     shift.save(update_fields=["posted_at", "posted_by", "status",
                               "updated_at"])
     _propagate_status(shift)
+    for fam in team_families(shift):
+        if _actor_family_id(actor) == fam.id:
+            continue
+        try:
+            _notify_family(
+                fam, settings.WHATSAPP_SERVICE_COMPLETED_TEMPLATE,
+                f"Thank you! Your Annalakshmi service for "
+                f"{shift.shelter.name} on {shift.date:%b %d} is "
+                "complete and the thank-you post is shared.",
+                reference_id=shift.id,
+                program=shift.shelter.program,
+                template_kind="service_completed", shift=shift,
+                reference_type="shift",
+                dedupe_key=f"service_completed:{shift.id}:{fam.id}")
+        except Exception:
+            logger.exception("service completed notice failed")
+    from . import feed
+    from .models import FeedEvent
+
+    feed.emit_thank_you(shift, FeedEvent.Kind.THANK_YOU_POSTED,
+                        actor=actor)
     return shift
 
 
@@ -3087,9 +3621,9 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
 
     def _send():
         return _notify_family(
-            cook, settings.WHATSAPP_SERVICE_COMPLETED_TEMPLATE, body,
+            cook, "", body,
             reference_id=shift.id, program=shift.shelter.program,
-            template_kind="service_completed", shift=shift,
+            template_kind="signup_pics_needed", shift=shift,
             reference_type="waiting_for_pics_nudge")
 
     if getattr(settings, "APP_ENVIRONMENT", "") in ("staging", "local"):
@@ -3144,10 +3678,10 @@ def _cancel_offers(shift, notify_body=None):
         offer.save(update_fields=["status", "responded_at", "updated_at"])
         if notify_body and offer.family_id not in notified:
             _notify_family(
-                offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+                offer.family, "",
                 notify_body, reference_id=shift.id,
                 program=shift.shelter.program,
-                template_kind="confirmed", shift=shift,
+                template_kind="signup_update", shift=shift,
                 reference_type="sunday_exception")
             notified.add(offer.family_id)
     return notified
@@ -3208,13 +3742,13 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
                          note or f"{cook.name} cancelled.", actor)
             grouped_shift.save(update_fields=["notes", "updated_at"])
         _notify_family(
-            cook, settings.WHATSAPP_CONFIRMED_TEMPLATE,
+            cook, "",
             f"Update: your family is no longer assigned for "
             f"{', '.join(g.shelter.name for g in grouped)} on "
             f"{primary.date:%b %d}. Thank you for being willing "
             f"to serve.",
             reference_id=primary.id, program=primary.shelter.program,
-            template_kind="confirmed", shift=primary)
+            template_kind="signup_update", shift=primary)
         primary.refresh_from_db()
         summary["status"] = primary.status
         summary["lifecycle_stage"] = primary.lifecycle_stage
@@ -3373,13 +3907,14 @@ def withdraw_join_request(join):
             family=join.family, party=join.party,
             kind=ServiceRecord.Kind.COOKING_PARTY_JOIN).delete()
     try:
-        _notify_family(
-            join.party.host_family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
+        notify_family(
+            join.party.host_family,
             f"Update: {join.family.name} withdrew their ask to join "
             f"the cooking group on Sunday {join.party.date:%b %d}.",
             reference_id=join.id, program=join.party.program,
-            template_kind="party_join", party=join.party,
-            reference_type="party_join_request")
+            party=join.party,
+            reference_type="party_join_request",
+            dedupe_key=f"party_join_withdrawn:{join.id}")
     except Exception:
         pass
     return join
@@ -3420,6 +3955,28 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
         "host_submitted_at", "host_submitted_by", "status",
         "updated_at"])
     _propagate_status(shift)
+    notify_organizers(
+        shift.shelter.program,
+        f"{shift.shelter.name} on {shift.date:%b %d} was marked "
+        f"ready for post without pictures. Reason: {reason}",
+        actor=actor, shelters=[shift.shelter],
+        reference_type="shift", reference_id=shift.id,
+        dedupe_prefix=f"ready_without_pics:{shift.id}")
+    cook = slot_family(shift, "cook")
+    if cook is not None and _actor_family_id(actor) != cook.id:
+        notify_family(
+            cook,
+            f"Your Signup for {shift.shelter.name} on "
+            f"{shift.date:%b %d} is ready for the thank-you post. "
+            "Thank you for serving.",
+            program=shift.shelter.program, reference_id=shift.id,
+            shift=shift, reference_type="shift",
+            dedupe_key=f"ready_without_pics_host:{shift.id}")
+    from . import feed
+    from .models import FeedEvent
+
+    feed.emit_thank_you(shift, FeedEvent.Kind.THANK_YOU_READY,
+                        actor=actor)
     return shift
 
 
@@ -3428,44 +3985,30 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
 # Run by `python manage.py run_auto_scheduling` daily. ---
 
 def _notify_organizers_invite_expired(offer):
-    """Inbox + push to organizers when an invite expires (spec:
-    cancelled, organizer notified, next family invited same run)."""
+    """Organizer alert when an invite expires (inbox+push,
+    WhatsApp when organizer_alert is configured)."""
     try:
-        from apps.communications.app_notifications import send_push
-        from apps.communications.models import AppNotification
-        from apps.programs.models import ProgramSupervisor
-        from apps.shelters.models import CoordinatorAssignment
-
         shift = primary_of(offer.shift)
-        users = {}
-        for row in ProgramSupervisor.objects.filter(
-                program=shift.shelter.program, is_active=True
-        ).select_related("user"):
-            users[row.user_id] = row.user
-        for row in CoordinatorAssignment.objects.filter(
-                shelter=shift.shelter).select_related("user"):
-            users[row.user_id] = row.user
-        body = (f"{offer.family.name} did not reply to the invite "
-                f"for {shift.shelter.name} on {shift.date:%b %d} "
-                f"within 3 days, so it was cancelled. The next "
-                f"family is invited automatically if auto-scheduling "
-                f"is on.")
-        for user in users.values():
-            notification = AppNotification.objects.create(
-                recipient_user=user,
-                recipient_phone=getattr(user, "phone", "") or "",
-                program=shift.shelter.program,
-                kind="invite_expired",
-                title="Signup invite expired",
-                body=body,
-                deep_link={"route": "signups",
-                           "params": {"filter": "needs"}},
-                reference_type="shift_offer",
-                reference_id=str(offer.id))
-            send_push(notification)
+        notify_organizers(
+            shift.shelter.program,
+            f"{offer.family.name} did not reply to the invite "
+            f"for {shift.shelter.name} on {shift.date:%b %d} "
+            "within 3 days, so it was cancelled. The next family "
+            "is invited automatically if auto-scheduling is on.",
+            shelters=[shift.shelter], reference_type="shift_offer",
+            reference_id=offer.id,
+            dedupe_prefix=f"invite_expired:{offer.id}")
+        # The family hears it too (inbox+push; WhatsApp if eligible).
+        notify_family(
+            offer.family,
+            f"Your invite to serve for {shift.shelter.name} on "
+            f"{shift.date:%b %d} expired because we did not hear "
+            "back in 3 days. Other Signups are open in the app.",
+            program=shift.shelter.program, reference_id=offer.id,
+            shift=shift, reference_type="shift_offer",
+            dedupe_key=f"invite_expired_family:{offer.id}")
     except Exception:
         logger.exception("organizer invite-expired alert failed")
-
 
 def expire_stale_offers(now=None, today=None):
     """Expire pending invites at day 3 (or Signup date if sooner);

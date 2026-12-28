@@ -12,6 +12,10 @@ import { api } from '../api/client';
 import {
   Button, Card, Chip, confirmAction, Notice,
 } from './ui';
+import { NearbyShelterPicker } from './NearbyShelterPicker';
+import {
+  mappedNamesFromResponse, nearbyMappingNote, nearbyShelters,
+} from '../utils/nearbyShelters';
 
 /** Shared WhatsApp-guardrail labels/display (docs/roles.md). Copy is
  * plain about the two opt-out levels so organizers never confuse
@@ -49,7 +53,7 @@ export function SchedulingLine({ mode }: { mode?: SchedulingMode }) {
   );
 }
 
-/* --- Auto-scheduling: family/organizer mode, organizer main --- */
+/* --- Auto-scheduling: family/organizer mode, nearby shelters --- */
 
 /** Explicit mode only: absent data means "not shown", never a
  * guessed "auto". (schedulingModeOf above keeps the organizer
@@ -67,27 +71,29 @@ export function explicitSchedulingMode(
   return undefined;
 }
 
-export function mainShelterOf(
-  ...sources: (AutoSchedulingInfo | WhatsAppOptIn | {
-    main_shelter_id?: unknown; main_shelter_name?: string | null;
-    main_shelter?: { id: unknown; name: string } | null;
+/** Mapped shelter names from whichever payload carries them:
+ * mapped_shelter_names, or the active shelter_mappings rows.
+ */
+export function mappedShelterNamesOf(
+  ...sources: ({ mapped_shelter_names?: string[] | null;
+    shelter_mappings?: { shelter_name: string;
+      is_active?: boolean }[] | null;
   } | null | undefined)[]
-): { id?: string; name?: string } {
+): string[] {
+  const names: string[] = [];
   for (const src of sources) {
     if (!src) continue;
-    const nested = 'main_shelter' in src ? src.main_shelter : undefined;
-    const id = ('main_shelter_id' in src ? src.main_shelter_id : undefined)
-      ?? nested?.id;
-    const name = ('main_shelter_name' in src
-      ? src.main_shelter_name : undefined) ?? nested?.name;
-    if (id !== undefined && id !== null || name) {
-      return {
-        id: id === undefined || id === null ? undefined : String(id),
-        name: name ?? undefined,
-      };
+    for (const name of src.mapped_shelter_names ?? []) {
+      if (name && !names.includes(name)) names.push(name);
+    }
+    for (const mapping of src.shelter_mappings ?? []) {
+      if (mapping.is_active !== false && mapping.shelter_name
+        && !names.includes(mapping.shelter_name)) {
+        names.push(mapping.shelter_name);
+      }
     }
   }
-  return {};
+  return names;
 }
 
 export function offeredSignupOf(
@@ -173,18 +179,18 @@ export function eligibilityText(input: {
     + `not served in the longest time are invited first.${last}`;
 }
 
-/** Family auto-scheduling card: clear On/Off status and main
- * shelter, explicit Turn on / Turn off. No organizer approval
- * (Kamal, Dec 25 2026): with no main shelter yet the family
- * picks one here in the same flow. Blocked families are
+/** Family auto-scheduling card: clear On/Off status and the
+ * shelters the family is mapped to, explicit Turn on / Turn off.
+ * No organizer approval (Kamal, Dec 25 2026): turning on needs at
+ * least one mapped shelter, picked here as a nearby shelter (its
+ * direct 10-mile neighbors are mapped too). Blocked families are
  * refused by the API and get no offers. */
-export function AutoSchedulingStatusCard({ info, mainShelterName,
-  mainShelterId,
-  joinedShelterNames, offeredSignup, lastCookingPartyDate,
-  onJoinShelter, programSlug, onChanged, collapsed }: {
+export function AutoSchedulingStatusCard({ info,
+  mappedShelterNames, joinedShelterNames, offeredSignup,
+  lastCookingPartyDate, onJoinShelter, programSlug, onChanged,
+  collapsed }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
-  mainShelterName?: string;
-  mainShelterId?: string;
+  mappedShelterNames?: string[];
   joinedShelterNames: string[];
   offeredSignup?: OfferedSignup;
   lastCookingPartyDate?: string | null;
@@ -202,18 +208,20 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
   // before the parent reload lands.
   const [localInfo, setLocalInfo] = useState<
     AutoSchedulingInfo | undefined>();
+  const [localMapped, setLocalMapped] = useState<string[]>([]);
   const [shelters, setShelters] = useState<Shelter[]>([]);
   const [pickedId, setPickedId] = useState<Id | undefined>();
   const shown = localInfo ?? info;
   const mode = explicitSchedulingMode(shown) ?? 'manual_only';
   const on = mode === 'auto';
-  const currentMain = mainShelterOf(shown);
-  const shownMainName = mainShelterName ?? currentMain.name;
-  const currentMainId = mainShelterId ?? currentMain.id;
-  const selectedId = pickedId ?? currentMainId;
+  const mappedNames = [...new Set([
+    ...(mappedShelterNames ?? []), ...joinedShelterNames,
+    ...mappedShelterNamesOf(shown), ...localMapped,
+  ])];
+  const hasMapped = mappedNames.length > 0;
+  const picked = shelters.find(
+    (s) => String(s.id) === String(pickedId));
   useEffect(() => {
-    // Always load shelters when expanded: an already-selected
-    // main shelter must be changeable, not just pickable once.
     if (!expanded || !programSlug) return;
     let live = true;
     api.shelters(programSlug)
@@ -227,37 +235,51 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
 
   const toggle = async (turnOn: boolean) => {
     if (!programSlug) return;
-    const picked = shelters.find(
-      (s) => String(s.id) === String(selectedId));
-    const effectiveMain = picked?.name ?? shownMainName;
-    if (turnOn && !effectiveMain) {
-      setError('Pick your main shelter first, then turn on.');
+    if (turnOn && !picked && !hasMapped) {
+      setError('Select a nearby shelter first, then turn on.');
       return;
     }
     const ok = await confirmAction(
-      turnOn ? 'Turn on auto-scheduling?'
+      turnOn && on ? 'Add these shelters?'
+        : turnOn ? 'Turn on auto-scheduling?'
         : 'Turn off auto-scheduling?',
       turnOn
-        ? `Main shelter: ${effectiveMain}. `
+        ? (picked
+          ? `Nearby shelter: ${picked.name}. `
+            + `${nearbyMappingNote(picked, shelters)} `
+          : `Shelters: ${mappedNames.join(', ')}. `)
           + "We'll offer open Signups on WhatsApp. "
           + 'Nothing is booked without your reply.'
         : 'No Signups will be offered automatically. '
           + 'You can turn this back on any time.',
-      turnOn ? 'Turn on' : 'Turn off');
+      turnOn && on ? 'Add shelters'
+        : turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       const result = await api.setMyAutoScheduling(
-        programSlug, turnOn, turnOn ? selectedId : undefined);
+        programSlug, turnOn, turnOn ? picked?.id : undefined);
       if (result.auto_scheduling) setLocalInfo(result.auto_scheduling);
+      const resultMapped = mappedNamesFromResponse(
+        result as Record<string, unknown>);
+      const computed = picked
+        ? [picked.name,
+          ...nearbyShelters(picked, shelters).map((s) => s.name)]
+        : [];
+      const nowMapped = [...new Set([
+        ...mappedNames,
+        ...(resultMapped.length ? resultMapped : computed)])];
+      if (turnOn) setLocalMapped(nowMapped);
       const resultOffered = result.offered_sunday
         ?? offeredSignupOf(result.auto_scheduling);
       setNotice(turnOn
-        ? `Auto-scheduling is on for `
-          + `${result.main_shelter_name ?? effectiveMain}.`
+        ? (on ? 'Shelters added. Auto-scheduling stays on. '
+            : 'Auto-scheduling is on. ')
+          + (nowMapped.length
+            ? `Shelters: ${nowMapped.join(', ')}. ` : '')
           + (resultOffered
-            ? ` Offered Signup: ${offeredSignupText(resultOffered)}.`
-            : ' No Signup offered yet.')
+            ? `Offered Signup: ${offeredSignupText(resultOffered)}.`
+            : 'No Signup offered yet.')
         : 'Auto-scheduling is off. Your family can still '
           + 'pick Signups itself.');
       await onChanged?.();
@@ -273,17 +295,17 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         <Text style={typography.heading}>Auto-scheduling</Text>
         <Text style={typography.body}>
           {on ? 'On' : 'Off'}
-          {shownMainName ? ` · Main shelter: ${shownMainName}` : ''}
+          {hasMapped ? ` · Shelters: ${mappedNames.join(', ')}` : ''}
           {on ? '' : ' · Get offered open Signups on WhatsApp.'}
         </Text>
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
-        {!on && shownMainName && programSlug ? (
+        {!on && hasMapped && programSlug ? (
           <Button title="Turn on" loading={busy}
             onPress={() => void toggle(true)} />
         ) : null}
-        <Button title={on || !shownMainName
-            ? 'Auto-scheduling details' : 'Change main shelter'}
+        <Button title={hasMapped
+            ? 'Auto-scheduling details' : 'Select a nearby shelter'}
           variant="secondary" onPress={() => setExpanded(true)} />
       </Card>
     );
@@ -295,7 +317,8 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
         <Chip label={on ? 'On' : 'Off'} selected={on} />
       </View>
       <Text style={typography.body}>
-        Main shelter: {shownMainName ?? 'not picked yet'}
+        Shelters we serve: {hasMapped
+          ? mappedNames.join(', ') : 'none selected yet'}
       </Text>
       {!on ? (
         <Text style={typography.body}>
@@ -315,23 +338,16 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      {shelters.length ? (<>
-        <Text style={typography.small}>
-          Main shelter — tap to change:
-        </Text>
-        <View style={styles.chipRow}>
-          {shelters.map((s) => (
-            <Chip key={String(s.id)} label={s.name}
-              selected={String(selectedId) === String(s.id)}
-              onPress={() => { setPickedId(s.id);
-                setError(undefined); }} />
-          ))}
-        </View>
-      </>) : null}
+      {shelters.length ? (
+        <NearbyShelterPicker shelters={shelters}
+          selectedId={pickedId}
+          onSelect={(s) => { setPickedId(s.id);
+            setError(undefined); }} />
+      ) : null}
       {programSlug ? (
         on ? (<>
-          {pickedId && String(pickedId) !== String(currentMainId) ? (
-            <Button title="Save main shelter" loading={busy}
+          {picked ? (
+            <Button title="Add these shelters" loading={busy}
               onPress={() => void toggle(true)} />
           ) : null}
           <Button title="Turn off auto-scheduling"
@@ -342,7 +358,7 @@ export function AutoSchedulingStatusCard({ info, mainShelterName,
             onPress={() => void toggle(true)} />
         )
       ) : null}
-      {onJoinShelter && joinedShelterNames.length === 0 ? (
+      {onJoinShelter && !hasMapped ? (
         <Button title="Join a shelter" variant="secondary"
           onPress={onJoinShelter} />
       ) : null}

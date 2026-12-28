@@ -11,7 +11,7 @@ export const ALLOWED_TELEMETRY_EVENTS = [
   'invite_accepted', 'invite_declined', 'invite_skipped',
   'alternate_date_picked', 'menu_set', 'supply_claimed',
   'photo_uploaded', 'otp_requested', 'otp_verified',
-  'ota_applied', 'api_error',
+  'ota_applied', 'api_error', 'push_registration',
 ] as const;
 export type TelemetryEventName =
   (typeof ALLOWED_TELEMETRY_EVENTS)[number];
