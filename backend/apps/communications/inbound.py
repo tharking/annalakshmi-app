@@ -108,8 +108,24 @@ def _handle_button_payload(phone, payload, program=None):
                 offer.status == ShiftOffer.Status.OFFERED:
             try:
                 services.accept_offer(offer)
-            except ValueError:
-                return {"action": "number_blocked", "programs": [slug]}
+            except ValueError as exc:
+                # Distinct replies (issue #142): a past Signup or a
+                # filled role is not a blocked number, and the
+                # family is told why instead of hearing nothing.
+                code = getattr(exc, "code", "")
+                if code == "number_blocked":
+                    return {"action": "number_blocked",
+                            "programs": [slug]}
+                if code in ("signup_passed", "role_filled",
+                            "offer_not_open"):
+                    services.notify_family(
+                        family, f"Thank you for replying. {exc}",
+                        program=offer.shift.shelter.program,
+                        reference_id=offer.id, shift=offer.shift)
+                    return {"action": f"offer_{code}",
+                            "programs": [slug]}
+                return {"action": "offer_accept_failed",
+                        "programs": [slug]}
             return {"action": "offer_accepted", "programs": [slug]}
         if kind in ("offer", "signup_invite") and \
                 action in ("decline", "skip") and \

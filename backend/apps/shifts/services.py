@@ -593,25 +593,59 @@ def alternate_shifts(offer, limit=3):
     return same[:limit]
 
 
+class AcceptOfferError(ValueError):
+    """Invite accept refused; `code` says why (signup_passed,
+    role_filled, offer_not_open) so app and WhatsApp replies can
+    tell the family the real reason instead of guessing."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+@transaction.atomic
 def accept_offer(offer, group_nearby=True, role=None):
     """Family accepts an invite and picks a role: host (cook),
     host+delivery, contributor, or delivery. First host wins;
     other invitees may still accept contributor/delivery.
     Nearby shelters club on first team join (group_nearby=False
-    opts out)."""
-    chosen = role or offer.role
-    if chosen not in ShiftOffer.Role.values:
+    opts out).
+
+    Race-safe (issue #138): the primary Signup row is locked and
+    the date/slot re-checked inside the transaction, as
+    confirm_self_signup does, so a second family accepting at the
+    same moment is told the role is filled instead of silently
+    displacing the first. The past-date check lives here too
+    (issue #142) so the app and WhatsApp paths share it."""
+    if role is not None and role not in ShiftOffer.Role.values:
         raise ValueError(f"role must be one of {ShiftOffer.Role.values}")
-    primary = primary_of(offer.shift)
+    primary = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(
+            pk=primary_of(offer.shift).pk)
+    locked_offer = ShiftOffer.objects.select_for_update().select_related(
+        "shift", "family").get(pk=offer.pk)
+    chosen = role or locked_offer.role
+    if locked_offer.status != ShiftOffer.Status.OFFERED:
+        raise AcceptOfferError(
+            "This offer is no longer open.", code="offer_not_open")
+    if primary.date < timezone.localdate():
+        raise AcceptOfferError(
+            "That Signup has passed, so it can no longer be "
+            "confirmed.", code="signup_passed")
     if not slot_open(primary, chosen):
-        raise ValueError(
+        if chosen == ShiftOffer.Role.CONTRIBUTOR:
+            raise AcceptOfferError(
+                "Contributor spots are already filled for this "
+                "Signup. Another date may still be open.",
+                code="role_filled")
+        raise AcceptOfferError(
             "That role is already filled. Contributor or another "
-            "date may still be open.")
-    if chosen != offer.role:
-        offer.role = chosen
-        offer.save(update_fields=["role", "updated_at"])
-    assign_family(offer.shift, offer.family, chosen, notify=False,
-                  group_nearby=group_nearby)
+            "date may still be open.", code="role_filled")
+    if chosen != locked_offer.role:
+        locked_offer.role = chosen
+        locked_offer.save(update_fields=["role", "updated_at"])
+    assign_family(locked_offer.shift, locked_offer.family, chosen,
+                  notify=False, group_nearby=group_nearby)
     offer.refresh_from_db()
     shift = offer.shift
     _notify_family(offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
@@ -2708,6 +2742,31 @@ def confirm_replacement(req, actor=None):
     if req.status != ReplacementRequest.Status.CLAIMED \
             or req.claimed_by_family_id is None:
         raise ValueError("Only a claimed replacement can be confirmed.")
+    if req.role == ShiftOffer.Role.CONTRIBUTOR \
+            and req.claimed_by_family_id != req.requested_by_family_id:
+        # Issue #140: _assign_family only releases families whose
+        # role overlaps a single-family slot (host/delivery), so a
+        # contributor swap must release the original explicitly.
+        # Release before assigning so a swap at the contributor
+        # cap is not refused; check blocked first so a refused
+        # assign cannot strand the team without the original.
+        # The whole confirm is one transaction, so a later failure
+        # rolls the release back too.
+        from apps.programs.access import ensure_family_not_blocked
+
+        ensure_family_not_blocked(
+            req.shift.shelter.program, req.claimed_by_family)
+        primary = primary_of(req.shift)
+        Shift.objects.select_for_update().get(pk=primary.pk)
+        ShiftOffer.objects.filter(
+            shift__in=grouped_shifts(primary),
+            family=req.requested_by_family,
+            role=ShiftOffer.Role.CONTRIBUTOR,
+            status=ShiftOffer.Status.ACCEPTED,
+        ).update(status=ShiftOffer.Status.CANCELLED,
+                 responded_at=timezone.now(),
+                 replacement_requested_at=None,
+                 updated_at=timezone.now())
     assign_family(req.shift, req.claimed_by_family, req.role, actor=actor)
     req.status = ReplacementRequest.Status.CONFIRMED
     req.confirmed_by = actor
