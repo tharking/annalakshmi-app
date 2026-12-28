@@ -1,11 +1,16 @@
 /** Pure permission decisions, kept import-free so they can be unit
  * tested with plain Node (scripts/test-permissions.mjs).
  *
- * Just-in-time rule: a system prompt is only ever shown after the
- * person taps the action that needs it (Take photo, Pick pictures,
- * turning push on). Sign-in, signup and opening a screen never
- * prompt. When the OS will not ask again, the only honest next
- * step is Settings, with the in-app alternative still offered. */
+ * Camera/photos are just-in-time: a system prompt is only shown
+ * after the person taps the action that needs it (Take photo,
+ * Pick pictures). Push is ON by default (Kamal, Dec 28 2026):
+ * the preference defaults true and the OS prompt is shown once,
+ * after sign-in/onboarding, unless the person opted out in the
+ * app or already answered the prompt on this device. An OS
+ * denial is respected (never re-prompted on launch, never
+ * rewritten as an in-app opt-out); the Push toggle can ask again.
+ * When the OS will not ask again, the only honest next step is
+ * Settings, with the in-app alternative still offered. */
 
 export type PermissionKind = 'notifications' | 'camera' | 'photos';
 
@@ -35,6 +40,29 @@ export function nextPermissionStep(
   if (state.granted || state.status === 'granted') return 'granted';
   if (state.status === 'undetermined') return 'request';
   return state.canAskAgain ? 'request' : 'settings';
+}
+
+export type PushDefaultAction =
+  | 'register'     // permission granted: save/refresh the token
+  | 'prompt'       // show the one-time default-on OS prompt
+  | 'opted_out'    // in-app preference off: never prompt/register
+  | 'already_asked' // prompted before on this device: do not nag
+  | 'settings'     // OS denial is final: Settings is the only fix
+  | 'unsupported'; // web/simulator: no push here
+
+/** Push ON by default, without nagging or overriding a no.
+ * `pushEnabled` is the saved preference (backend default true;
+ * only an explicit toggle-off makes it false). */
+export function pushDefaultAction(input: {
+  pushEnabled: boolean;
+  step: PermissionStep;
+  alreadyPrompted: boolean;
+}): PushDefaultAction {
+  if (!input.pushEnabled) return 'opted_out';
+  if (input.step === 'granted') return 'register';
+  if (input.step === 'unsupported') return 'unsupported';
+  if (input.step === 'settings') return 'settings';
+  return input.alreadyPrompted ? 'already_asked' : 'prompt';
 }
 
 /** Why we ask, shown on the screen before the system prompt. Plain

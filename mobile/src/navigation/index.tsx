@@ -49,8 +49,8 @@ import {
 import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
 import {
-  addPushTapListener, getInitialPushTap,
-  registerForPushNotifications, type PushTapTarget,
+  addPushTapListener, ensurePushOnByDefault, getInitialPushTap,
+  type PushTapTarget,
 } from '../utils/push';
 import { flushTelemetry, trackScreenView } from '../utils/telemetry';
 import { colors, fonts } from '../theme';
@@ -300,15 +300,27 @@ export function RootNavigator() {
       routedFamilyInviteToken.current = undefined;
     }
   }, [pendingFamilyInvite]);
+  const pushDefaultForUser = React.useRef<string | undefined>(
+    undefined);
   React.useEffect(() => {
-    // Never prompt on sign-in: only re-register an already-granted
-    // device. The prompt lives behind the Push toggle.
-    if (user) {
-      void registerForPushNotifications({ prompt: false });
-      // Flush pre-sign-in telemetry queue (app_open / OTP events).
-      void flushTelemetry();
+    if (!user) {
+      pushDefaultForUser.current = undefined;
+      return;
     }
-  }, [user]);
+    // Flush pre-sign-in telemetry queue (app_open / OTP events).
+    void flushTelemetry();
+    // Push is ON by default: once past onboarding, register an
+    // already-granted device or show the one-time OS prompt.
+    // While the wizard is up, wait; finishing/skipping it flips
+    // showWizard and this runs then. Once per user per launch:
+    // ensurePushOnByDefault itself respects opt-out, a previous
+    // prompt on this device, and a final OS denial.
+    if (showWizard) return;
+    const userKey = String(user.id);
+    if (pushDefaultForUser.current === userKey) return;
+    pushDefaultForUser.current = userKey;
+    void ensurePushOnByDefault(user.id);
+  }, [user, showWizard]);
   // Push tap deep link: a tapped push carries notification_id +
   // deep_link {route, params} from the backend. Route it through
   // the same target logic as an inbox tap. Taps that arrive
