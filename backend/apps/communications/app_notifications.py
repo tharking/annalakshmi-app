@@ -170,8 +170,13 @@ def _resolve_shift_id(reference_type, reference_id):
         return None
     try:
         from apps.shifts.models import (
-            DeliveryRun, JoinRequest, ReplacementRequest, Shift,
-            ShiftApplication, ShiftOffer, SignupInviteLink,
+            DeliveryRun,
+            JoinRequest,
+            ReplacementRequest,
+            Shift,
+            ShiftApplication,
+            ShiftOffer,
+            SignupInviteLink,
         )
 
         def primary(shift):

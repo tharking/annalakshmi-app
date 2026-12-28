@@ -16,7 +16,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .app_notifications import (
-    perform_action, resolved_deep_link, visible_notifications,
+    perform_action,
+    resolved_deep_link,
+    visible_notifications,
 )
 from .models import AppNotificationPreference, PushDevice
 
