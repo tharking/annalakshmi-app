@@ -786,6 +786,13 @@ class SignupInviteLink(TimeStampedUUIDModel):
     Defaults (Kamal, Dec 26 2026): expires in 7 days or at the
     end of the Signup date, whichever first; max 10 uses.
     Revocable and rotatable by a coordinator of the shelter.
+
+    The one-tap shared link (``is_shared``, Kamal Dec 28 2026) is
+    the exception: one per primary Signup, created on first tap
+    and reused on every later tap, any role, 365-day expiry,
+    unlimited uses (``max_uses`` null). Its token is derived
+    (HMAC over the link id, see invite_links) so reuse can
+    recompute it; still only the hash is stored.
     """
 
     class RoleIntent(models.TextChoices):
@@ -796,6 +803,8 @@ class SignupInviteLink(TimeStampedUUIDModel):
 
     DEFAULT_EXPIRY_DAYS = 7
     DEFAULT_MAX_USES = 10
+    SHARED_EXPIRY_DAYS = 365
+    SHARED_LABEL = "Shared link"
 
     # Primary Signup this link invites to (linked shifts resolve
     # to their primary at create time).
@@ -808,8 +817,15 @@ class SignupInviteLink(TimeStampedUUIDModel):
         max_length=20, choices=RoleIntent.choices,
         default=RoleIntent.ANY, db_index=True)
     label = models.CharField(max_length=160, blank=True)
+    # The one-tap shared link for this Signup (at most one active
+    # at a time; enforced by locking the primary Signup row in
+    # invite_links.get_or_create_shared_invite_link).
+    is_shared = models.BooleanField(default=False, db_index=True)
     expires_at = models.DateTimeField(db_index=True)
-    max_uses = models.PositiveIntegerField(default=DEFAULT_MAX_USES)
+    # Null = unlimited uses (the shared link). Existing capped
+    # links keep their number and keep working until they expire.
+    max_uses = models.PositiveIntegerField(
+        default=DEFAULT_MAX_USES, null=True, blank=True)
     uses = models.PositiveIntegerField(default=0)
     revoked_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
@@ -821,10 +837,12 @@ class SignupInviteLink(TimeStampedUUIDModel):
         indexes = [models.Index(fields=["shift", "revoked_at"])]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(max_uses__gte=1),
+                condition=(models.Q(max_uses__isnull=True)
+                           | models.Q(max_uses__gte=1)),
                 name="invite_link_max_uses_at_least_one"),
             models.CheckConstraint(
-                condition=models.Q(uses__lte=models.F("max_uses")),
+                condition=(models.Q(max_uses__isnull=True)
+                           | models.Q(uses__lte=models.F("max_uses"))),
                 name="invite_link_uses_within_max"),
         ]
 
@@ -836,7 +854,7 @@ class SignupInviteLink(TimeStampedUUIDModel):
             return "revoked"
         if timezone.now() >= self.expires_at:
             return "expired"
-        if self.uses >= self.max_uses:
+        if self.max_uses is not None and self.uses >= self.max_uses:
             return "exhausted"
         return "active"
 
@@ -845,9 +863,10 @@ class SignupInviteLink(TimeStampedUUIDModel):
         return self.status == "active"
 
     def __str__(self):
+        cap = self.max_uses if self.max_uses is not None else "unlimited"
         return (f"Invite link {self.label or self.role_intent} "
                 f"-> {self.shift} ({self.status}, "
-                f"{self.uses}/{self.max_uses})")
+                f"{self.uses}/{cap})")
 
 
 class SignupInviteLinkRedemption(TimeStampedUUIDModel):

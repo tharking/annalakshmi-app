@@ -205,7 +205,13 @@ Generic organizer share link for one primary Signup:
 create/rotate), `shift` (primary), `program`, `role_intent`
 (any/host/contributor/delivery), `label`, `expires_at`
 (default min(7 days, Signup date end)), `max_uses` (default
-10), `uses`, `revoked_at`, `created_by`. Status
+10; null = unlimited), `uses`, `revoked_at`, `created_by`,
+`is_shared`. The one-tap shared link (`is_shared`, one active
+per primary Signup) is created on first tap and reused after:
+any role, 365-day expiry, unlimited uses, auto label. Its token
+is derived (HMAC with `SECRET_KEY` over the link id) so reuse
+recomputes the same URL; still only the hash is stored. Revoke
+or expiry makes the next tap mint a fresh shared link. Status
 (active/expired/revoked/exhausted) is derived. Redemption
 claims a use with a conditional update inside the team-join
 transaction, so max uses cannot be overshot and a filled role

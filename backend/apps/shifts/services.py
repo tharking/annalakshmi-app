@@ -1663,18 +1663,50 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None,
     return ""
 
 
+def test_family_ids(families):
+    """Ids of test/fictional families among `families`: flagged
+    is_demo, or holding only fictional phone numbers (555-01XX /
+    seed 555-010-xxxx, which can never belong to a real person).
+    A family with any real number, or no number at all, is not
+    excluded -- no guessing from names."""
+    from apps.core.utils import is_fictional_phone
+    from apps.families.models import FamilyMember
+
+    families = list(families)
+    phones = {}
+    for family_id, phone in (FamilyMember.objects
+                             .filter(family_id__in=[f.id for f in families])
+                             .exclude(phone="")
+                             .values_list("family_id", "phone")):
+        phones.setdefault(family_id, []).append(phone)
+    return {fam.id for fam in families
+            if fam.is_demo
+            or (phones.get(fam.id)
+                and all(is_fictional_phone(p)
+                        for p in phones[fam.id]))}
+
+
 def invite_candidates(shift, auto=False, today=None):
     """Eligible families for this Signup, stale-first (never served
     first, then days since last Signup descending). Each row:
     {family, days_since_last_signup, never_served,
-    services_last_12m, last_served, auto_on}."""
+    services_last_12m, last_served, auto_on}.
+
+    Test/fictional families (is_demo, or only fictional 555
+    numbers) never appear here, so suggestions, next auto
+    candidates and the daily auto top-up all skip them. An
+    organizer who explicitly looks a family up can still invite
+    it by id; only the candidate pool excludes them."""
     from apps.communications.optin import is_auto_scheduling_enabled
 
     primary = primary_of(shift)
     ranked = rank_families(shelter=primary.shelter, today=today)
+    test_ids = test_family_ids([row["family"] for row in ranked])
     out = []
     for row in ranked:
         fam = row["family"]
+        if fam.id in test_ids:
+            continue
         if invite_ineligibility_reason(primary, fam, auto=auto,
                                        today=today):
             continue
