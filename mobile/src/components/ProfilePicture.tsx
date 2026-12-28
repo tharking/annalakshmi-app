@@ -11,7 +11,9 @@ import {
   ensureCameraPermission, ensurePhotoPermission, isPermissionError,
   openAppSettings, PERMISSION_DENIED, type PermissionKind,
 } from '../utils/permissions';
-import { Button, Card, Notice, TextLink, confirmAction } from './ui';
+import {
+  AppIcon, Button, Card, Notice, TextLink, confirmAction,
+} from './ui';
 
 /** Animated default character: parameterized Views (no assets),
  * gentle bob + diya/accessory sway. Stops for reduced motion. */
@@ -156,7 +158,8 @@ export function ProfileCharacterAvatar({ name, size = 96 }: {
  * signup. Default is the person's animated character; an uploaded
  * picture is the bubble beside their name/family for signed-in
  * volunteers (Signups, Sewa Feed, lists), never public or in
- * thank-you posts. Copy below says so before upload (consent). */
+ * thank-you posts. No description on the card (Kamal, Dec 28):
+ * an edit badge on the picture says tap to change it. */
 export function ProfilePictureCard({ name, pictureUrl, onChanged,
   compact, subtitle, children }: {
   name: string;
@@ -191,7 +194,7 @@ export function ProfilePictureCard({ name, pictureUrl, onChanged,
       }
       await api.uploadProfilePicture(form);
       await onChanged();
-      setNotice('Profile picture saved. Signed-in volunteers now see it beside your name and family in the app.');
+      setNotice('Profile picture saved.');
     } catch (e) {
       setError(e instanceof Error ? e.message
         : 'Could not save that picture. Please try again.');
@@ -256,6 +259,7 @@ export function ProfilePictureCard({ name, pictureUrl, onChanged,
   };
 
   const avatarSize = compact ? 64 : 96;
+  const badgeSize = Math.round(avatarSize * 0.36);
   const avatar = pictureUrl ? (
     <Image source={{ uri: pictureUrl.startsWith('http')
         ? pictureUrl
@@ -272,36 +276,26 @@ export function ProfilePictureCard({ name, pictureUrl, onChanged,
         <Text style={typography.heading}>Profile picture (optional)</Text>
       )}
       <View style={styles.row}>
-        {compact ? (
-          <Pressable accessibilityRole="button"
-            accessibilityLabel={pictureUrl
-              ? 'Change profile picture' : 'Add a profile picture'}
-            accessibilityState={{ expanded: actionsOpen }}
-            onPress={() => setActionsOpen((open) => !open)}>
-            {avatar}
-          </Pressable>
-        ) : avatar}
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={pictureUrl
+            ? 'Change profile picture' : 'Add a profile picture'}
+          accessibilityState={{ expanded: actionsOpen }}
+          onPress={() => setActionsOpen((open) => !open)}
+          style={{ width: avatarSize, height: avatarSize }}>
+          {avatar}
+          <View style={[styles.editBadge, {
+            width: badgeSize, height: badgeSize,
+            borderRadius: badgeSize / 2,
+          }]}>
+            <AppIcon name="pencil" size={badgeSize * 0.55}
+              color={colors.surface} />
+          </View>
+        </Pressable>
         <View style={styles.flex}>
           <Text style={typography.body}>{name}</Text>
           {subtitle ? (
             <Text style={typography.small}>{subtitle}</Text>
           ) : null}
-          <Text style={typography.small}>
-            {compact
-              ? 'Tap your picture to take, change or remove it. '
-                + 'Signed-in volunteers see it beside your name '
-                + 'and family in the app, never publicly or in '
-                + 'thank-you posts.'
-              : pictureUrl
-                ? 'Signed-in volunteers see this beside your name '
-                  + 'and family in the app (Signups, Sewa Feed, lists). '
-                  + 'It is never public or in thank-you posts. '
-                  + 'Remove it any time.'
-                : 'This is your Annalakshmi character, picked from '
-                  + 'your name. Add a picture only if you like; '
-                  + 'signed-in volunteers will see it beside your name '
-                  + 'and family in the app, never publicly.'}
-          </Text>
         </View>
       </View>
       {children}
@@ -351,6 +345,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row', gap: spacing.md, alignItems: 'center',
   },
   flex: { flex: 1, gap: spacing.xs },
+  editBadge: {
+    position: 'absolute', right: 0, bottom: 0,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.purple,
+    borderWidth: 2, borderColor: colors.surface,
+  },
   photo: { width: 96, height: 96, borderRadius: 48 },
 });
 
