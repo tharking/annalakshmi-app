@@ -257,8 +257,14 @@ class FamilyInvite(TimeStampedUUIDModel):
 
     class Meta:
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["family", "expires_at"],
-                                name="family_invite_family_exp_idx")]
+        indexes = [
+            models.Index(fields=["family", "expires_at"],
+                         name="family_invite_family_exp_idx"),
+            # Server-side number matching after OTP: find live
+            # invites bound to the signed-in number's hash.
+            models.Index(fields=["invited_phone_hash", "expires_at"],
+                         name="family_invite_phone_hash_idx"),
+        ]
 
     @property
     def status(self):
@@ -350,6 +356,11 @@ class OnboardingState(TimeStampedUUIDModel):
         "shifts.SignupInviteLink", null=True, blank=True,
         on_delete=models.SET_NULL, related_name="onboarding_contexts")
     context_role = models.CharField(max_length=30, blank=True)
+    # How the context arrived: "link" (token carried by a deep
+    # link) or "number" (server matched a live invite bound to
+    # the signed-in number's hash after OTP; no paste, no token
+    # needed on the device).
+    context_matched_by = models.CharField(max_length=10, blank=True)
     context_set_at = models.DateTimeField(null=True, blank=True)
     context_confirmed_at = models.DateTimeField(null=True, blank=True)
 

@@ -157,7 +157,7 @@ only — never phone, minors, or address.
 
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
-| GET | `/onboarding/state/` | user | Onboarding state (above) |
+| GET | `/onboarding/state/` | user | Onboarding state (above). After OTP the server also matches live number-bound invites by `invited_phone_hash` (phase 1, no paste/token on device) and returns them as the confirmation card with `confirmation.matched_by: "number"` (`"link"` when a deep-link token set the context); nothing joins until `/onboarding/confirm/` |
 | POST | `/onboarding/name/` | user | `{first_name,last_name}` |
 | GET | `/onboarding/programs/` | user | All active programs for the picker |
 | POST | `/onboarding/program/` | user | `{program_slug?}` pick; empty auto-assigns (link context or single program), else `400 program_required` with `available_programs`. Adds `joined_program`, `auto_assigned` |
@@ -169,7 +169,7 @@ only — never phone, minors, or address.
 | POST | `/onboarding/family/skip/` | user | Skip family setup; default one-member family, resumable |
 | POST | `/onboarding/context/` | user | Store link context `{program_slug?\|family_invite_token?\|signup_invite_token?,role?,source?}`; returns state with the confirmation card; nothing joins yet |
 | POST | `/onboarding/confirm/` | user | `{role?}` join exactly what the card showed (program, family invite direct add, or Signup team); adds `confirmation_result` |
-| POST | `/families/me/invites/` | adult member | Family invite link `{invited_name?,invited_phone?}`; 1-year single-use, raw token returned once (`token,url,deep_link,expires_at`); redeeming adds directly, no approval; bound by number hash when `invited_phone` is set -- a different number (forwarded invite) ignores the invite and onboards as a fresh download |
+| POST | `/families/me/invites/` | adult member | Family invite link `{invited_name?,invited_phone?}`; 1-year single-use, raw token returned once (`token,url,deep_link,expires_at`); redeeming adds directly, no approval; bound by number hash when `invited_phone` is set -- that number sees the invite automatically after OTP sign-in even without opening the link; a different number (forwarded invite) ignores the invite and onboards as a fresh download |
 | POST | `/programs/{slug}/onboarding-invites/` | organizer | Organizer invite link for a volunteer; redeeming joins the program, family setup follows |
 | GET | `/onboarding/invites/{token}/` | public | Invite landing: kind, status, expiry, program, family privacy payload |
 

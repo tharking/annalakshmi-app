@@ -379,6 +379,12 @@ export function OnboardingWizardScreen() {
         <Text style={[typography.title, { textAlign: 'center' }]}>
           Is this you?
         </Text>
+        {confirmation?.matched_by === 'number' ? (
+          <Text style={[typography.body, { textAlign: 'center' }]}>
+            We found an invite for your mobile number. Confirm to
+            join with it.
+          </Text>
+        ) : null}
         {confirmation?.family ? (
           <Card>
             <Text style={typography.heading}>

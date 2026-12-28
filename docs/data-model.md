@@ -135,7 +135,13 @@ merge, so name snapshots keep the request readable.
 `family` null + `program` set = organizer invite (joins the program).
 Optional invited number binds redemption by `invited_phone_hash` only
 (never stored plain); a forwarded invite opened by another number is
-ignored. `Program.requires_organizer_invite` (default off) makes a
+ignored. After OTP sign-in the server matches live invites by that
+hash and presents the context confirmation (`matched_by: "number"`),
+so the token never has to reach the device -- downloading the app
+separately or losing the link still lands on the same confirmation.
+Family invites win over organizer invites, oldest first, one at a
+time; already-joined/already-in-family/established-family invites
+stay dormant. `Program.requires_organizer_invite` (default off) makes a
 program invite-only for new volunteers.
 `redeemed_by/at`, `revoked_at` make it single-use.
 

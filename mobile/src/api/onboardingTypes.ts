@@ -39,6 +39,10 @@ export interface OtherFamily {
 export interface OnboardingConfirmation {
   required: boolean;
   source?: string | null;
+  /** 'number' = server matched a live invite bound to the
+   * signed-in number after OTP (no link/paste needed);
+   * 'link' = token arrived by deep link. */
+  matched_by?: 'number' | 'link' | string | null;
   program?: OnboardingProgram | null;
   family?: OnboardingFamily | null;
   signup?: {
