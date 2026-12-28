@@ -15,9 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { colors, radius, typography } from '../theme';
 import { formatDate } from '../utils/format';
-import {
-  inviteRoleLabel, parseFamilyInviteToken,
-} from '../utils/inviteLink';
+import { inviteRoleLabel } from '../utils/inviteLink';
 import { shareOrCopy } from '../utils/share';
 
 /** Post-auth onboarding wizard (join-family batch). The server
@@ -191,7 +189,7 @@ export function OnboardingWizardScreen() {
   const [pickerPrograms, setPickerPrograms] = useState<
     OnboardingProgram[] | undefined>();
   const [familyView, setFamilyView] = useState<
-    'main' | 'search' | 'create' | 'invite'>('main');
+    'main' | 'search' | 'create'>('main');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<
     OtherFamily[] | null>(null);
@@ -202,7 +200,6 @@ export function OnboardingWizardScreen() {
   const [skipMembers, setSkipMembers] = useState(false);
   const [promptExisting, setPromptExisting] = useState<
     OtherFamily | undefined>();
-  const [inviteLink, setInviteLink] = useState('');
 
   const apply = (next: OnboardingState) => {
     applyOnboardingState(next);
@@ -613,36 +610,6 @@ export function OnboardingWizardScreen() {
         </Screen>
       );
     }
-    if (familyView === 'invite') {
-      return (
-        <Screen>
-          {header}
-          <Text style={typography.title}>I have an invite link</Text>
-          <Text style={typography.body}>
-            Paste the family invite link you received. You will
-            confirm before joining.
-          </Text>
-          <TextField label="Invite link" value={inviteLink}
-            onChangeText={setInviteLink} autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="annalakshmi://invite/family/…" />
-          <Button title="Continue" loading={busy}
-            disabled={!inviteLink.trim()}
-            onPress={() => void (async () => {
-              const token = parseFamilyInviteToken(inviteLink.trim());
-              if (!token) {
-                setError('That does not look like a family invite link.');
-                return;
-              }
-              const ok = await act(() => api.onboardingContext(
-                { family_invite_token: token }));
-              if (ok) setFamilyView('main');
-            })()} />
-          <Button title="Back" variant="ghost" disabled={busy}
-            onPress={() => setFamilyView('main')} />
-        </Screen>
-      );
-    }
     if (familyView === 'create') {
       const defaultName = lastNameValue
         ? `${lastNameValue} family` : '';
@@ -798,8 +765,6 @@ export function OnboardingWizardScreen() {
         <Button title="Continue and add my family members"
           disabled={busy}
           onPress={() => setFamilyView('create')} />
-        <Button title="I have an invite link" variant="ghost"
-          disabled={busy} onPress={() => setFamilyView('invite')} />
         <Button title="Skip for now" variant="ghost" loading={busy}
           onPress={() => void act(() => api.onboardingFamilySkip())} />
         <Text style={typography.small}>
