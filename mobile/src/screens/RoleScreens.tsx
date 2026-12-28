@@ -24,7 +24,7 @@ import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
-import { colors, typography } from '../theme';
+import { colors, radius, spacing, typography } from '../theme';
 import { formatDate, looksLikePhone } from '../utils/format';
 import {
   groupOffers, HOW_SERVICE_IS_COUNTED, mergePastHistory,
@@ -1125,12 +1125,19 @@ export function VolunteerDetailScreen(
     }
     setMemberBusy(true);
     setMemberError(undefined); setMemberNotice(undefined);
+    const lockedMember = editingMember !== 'new'
+      ? (detail.data?.members ?? []).find(
+        (m) => String(m.id) === editingMember && m.has_login)
+      : undefined;
     const body = {
       name: memberForm.name.trim(),
       relationship: memberForm.relationship,
-      phone: memberForm.phone.trim(),
+      // A login number is identity, not contact detail: always send
+      // the stored number unchanged so other details can still save.
+      phone: lockedMember?.phone ?? memberForm.phone.trim(),
       is_primary: memberForm.is_primary,
-      is_minor_override: memberForm.is_minor ? true : null,
+      is_minor_override: lockedMember
+        ? null : memberForm.is_minor ? true : null,
     };
     try {
       if (editingMember === 'new') {
@@ -1282,6 +1289,13 @@ export function VolunteerDetailScreen(
     info: detail.data?.auto_scheduling ?? optIn,
     lastCookingPartyDate: autoLastParty,
   });
+  const editingMemberRecord = editingMember && editingMember !== 'new'
+    ? (detail.data?.members ?? []).find(
+      (m) => String(m.id) === editingMember)
+    : undefined;
+  const phoneLocked = Boolean(editingMemberRecord?.has_login);
+  const editingFirstName = (editingMemberRecord?.name
+    ?? memberForm.name).trim().split(/\s+/)[0] || 'them';
   return (
     <Screen>
       <Text style={typography.title}>{detail.data?.name ?? 'Volunteer'}</Text>
@@ -1375,9 +1389,12 @@ export function VolunteerDetailScreen(
               ))}
             </View>
             <ToggleRow label="Child under 18"
-              description={memberForm.is_minor
-                ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
-                : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'}
+              description={phoneLocked
+                ? `${editingFirstName} signs in with this number, so this member cannot be marked as a child under 18 here.`
+                : memberForm.is_minor
+                  ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
+                  : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'}
+              disabled={phoneLocked}
               value={memberForm.is_minor}
               onChange={(v) => setMemberForm(
                 (f) => ({ ...f, is_minor: v,
@@ -1389,13 +1406,72 @@ export function VolunteerDetailScreen(
                 member. Turn it off only for an adult.
               </Text>
             ) : null}
-            {!memberForm.is_minor ? (
-              <TextField label="Mobile / WhatsApp number (optional)"
-                value={memberForm.phone}
-                onChangeText={(v) => setMemberForm(
-                  (f) => ({ ...f, phone: v }))}
-                keyboardType="phone-pad"
-                placeholder="Mobile number" />
+            {!memberForm.is_minor && phoneLocked ? (
+              <View style={{ gap: spacing.sm }}>
+                <Text style={typography.bodyStrong}>
+                  Mobile / WhatsApp number
+                </Text>
+                <View accessible
+                  accessibilityLabel={
+                    `Mobile / WhatsApp number, ${memberForm.phone}, locked`}
+                  accessibilityHint="Signs in with this number. It cannot be changed here."
+                  style={{
+                    minHeight: 52, flexDirection: 'row',
+                    alignItems: 'center', gap: spacing.sm,
+                    paddingHorizontal: spacing.md,
+                    paddingVertical: spacing.sm,
+                    borderWidth: 1.5, borderColor: colors.muted,
+                    borderRadius: radius.md,
+                    backgroundColor: colors.purpleTint,
+                  }}>
+                  <Text style={[typography.body, {
+                    flex: 1, color: colors.muted,
+                  }]}>{memberForm.phone}</Text>
+                  <AppIcon name="lock-closed" size={22}
+                    color={colors.purple} />
+                </View>
+                <View style={{
+                  gap: spacing.xs, padding: spacing.md,
+                  borderRadius: radius.md,
+                  backgroundColor: colors.purpleTint,
+                }}>
+                  <Text style={[typography.bodyStrong,
+                    { color: colors.purple }]}>
+                    Signs in with this number
+                  </Text>
+                  <Text style={typography.body}>
+                    It cannot be changed here. Ask {editingFirstName} to
+                    sign in with their current number, then use Profile
+                    {' > '}Change phone number (WhatsApp verified).
+                  </Text>
+                </View>
+              </View>
+            ) : !memberForm.is_minor ? (
+              <>
+                <TextField label="Mobile / WhatsApp number (optional)"
+                  value={memberForm.phone}
+                  onChangeText={(v) => setMemberForm(
+                    (f) => ({ ...f, phone: v }))}
+                  keyboardType="phone-pad"
+                  placeholder="Mobile number" />
+                {editingMemberRecord ? (
+                  <View style={{
+                    gap: spacing.xs, padding: spacing.md,
+                    borderRadius: radius.md,
+                    backgroundColor: colors.successTint,
+                  }}>
+                    <Text style={[typography.bodyStrong,
+                      { color: colors.success }]}>
+                      No login yet
+                    </Text>
+                    <Text style={typography.body}>
+                      Correcting a wrong number is fine.{' '}
+                      {editingFirstName} will sign in with the corrected
+                      number and claim this family record.
+                    </Text>
+                  </View>
+                ) : null}
+              </>
             ) : null}
             {!memberForm.is_minor ? (
             <CheckboxRow label="Primary contact"
@@ -1404,9 +1480,17 @@ export function VolunteerDetailScreen(
               onChange={(v) => setMemberForm(
                 (f) => ({ ...f, is_primary: v }))} />
             ) : null}
-            <Button title="Save"
+            <Button title={phoneLocked
+              ? 'Save name / other details' : 'Save'}
               loading={memberBusy}
               onPress={() => void saveMember()} />
+            {editingMemberRecord && !phoneLocked
+              && !memberForm.is_minor ? (
+                <Text style={typography.small}>
+                  A number that already has a login is still refused.
+                  No silent merge.
+                </Text>
+              ) : null}
             <Button title="Cancel" variant="ghost"
               disabled={memberBusy}
               onPress={() => setEditingMember(undefined)} />
