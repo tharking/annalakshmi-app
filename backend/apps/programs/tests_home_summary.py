@@ -98,6 +98,59 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         self.assertLessEqual(len(vol["help_signups"]), 3)
         self.assertLessEqual(len(vol["joinable_signups"]), 3)
 
+    def _hosted_menu_only_shift(self, days, menu_mode):
+        label = "Outside" if menu_mode == "outside_app" else "Unset"
+        phone = "+14255550710" if menu_mode == "outside_app" \
+            else "+14255550711"
+        host, _ = make_family(f"Host {label} Family", phone=phone)
+        shift = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=days),
+            meals_needed=120, menu_mode=menu_mode)
+        ShiftOffer.objects.create(shift=shift, family=host, role="cook",
+                                  status="accepted")
+        ShiftOffer.objects.create(shift=shift, family=host,
+                                  role="delivery", status="accepted")
+        CookingParty.objects.create(
+            host_family=host, program=self.program, shift=shift,
+            title="Hosted party", date=shift.date)
+        return shift
+
+    def test_help_signups_exclude_menu_only_and_outside_app(self):
+        # Fully staffed Signups whose only gap is the host's menu
+        # (unset or handled outside the app) must not ask other
+        # families for help; the open-role Signup still does.
+        outside = self._hosted_menu_only_shift(10, "outside_app")
+        unset = self._hosted_menu_only_shift(11, "unset")
+        auth(self.client, self.vol_user)
+        vol = self.client.get(self.url()).data["volunteer"]
+        help_ids = [s["shift_id"] for s in vol["help_signups"]]
+        self.assertIn(str(self.open_shift.id), help_ids)
+        self.assertNotIn(str(outside.id), help_ids)
+        self.assertNotIn(str(unset.id), help_ids)
+        self.assertTrue(all(s["open_roles"]
+                            for s in vol["help_signups"]))
+
+    def test_outside_app_menu_is_never_needs_menu(self):
+        # With no open roles anywhere, hosted Signups surface as
+        # joinable; outside_app must not read as a missing menu,
+        # while an unset menu still may for the host/organizer.
+        self.open_shift.delete()
+        outside = self._hosted_menu_only_shift(10, "outside_app")
+        unset = self._hosted_menu_only_shift(11, "unset")
+        auth(self.client, self.vol_user)
+        vol = self.client.get(self.url()).data["volunteer"]
+        self.assertEqual(vol["help_signups"], [])
+        joinable = {s["shift_id"]: s for s in vol["joinable_signups"]}
+        self.assertFalse(joinable[str(outside.id)]["needs_menu"])
+        self.assertTrue(joinable[str(unset.id)]["needs_menu"])
+        # Organizer party pending likewise ignores outside_app:
+        # only the setup party + unset party count, not outside.
+        auth(self.client, self.coord_user)
+        coord = self.client.get(self.url()).data["coordinator"]
+        row = coord["shelters"][0]
+        self.assertEqual(
+            row["party_host_pending"]["parties_needing_menu"], 2)
+
     def test_coordinator_section_queue_and_pending(self):
         auth(self.client, self.coord_user)
         resp = self.client.get(self.url())

@@ -358,7 +358,7 @@ their program through the shelter.
 | `GET /api/v1/programs/<slug>/claim-events/` | supervisor/admin | Volunteer records claimed via OTP, with name-mismatch / sensitive-history flags |
 | `POST /api/v1/programs/<slug>/claim-events/<id>/action/` | supervisor/admin | `{action: flag\|revoke_link\|clear, note?}`; revoke unlinks the login pending review, history stays with the family |
 | `GET /api/v1/programs/<slug>/roster/` | supervisor/admin | All shifts: shelter, date, cook family, delivery family, status; `?from=&to=&shelter=&status=` |
-| `GET /api/v1/programs/<slug>/home-summary/` | any role in program | Role-first Home payload: volunteer next shift/history/signups, coordinator shelter queues + pending, supervisor totals (engaged volunteers, meals/services 12m + all time) + per-shelter status; sections only for roles held, cross-program 404 |
+| `GET /api/v1/programs/<slug>/home-summary/` | any role in program | Role-first Home payload: volunteer next shift/history/signups, coordinator shelter queues + pending, supervisor totals (engaged volunteers, meals/services 12m + all time) + per-shelter status; sections only for roles held, cross-program 404. Volunteer `help_signups` lists only unfilled host/delivery roles — a missing host menu never asks other families for help, and `menu_mode=outside_app` never counts as `needs_menu` |
 | `GET /api/v1/programs/<slug>/supervisors/` | supervisor/admin | List supervisors |
 | `POST /api/v1/programs/<slug>/supervisors/` | admin only | Appoint supervisor by phone (multiple per program; no volunteer profile created) |
 | `DELETE /api/v1/programs/<slug>/supervisors/<user_id>/` | admin only | Deactivate one supervisor; last active one cannot be removed (`409`) |
