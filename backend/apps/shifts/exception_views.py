@@ -64,7 +64,8 @@ class WaitingForPicsNudgeView(APIView):
                 "created_at": log.created_at.isoformat(),
             },
             "detail": (
-                "Nudge blocked by WhatsApp policy; nothing was sent."
+                "Nudge delivered in-app; WhatsApp was blocked "
+                f"({(log.payload or {}).get('blocked_reason') or log.error})."
                 if log.status == "blocked" else
                 "Simulation nudge recorded (console only, no real "
                 "WhatsApp sent)." if environment in ("staging", "local")

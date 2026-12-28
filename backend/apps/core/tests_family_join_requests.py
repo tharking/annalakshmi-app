@@ -158,11 +158,13 @@ class FamilyJoinRequestTests(AnnalakshmiAPITestCase):
         self.assertFalse(FamilyJoinRequest.objects.exists())
 
     def test_opted_out_adult_not_messaged_other_adult_is(self):
+        # WhatsApp-off adult: no WhatsApp, but inbox still lands.
         WhatsAppPhoneSuppression.objects.create(phone="+14255550101")
         self.assertEqual(self.request_join().status_code, 201)
-        phones = {log.phone for log in NotificationLog.objects.filter(
+        logs = {log.phone: log for log in NotificationLog.objects.filter(
             template="family_join_request")}
-        self.assertEqual(phones, {"+14255550102"})
+        self.assertEqual(logs["+14255550101"].status, "blocked")
+        self.assertNotEqual(logs["+14255550102"].status, "blocked")
 
     # -- in-app approve / decline ---------------------------------------
     def test_approver_sees_request_without_requester_phone(self):
@@ -213,7 +215,7 @@ class FamilyJoinRequestTests(AnnalakshmiAPITestCase):
         self.assertEqual(join_request.decided_by_member, self.ananya)
         # Requester is told, and now signs into the Sharma family.
         self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255550103", template="family_invite").exists())
+            phone="+14255550103", template="family_join_decision").exists())
         auth(self.client, self.requester)
         mine = self.client.get("/api/v1/families/join-requests/mine/")
         self.assertEqual(mine.data["results"][0]["status"], "approved")

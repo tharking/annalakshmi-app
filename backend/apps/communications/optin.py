@@ -596,18 +596,8 @@ def send_welcome(program, family):
             error="minor_no_adult_contact",
             reference_type="program_welcome",
             reference_id=str(record.id) if record else "")
-    allowed, reason, record = can_send_business_message(
-        program, family, phone=member.phone, welcome=True)
-    if not allowed:
-        return NotificationLog.objects.create(
-            program=program, phone=member.phone,
-            template=settings.WHATSAPP_INTRO_TEMPLATE,
-            body=welcome_body(program),
-            payload={"blocked_reason": reason,
-                     "family_id": str(family.id)},
-            status=NotificationLog.Status.BLOCKED, error=reason,
-            reference_type="program_welcome",
-            reference_id=str(record.id) if record else "")
+    # Inbox+push always; WhatsApp only if eligible (opted-out /
+    # STOP / blocked / 555 gate WhatsApp only, centrally).
     log = send_whatsapp(
         member.phone, settings.WHATSAPP_INTRO_TEMPLATE,
         body=welcome_body(program), user=member.user,
@@ -617,7 +607,7 @@ def send_welcome(program, family):
                      for a in ("yes", "manual", "leave")]},
         reference_type="program_welcome",
         reference_id=record.id if record else "", program=program,
-        template_kind="intro")
+        template_kind="intro", family=family)
     if record is not None and log.status in ("sent", "dev"):
         record.intro_sent_at = timezone.now()
         record.save(update_fields=["intro_sent_at", "updated_at"])

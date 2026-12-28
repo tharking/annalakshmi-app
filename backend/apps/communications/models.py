@@ -453,12 +453,22 @@ class AppNotification(TimeStampedUUIDModel):
     # app | whatsapp — which channel resolved the action first.
     action_channel = models.CharField(max_length=20, blank=True)
     push_status = models.CharField(max_length=20, blank=True)
+    # Idempotency key for one logical event to one recipient
+    # (e.g. "host_submit:<shift>:<user>"); blank = not deduped.
+    dedupe_key = models.CharField(
+        max_length=200, blank=True, db_index=True)
 
     class Meta:
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["recipient_phone", "-created_at"]),
             models.Index(fields=["family", "-created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["dedupe_key"],
+                condition=~models.Q(dedupe_key=""),
+                name="uniq_appnotification_dedupe_key"),
         ]
 
     def __str__(self):

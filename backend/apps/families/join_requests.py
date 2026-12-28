@@ -275,7 +275,6 @@ def _notify_approvers(join_request):
     """WhatsApp every adult member with a number (never a minor,
     never an opted-out number). Failure never blocks the request:
     the in-app card is always there."""
-    from apps.communications.optin import is_suppressed
     from apps.communications.providers import (
         button_payload,
         first_name,
@@ -287,8 +286,6 @@ def _notify_approvers(join_request):
     requester = display_name(join_request.requester_name,
                              fallback="A volunteer")
     for member in approver_members(target):
-        if is_suppressed(member.phone, program):
-            continue
         try:
             send_whatsapp(
                 member.phone,
@@ -309,50 +306,81 @@ def _notify_approvers(join_request):
                         for action in ("approve", "decline")]},
                 reference_type="family_join_request",
                 reference_id=join_request.id, program=program,
-                template_kind="family_join_request")
+                template_kind="family_join_request",
+                dedupe_key=f"family_join_request:{join_request.id}:"
+                           f"{member.id}")
         except Exception:
             pass
 
 
-def _notify_requester_approved(join_request):
-    """Tell the requester they are in, reusing the approved
-    family_invite template ("added you to their family"). A decline
-    sends nothing: the app shows it, quietly."""
-    from apps.communications.optin import is_suppressed
-    from apps.communications.providers import (
-        button_payload,
-        first_name,
-        send_whatsapp,
-    )
+def _notify_requester_decision(join_request, approved):
+    """Tell the requester the decision (family_join_decision,
+    config-gated; inbox+push until Meta approves it). Declines
+    are told too, plainly. Marked minors are never messaged."""
+    from apps.communications.providers import first_name, send_whatsapp
 
+    if getattr(join_request, "marked_minor", False):
+        return
     user = join_request.requester_user
     target = join_request.target_family
     program = _target_program(target)
-    if not user.phone or is_suppressed(user.phone, program):
-        return
-    member = _own_member(user, target)
+    family_name = display_name(target.name)
+    if approved:
+        decision = "approved your request to join their family."
+        body = (f"Namaste {join_request.requester_name}! "
+                f"{family_name} approved your request on the "
+                "Annalakshmi app. You are now part of the family, "
+                "and your past service counts with theirs. Sign in "
+                "with this mobile number to see it.")
+    else:
+        decision = ("could not add you to their family at this "
+                    "time.")
+        body = (f"Namaste {join_request.requester_name}, "
+                f"{family_name} could not add you to their family "
+                "on the Annalakshmi app at this time. Your own "
+                "family and service history are unchanged. Open "
+                "the app if you need help.")
     try:
         send_whatsapp(
-            user.phone, settings.WHATSAPP_FAMILY_INVITE_TEMPLATE,
-            body=(f"Namaste {join_request.requester_name}! "
-                  f"{display_name(target.name)} approved your request "
-                  "on the Annalakshmi app. You are now part of the "
-                  "family, and your past service counts with theirs. "
-                  "Sign in with this mobile number to see it."),
-            payload={
-                "template_params": [
-                    first_name(join_request.requester_name),
-                    first_name(target.name)],
-                "button_payloads": [
-                    button_payload("family_invite", action,
-                                   member.id if member else target.id)
-                    for action in ("confirm", "stop")]},
-            reference_type="family_join_request",
+            user.phone or "", "", body=body,
+            payload={"template_params": [
+                first_name(join_request.requester_name),
+                family_name, decision]},
+            user=user, reference_type="family_join_request",
             reference_id=join_request.id, program=program,
-            template_kind="family_invite")
+            template_kind="family_join_decision",
+            dedupe_key=f"family_join_decision:{join_request.id}:"
+                       f"{'approved' if approved else 'declined'}")
     except Exception:
         pass
 
+
+def _notify_approvers_status(join_request, body, status_key):
+    """Family-join status change (withdrawn/expired) to the adult
+    approvers, actor-excluded by construction (requester acted)."""
+    from apps.communications.providers import (
+        first_name,
+        send_whatsapp,
+        template_param_text,
+    )
+
+    target = join_request.target_family
+    program = _target_program(target)
+    for member in approver_members(target):
+        try:
+            send_whatsapp(
+                member.phone or "", "", body=body,
+                payload={"template_params": [
+                    first_name(member.name),
+                    template_param_text(body)]},
+                user=member.user,
+                reference_type="family_join_request",
+                reference_id=join_request.id, program=program,
+                template_kind="account_update",
+                dedupe_key=f"family_join_{status_key}:"
+                           f"{join_request.id}:{member.id}")
+        except Exception:
+            pass
 
 def create_join_request(user, family_id, relationship="", message=""):
     expire_stale_join_requests(user=user)
@@ -615,9 +643,8 @@ def _decide_join_request(join_request, approver_member, approve, via,
         "status", "decided_by_member", "decided_via", "decided_at",
         "marked_minor", "updated_at"])
     _sync_onboarding_after_decision(join_request)
-    if approve:
-        transaction.on_commit(
-            lambda: _notify_requester_approved(join_request))
+    transaction.on_commit(
+        lambda: _notify_requester_decision(join_request, approve))
     return join_request, merge_counts
 
 
@@ -635,6 +662,14 @@ def withdraw_join_request(join_request, user):
     join_request.save(update_fields=["status", "decided_at",
                                      "updated_at"])
     _sync_onboarding_after_decision(join_request)
+    requester = display_name(join_request.requester_name,
+                             fallback="A volunteer")
+    _notify_approvers_status(
+        join_request,
+        f"{requester} withdrew their request to join "
+        f"{display_name(join_request.target_family.name)} on "
+        "Annalakshmi. No action is needed.",
+        "withdrawn")
     return join_request
 
 

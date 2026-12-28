@@ -139,14 +139,32 @@ def _handle_button_payload(phone, payload, program=None):
                 offer.status == ShiftOffer.Status.OFFERED:
             # Not terminal: family picks an alternate date in the
             # app/Home invite card (instant signup there).
+            services.notify_organizers(
+                offer.shift.shelter.program,
+                f"{family.name} asked for another date instead of "
+                f"{offer.shift.shelter.name} on "
+                f"{offer.shift.date:%b %d}. Their invite is still "
+                "open.",
+                shelters=[offer.shift.shelter],
+                reference_type="shift_offer", reference_id=offer.id,
+                dedupe_prefix=f"invite_other_date:{offer.id}")
             return {"action": "offer_other_date", "programs": [slug]}
         if action == "confirm" and \
                 offer.status == ShiftOffer.Status.ACCEPTED:
             return {"action": "reminder_confirmed", "programs": [slug]}
         if action == "substitute" and \
                 offer.status == ShiftOffer.Status.ACCEPTED:
-            services.request_replacement(
+            req = services.request_replacement(
                 offer, note="Substitute requested on WhatsApp")
+            services.notify_organizers(
+                offer.shift.shelter.program,
+                f"{family.name} needs a substitute for "
+                f"{offer.shift.shelter.name} on "
+                f"{offer.shift.date:%b %d}.",
+                shelters=[offer.shift.shelter],
+                reference_type="replacement_request",
+                reference_id=req.id,
+                dedupe_prefix=f"substitute_requested:{req.id}")
             return {"action": "substitute_requested", "programs": [slug]}
         return {"action": "ignored_stale", "programs": [slug]}
     if kind == "replacement":

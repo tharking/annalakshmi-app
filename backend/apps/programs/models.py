@@ -272,6 +272,18 @@ class ProgramChannelConfig(TimeStampedUUIDModel):
         max_length=120, blank=True)
     whatsapp_party_join_template = models.CharField(
         max_length=120, blank=True)
+    # Config-gated generic templates: blank until Meta approves
+    # (blank = inbox+push only for that kind).
+    whatsapp_signup_update_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_organizer_alert_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_account_update_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_family_join_decision_template = models.CharField(
+        max_length=120, blank=True)
+    whatsapp_signup_pics_needed_template = models.CharField(
+        max_length=120, blank=True)
     # WhatsApp opt-in strictness for this program (supervisor-editable
     # in channel settings; see communications/optin.py).
     whatsapp_opt_in_strictness = models.CharField(

@@ -48,7 +48,10 @@ Code path is live behind config: set `WHATSAPP_SIGNUP_INVITE_TEMPLATE=signup_inv
 then invites fall back to `sunday_cooking_slot` + in-app inbox/push/Home.
 Button taps route as `signup_invite:accept|other_date|skip`; other-date
 is not terminal (family picks an alternate in the app), skip is terminal
-for that Signup.
+for that Signup. Until approval, WhatsApp falls back to
+`sunday_cooking_slot` with offer arity (3 variables, Accept/Not
+available buttons routing as `offer:accept|decline`) while the in-app
+inbox keeps all three invite actions.
 
 ## sunday_confirmed (Utility) - confirmation
 "Namaste {{1}}, your Annalakshmi Sunday service is confirmed for {{2}} on {{3}}. We will send a reminder one month before and one week before. Reply here if your plans change."
@@ -78,12 +81,11 @@ Variables: {{1}} first name, {{2}} inviter name
 "Hello {{1}}, {{2}} has asked to join your family in Annalakshmi. Approve only if you know them."
 Buttons: Approve / Decline
 Variables: {{1}} approver first name, {{2}} requester name
-Sent only to adult members of the family being asked (never minors,
-never opted-out numbers); the requester's phone is never included.
-Button taps route as `family_join:approve|decline` and re-check that
-the sender is an adult member of that family. On approval the
-requester gets the existing `family_invite` template; a decline
-sends no WhatsApp (the app shows it).
+Sent only to adult members of the family being asked (never minors;
+WhatsApp-off numbers get inbox+push only); the requester's phone is
+never included. Button taps route as `family_join:approve|decline`
+and re-check that the sender is an adult member of that family. The
+requester is told either way via `family_join_decision` below.
 
 ## party_join_decision (Utility) - request status update
 "Namaste {{1}}, update on your Annalakshmi request: {{2}} for the cooking group on {{3}} at {{4}}. Details are available in the app. Reply here if you need help."
@@ -93,10 +95,61 @@ Variables: {{1}} first name, {{2}} accepted/declined wording, {{3}} date, {{4}} 
 "Namaste {{1}}, your Annalakshmi Sunday service for {{2}} on {{3}} has been recorded as completed. Thank you. Reply here if any detail needs correction."
 Variables: {{1}} first name, {{2}} shelter, {{3}} date
 
+## Config-gated generic templates (NOT yet submitted/approved)
+
+These five replace borrowing unrelated approved templates (a
+cancellation must never ride `sunday_confirmed`, a pics chase must
+never ride `service_completed`). Each is blank by default in env
+(`WHATSAPP_<KIND>_TEMPLATE=`) and per-program config: blank means
+inbox+push only, no WhatsApp. Set the name only after Meta approves
+that exact body. Sample values: first name "Priya", shelter
+"Porchlight", date "Sunday, January 11".
+
+### signup_update (Utility) - Signup status update
+"Namaste {{1}}, update on your Annalakshmi Signup for {{2}} on {{3}}: {{4}} Open the app for details. Reply here if you need help."
+Variables: {{1}} first name, {{2}} shelter(s), {{3}} date, {{4}} update summary (one line, no links)
+Used for: assignment removed/unassigned, grouped/unlinked changes,
+host cancel, shelter closure, offer withdrawn, application not
+placed / slot filled, replacement claimed/declined/cancelled,
+party-join withdrawn, menu/supply/delivery/photo updates to the
+team, invite expired, accept-failed replies.
+
+### organizer_alert (Utility) - organizer account update
+"Namaste {{1}}, Annalakshmi organizer update: {{2}} Open the app for details."
+Variables: {{1}} first name, {{2}} summary (one line, no links)
+Used for: new Signup confirmed, invite accepted/declined/skipped/
+other-date/expired, substitute requested, unlinked shelter needs a
+family, volunteer record claimed, delivery completed/cancelled,
+pictures uploaded, host submitted (ready for post), ready without
+pictures, application withdrawn, replacement cancelled, invite-link
+redeemed.
+
+### account_update (Utility) - account change update
+"Namaste {{1}}, update on your Annalakshmi account: {{2}} Open the app for details. Reply here if this was not expected."
+Variables: {{1}} first name, {{2}} summary (one line, no links)
+Used for: phone number changed (both numbers), family-join request
+withdrawn/expired notice to approvers.
+
+### family_join_decision (Utility) - family request status
+"Namaste {{1}}, update on your Annalakshmi family request: {{2}} {{3}} Open the app for details."
+Variables: {{1}} first name, {{2}} family name, {{3}} decision wording ("approved your request to join their family." / "could not add you to their family at this time.")
+Sent to the requester on approve AND decline (never to a marked
+minor).
+
+### signup_pics_needed (Utility) - pictures/details chase
+"Namaste {{1}}, thank you for serving with Annalakshmi at {{2}} on {{3}}. Please open the app to add your pictures and Signup details for the thank-you post. Reply here if you need help."
+Variables: {{1}} first name, {{2}} shelter(s), {{3}} date
+Used after delivery completes and for the organizer pics nudge.
+
 ## Notes for submission
 - Submit OTP first (authentication), then program_intro, sunday_cooking_slot,
   sunday_confirmed, reminders. Replacement/family/party/completed can
   follow; code template names must match env config.
+- Still to submit: `signup_invite`, `signup_update`,
+  `organizer_alert`, `account_update`, `family_join_decision`,
+  `signup_pics_needed`. Until each is approved its env/per-program
+  name stays blank and that kind is inbox+push only (signup_invite
+  falls back to `sunday_cooking_slot` on WhatsApp).
 - Sample values for Meta review: first name "Priya", shelter
   "Porchlight", date "Sunday, January 11".
 - Do not add signup links, award levels, photos, or "share with

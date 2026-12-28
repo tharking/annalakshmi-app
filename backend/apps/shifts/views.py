@@ -664,6 +664,15 @@ class PartyJoinRequestView(APIView):
             party=party, family=fam, status=JoinRequest.Status.PENDING,
             defaults={"guest_count": guest_count,
                       "message": request.data.get("message", "")})
+        if created:
+            services.notify_family(
+                party.host_family,
+                f"{fam.name} asked to join your cooking group on "
+                f"Sunday {party.date:%b %d}. Open the app to accept "
+                "or decline.",
+                program=party_program, reference_id=join.id,
+                party=party, reference_type="party_join_request",
+                dedupe_key=f"party_join_request:{join.id}")
         return Response({**JoinRequestSerializer(join).data,
                          "detail": "Request sent. The host must accept before the "
                                    "address is shared."},
@@ -865,7 +874,8 @@ class DeliveryRunStatusView(APIView):
             try:
                 run = services.complete_delivery(
                     run, meals=request.data.get("meals_delivered"),
-                    organizer_override=organizer_override)
+                    organizer_override=organizer_override,
+                    actor=request.user)
             except services.DeliveryCompletionError as exc:
                 return Response(
                     {"detail": str(exc), "code": exc.code}, status=400)
@@ -882,6 +892,7 @@ class DeliveryRunStatusView(APIView):
                     return Response(
                         {"detail": str(exc), "code": exc.code},
                         status=400)
+            previous_status = run.status
             run.status = new_status
             for field in ["driver_name", "meals_delivered", "notes"]:
                 if field in request.data:
@@ -889,6 +900,9 @@ class DeliveryRunStatusView(APIView):
             if new_status == DeliveryRun.Status.EN_ROUTE and not run.pickup_time:
                 run.pickup_time = timezone.now()
             run.save()
+            if new_status != previous_status:
+                services.notify_delivery_status(
+                    run, request.user, new_status)
         return Response(DeliveryRunSerializer(run, context={"request": request}).data)
 
 
@@ -923,6 +937,8 @@ class PhotoCreateView(APIView):
             return Response({"detail": "Confirm everyone pictured consented "
                                        "(consent_confirmed=true)."}, status=400)
         photo = serializer.save(uploaded_by=request.user)
+        services.notify_photo_uploaded(
+            serializer.validated_data.get("shift"), request.user)
         return Response(PhotoSerializer(
             photo, context={"request": request}).data, status=201)
 
@@ -1122,6 +1138,11 @@ class SignupMenuView(APIView):
                 shift.menu_mode = menu_mode
                 shift.save(update_fields=["menu_mode", "updated_at"])
                 services._sync_party(shift)
+                services.notify_menu_changed(
+                    shift, request.user,
+                    "the host will plan the menu outside the app."
+                    if menu_mode == "outside_app" else
+                    "the menu choice was reset.")
                 return Response(ShiftSerializer(
                     shift, context={"request": request}).data)
             if menu_mode == "in_app" and not (
@@ -1133,6 +1154,12 @@ class SignupMenuView(APIView):
                 shift.save(update_fields=["menu_mode", "updated_at"])
                 services.ensure_default_menu(shift)
                 services._sync_party(shift)
+                names = ", ".join(
+                    m.name for m in shift.menu_items.all())
+                services.notify_menu_changed(
+                    shift, request.user,
+                    f"menu is {names}." if names else
+                    "the menu will be planned in the app.")
                 return Response(ShiftSerializer(
                     shift, context={"request": request}).data)
         ids = request.data.get("menu_item_ids") or []
@@ -1178,6 +1205,9 @@ class SignupMenuView(APIView):
         shift.menu_mode = "in_app"
         shift.save(update_fields=["menu_mode", "updated_at"])
         services._sync_party(shift)
+        services.notify_menu_changed(
+            shift, request.user,
+            "menu is " + ", ".join(m.name for m in items) + ".")
         return Response(ShiftSerializer(
             shift, context={"request": request}).data)
 
@@ -1240,6 +1270,14 @@ class SignupSupplyClaimsView(APIView):
             else:
                 claim.quantity_text = quantity
                 claim.save(update_fields=["quantity_text", "updated_at"])
+        line_label = next(
+            (line["label"] for line in
+             services.supplies_checklist(shift)
+             if line["key"] == line_key), "a supplies item")
+        services.notify_supply_changed(
+            shift, request.user,
+            f"{fam.name} claimed {line_label}"
+            + (f" ({quantity})" if quantity else "") + ".")
         return Response(ShiftSerializer(
             shift, context={"request": request}).data, status=201)
 
@@ -1293,6 +1331,13 @@ class SignupSupplyClaimActionView(APIView):
             return Response(
                 {"detail": "action must be release, brought, or claimed."},
                 status=400)
+        verbs = {"release": "released their claim on",
+                 "brought": "marked as brought",
+                 "claimed": "claimed again"}
+        services.notify_supply_changed(
+            shift, request.user,
+            f"{claim.family.name} {verbs[action]} a supplies "
+            "item for this Signup.")
         return Response(ShiftSerializer(
             shift, context={"request": request}).data)
 
@@ -1339,6 +1384,15 @@ class SignupSuppliesView(APIView):
             checks.pop(key, None)
         shift.supply_checks = checks
         shift.save(update_fields=["supply_checks", "updated_at"])
+        line_label = next(
+            (line["label"] for line in
+             services.supplies_checklist(shift)
+             if line["key"] == key), "a supplies item")
+        services.notify_supply_changed(
+            shift, request.user,
+            f"{line_label} was marked "
+            + ("done." if request.data.get("checked")
+               else "not done."))
         return Response(ShiftSerializer(
             shift, context={"request": request}).data)
 
