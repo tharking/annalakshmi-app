@@ -90,8 +90,11 @@ Monorepo:
   is primary, others link to it. Host/organizer can unlink a shelter;
   removing the primary promotes a linked shelter. No meal cap.
 - **Auto-scheduling is OFF by default** for every volunteer. The
-  family turns it on/off itself, picking its main shelter in the
-  same flow; no organizer approval (Dec 25 2026). An organizer
+  family turns it on/off itself, picking a nearby shelter in the
+  same flow (mapped to it plus direct 10-mile neighbors; there is
+  no main/primary shelter, Dec 28 2026); no organizer approval
+  (Dec 25 2026). New shelters auto-attach families serving
+  nearby shelters; per-shelter leaves stick. An organizer
   can also set it; blocked families get no invites and cannot
   sign up. Invite engine Phase 2: daily auto tops future no-host
   Signups up to 3 pending invites, stale-first, one pending auto

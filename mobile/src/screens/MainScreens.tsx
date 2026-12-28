@@ -356,7 +356,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       groupedRole && shelters.length > 1
         ? 'Nearby shelters are grouped into one cooking party. '
           + 'You can unlink a shelter later from this card if it is '
-          + 'too much, including the main shelter.'
+          + 'too much, including the first shelter in the group.'
         : 'Nearby shelters within 10 miles are grouped into one '
           + 'Signup when the first family joins. The host can unlink '
           + 'a shelter later.',
@@ -642,7 +642,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       {grouped && detailOpen ? (<>
         <Text style={typography.small}>
           One grouped Signup:{' '}
-          {[`${s.shelter?.name ?? 'Primary'} (${s.meals_needed ?? 0})`,
+          {[`${s.shelter?.name ?? 'Shelter'} (${s.meals_needed ?? 0})`,
             ...linked.map((g) => `${g.name} (${g.meals_needed})`)].join(' + ')}
           {' '}— cook {totalMeals} meals in one go, one menu, one
           cooking party, one delivery pickup
@@ -654,31 +654,34 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             ? ' Grouped because they are in the same city or area.'
             : ''}
         </Text>
-        {/* Host (or organizer) can drop the primary shelter too:
-            the first linked shelter becomes the main one and the
-            removed primary needs a family again. */}
+        {/* Host (or organizer) can drop the first shelter of the
+            grouped Signup too: the next linked shelter becomes
+            the first shelter and the removed one needs a family
+            again. */}
         {stage === 'confirmed' && !isPast && linked.length
           && (isHost || canManage
             || canManageShelter?.(s.shelter?.id)
             || canManageShelter?.(linked[0].shelter_id)) ? (
             <TextLink danger disabled={busy}
-              title={`Remove ${s.shelter?.name ?? 'main shelter'} (${s.meals_needed ?? 0} meals)`}
+              title={`Remove ${s.shelter?.name ?? 'this shelter'} (${s.meals_needed ?? 0} meals)`}
               onPress={() => void confirmThen(
-                `Remove ${s.shelter?.name ?? 'main shelter'}?`,
-                `Remove ${s.shelter?.name ?? 'the main shelter'} `
-                + `(${s.meals_needed ?? 0} meals), the main shelter, `
+                `Remove ${s.shelter?.name ?? 'this shelter'}?`,
+                `Remove ${s.shelter?.name ?? 'this shelter'} `
+                + `(${s.meals_needed ?? 0} meals) `
                 + `from this grouped Signup? It will need a family `
                 + `again and the organizer will be notified. `
-                + `${linked[0].name} becomes the main shelter. `
+                + `${linked[0].name} becomes the first shelter in `
+                + `this grouped Signup. `
                 + `Meals removed: ${s.meals_needed ?? 0}. `
                 + `New total to cook: `
                 + `${totalMeals - (s.meals_needed ?? 0)} meals.`,
-                `Remove ${s.shelter?.name ?? 'main shelter'}`,
+                `Remove ${s.shelter?.name ?? 'this shelter'}`,
                 () => api.unlinkLinkedShift(s.id),
-                `${s.shelter?.name ?? 'Main shelter'} removed `
+                `${s.shelter?.name ?? 'Shelter'} removed `
                 + `(${s.meals_needed ?? 0} meals removed). It now `
-                + `needs a family; ${linked[0].name} is now the main `
-                + `shelter and the new total to cook is `
+                + `needs a family; ${linked[0].name} is now the `
+                + `first shelter in this grouped Signup and the `
+                + `new total to cook is `
                 + `${totalMeals - (s.meals_needed ?? 0)} meals.`)} />
           ) : null}
         {/* Host (or organizer) can drop one linked shelter they
@@ -2332,8 +2335,6 @@ export function ProfilePrivacyScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, isVolunteer]));
   const joined = (mappings.data ?? []).filter((m) => m.joined ?? m.is_active);
-  const mainMapping = joined.find(
-    (m) => m.is_main_shelter || m.is_main || m.main_shelter);
   const totals = history.data?.totals;
   const members = family.data?.members ?? [];
   const autoOn = Boolean(family.data?.auto_scheduling
@@ -2426,16 +2427,17 @@ export function ProfilePrivacyScreen() {
           : mappings.loading ? 'Loading…'
           : mappings.error ? mappings.error
           : joined.length
-            ? `${mainMapping ? `Main: ${mainMapping.shelter_name} · ` : ''}`
-              + `${joined.length} joined`
-            : 'No shelter joined yet'}
+            ? `Shelters we serve: ${joined
+              .map((x) => x.shelter_name).join(', ')}`
+            : 'Select a nearby shelter'}
         onPress={() => navigation.navigate(
           isVolunteer ? 'MyShelters' : 'JoinProgram')} />
       {isVolunteer ? (
         <ListRow icon="repeat" title="Auto-scheduling"
           subtitle={family.loading ? 'Loading…'
             : autoOn
-              ? `On${mainMapping ? ` · main shelter ${mainMapping.shelter_name}` : ''}. `
+              ? `On${joined.length ? ` · ${joined
+                .map((x) => x.shelter_name).join(', ')}` : ''}. `
                 + 'We invite you when a Signup needs a family.'
               : 'Off. Turn on to get invites when a Signup '
                 + 'needs a family.'}

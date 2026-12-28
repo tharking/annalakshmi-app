@@ -19,7 +19,8 @@ Production: refuses to run when APP_ENVIRONMENT=production unless
 
 CSV columns (header row, case-insensitive, spaces/hyphens ok):
 - volunteers: phone (required; aliases mobile/whatsapp/phone_number),
-  name, family_name, shelter (preferred shelter name or slug).
+  name, family_name, shelter (nearby shelter name or slug; the
+  family is also mapped to shelters within 10 miles).
   Email/city/area columns, if present, are ignored: families carry
   no contact email or location (shelter city/area are unaffected).
   A blank name uses the phone number as the name.
@@ -327,21 +328,16 @@ class Command(BaseCommand):
             self.counts["opt_ins_created_unknown"] += 1
 
     def _apply_shelter_mapping(self, family, shelter):
-        mapping, created = ShelterVolunteer.objects.get_or_create(
-            shelter=shelter, family=family,
-            defaults={"is_active": True, "eligible": True,
-                      "preferred": True,
-                      "source": ShelterVolunteer.Source.IMPORT})
-        if not created and (not mapping.is_active or not mapping.preferred):
-            # Reactivate/prefer per the file, but keep a coordinator's
-            # eligible=False decision untouched.
-            mapping.is_active = True
-            mapping.preferred = True
-            mapping.save(update_fields=["is_active", "preferred",
-                                        "updated_at"])
-        if family.preferred_shelter_id is None:
-            family.preferred_shelter = shelter
-            family.save(update_fields=["preferred_shelter", "updated_at"])
+        # The file's shelter is a nearby pick: map the family to
+        # it plus its direct 10-mile neighbors. The picked shelter
+        # is explicit (reactivated per the file, a coordinator's
+        # eligible=False kept); neighbors are create-only, so a
+        # sticky leave is never resurrected by a re-import.
+        from apps.shelters.nearby import map_family_to_nearby
+
+        map_family_to_nearby(
+            family, shelter,
+            source=ShelterVolunteer.Source.IMPORT)
 
     def _family_by_name(self, name, people=None):
         """Unique family in this program matching a family/member name.
@@ -450,7 +446,7 @@ class Command(BaseCommand):
         created = family is None
         if created:
             family = Family.objects.create(
-                name=display_family, preferred_shelter=shelter)
+                name=display_family)
             member = FamilyMember.objects.create(
                 family=family, user=None, name=display_name,
                 relationship=FamilyMember.Relationship.SELF,

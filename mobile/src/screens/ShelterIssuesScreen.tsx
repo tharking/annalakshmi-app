@@ -17,6 +17,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts } from '../theme';
 import { formatDate } from '../utils/format';
 import { shelterIssueGroup } from '../utils/feedLogic';
+import { missingCoordinatesText } from '../utils/nearbyShelters';
 import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -25,6 +26,9 @@ const plural = (n: number, one: string, many: string) =>
 
 interface ShelterRow {
   shelter: Shelter;
+  /** True when the row came from the shelters list, which
+   * carries coordinates; summary-only rows cannot be judged. */
+  coordsKnown?: boolean;
   sup?: HomeSupervisorShelter;
   coord?: HomeCoordinatorShelter;
 }
@@ -77,7 +81,7 @@ export function ShelterIssuesScreen() {
   const rowsById = new Map<string, ShelterRow>();
   for (const shelter of loaded?.shelters ?? []) {
     if (!isSupervisor && !scopeIds.has(String(shelter.id))) continue;
-    rowsById.set(String(shelter.id), { shelter });
+    rowsById.set(String(shelter.id), { shelter, coordsKnown: true });
   }
   for (const sup of supRows) {
     const row = rowsById.get(String(sup.shelter.id));
@@ -115,6 +119,14 @@ export function ShelterIssuesScreen() {
       }];
     }
     const issues: Issue[] = [];
+    if (row.coordsKnown && missingCoordinatesText(shelter)) {
+      issues.push({
+        key: 'coordinates',
+        label: 'Add coordinates to auto-map nearby families',
+        onPress: () => navigation.navigate('ShelterEdit',
+          { shelterId: shelter.id }),
+      });
+    }
     if (shelter.address_missing ?? !shelter.address?.trim()) {
       issues.push({
         key: 'address', label: 'Address missing — Add address',

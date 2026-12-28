@@ -92,7 +92,7 @@ volunteer is a family of one for scheduling purposes.
 | --- | --- |
 | `name` | e.g. "Sharma Family" (display/recognition name) |
 | `primary_contact` | FK to User; receives offers/reminders |
-| `preferred_shelter` | FK to Shelter, nullable |
+| `preferred_shelter` | Retired main-shelter FK, always null (cleared by shelters 0005 backfill; column dropped in a follow-up). Families map to nearby shelters via ShelterVolunteer rows |
 | `home_area` | Coarse area only (city/neighbourhood), **not** a street address on the family record |
 | `joined_at`, `is_active` | Lifecycle |
 

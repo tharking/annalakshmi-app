@@ -16,12 +16,17 @@ import {
 } from './GuardrailScreens';
 import {
   autoSchedulingEligibleFrom, BatchSummary, eligibilityText,
-  lastSuccessfulCookingPartyDate, mainShelterOf, offeredSignupOf,
-  offeredSignupText, schedulingModeOf,
+  lastSuccessfulCookingPartyDate, mappedShelterNamesOf,
+  offeredSignupOf, offeredSignupText, schedulingModeOf,
 } from '../components/guardrails';
+import { NearbyShelterPicker } from '../components/NearbyShelterPicker';
+import {
+  addedFamiliesText, mappedNamesFromResponse,
+  missingCoordinatesText, nearbyMappingNote, nearbyShelters,
+} from '../utils/nearbyShelters';
 import {
   AppIcon, Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow,
-  Loading, LogoHeader, Notice, Screen, ScreenHeader, ShelterPicker, TextField, TextLink, ToggleRow,
+  Loading, LogoHeader, Notice, Screen, ScreenHeader, TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { FamilyAvatar } from '../components/ProfilePicture';
@@ -137,8 +142,8 @@ export function JoinProgramScreen({ onFinish }: { onFinish?: () => void }) {
   const [slug, setSlug] = useState(
     pendingSignup.programSlug ?? currentProgram?.slug ?? '');
   // Signup does not ask for a shelter and never joins one; a
-  // legacy shelter slug in a signup link is ignored. An organizer
-  // sets the main shelter for automatic offers.
+  // legacy shelter slug in a signup link is ignored. Families
+  // select a nearby shelter later for automatic offers.
   const shelterSlug = pendingSignup.shelterSlug ?? '';
   const [familyName, setFamilyName] = useState(pendingSignup.familyName ?? '');
   const [yourName, setYourName] = useState(pendingSignup.yourName ?? '');
@@ -422,13 +427,24 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
       if (shelterId) {
         const shelter = await api.updateShelter(shelterId, body);
         setSavedShelter(shelter);
-        setNotice(`${form.name.trim()} saved.`);
+        const added = addedFamiliesText(
+          shelter as unknown as Record<string, unknown>);
+        const coords = missingCoordinatesText(shelter);
+        setNotice([`${form.name.trim()} saved.`, added, coords]
+          .filter(Boolean).join(' '));
       } else {
         const shelter = await api.createShelter({
           ...body, program_slug: currentProgram?.slug,
         });
         setSavedShelter(shelter);
-        setNotice(`${shelter.name} added. Every current organizer can organize it.`);
+        const added = addedFamiliesText(
+          shelter as unknown as Record<string, unknown>);
+        const coords = missingCoordinatesText(shelter);
+        setNotice([
+          `${shelter.name} added. Every current organizer can `
+            + 'organize it.',
+          added, coords,
+        ].filter(Boolean).join(' '));
       }
     } catch (e) { setError(errText(e, 'Could not save the shelter.')); }
     finally { setBusy(false); }
@@ -453,14 +469,17 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
         onChangeText={(v) => set({ address: v })} />
       <TextField required label="Meals needed each service" value={form.meals_needed}
         onChangeText={(v) => set({ meals_needed: v })} keyboardType="number-pad" />
-      <TextField label="Latitude (optional, approximate, for nearby grouping)"
+      <TextField label="Latitude (approximate, for nearby mapping)"
         value={form.latitude} onChangeText={(v) => set({ latitude: v })}
         keyboardType="numbers-and-punctuation"
-        placeholder="e.g. 47.5810 — blank groups by city/area" />
-      <TextField label="Longitude (optional, approximate, for nearby grouping)"
+        placeholder="e.g. 47.5810" />
+      <TextField label="Longitude (approximate, for nearby mapping)"
         value={form.longitude} onChangeText={(v) => set({ longitude: v })}
         keyboardType="numbers-and-punctuation"
         placeholder="e.g. -122.1582" />
+      {!form.latitude.trim() || !form.longitude.trim() ? (
+        <Notice message="Add coordinates to auto-map nearby families." />
+      ) : null}
       <TextField label="Shelter contact name (optional)" value={form.contact_name}
         onChangeText={(v) => set({ contact_name: v })} />
       <TextField label="Shelter contact phone (optional)" value={form.contact_phone}
@@ -568,7 +587,7 @@ export function VolunteersScreen({ route }: {
     allowed(route?.params?.filter) ? [route!.params!.filter!] : []);
   const [sortBy, setSortBy] = useState<'longest' | 'name' | 'most'>(
     'longest');
-  const [mainShelterFilters, setMainShelterFilters] =
+  const [shelterFilters, setShelterFilters] =
     useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -586,7 +605,7 @@ export function VolunteersScreen({ route }: {
     setShowAll(false);
   };
   const toggleShelter = (shelterName: string) => {
-    setMainShelterFilters((cur) => cur.includes(shelterName)
+    setShelterFilters((cur) => cur.includes(shelterName)
       ? cur.filter((x) => x !== shelterName) : [...cur, shelterName]);
     setShowAll(false);
   };
@@ -606,8 +625,8 @@ export function VolunteersScreen({ route }: {
       || days > 90);
   };
   const inactiveCount = allMembers.filter(isInactive).length;
-  const mainShelterName = (m: Member) =>
-    mainShelterOf(m.auto_scheduling, m.whatsapp_opt_in, m).name;
+  const shelterNamesOf = (m: Member) => mappedShelterNamesOf(
+    m, m.auto_scheduling, m.whatsapp_opt_in);
 
   // Cleanup predicates.
   const openDup = dupReviews.filter((r) => r.status === 'open');
@@ -672,7 +691,7 @@ export function VolunteersScreen({ route }: {
       .filter(Boolean);
     if (!tokens.length) return true;
     const fields = [memberName(m),
-      ...(m.member_names ?? []), mainShelterName(m)]
+      ...(m.member_names ?? []), ...shelterNamesOf(m)]
       .map((value) => (value ?? '').toLowerCase());
     const phones = (m.member_phones ?? [])
       .map((p) => p.replace(/\D/g, ''));
@@ -689,12 +708,13 @@ export function VolunteersScreen({ route }: {
           && phones.some((p) => p.includes(digits)));
     });
   };
-  const mainShelters = [...new Set(allMembers
-    .map(mainShelterName).filter(Boolean))] as string[];
+  const filterShelters = [...new Set(allMembers
+    .flatMap(shelterNamesOf))].sort();
   const visibleMembers = [...allMembers]
     .filter((m) => showFilters.every((f) => matchesShow(m, f)))
-    .filter((m) => mainShelterFilters.length === 0
-      || mainShelterFilters.includes(mainShelterName(m) ?? ''))
+    .filter((m) => shelterFilters.length === 0
+      || shelterNamesOf(m).some(
+        (name) => shelterFilters.includes(name)))
     .filter(matchesQuery)
     .sort((a, b) => {
       if (sortBy === 'name') {
@@ -730,10 +750,10 @@ export function VolunteersScreen({ route }: {
       || !SUPERVISOR_FILTERS.includes(f));
   const sortLabels = { longest: 'Longest since serving',
     name: 'Name', most: 'Most in 12 months' } as const;
-  const activeCount = showFilters.length + mainShelterFilters.length
+  const activeCount = showFilters.length + shelterFilters.length
     + (query.trim() ? 1 : 0) + (sortBy !== 'longest' ? 1 : 0);
   const clearAllFilters = () => {
-    setShowFilters([]); setMainShelterFilters([]);
+    setShowFilters([]); setShelterFilters([]);
     setQuery(''); setSortBy('longest'); setShowAll(false);
   };
   const add = async () => {
@@ -991,12 +1011,12 @@ export function VolunteersScreen({ route }: {
                 onPress={() => toggleShow(f)} />
             ))}
           </View>
-          {mainShelters.length ? (<>
-            <Text style={typography.heading}>Main shelter</Text>
+          {filterShelters.length ? (<>
+            <Text style={typography.heading}>Shelter</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {mainShelters.map((shelterName) => (
+              {filterShelters.map((shelterName) => (
                 <Chip key={shelterName} label={shelterName}
-                  selected={mainShelterFilters.includes(shelterName)}
+                  selected={shelterFilters.includes(shelterName)}
                   onPress={() => toggleShelter(shelterName)} />
               ))}
             </View>
@@ -1023,7 +1043,7 @@ export function VolunteersScreen({ route }: {
       ) : null}
       <TextField label="Search volunteers" value={query}
         onChangeText={(value) => { setQuery(value); setShowAll(false); }}
-        placeholder="Name, member, phone, main shelter"
+        placeholder="Name, member, phone, shelter"
         autoCapitalize="none" />
       {activeCount ? (
         <View style={{ gap: 6 }}>
@@ -1033,7 +1053,7 @@ export function VolunteersScreen({ route }: {
               <Chip key={f} label={`${showLabels[f]} ✕`} selected
                 onPress={() => toggleShow(f)} />
             ))}
-            {mainShelterFilters.map((shelterName) => (
+            {shelterFilters.map((shelterName) => (
               <Chip key={shelterName} label={`${shelterName} ✕`} selected
                 onPress={() => toggleShelter(shelterName)} />
             ))}
@@ -1280,9 +1300,9 @@ export function VolunteersScreen({ route }: {
                     <IconLabel icon="restaurant-outline"
                       label={`🍽 ${m.fairness?.services_last_12m
                         ?? m.fairness?.services_12m ?? 0} · 12 mo`} />
-                    {mainShelterName(m) ? (
+                    {shelterNamesOf(m).length ? (
                       <IconLabel icon="home-outline"
-                        label={`⌂ ${mainShelterName(m)!}`} />
+                        label={`⌂ ${shelterNamesOf(m).join(', ')}`} />
                     ) : null}
                   </View>
                   <PastCookPhotos photos={m.past_cook_photos} />
@@ -1361,11 +1381,13 @@ export function VolunteerDetailScreen(
     useState<string | undefined>();
   const [memberError, setMemberError] =
     useState<string | undefined>();
-  // Auto-scheduling needs a main shelter: the picker below is
-  // required for the 'auto' choice and its id is sent along.
+  // Auto-scheduling needs at least one mapped shelter: the
+  // nearby-shelter picker below maps the picked shelter and its
+  // direct 10-mile neighbors when turning on (or adding more).
   const shelters = useAsync(
     () => (slug ? api.shelters(slug) : Promise.resolve([])), [slug]);
-  const [mainShelter, setMainShelter] = useState<Shelter | undefined>();
+  const [nearbyShelter, setNearbyShelter] =
+    useState<Shelter | undefined>();
 
   useEffect(() => {
     const d = detail.data;
@@ -1376,15 +1398,6 @@ export function VolunteerDetailScreen(
       });
     }
   }, [detail.data]);
-
-  useEffect(() => {
-    if (mainShelter || !detail.data || !shelters.data?.length) return;
-    const existingId = mainShelterOf(detail.data.auto_scheduling,
-      detail.data.whatsapp_opt_in, detail.data).id;
-    const existing = shelters.data.find(
-      (sh) => String(sh.id) === existingId);
-    if (existing) setMainShelter(existing);
-  }, [detail.data, shelters.data, mainShelter]);
 
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const save = async () => {
@@ -1502,61 +1515,71 @@ export function VolunteerDetailScreen(
     } finally { setMemberBusy(false); }
   };
   /** Explicit organizer switch for auto-scheduling (off by
-   * default). Turning on requires picking the main shelter first
-   * and confirming a summary; turning off keeps manual picking. */
+   * default). Turning on requires at least one mapped shelter:
+   * select a nearby shelter here (its direct 10-mile neighbors
+   * are mapped too) or use the shelters already mapped.
+   * Turning off keeps manual picking. */
   const toggleAutoScheduling = async (turnOn: boolean) => {
     if (!slug) return;
     const familyName = detail.data?.name ?? 'this family';
-    const existingMain = mainShelterOf(
-      detail.data?.auto_scheduling, detail.data?.whatsapp_opt_in,
-      detail.data);
-    const shelter = mainShelter
-      ?? (shelters.data ?? []).find(
-        (sh) => String(sh.id) === existingMain.id);
-    if (turnOn && !shelter) {
-      setAutoError('Pick the main shelter first — Signups there '
-        + 'are the ones offered automatically.');
+    const mappedNames = mappedShelterNamesOf(
+      detail.data, detail.data?.auto_scheduling,
+      detail.data?.whatsapp_opt_in);
+    const shelter = nearbyShelter;
+    const wasOn = schedulingModeOf(
+      detail.data?.whatsapp_opt_in) === 'auto';
+    if (turnOn && !shelter && mappedNames.length === 0) {
+      setAutoError('Select a nearby shelter first. This family '
+        + 'will also be mapped to other nearby shelters within '
+        + '10 miles, and Signups at those shelters are the ones '
+        + 'offered automatically.');
       return;
     }
     const ok = await confirmAction(
-      turnOn ? 'Turn on auto-scheduling?' : 'Turn off auto-scheduling?',
+      turnOn && wasOn ? 'Add these shelters?'
+        : turnOn ? 'Turn on auto-scheduling?'
+        : 'Turn off auto-scheduling?',
       turnOn
         ? `Family: ${familyName}\n`
-          + `Main shelter: ${shelter?.name}\n\n`
-          + 'Signups at the main shelter may be offered to this '
-          + 'family automatically on WhatsApp, starting with the '
-          + 'next open Signup. Nearby shelters that still need a '
-          + 'family that Signup are grouped into the same cooking '
-          + 'party when they accept.\n'
+          + (shelter
+            ? `Nearby shelter: ${shelter.name}\n`
+              + `${nearbyMappingNote(shelter, shelters.data ?? [],
+                'This family')}\n\n`
+            : `Shelters: ${mappedNames.join(', ')}\n\n`)
+          + 'Signups at the shelters this family is mapped to '
+          + 'may be offered automatically on WhatsApp, starting '
+          + 'with the next open Signup. Nearby shelters that '
+          + 'still need a family that Signup are grouped into '
+          + 'the same cooking party when they accept.\n'
           + 'Families who have not served in the longest time '
           + 'are invited first. Invites expire in 3 days.\n'
           + 'Nothing is booked without their reply. You can turn '
           + 'this off any time.'
         : `Family: ${familyName}\n`
-          + `Main shelter: ${shelter?.name ?? existingMain.name
-            ?? 'not set'}\n\n`
+          + `Shelters: ${mappedNames.length
+            ? mappedNames.join(', ') : 'none selected yet'}\n\n`
           + 'No Signups will be offered automatically. They can '
           + 'still pick Signups themselves and will still get '
           + 'confirmations and reminders for Signups they chose. '
           + 'You can turn auto-scheduling back on any time.',
-      turnOn ? 'Turn on' : 'Turn off');
+      turnOn && wasOn ? 'Add shelters'
+        : turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
     setAutoBusy(true); setAutoError(undefined); setAutoNotice(undefined);
     try {
       const result = await api.recordWhatsAppOptIn(
         slug, familyId, turnOn ? 'auto' : 'manual_only',
         turnOn
-          ? `Organizer turned on auto-scheduling in the app `
-            + `(main shelter: ${shelter?.name}).`
+          ? 'Organizer turned on auto-scheduling in the app'
+            + (shelter ? ` (nearby shelter: ${shelter.name}).` : '.')
           : 'Organizer turned off auto-scheduling in the app.',
-        shelter?.id ?? existingMain.id);
+        turnOn ? shelter?.id : undefined);
       const offered = offeredSignupOf(
         result.auto_scheduling, result, result.whatsapp_opt_in);
       const reason = ({
-        already_accepted: 'They already hold an upcoming Signup '
-          + 'at the main shelter.',
-        no_open_sunday: 'There is no open Signup at the main '
-          + 'shelter to offer yet.',
+        already_accepted: 'They already hold an upcoming Signup.',
+        no_open_sunday: 'There is no open Signup at their '
+          + 'shelters to offer yet.',
         no_open_sunday_on_or_after_eligibility_date:
           'No open Signup could be offered yet.',
         unknown: 'WhatsApp agreement is still unknown, so no '
@@ -1570,13 +1593,25 @@ export function VolunteerDetailScreen(
         minor_no_adult_contact: 'No adult contact number is on '
           + 'file, so no Signup was offered.',
       } as Record<string, string>)[result.offer_reason ?? ''];
+      const resultMapped = mappedNamesFromResponse(
+        result as unknown as Record<string, unknown>);
+      const computed = shelter
+        ? [shelter.name, ...nearbyShelters(
+          shelter, shelters.data ?? []).map((s) => s.name)]
+        : [];
+      const nowMapped = [...new Set([
+        ...mappedNames,
+        ...(resultMapped.length ? resultMapped : computed)])];
       setAutoNotice(turnOn
-        ? `Auto-scheduling is on for ${familyName} `
-          + `(main shelter: ${result.main_shelter_name
-            ?? shelter?.name}).`
+        ? (wasOn
+          ? `Shelters added for ${familyName}. `
+            + 'Auto-scheduling stays on. '
+          : `Auto-scheduling is on for ${familyName}. `)
+          + (nowMapped.length
+            ? `Shelters: ${nowMapped.join(', ')}. ` : '')
           + (offered
-            ? ` Offered Signup: ${offeredSignupText(offered)}.`
-            : ` No Signup offered yet.${reason ? ` ${reason}` : ''}`)
+            ? `Offered Signup: ${offeredSignupText(offered)}.`
+            : `No Signup offered yet.${reason ? ` ${reason}` : ''}`)
         : `Auto-scheduling is off for ${familyName}. `
           + 'They can still pick Signups themselves.');
       await detail.reload();
@@ -1593,13 +1628,8 @@ export function VolunteerDetailScreen(
   const counts = history.data?.counts;
   const optIn = detail.data?.whatsapp_opt_in;
   const autoOn = schedulingModeOf(optIn) === 'auto';
-  const autoMain = mainShelterOf(
-    detail.data?.auto_scheduling, optIn, detail.data);
-  const autoMainName = autoMain.name
-    ?? (autoMain.id
-      ? (shelters.data ?? []).find(
-        (sh) => String(sh.id) === autoMain.id)?.name
-      : undefined);
+  const mappedNames = mappedShelterNamesOf(
+    detail.data, detail.data?.auto_scheduling, optIn);
   const autoOffered = offeredSignupOf(
     detail.data?.auto_scheduling, optIn, detail.data);
   const autoLastParty = lastSuccessfulCookingPartyDate({
@@ -1836,84 +1866,77 @@ export function VolunteerDetailScreen(
           </Text>
         </View>
         <Text style={typography.body}>
-          Main shelter: {autoMainName ?? 'not set'}
+          Shelters: {mappedNames.length
+            ? mappedNames.join(', ') : 'none selected yet'}
         </Text>
+        {autoOn && autoOffered ? (
+          <Text style={typography.body}>
+            Offered Signup: {offeredSignupText(autoOffered)} —
+            waiting for the family&apos;s reply.
+          </Text>
+        ) : autoOn ? (
+          <Text style={typography.small}>
+            No Signup offered yet.
+          </Text>
+        ) : null}
         {autoOn ? (
-          <>
-            {autoOffered ? (
-              <Text style={typography.body}>
-                Offered Signup: {offeredSignupText(autoOffered)} —
-                waiting for the family&apos;s reply.
-              </Text>
-            ) : (
-              <Text style={typography.small}>
-                No Signup offered yet.
-              </Text>
-            )}
-            <Text style={typography.small}>
-              {eligibilityText({
-                eligibleFrom: autoEligibleFrom,
-                lastCookingPartyDate: autoLastParty,
-                subject: detail.data?.name ?? 'this family',
-              })}
-            </Text>
-            <Text style={typography.small}>
-              To change the main shelter, turn auto-scheduling
-              off, pick the new main shelter, and turn it back on.
-            </Text>
-            {autoNotice ? <Notice message={autoNotice} tone="success" /> : null}
-            {autoError ? <Notice message={autoError} tone="error" /> : null}
-            <Button title="Turn off auto-scheduling" variant="secondary"
-              loading={autoBusy}
-              onPress={() => void toggleAutoScheduling(false)} />
-          </>
+          <Text style={typography.small}>
+            {eligibilityText({
+              eligibleFrom: autoEligibleFrom,
+              lastCookingPartyDate: autoLastParty,
+              subject: detail.data?.name ?? 'this family',
+            })}
+          </Text>
         ) : (
-          <>
-            <Text style={typography.small}>
-              The family can also turn this on or off
-              themselves once a main shelter is set. Pick their
-              main shelter first — Signups there are the ones
-              offered automatically, with nearby shelters
-              grouped into the same cooking party. They can
-              still pick Signups themselves either way.
-            </Text>
-            <Text style={typography.body}>
-              Main shelter (pick before turning on)
-            </Text>
-            {shelters.loading ? <Loading />
-              : shelters.error
-                ? <ErrorState message={shelters.error}
-                    onRetry={shelters.reload} />
-                : (shelters.data ?? []).length === 0
-                  ? <Text style={typography.small}>
-                      No shelters yet. Add a shelter first, then
-                      turn on auto-scheduling.
-                    </Text>
-                  : (
-                    <ShelterPicker shelters={shelters.data ?? []}
-                      selectedId={mainShelter?.id ?? autoMain.id}
-                      onSelect={(sh) => {
-                        setMainShelter(sh);
-                        setAutoError(undefined);
-                      }} />
-                  )}
-            <Text style={typography.small}>
-              {mainShelter
-                ? `Selected main shelter: ${mainShelter.name}`
-                  + (mainShelter.city ? `, ${mainShelter.city}` : '')
-                : autoMainName
-                  ? `Main shelter on record: ${autoMainName}. `
-                    + 'Pick a different shelter above to change it '
-                    + 'when you turn auto-scheduling on.'
-                  : 'No main shelter picked yet.'}
-            </Text>
-            {autoNotice ? <Notice message={autoNotice} tone="success" /> : null}
-            {autoError ? <Notice message={autoError} tone="error" /> : null}
-            <Button title="Turn on auto-scheduling"
-              disabled={!mainShelter && !autoMain.id}
+          <Text style={typography.small}>
+            The family can also turn this on or off themselves.
+            Select a nearby shelter first. This family will also
+            be mapped to other nearby shelters within 10 miles,
+            and Signups at those shelters are the ones offered
+            automatically. They can still pick Signups
+            themselves either way.
+          </Text>
+        )}
+        {shelters.loading ? <Loading />
+          : shelters.error
+            ? <ErrorState message={shelters.error}
+                onRetry={shelters.reload} />
+            : (shelters.data ?? []).length === 0
+              ? <Text style={typography.small}>
+                  No shelters yet. Add a shelter first, then
+                  turn on auto-scheduling.
+                </Text>
+              : (
+                <NearbyShelterPicker shelters={shelters.data ?? []}
+                  selectedId={nearbyShelter?.id}
+                  subject="This family"
+                  onSelect={(sh) => {
+                    setNearbyShelter(sh);
+                    setAutoError(undefined);
+                  }} />
+              )}
+        {nearbyShelter ? (
+          <Text style={typography.small}>
+            Selected nearby shelter: {nearbyShelter.name}
+            {nearbyShelter.city ? `, ${nearbyShelter.city}` : ''}
+          </Text>
+        ) : null}
+        {autoNotice ? <Notice message={autoNotice} tone="success" /> : null}
+        {autoError ? <Notice message={autoError} tone="error" /> : null}
+        {autoOn ? (<>
+          {nearbyShelter ? (
+            <Button title="Add these shelters"
               loading={autoBusy}
               onPress={() => void toggleAutoScheduling(true)} />
-          </>
+          ) : null}
+          <Button title="Turn off auto-scheduling" variant="secondary"
+            loading={autoBusy}
+            onPress={() => void toggleAutoScheduling(false)} />
+        </>) : (
+          <Button title="Turn on auto-scheduling"
+            disabled={!nearbyShelter && mappedNames.length === 0}
+            loading={autoBusy}
+            onPress={() => void toggleAutoScheduling(true)} />
         )}
         <Text style={typography.small}>
           Invites expire in 3 days with reminders on day 1 and

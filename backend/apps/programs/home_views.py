@@ -395,9 +395,8 @@ def _volunteer_section(program, family, today):
     return {
         "family_name": family.name,
         "waiting_for_pics_items": waiting_items,
-        # Read-only for the volunteer: mode + main shelter are set
-        # by an organizer; no eligibility wait after the last
-        # successful cooking party.
+        # Auto-scheduling mode + mapped shelters; no eligibility
+        # wait after the last successful cooking party.
         "auto_scheduling": auto_scheduling_payload(
             program, family, today=today),
         "next_shift": next_shift,

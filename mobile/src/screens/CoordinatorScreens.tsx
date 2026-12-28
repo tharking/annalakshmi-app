@@ -26,6 +26,9 @@ import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
 import { inviteShareBlurb } from '../utils/inviteShareBlurb';
 import { shareOrCopy } from '../utils/share';
 import { openSignup } from '../utils/openSignup';
+import {
+  addedFamiliesText, missingCoordinatesText,
+} from '../utils/nearbyShelters';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -35,7 +38,8 @@ const errText = (e: unknown, fallback: string) =>
 export interface PoolFamily {
   id: Id; name: string;
   /** Short mapping hint relative to the shelter in view, e.g.
-   * "preferred here", "mapped to Porchlight", "left this shelter". */
+   * "joined this shelter", "mapped to Porchlight",
+   * "left this shelter". */
   detail?: string;
   /** Actively mapped to the shelter in view. */
   mappedHere: boolean;
@@ -51,7 +55,7 @@ export interface PoolFamily {
   distinguish?: string;
   memberNames?: string[];
   memberPhones?: string[];
-  mainShelterName?: string;
+  shelterNames?: string[];
   autoOn?: boolean;
   /** Primary adult's profile picture; null = character bubble. */
   avatarUrl?: string | null;
@@ -59,13 +63,13 @@ export interface PoolFamily {
 
 const fairnessLabelFor = (services?: number, lastServed?: string | null,
   upcoming?: number, extra?: { target?: number;
-    prefers?: boolean }) => [
+    mappedHere?: boolean }) => [
   services === undefined ? null
     : services === 0 ? 'not served in 12 mo'
     : `${services} served in 12 mo${extra?.target ? ` of ${extra.target}/yr` : ''}`,
   lastServed ? `last ${formatDate(lastServed)}` : 'never served',
   upcoming ? `${upcoming} upcoming` : null,
-  extra?.prefers ? 'prefers this shelter' : null,
+  extra?.mappedHere ? 'mapped here' : null,
 ].filter(Boolean).join(' · ');
 
 /**
@@ -125,13 +129,10 @@ export function useVolunteerPool(shelterId: Id) {
         s => s.is_active && String(s.shelter_id) !== String(shelterId));
       let rank = 3;
       let detail: string | undefined;
-      const mainHere = Boolean(here?.is_main_shelter || here?.is_main);
-      if (mainHere && m.auto_scheduling_on) {
-        rank = 0; detail = 'main shelter, auto-scheduling on';
-      } else if (mainHere) {
-        rank = 1; detail = 'main shelter here';
+      if (here?.is_active && m.auto_scheduling_on) {
+        rank = 0; detail = 'joined this shelter, auto-scheduling on';
       } else if (here?.is_active) {
-        rank = 2; detail = 'joined this shelter';
+        rank = 1; detail = 'joined this shelter';
       } else if (here) {
         rank = 5; detail = 'left this shelter';
       } else if (elsewhere.length) {
@@ -164,15 +165,15 @@ export function useVolunteerPool(shelterId: Id) {
           detail, mappedHere: Boolean(here?.is_active),
           memberNames: m.member_names ?? [],
           memberPhones: m.member_phones ?? [],
-          mainShelterName: mappings.find(
-            (x) => x.is_main_shelter || x.is_main)?.shelter_name,
+          shelterNames: mappings.filter((x) => x.is_active)
+            .map((x) => x.shelter_name),
           autoOn: Boolean(m.auto_scheduling_on),
           avatarUrl: m.family?.avatar_url ?? null,
           servicesLast12m, lastServed, upcomingAssignments,
           fairnessLabel: m.fairness_note
             ?? fairnessLabelFor(servicesLast12m, lastServed, upcomingAssignments, {
               target: m.fairness?.target_services_per_year,
-              prefers: m.fairness?.prefers_this_shelter,
+              mappedHere: m.fairness?.mapped_here,
             }),
         } as PoolFamily,
       }];
@@ -273,8 +274,15 @@ function ShelterClosureSection({ shelterId, shelterName }: {
   const reopen = async () => {
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
-      await api.updateShelter(shelterId, { is_active: true });
-      setNotice(`${shelterName ?? 'Shelter'} reopened. Generate Signups or add volunteers next.`);
+      const reopened = await api.updateShelter(
+        shelterId, { is_active: true });
+      setNotice([
+        `${shelterName ?? 'Shelter'} reopened. Generate Signups `
+          + 'or add volunteers next.',
+        addedFamiliesText(
+          reopened as unknown as Record<string, unknown>),
+        missingCoordinatesText(reopened),
+      ].filter(Boolean).join(' '));
       await shelter.reload();
     } catch (e) { setError(errText(e, 'Could not reopen the shelter.')); }
     finally { setBusy(false); }
@@ -386,67 +394,61 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
   const rows = (mappings.data ?? []).filter((m) => m.is_active !== false);
-  const mainRows = rows.filter(
-    (m) => m.is_main_shelter || m.is_main);
-  const joinedRows = rows.filter(
-    (m) => !(m.is_main_shelter || m.is_main));
   const matches = (m: (typeof rows)[number]) => {
     const q = query.trim().toLowerCase();
     return !q || displayName(m.family_name).toLowerCase().includes(q);
   };
-  const row = (m: (typeof rows)[number], main: boolean) => (
-    <Card key={String(m.id)}>
-      <Text style={typography.body}>{displayName(m.family_name)}</Text>
-      <Text style={typography.small}>
-        {main ? 'Main shelter here' : 'Joined this shelter'}
-      </Text>
-      {m.fairness ? (
-        <Text style={typography.small}>
-          Fair turn: {fairnessLabelFor(
-            m.fairness.services_last_12m ?? m.fairness.services_12m,
-            m.fairness.last_served,
-            m.fairness.has_upcoming_accepted_shift ? 1 : 0,
-            { target: m.fairness.target_services_per_year,
-              prefers: m.fairness.prefers_this_shelter })}
-        </Text>
-      ) : null}
-      <Button title={`Open ${displayName(m.family_name)}`}
-        variant="secondary"
-        onPress={() => navigation.navigate('VolunteerDetail',
-          { familyId: m.family })} />
-    </Card>
-  );
-  const visibleMain = mainRows.filter(matches);
-  const visibleJoined = joinedRows.filter(matches);
+  const visible = rows.filter(matches);
   const cap = showAll ? 1000 : 10;
   return (
     <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Main-shelter families</Text>
+      <Text style={typography.heading}>Families joined here</Text>
       <Text style={typography.small}>
-        Read-only. A family gets automatic Signup offers only when
-        this is their main shelter and auto-scheduling is on. That
-        is set on the family page, so there are no switches here to
-        disagree with it.
+        Read-only. A family mapped to this shelter with
+        auto-scheduling on may get automatic Signup offers here.
+        Shelters are selected on the family page in Volunteers,
+        so there are no switches here to disagree with it.
       </Text>
       <TextField label="Search families" value={query}
         onChangeText={setQuery} placeholder="Type a name"
         autoCapitalize="none" />
       {mappings.loading ? <Loading />
         : mappings.error ? <ErrorState message={mappings.error} onRetry={mappings.reload} />
-        : (<>
-          {visibleMain.length === 0
-            ? <EmptyState title="No main-shelter families yet"
-                message="Set a family's main shelter on their page in Volunteers, then turn on auto-scheduling." />
-            : visibleMain.slice(0, cap).map((m) => row(m, true))}
-          {visibleJoined.length ? (<>
-            <Text style={typography.heading}>Also joined here</Text>
-            {visibleJoined.slice(0, cap).map((m) => row(m, false))}
-          </>) : null}
-          {visibleMain.length + visibleJoined.length > 10 ? (
-            <Button title={showAll ? 'Show fewer' : 'Show more'}
-              variant="secondary" onPress={() => setShowAll(!showAll)} />
-          ) : null}
-        </>)}
+        : visible.length === 0
+          ? <EmptyState title="No families joined here yet"
+              message="Select a nearby shelter on a family's page in Volunteers; the family is also mapped to other shelters within 10 miles." />
+          : (<>
+            {visible.slice(0, cap).map((m) => (
+              <Card key={String(m.id)}>
+                <Text style={typography.body}>
+                  {displayName(m.family_name)}
+                </Text>
+                <Text style={typography.small}>
+                  Joined this shelter
+                </Text>
+                {m.fairness ? (
+                  <Text style={typography.small}>
+                    Fair turn: {fairnessLabelFor(
+                      m.fairness.services_last_12m
+                        ?? m.fairness.services_12m,
+                      m.fairness.last_served,
+                      m.fairness.has_upcoming_accepted_shift ? 1 : 0,
+                      { target: m.fairness.target_services_per_year,
+                        mappedHere: m.fairness.mapped_here })}
+                  </Text>
+                ) : null}
+                <Button title={`Open ${displayName(m.family_name)}`}
+                  variant="secondary"
+                  onPress={() => navigation.navigate('VolunteerDetail',
+                    { familyId: m.family })} />
+              </Card>
+            ))}
+            {visible.length > 10 ? (
+              <Button title={showAll ? 'Show fewer' : 'Show more'}
+                variant="secondary"
+                onPress={() => setShowAll(!showAll)} />
+            ) : null}
+          </>)}
     </View>
   );
 }
@@ -1026,7 +1028,8 @@ export function ShiftManageScreen(
   const lookupResults = q ? (pool.data ?? []).filter((f) =>
     f.name.toLowerCase().includes(q)
     || (f.memberNames ?? []).some((n) => n.toLowerCase().includes(q))
-    || (f.mainShelterName ?? '').toLowerCase().includes(q)
+    || (f.shelterNames ?? []).some(
+      (name) => name.toLowerCase().includes(q))
     || (f.distinguish ?? '').toLowerCase().includes(q)
     || (qDigits.length >= 3 && (f.memberPhones ?? []).some(
       (p) => p.replace(/\D/g, '').includes(qDigits))))
@@ -1380,7 +1383,7 @@ export function ShiftManageScreen(
             </>)}
           <TextField label="Search families"
             value={lookup} onChangeText={setLookup}
-            placeholder="Family, member, phone, main shelter"
+            placeholder="Family, member, phone, shelter"
             autoCapitalize="none" />
           {q && pool.loading && !pool.data ? <Loading />
             : q && pool.error && !pool.data ? (

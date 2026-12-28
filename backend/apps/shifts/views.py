@@ -1468,9 +1468,9 @@ class ShiftUnlinkView(APIView):
             detail = (
                 f"{summary['unlinked_shelter_name']} removed "
                 f"({summary['meals_removed']} meals removed). It now "
-                f"needs a family; {summary['promoted_shelter_name']} "
-                f"is now the main shelter and the new total to cook "
-                f"is {summary['new_total_meals']} meals.")
+                f"needs a family; the remaining shelters stay "
+                f"grouped together and the new total to cook is "
+                f"{summary['new_total_meals']} meals.")
         else:
             detail = (
                 f"{summary['unlinked_shelter_name']} unlinked "

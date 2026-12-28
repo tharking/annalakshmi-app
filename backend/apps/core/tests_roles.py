@@ -479,12 +479,16 @@ class CoordinatorShiftTests(RoleFixture):
         self.client.post(f"/api/v1/shelters/{self.shelter_a1.id}/volunteers/",
                          {"family_id": str(self.fam3.id), "eligible": False},
                          format="json")
+        # A legacy preferred flag in the request is ignored: no
+        # main shelter, and the response reports it false.
+        self.assertFalse(resp.data["preferred"])
+        self.assertFalse(resp.data["is_main_shelter"])
         ranked = rank_families(shelter=self.shelter_a1)
-        # Phase 2: no mapped/preferred ranking boost; stale-first
-        # only. Ineligible mapping still excluded.
+        # No ranking boost; stale-first only. Ineligible mapping
+        # still excluded.
         by_id = {r["family"].id: r for r in ranked}
         self.assertTrue(by_id[self.fam2.id]["mapped_here"])
-        self.assertTrue(by_id[self.fam2.id]["preferred_here"])
+        self.assertNotIn("preferred_here", by_id[self.fam2.id])
         self.assertNotIn("preferred volunteer",
                          " ".join(by_id[self.fam2.id]["reasons"]))
         self.assertNotIn(self.fam3.id, by_id)
@@ -776,7 +780,7 @@ class BackendGapFixTests(RoleFixture):
         self.assertEqual(
             [(m["shelter_id"], m["preferred"], m["is_active"])
              for m in row["shelter_mappings"]],
-            [(str(self.shelter_a1.id), True, True)])
+            [(str(self.shelter_a1.id), False, True)])
         self.assertEqual(
             [m["shelter_id"] for m in rows["Family Two"]["shelter_mappings"]],
             [str(self.shelter_a2.id)])
@@ -836,7 +840,10 @@ class BackendGapFixTests(RoleFixture):
                                            str(self.shelter_a2.id),
                                            str(self.shelter_b1.id)})
         self.assertTrue(by_shelter[str(self.shelter_a1.id)]["joined"])
-        self.assertTrue(by_shelter[str(self.shelter_a1.id)]["preferred"])
+        # Deprecated preferred flag always reports false now.
+        self.assertFalse(by_shelter[str(self.shelter_a1.id)]["preferred"])
+        self.assertFalse(
+            by_shelter[str(self.shelter_a1.id)]["is_main_shelter"])
         self.assertFalse(by_shelter[str(self.shelter_a2.id)]["joined"])
         self.assertEqual(by_shelter[str(self.shelter_b1.id)]["program_slug"],
                          "program-b")

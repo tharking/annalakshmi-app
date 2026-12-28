@@ -212,7 +212,7 @@ class AccessSettingsTests(AnnalakshmiAPITestCase):
         self.block_family()
         self.program.refresh_from_db()
         result = offer_next_open_sunday_to_family(
-            self.program, self.family, self.shelter)
+            self.program, self.family)
         self.assertEqual(result.get("reason"), "number_blocked")
         self.assertFalse(ShiftOffer.objects.filter(
             family=self.family).exists())

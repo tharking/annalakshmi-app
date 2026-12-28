@@ -178,28 +178,13 @@ def auto_scheduling_eligibility(program, family, today=None,
     }
 
 
-def main_shelter_for_family(program, family):
-    """The organizer-set main shelter for auto-scheduling.
+def mapped_shelters_for_family(program, family):
+    """Active shelters the family is mapped to in this program
+    (its nearby set). There is no main shelter; auto-scheduling
+    needs at least one mapped shelter and offers across all."""
+    from apps.shelters.nearby import mapped_shelters
 
-    Stored compatibly in the existing fields: the family's
-    preferred shelter (when it is in this program), else its active
-    preferred shelter mapping in this program (legacy rows)."""
-    if family is None:
-        return None
-    preferred_id = getattr(family, "preferred_shelter_id", None)
-    if preferred_id:
-        preferred = family.preferred_shelter
-        if program is None or preferred.program_id == program.id:
-            return preferred
-    if program is None:
-        return None
-    from apps.shelters.models import ShelterVolunteer
-
-    mapping = (ShelterVolunteer.objects.filter(
-        family=family, shelter__program=program, is_active=True,
-        preferred=True).select_related("shelter")
-        .order_by("-updated_at").first())
-    return mapping.shelter if mapping else None
+    return mapped_shelters(program, family)
 
 
 def offered_sunday_payload(offer):
@@ -232,15 +217,17 @@ def pending_offer_for_family(program, family, today=None):
 
 
 def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
-                            offered_offer=_UNSET, main_shelter=_UNSET):
+                            offered_offer=_UNSET):
     """One auto-scheduling shape for organizer and volunteer APIs:
-    mode, main shelter, currently offered Signup, pending family
-    request, and the last-service date (no eligibility wait). The family or an
-    organizer changes the mode; only an organizer sets the main
-    shelter."""
+    mode, mapped shelters (the family's nearby set; there is no
+    main shelter), currently offered Signup, pending family
+    request, and the last-service date (no eligibility wait). The
+    family or an organizer changes the mode and picks a nearby
+    shelter, which maps the family to its 10-mile neighbors too.
+    main_shelter_id/name/main_shelter stay one release as
+    deprecated nulls for old clients."""
     today = today or timezone.localdate()
-    if main_shelter is _UNSET:
-        main_shelter = main_shelter_for_family(program, family)
+    mapped = mapped_shelters_for_family(program, family)
     if offered_offer is _UNSET:
         offered_offer = pending_offer_for_family(program, family, today)
     opted_out = False
@@ -260,12 +247,12 @@ def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
         "auto_scheduling_requested": bool(requested_at and opted_out),
         "auto_scheduling_requested_at": (
             requested_at.isoformat() if requested_at else None),
-        "main_shelter_id": str(main_shelter.id) if main_shelter else None,
-        "main_shelter_name": main_shelter.name if main_shelter else None,
-        "main_shelter": ({"id": str(main_shelter.id),
-                          "name": main_shelter.name,
-                          "slug": main_shelter.slug}
-                         if main_shelter else None),
+        "mapped_shelter_ids": [str(s.id) for s in mapped],
+        "mapped_shelter_names": [s.name for s in mapped],
+        # Deprecated, one release: always null now.
+        "main_shelter_id": None,
+        "main_shelter_name": None,
+        "main_shelter": None,
         "offered_sunday": offered,
         "next_offered_sunday": offered,
     }
@@ -327,11 +314,11 @@ def signup_invite_elapsed_service_phrase(program, family, today=None):
 def rank_families(shelter=None, today=None, families=None):
     """Stale-first family order: days since last Signup descending,
     never served first; tie-break fewer services in 12 months, then
-    name. No score boosts (mapped/preferred), no decline cooldown,
+    name. No score boosts, no decline cooldown,
     no upcoming penalty (Phase 2). Mapped-ineligible families for
     this shelter are excluded. Returns [{family, score, reasons,
     services_last_12m, last_served, days_since_last_signup,
-    manual_only, mapped_here, preferred_here}] best-first; score is
+    manual_only, mapped_here}] best-first; score is
     days since last Signup (9999 when never) for legacy callers."""
     today = today or timezone.localdate()
     qs = families if families is not None else Family.objects.filter(is_active=True)
@@ -385,7 +372,6 @@ def rank_families(shelter=None, today=None, families=None):
             "last_successful_cooking_party_date": last_cooking.get(fam.id),
             "auto_scheduling_eligible_from": None,
             "mapped_here": bool(mapping and mapping.eligible),
-            "preferred_here": bool(mapping and mapping.preferred),
         })
     return sorted(ranked, key=lambda r: (
         0 if r["never_served"] else 1,
@@ -529,12 +515,14 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
 
 
 @transaction.atomic
-def offer_next_open_sunday_to_family(program, family, main_shelter,
+def offer_next_open_sunday_to_family(program, family,
                                      actor=None, today=None):
     """When auto-scheduling is switched on for a family, invite it
-    to the earliest future no-host Signup at its main shelter that
-    still has pending-invite room (top-up-to-3). No gap, no cap,
-    no cooldown. Returns {offer, created, reason, eligibility...}.
+    to the earliest future no-host Signup across ALL its mapped
+    shelters that still has pending-invite room (top-up-to-3). No
+    main shelter, no gap, no cap, no cooldown. Returns {offer,
+    created, reason, eligibility...}; reason is
+    "no_mapped_shelter" when the family has no mapped shelter.
     """
     today = today or timezone.localdate()
     eligibility = auto_scheduling_eligibility(program, family, today=today)
@@ -545,8 +533,6 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         result.update(reason=reason, offer=offer, created=created)
         return result
 
-    if main_shelter is None:
-        return done("no_main_shelter")
     if not program.auto_scheduling_enabled:
         return done("program_auto_scheduling_off")
     # Family-level reasons first, so the organizer hears
@@ -578,6 +564,9 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
         return done({"opt_in_unknown": "unknown",
                      "opted_out": "opted_out"}.get(
                          wa_reason, wa_reason))
+    mapped = mapped_shelters_for_family(program, family)
+    if not mapped:
+        return done("no_mapped_shelter")
     existing = (ShiftOffer.objects.filter(
         family=family, source=ShiftOffer.Source.AUTO,
         status=ShiftOffer.Status.OFFERED, shift__date__gte=today)
@@ -588,10 +577,10 @@ def offer_next_open_sunday_to_family(program, family, main_shelter,
     # Existing open Signups only (generation is the organizer
     # generate action); the daily cron tops up offered ones too.
     candidates = (Shift.objects.filter(
-        shelter=main_shelter, primary_shift__isnull=True,
+        shelter__in=mapped, primary_shift__isnull=True,
         date__gte=today, status=Shift.Status.OPEN)
         .select_related("shelter", "shelter__program")
-        .order_by("date"))
+        .order_by("date", "shelter__name"))
     for shift in candidates:
         if slot_family(shift, "cook") is not None:
             continue
@@ -1622,10 +1611,10 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None,
             family=family, shelter_id__in=shelter_ids,
             is_active=True, eligible=False).exists():
         return "ineligible_shelter"
-    # Shelter match (Phase 5, auto + organizer): picks win, else
-    # closest shelter by coarse home ZIP, else legacy main, else
-    # unrestricted. Grouped Signup matches if any grouped shelter
-    # is in the serve set.
+    # Shelter match (Phase 5, auto + organizer): mapped picks win,
+    # else closest shelter by coarse home ZIP plus its 10-mile
+    # neighbors, else unrestricted. Grouped Signup matches if any
+    # grouped shelter is in the serve set.
     from apps.shelters.closest import serve_shelter_ids
 
     serve_ids = serve_shelter_ids(program, family)
@@ -2215,11 +2204,10 @@ def _notify_organizers_unlinked(primary, unlinked, host, meals_removed,
     if promoted is not None:
         body = (
             f"Update: {host_name} removed {unlinked.shelter.name} "
-            f"({meals_removed} meals), the main shelter, from the "
-            f"grouped Signup on {primary.date:%b %d}, so "
-            f"{unlinked.shelter.name} now needs a family. "
-            f"{promoted.shelter.name} is now the main shelter for "
-            f"the remaining grouped Signup. The grouped total drops "
+            f"({meals_removed} meals) from the grouped Signup on "
+            f"{primary.date:%b %d}, so {unlinked.shelter.name} now "
+            f"needs a family. The remaining shelters stay grouped "
+            f"together on one Signup. The grouped total drops "
             f"from {previous_total} to {new_total} meals; the rest "
             f"of the Signup is unchanged.")
     else:
@@ -2368,10 +2356,10 @@ def unlink_linked_shift(shift, actor=None, note=""):
     shift.status = Shift.Status.OPEN
     if was_primary:
         default_note = (
-            f"Removed as the main shelter from the grouped Signup "
-            f"({meals_removed} meals removed; "
-            f"{new_primary.shelter.name} is now the main shelter, "
-            f"new total {new_total}).")
+            f"Removed from the grouped Signup "
+            f"({meals_removed} meals removed; the remaining "
+            f"shelters stay grouped together, new total "
+            f"{new_total}).")
     else:
         default_note = (
             f"Unlinked from the grouped Signup at "
@@ -2398,10 +2386,9 @@ def unlink_linked_shift(shift, actor=None, note=""):
         if was_primary:
             host_body = (
                 f"Update: {shift.shelter.name} ({meals_removed} "
-                f"meals), the main shelter, was removed from your "
-                f"grouped Signup on {primary.date:%b %d}, so you now "
-                f"cook {new_total} meals in total and "
-                f"{new_primary.shelter.name} is now the main shelter. "
+                f"meals) was removed from your grouped Signup on "
+                f"{primary.date:%b %d}, so you now cook {new_total} "
+                f"meals in total for the remaining grouped shelters. "
                 f"{shift.shelter.name} will be offered to another "
                 f"family. Thank you for serving.")
         else:

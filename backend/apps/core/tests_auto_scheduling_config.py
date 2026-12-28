@@ -8,7 +8,7 @@ from rest_framework.authtoken.models import Token
 
 from apps.communications.models import WhatsAppOptIn
 from apps.programs.models import Program, ProgramSupervisor
-from apps.shelters.models import Shelter
+from apps.shelters.models import Shelter, ShelterVolunteer
 from apps.shifts.models import Shift, ShiftOffer
 from apps.shifts.services import (
     auto_scheduling_config,
@@ -31,8 +31,8 @@ class AutoSchedulingConfigTests(AnnalakshmiAPITestCase):
             city="Bellevue", meals_needed=30)
         self.family, _ = make_family("Config Family", phone="+14255550901")
         join_program(self.family, self.program)
-        self.family.preferred_shelter = self.main
-        self.family.save(update_fields=["preferred_shelter"])
+        ShelterVolunteer.objects.create(
+            shelter=self.main, family=self.family)
         self.record = WhatsAppOptIn.objects.create(
             program=self.program, family=self.family,
             status=WhatsAppOptIn.Status.CONFIRMED,
