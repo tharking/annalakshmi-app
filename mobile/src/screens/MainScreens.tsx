@@ -1053,7 +1053,7 @@ export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
     shelterId?: string; resetAt?: number;
     date?: string; needs?: string; when?: string;
-    firstMatch?: boolean; shiftId?: string } };
+    firstMatch?: boolean; shiftId?: string; from?: string } };
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
@@ -1606,6 +1606,9 @@ export function ShiftsScreen({ route }: {
       });
       const [y, m] = (shift.date ?? addDate.trim()).split('-').map(Number);
       if (y && m) setMonth({ y, m: m - 1 });
+      // Land on the Signup just added, expanded/highlighted.
+      setTargetShiftId(String(shift.id));
+      scrolledFor.current = undefined;
       setAddNotice(`Signup added for ${formatDate(shift.date ?? addDate.trim())} at ${addShelter.name}.`);
       setAddDate(''); setAddMeals('');
       await bundle.reload();
@@ -1814,7 +1817,9 @@ export function ShiftsScreen({ route }: {
                 }
                 return (
                   <View key={String(s.id)}
-                    accessibilityLabel="Signup from Sewa Feed"
+                    accessibilityLabel={route?.params?.from
+                      ? `Signup from ${route.params.from}`
+                      : 'Highlighted Signup'}
                     onLayout={(e) => {
                       const key = `${targetShiftId}:${route?.params?.resetAt ?? ''}`;
                       if (scrolledFor.current === key) return;
@@ -1828,7 +1833,9 @@ export function ShiftsScreen({ route }: {
                       backgroundColor: colors.goldTint, gap: layout.gap / 2 }}>
                     <Text style={{ fontFamily: fonts.bold,
                       color: colors.maroon, fontSize: layout.small }}>
-                      From Sewa Feed
+                      {route?.params?.from
+                        ? `From ${route.params.from}`
+                        : 'Highlighted Signup'}
                     </Text>
                     {card}
                   </View>

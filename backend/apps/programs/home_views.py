@@ -174,7 +174,10 @@ def _party_pending(program, shelter_ids=None, host_family=None, today=None):
             need_menu += int(needs_menu)
             need_photos += int(needs_photos)
             items.append({
-                "party_id": str(party.id), "title": party.title,
+                "party_id": str(party.id),
+                "shift_id": (str(party.shift_id)
+                             if party.shift_id else None),
+                "title": party.title,
                 "date": party.date.isoformat(),
                 "host_family_name": party.host_family.name,
                 "shelter_name": (party.shift.shelter.name
@@ -392,15 +395,17 @@ def _volunteer_section(program, family, today):
     # Last own Signup card (host/delivery on a primary Signup), so
     # the Home history link lands on a Mine month that has the card.
     # Imported service without a Signup does not count here.
-    last_signup_date = ShiftOffer.objects.filter(
+    last_signup = ShiftOffer.objects.filter(
         family=family, shift__shelter__program=program,
         shift__primary_shift__isnull=True, shift__date__lt=today,
         role__in=[ShiftOffer.Role.COOK, ShiftOffer.Role.DELIVERY,
                   ShiftOffer.Role.COOK_DELIVERY],
         status__in=[ShiftOffer.Status.ACCEPTED,
                     ShiftOffer.Status.COMPLETED],
-    ).exclude(shift__status=Shift.Status.CANCELLED).aggregate(
-        last=Max("shift__date"))["last"]
+    ).exclude(shift__status=Shift.Status.CANCELLED).order_by(
+        "-shift__date").values("shift_id", "shift__date").first()
+    last_signup_date = (last_signup["shift__date"]
+                        if last_signup else None)
     return {
         "family_name": family.name,
         "waiting_for_pics_items": waiting_items,
@@ -430,6 +435,8 @@ def _volunteer_section(program, family, today):
             "pending_post_services": len(pending_shifts),
             "last_signup_date": (last_signup_date.isoformat()
                                  if last_signup_date else None),
+            "last_signup_shift_id": (str(last_signup["shift_id"])
+                                     if last_signup else None),
         },
         "future_signups": {
             "applications_pending": len(applications),

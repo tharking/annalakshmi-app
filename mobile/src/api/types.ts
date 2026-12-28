@@ -998,6 +998,7 @@ export interface HomePartyPending {
   parties_needing_photos: number;
   items: { party_id: string; title: string; date: string;
     host_family_name: string; shelter_name?: string | null;
+    shift_id?: string | null;
     pending_join_requests: number; needs_menu: boolean;
     needs_photos: boolean }[];
 }
@@ -1010,7 +1011,8 @@ export interface HomeVolunteer {
   history: { total_services: number; services_last_12m: number;
     meals_served: number; last_served?: string | null;
     award_tier?: string | null; pending_post_services?: number;
-    last_signup_date?: string | null };
+    last_signup_date?: string | null;
+    last_signup_shift_id?: string | null };
   future_signups: { applications_pending: number;
     applications: (HomeShiftRef & { application_id: string; status: string })[];
     open_shifts: HomeShiftRef[] };

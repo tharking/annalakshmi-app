@@ -25,6 +25,7 @@ import { statusLabel } from '../utils/labels';
 import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
 import { inviteShareBlurb } from '../utils/inviteShareBlurb';
 import { shareOrCopy } from '../utils/share';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -346,8 +347,9 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
         shelter_id: shelterId, date: date.trim(),
         ...(meals.trim() ? { meals_needed: Number(meals) } : {}),
       });
-      setNotice(`Signup added for ${formatDate(shift.date)}. It inherits the shelter menu. Find it in Signups.`);
+      setNotice(`Signup added for ${formatDate(shift.date)}. It inherits the shelter menu.`);
       setDate(''); setMeals('');
+      openSignup(navigation, shift.id, shift.date, 'Shelters');
     } catch (e) { setError(errText(e, 'Could not add that Signup.')); }
     finally { setBusy(false); }
   };
@@ -383,6 +385,7 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
   application: ShiftApplication; fairnessLabel?: string;
   onDone: () => Promise<void>;
 }) {
+  const navigation = useNav();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const act = async (approve: boolean) => {
@@ -427,6 +430,9 @@ function ApplicationCard({ application, fairnessLabel, onDone }: {
       {application.rejection_reason
         ? <Text style={typography.small}>{application.rejection_reason}</Text> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      <Button title="View Signup" variant="ghost"
+        onPress={() => openSignup(navigation, application.shift,
+          application.shift_date, 'asks to serve')} />
       {application.status === 'pending' ? (
         <>
           <Button title="Approve and assign" loading={busy}

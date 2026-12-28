@@ -80,7 +80,23 @@ class AppNotificationTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.data["unread_count"], 1)
         item = resp.data["notifications"][0]
         self.assertEqual(item["deep_link"]["route"], "signups")
+        # View Signup lands on the exact card, not a filtered list.
+        self.assertEqual(item["deep_link"]["params"]["shift_id"],
+                         str(self.offer.shift_id))
+        self.assertEqual(item["deep_link"]["params"]["date"],
+                         self.offer.shift.date.isoformat())
         self.assertNotIn("payload", str(item))
+
+    def test_old_inbox_row_without_shift_id_is_enriched_on_read(self):
+        self._send_offer()
+        row = AppNotification.objects.get()
+        row.deep_link = {"route": "signups",
+                         "params": {"filter": "needs"}}
+        row.save(update_fields=["deep_link"])
+        resp = self.client.get("/api/v1/me/notifications/")
+        item = resp.data["notifications"][0]
+        self.assertEqual(item["deep_link"]["params"]["shift_id"],
+                         str(self.offer.shift_id))
 
     def test_volunteer_cleanup_alerts_land_on_volunteers_filtered(self):
         # Cleanup queues are Volunteers filters, like Signup alerts

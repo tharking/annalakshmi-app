@@ -50,6 +50,13 @@ export function openDeepLinkTarget(
       params: {
         filter: (params.filter as 'needs' | 'mine' | 'open' | 'cook')
           ?? 'mine',
+        // Exact Signup when the alert names one: month, expanded
+        // highlighted card, not a filtered list to hunt through.
+        ...(params.shift_id
+          ? { shiftId: String(params.shift_id),
+              date: params.date ? String(params.date) : undefined,
+              from: 'your notifications' }
+          : {}),
         resetAt: Date.now(),
       },
     });

@@ -39,6 +39,7 @@ import {
 import { joinedViaLabel, roleLabel, statusLabel } from '../utils/labels';
 import { shareOrCopy } from '../utils/share';
 import { absoluteSignupUrl } from '../utils/signupLink';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -1937,7 +1938,15 @@ export function VolunteerDetailScreen(
             {(history.data?.upcoming_shifts ?? []).length === 0
               ? <Text style={typography.small}>No upcoming Signups.</Text>
               : groupOffers(history.data!.upcoming_shifts).map((group) => (
-                <Card key={group.key}>
+                <Pressable key={group.key}
+                  accessibilityRole={group.shiftId ? 'button' : undefined}
+                  accessibilityLabel={group.shiftId
+                    ? `${formatDate(group.date)}. View Signup` : undefined}
+                  onPress={group.shiftId
+                    ? () => openSignup(navigation, group.shiftId,
+                        group.date, 'volunteer history')
+                    : undefined}>
+                <Card>
                   <Text style={typography.body}>
                     {formatDate(group.date)}
                     {group.shelterNames.length
@@ -1949,7 +1958,8 @@ export function VolunteerDetailScreen(
                       ...group.statuses.map((status) => statusLabel(status))]
                       .filter(Boolean).join(' · ')}
                   </Text>
-                </Card>))}
+                </Card>
+                </Pressable>))}
             <Text style={typography.body}>Past</Text>
             {(() => {
               const merged = mergePastHistory(
@@ -1962,7 +1972,15 @@ export function VolunteerDetailScreen(
                         No past Signups yet.
                       </Text>
                     : merged.served.map((row) => (
-                      <Card key={row.key}>
+                      <Pressable key={row.key}
+                        accessibilityRole={row.shiftId ? 'button' : undefined}
+                        accessibilityLabel={row.shiftId
+                          ? `${formatDate(row.date)}. View Signup` : undefined}
+                        onPress={row.shiftId
+                          ? () => openSignup(navigation, row.shiftId,
+                              row.date, 'volunteer history')
+                          : undefined}>
+                      <Card>
                         <Text style={typography.body}>
                           {formatDate(row.date)}
                           {row.shelterNames.length
@@ -1978,14 +1996,23 @@ export function VolunteerDetailScreen(
                             meals combined.
                           </Text>
                         ) : null}
-                      </Card>))}
+                      </Card>
+                      </Pressable>))}
                   {merged.declined.length ? (
                     <>
                       <Text style={typography.body}>
                         Declined or cancelled
                       </Text>
                       {merged.declined.map((group) => (
-                        <Card key={group.key}>
+                        <Pressable key={group.key}
+                          accessibilityRole={group.shiftId ? 'button' : undefined}
+                          accessibilityLabel={group.shiftId
+                            ? `${formatDate(group.date)}. View Signup` : undefined}
+                          onPress={group.shiftId
+                            ? () => openSignup(navigation, group.shiftId,
+                                group.date, 'volunteer history')
+                            : undefined}>
+                        <Card>
                           <Text style={typography.body}>
                             {formatDate(group.date)}
                             {group.shelterNames.length
@@ -1997,7 +2024,8 @@ export function VolunteerDetailScreen(
                               statusLabel(status))
                               .filter(Boolean).join(' · ')}
                           </Text>
-                        </Card>))}
+                        </Card>
+                        </Pressable>))}
                     </>
                   ) : null}
                   <Text style={typography.small}>
