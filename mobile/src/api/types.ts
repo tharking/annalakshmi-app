@@ -1227,6 +1227,12 @@ export interface InviteLink {
   /** One-time only, in the create/rotate response. */
   token?: string; url?: string; deep_link?: string;
 }
+/** POST shifts/{id}/invite-links/share/ — create-or-reuse the one
+ * shared link for a Signup (1-year expiry, unlimited uses). */
+export interface SharedInviteLink {
+  id: Id; url: string; deep_link?: string;
+  expires_at: string; reused: boolean;
+}
 export interface InviteLinkLanding {
   date: string;
   shelters: { name: string; meals_needed: number }[];

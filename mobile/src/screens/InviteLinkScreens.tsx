@@ -3,18 +3,17 @@ import { Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { api, ApiError } from '../api/client';
 import type {
-  Id, InviteLink, InviteLinkRedeemResult, InviteLinkRoleIntent,
+  Id, InviteLinkRedeemResult,
 } from '../api/types';
 import {
-  Button, Card, Chip, confirmAction, ErrorState, Loading, Notice,
-  Screen, ScreenHeader, TextField,
+  Button, Card, Chip, ErrorState, Loading, Notice,
+  Screen, ScreenHeader,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 import { inviteRoleLabel } from '../utils/inviteLink';
-import { shareOrCopy } from '../utils/share';
 
 /** This screen lives in the auth, onboarding and main stacks
  * (deep link must land wherever the visitor currently is), so
@@ -273,148 +272,5 @@ export function InviteLandingScreen(
       ) : null}
       {error ? <Notice message={error} tone="error" /> : null}
     </Screen>
-  );
-}
-
-const INTENT_CHOICES: InviteLinkRoleIntent[] = [
-  'any', 'host', 'contributor', 'delivery',
-];
-
-async function shareInviteLink(link: InviteLink): Promise<string> {
-  const lines = [
-    'Join our Annalakshmi Signup team:',
-    link.url ?? '',
-    link.deep_link ? `In the app: ${link.deep_link}` : '',
-  ].filter(Boolean);
-  const outcome = await shareOrCopy(lines.join('\n'));
-  return outcome === 'shared' ? 'Invite link shared.'
-    : outcome === 'copied' ? 'Invite link copied.'
-    : 'Sharing did not work here. Rotate the link to try again.';
-}
-
-/** Organizer share links for one Signup (Phase 4), inside the
- * invite dashboard area: create + share, list with status,
- * uses and redemptions, revoke, rotate. The raw link is shown
- * once at create/rotate; existing rows rotate for a fresh one. */
-export function InviteLinksCard({ shiftId, future }: {
-  shiftId: Id; future: boolean;
-}) {
-  const links = useAsync(
-    () => api.shiftInviteLinks(shiftId), [shiftId]);
-  const [intent, setIntent] =
-    useState<InviteLinkRoleIntent>('any');
-  const [label, setLabel] = useState('');
-  const [maxUses, setMaxUses] = useState('10');
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-
-  const act = async (
-    fn: () => Promise<string>, confirm?: [string, string, string],
-  ) => {
-    if (confirm && !(await confirmAction(...confirm))) return;
-    setBusy(true); setError(undefined); setNotice(undefined);
-    try {
-      setNotice(await fn());
-      await links.reload();
-    } catch (e) {
-      setError(errText(e, 'That did not go through.'));
-    } finally { setBusy(false); }
-  };
-
-  const create = () => act(async () => {
-    const parsed = Number.parseInt(maxUses, 10);
-    const link = await api.createInviteLink(shiftId, {
-      role_intent: intent,
-      label: label.trim() || undefined,
-      max_uses: Number.isFinite(parsed) && parsed > 0
-        ? parsed : undefined,
-    });
-    setLabel('');
-    return shareInviteLink(link);
-  });
-
-  return (
-    <Card>
-      <Text style={typography.heading}>Share invite link</Text>
-      <Text style={typography.small}>
-        One link for neighbours, friends and family. Anyone with
-        it can see the date, shelters and open roles, then join
-        the team after WhatsApp-code sign-in. Links expire in 7
-        days or on the Signup date, whichever first.
-      </Text>
-      {future ? (
-        <>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap',
-            gap: 8 }}>
-            {INTENT_CHOICES.map((choice) => (
-              <Chip key={choice} label={inviteRoleLabel(choice)}
-                selected={intent === choice}
-                onPress={() => setIntent(choice)} />
-            ))}
-          </View>
-          <TextField label="Label (optional)"
-            placeholder="Mill Creek neighbours"
-            value={label} onChangeText={setLabel} />
-          <TextField label="Max uses (optional)" keyboardType="number-pad"
-            value={maxUses} onChangeText={setMaxUses} />
-          <Button title="Create and share link" disabled={busy}
-            loading={busy} onPress={() => void create()} />
-        </>
-      ) : null}
-      {links.loading ? <Loading />
-        : links.error
-          ? <ErrorState message={links.error}
-              onRetry={links.reload} />
-          : (links.data?.links ?? []).map((link) => (
-            <View key={String(link.id)} style={{ gap: 4 }}>
-              <Text style={typography.body}>
-                {link.label || inviteRoleLabel(link.role_intent)}
-                {' · '}{link.status}
-                {' · '}{link.uses}/{link.max_uses} used
-              </Text>
-              <Text style={typography.small}>
-                {inviteRoleLabel(link.role_intent)} · expires{' '}
-                {formatDate(link.expires_at.slice(0, 10))}
-                {link.created_by ? ` · by ${link.created_by}` : ''}
-              </Text>
-              {link.redemptions.map((row) => (
-                <Text key={String(row.id)} style={typography.small}>
-                  {row.family_name ?? 'A family'} · {row.outcome}
-                  {row.role ? ` (${inviteRoleLabel(row.role)})` : ''}
-                  {row.joined_program ? ' · new to the program' : ''}
-                </Text>
-              ))}
-              <View style={{ flexDirection: 'row',
-                flexWrap: 'wrap', gap: 8 }}>
-                {link.status === 'active' ? (
-                  <>
-                    <Button title="Rotate and share"
-                      variant="secondary" disabled={busy}
-                      onPress={() => void act(async () => {
-                        const rotated =
-                          await api.rotateInviteLink(link.id);
-                        return shareInviteLink(rotated);
-                      }, ['Rotate this link?',
-                        'The old link stops working right away. '
-                        + 'Share the new one instead.',
-                        'Rotate'])} />
-                    <Button title="Revoke" variant="ghost"
-                      disabled={busy}
-                      onPress={() => void act(async () => {
-                        await api.revokeInviteLink(link.id);
-                        return 'Invite link revoked.';
-                      }, ['Revoke this link?',
-                        'Anyone holding it will no longer be '
-                        + 'able to join through it.',
-                        'Revoke'])} />
-                  </>
-                ) : null}
-              </View>
-            </View>
-          ))}
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-    </Card>
   );
 }
