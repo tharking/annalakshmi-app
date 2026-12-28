@@ -29,6 +29,12 @@ for (const expected of [
 }
 assert.ok(!wizard.includes('I have an invite link'),
   'paste-invite action dropped; deep link only');
+// Phase 1 number matching: server surfaces the invite after OTP,
+// wizard explains it; no token/paste needed on the device.
+assert.ok(wizard.includes("matched_by === 'number'"),
+  'number-matched confirmation copy missing');
+assert.ok(wizard.includes('We found an invite for your mobile number'),
+  'number-matched explanation missing');
 assert.ok(!wizard.includes('Start a family'),
   'rejected copy "Start a family" must not appear');
 

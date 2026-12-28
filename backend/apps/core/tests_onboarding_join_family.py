@@ -637,3 +637,141 @@ class Phase2RulesTests(OnboardingBase):
         data = self.submit_name("Priya", "SHARMA")
         self.assertEqual(
             len(data["same_last_name_suggestions"]), 1)
+
+
+class NumberMatchInviteTests(OnboardingBase):
+    """Phase 1: server matches number-bound invites after OTP.
+
+    No token reaches the device (app downloaded separately / link
+    lost): state fetch alone surfaces the confirmation card.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.approver, self.target = self.make_existing_family(
+            extra_members=[("Kabir Sharma", "", True)])
+
+    def create_invite(self, phone, name="Priya Sharma", organizer=False):
+        if organizer:
+            ProgramSupervisor.objects.create(
+                program=self.program, user=self.approver)
+            auth(self.client, self.approver)
+            resp = self.client.post(
+                f"/api/v1/programs/{self.program.slug}"
+                "/onboarding-invites/",
+                {"invited_name": name, "invited_phone": phone},
+                format="json")
+        else:
+            auth(self.client, self.approver)
+            resp = self.client.post(
+                "/api/v1/families/me/invites/",
+                {"invited_name": name, "invited_phone": phone},
+                format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        return resp.data
+
+    def test_family_invite_matches_by_number_no_token(self):
+        invite = self.create_invite("(425) 555-0511")
+        # Download-app path: OTP only, token never submitted.
+        self.otp_login("+14255550511")
+        data = self.state()
+        # Name step first, prefilled from the invite, not completed.
+        self.assertEqual(data["next_step"], "name")
+        self.assertEqual(data["user"]["first_name"], "Priya")
+        self.assertEqual(data["user"]["last_name"], "Sharma")
+        card = data["confirmation"]
+        self.assertEqual(card["matched_by"], "number")
+        self.assertEqual(card["source"], "family_invite")
+        self.assertEqual(card["family"]["name"], "Sharma family")
+        self.assertEqual(card["program"]["slug"], self.program.slug)
+        self.assertNotIn("Kabir", json.dumps(card))
+        # Nothing joined before confirmation.
+        self.assertFalse(self.target.members.filter(
+            phone="+14255550511").exists())
+        self.assertEqual(FamilyInvite.objects.get(
+            pk=invite["id"]).status, "active")
+        data = self.submit_name()
+        self.assertEqual(data["next_step"], "confirm_context")
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["is_complete"], resp.data)
+        self.assertEqual(resp.data["family"]["id"], str(self.target.id))
+        self.assertEqual(FamilyInvite.objects.get(
+            pk=invite["id"]).status, "redeemed")
+        # No re-match after redeem.
+        self.assertIsNone(self.state()["confirmation"])
+
+    def test_other_number_never_matches(self):
+        self.create_invite("+14255550521")
+        self.otp_login("+14255550522")
+        data = self.state()
+        self.assertIsNone(data["confirmation"])
+        data = self.submit_name("Other", "Person")
+        self.assertIsNone(data["confirmation"])
+        self.assertEqual(data["next_step"], "program")
+
+    def test_organizer_invite_matches_by_number(self):
+        self.create_invite("+14255550531", name="New Volunteer",
+                           organizer=True)
+        self.otp_login("+14255550531")
+        data = self.submit_name("New", "Volunteer")
+        self.assertEqual(data["next_step"], "confirm_context")
+        self.assertEqual(data["confirmation"]["matched_by"], "number")
+        self.assertEqual(data["confirmation"]["source"],
+                         "organizer_invite")
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["needs_program"])
+        self.assertTrue(resp.data["needs_family_setup"])
+
+    def test_expired_and_revoked_never_match(self):
+        invite = self.create_invite("+14255550541")
+        FamilyInvite.objects.filter(pk=invite["id"]).update(
+            expires_at=timezone.now() - timedelta(hours=1))
+        self.otp_login("+14255550541")
+        self.assertIsNone(self.state()["confirmation"])
+        invite2 = self.create_invite("+14255550542")
+        FamilyInvite.objects.filter(pk=invite2["id"]).update(
+            revoked_at=timezone.now())
+        self.otp_login("+14255550542")
+        self.assertIsNone(self.state()["confirmation"])
+
+    def test_family_invite_wins_over_organizer_invite(self):
+        self.create_invite("+14255550551", organizer=True)
+        self.create_invite("+14255550551")
+        self.otp_login("+14255550551")
+        data = self.submit_name()
+        self.assertEqual(data["confirmation"]["source"], "family_invite")
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        # Organizer invite for the now-joined program stays dormant.
+        self.assertIsNone(self.state()["confirmation"])
+
+    def test_invite_created_after_signup_surfaces_next_launch(self):
+        self.otp_login("+14255550561")
+        self.submit_name()
+        self.assertIsNone(self.state()["confirmation"])
+        token = self.client._credentials["HTTP_AUTHORIZATION"]
+        self.create_invite("+14255550561")
+        # Next launch = next state fetch with the same login.
+        self.client.credentials(HTTP_AUTHORIZATION=token)
+        data = self.state()
+        self.assertEqual(data["next_step"], "confirm_context")
+        self.assertEqual(data["confirmation"]["matched_by"], "number")
+
+    def test_link_context_not_overwritten_by_number_match(self):
+        self.create_invite("+14255550571")
+        link_invite = self.create_invite("+14255550572",
+                                         name="Link Person")
+        self.otp_login("+14255550571")
+        self.submit_name()
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": link_invite["token"]}, format="json")
+        # Bound to another number: forwarded, ignored; the user's
+        # own number-matched invite then surfaces on next state.
+        self.assertTrue(resp.data["invite_ignored"])
+        data = self.state()
+        self.assertEqual(data["confirmation"]["matched_by"], "number")

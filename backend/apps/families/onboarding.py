@@ -16,7 +16,15 @@ reprompts on every launch; skipped steps stay resumable from the
 Home alert / Profile. Reuses FamilyJoinRequest (approval + WhatsApp
 family_join_request template + merge), SignupInviteLink redemption,
 and program membership; the only new token is FamilyInvite
-(7-day, single-use, hashed).
+(1-year, single-use, hashed).
+
+Invite phase 1 (Kamal, Dec 27 2026): no paste-a-link step. An
+invite created for a number stores only that number's hash; after
+OTP sign-in the server matches live invites by hash and presents
+the same context confirmation, even when the person downloaded
+the app separately and no token ever reached the device. Nothing
+joins until they confirm; a forwarded invite (different number)
+never matches.
 """
 import hashlib
 import re
@@ -236,6 +244,7 @@ def _confirmation(state, user, family):
     return {
         "required": True,
         "source": state.source,
+        "matched_by": state.context_matched_by or "link",
         "program": (program_payload(
             program, joined=program.id in joined_ids)
             if program is not None else None),
@@ -308,7 +317,80 @@ def derive(user, state=None):
     }
 
 
+def match_number_invite(user, state=None):
+    """Server-side invite matching after OTP (phase 1).
+
+    Finds a live FamilyInvite bound to this login's number hash
+    and stores it as the confirmation context -- the token never
+    has to reach the device, so downloading the app separately,
+    losing the link, or opening it on another phone all land on
+    the same "Is this you?" confirmation. Family invites (more
+    specific) win over organizer invites; oldest first; one at a
+    time, the next surfaces after this one is confirmed.
+
+    Skips invites that cannot apply: already in that family,
+    established family that cannot merge by invite, or already
+    joined that program. An unconfirmed link context already on
+    the state wins and is never overwritten. Returns True when a
+    context was set. Nothing joins here; confirm_context does.
+    """
+    state = state or get_state(user)
+    if state.context_set_at and not state.context_confirmed_at:
+        return False
+    bound = phone_hash(user.phone or "")
+    if not bound:
+        return False
+    from django.db.models import Case, IntegerField, Value, When
+
+    candidates = (
+        FamilyInvite.objects.select_related("family", "program")
+        .filter(invited_phone_hash=bound, redeemed_at__isnull=True,
+                revoked_at__isnull=True,
+                expires_at__gt=timezone.now())
+        .annotate(_family_first=Case(
+            When(family__isnull=False, then=Value(0)),
+            default=Value(1), output_field=IntegerField()))
+        .order_by("_family_first", "created_at"))
+    family = _fresh_family(user)
+    joined_ids = {p.id for p in _joined_programs(family)}
+    for invite in candidates:
+        if invite.family_id:
+            if family is not None and family.id == invite.family_id:
+                continue
+            if family is not None and requester_blocker(user) is not None:
+                continue
+        elif invite.program_id and invite.program_id in joined_ids:
+            continue
+        state.context_family_invite = invite
+        state.context_family = invite.family
+        state.context_program = invite.program
+        state.context_signup_invite = None
+        state.context_role = ""
+        state.context_matched_by = "number"
+        state.context_set_at = timezone.now()
+        state.context_confirmed_at = None
+        state.source = (
+            OnboardingState.Source.FAMILY_INVITE if invite.family_id
+            else OnboardingState.Source.ORGANIZER_INVITE)
+        fields = ["context_family_invite", "context_family",
+                  "context_program", "context_signup_invite",
+                  "context_role", "context_matched_by",
+                  "context_set_at", "context_confirmed_at", "source"]
+        # Prefill (never complete) the name step from the invite.
+        if not state.first_name and _real_name(invite.invited_name):
+            first, last = _split_name(invite.invited_name)
+            state.first_name, state.last_name = first, last
+            fields += ["first_name", "last_name"]
+        state.save(update_fields=[*fields, "updated_at"])
+        return True
+    return False
+
+
 def state_payload(user):
+    # After OTP, a number-bound invite surfaces on its own: the
+    # first state fetch (and every later one, e.g. an invite
+    # created after signup) matches by hash before deriving.
+    match_number_invite(user)
     d = derive(user)
     state, family = d["state"], d["family"]
     now = timezone.now()
@@ -839,6 +921,7 @@ def set_context(user, data):
         "context_program": None, "context_family": None,
         "context_family_invite": None, "context_signup_invite": None,
         "context_role": str(data.get("role") or "").strip()[:30],
+        "context_matched_by": "link",
         "context_set_at": timezone.now(), "context_confirmed_at": None,
     }
     if data.get("family_invite_token"):
@@ -852,6 +935,7 @@ def set_context(user, data):
             for field, value in updates.items():
                 setattr(state, field, value)
             state.source = OnboardingState.Source.APP
+            state.context_matched_by = ""
             state.context_set_at = None
             state.save(update_fields=[*updates.keys(), "source",
                                       "updated_at"])
