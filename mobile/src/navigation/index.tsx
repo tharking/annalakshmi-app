@@ -44,7 +44,7 @@ import {
   PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import {
-  NotificationsScreen, openDeepLinkTarget, PushEducationModal,
+  NotificationSettingsScreen, NotificationsScreen, openDeepLinkTarget, PushEducationModal,
 } from '../screens/NotificationScreens';
 import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
@@ -482,6 +482,7 @@ export function RootNavigator() {
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
           <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
+          <MainStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notifications' }} />
           <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu and invite card' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
