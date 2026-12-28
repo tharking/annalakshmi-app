@@ -40,6 +40,17 @@ export const matchingMonthTarget = (
     ? candidates[candidates.length - 1] : candidates[0]);
 };
 
+/** Earliest matching month at/after `from`, or null when none.
+ * Assign families lands here instead of the current month, which
+ * late in a month often has few/no upcoming needs left (Kamal). */
+export const firstMatchingMonth = (
+  months: string[], from: MonthRef,
+): MonthRef | null => {
+  const key = monthKeyOf(from);
+  const first = months.find((m) => m >= key);
+  return first ? monthFromKey(first) : null;
+};
+
 /** True when stepping to target skips at least one calendar month,
  * which is when the pager caption explains the skip. */
 export const skipsMonth = (

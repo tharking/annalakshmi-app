@@ -88,6 +88,8 @@ export type TabParamList = {
     /** Exact Signup landing: its month + exact need keys, or the
      * exact Signup card (Sewa Feed View Signup) expanded/highlighted. */
     date?: string; needs?: string; when?: string;
+    /** Land on the first month with a match (Assign families). */
+    firstMatch?: boolean;
     shiftId?: string } | undefined;
   Manage: undefined; Profile: undefined;
 };

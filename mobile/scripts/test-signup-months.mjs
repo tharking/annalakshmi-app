@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  matchingMonthTarget, monthKeyOf, skipsMonth, stepCalendarMonth,
+  firstMatchingMonth, matchingMonthTarget, monthKeyOf, skipsMonth,
+  stepCalendarMonth,
 } from '../src/utils/signupMonths.ts';
 
 const months = ['2026-09', '2026-11', '2027-01'];
@@ -26,6 +27,19 @@ assert.equal(matchingMonthTarget(months, { y: 2027, m: 0 }, 1), null);
 assert.deepEqual(
   matchingMonthTarget(['2026-08', '2026-12'], { y: 2026, m: 8 }, 1),
   { y: 2026, m: 11 });
+// Assign families: first month with a match at/after now, so a
+// late-December tap with no December needs left lands January,
+// while a December need keeps the landing in December.
+assert.deepEqual(
+  firstMatchingMonth(['2026-11', '2027-01', '2027-02'],
+    { y: 2026, m: 11 }),
+  { y: 2027, m: 0 });
+assert.deepEqual(
+  firstMatchingMonth(['2026-12', '2027-01'], { y: 2026, m: 11 }),
+  { y: 2026, m: 11 });
+assert.equal(
+  firstMatchingMonth(['2026-11'], { y: 2026, m: 11 }), null);
+assert.equal(firstMatchingMonth([], { y: 2026, m: 11 }), null);
 assert.equal(skipsMonth({ y: 2026, m: 10 }, { y: 2026, m: 8 }), true);
 assert.equal(skipsMonth({ y: 2026, m: 10 }, { y: 2026, m: 9 }), false);
 assert.deepEqual(stepCalendarMonth({ y: 2026, m: 11 }, 1),
@@ -54,7 +68,7 @@ assert.ok(main.includes('contributor_family_ids'));
 // shows until the fetched payload matches the shown month.
 assert.ok(main.includes('monthKey,\n      shifts:'));
 assert.ok(main.includes('const bundleStale = !data || data.monthKey !== monthKey;'));
-assert.ok(main.includes('const showListLoading = bundle.loading'));
+assert.ok(main.includes('Boolean(firstMatchPending) || bundle.loading'));
 assert.ok(main.includes('Loading Signups for '));
 assert.ok(main.includes('{!showListLoading && !bundle.error ? ('));
 assert.ok(!main.includes('{bundle.loading ? <Loading />'));
@@ -67,7 +81,17 @@ assert.ok(ui.includes('accessibilityRole="progressbar"'));
 // is its own filter section, in list, chips, sheet, and months.
 assert.ok(home.includes(
   "sundays(navigation, 'open', undefined,\n"
-  + "                    undefined, { when: 'upcoming' })"));
+  + "                    undefined, { when: 'upcoming',\n"
+  + "                      firstMatch: true })"));
+// First-match landing resolves from matching months and shows a
+// progress indicator instead of the current month meanwhile.
+assert.ok(main.includes('firstMatchingMonth('));
+assert.ok(main.includes('route.params.firstMatch\n        ? firstMatchKeyFor(p.needs'));
+assert.ok(main.includes("monthsKey.split('|').slice(1).join('|')"));
+assert.ok(main.includes(
+  'Finding the first month with Signups needing a family'));
+assert.ok(main.includes(
+  'const showListLoading = Boolean(firstMatchPending) || bundle.loading'));
 assert.ok(main.includes("['upcoming', 'Upcoming']"));
 assert.ok(main.includes("['past', 'Past']"));
 assert.ok(main.includes("{sectionLabel('When')}"));

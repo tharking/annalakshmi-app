@@ -34,7 +34,8 @@ import {
 } from '../utils/menuDisplay';
 import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
 import {
-  matchingMonthTarget, skipsMonth, stepCalendarMonth,
+  firstMatchingMonth, matchingMonthTarget, skipsMonth,
+  stepCalendarMonth,
 } from '../utils/signupMonths';
 import { useShelters } from './OnboardingScreens';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
@@ -1056,7 +1057,7 @@ export function ShiftsScreen({ route }: {
   route?: { params?: { filter?: SignupFilter; role?: SignupRoleFilter;
     shelterId?: string; resetAt?: number;
     date?: string; needs?: string; when?: string;
-    shiftId?: string } };
+    firstMatch?: boolean; shiftId?: string } };
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
@@ -1112,6 +1113,21 @@ export function ShiftsScreen({ route }: {
     : preset(route?.params?.filter, route?.params?.role,
       route?.params?.shelterId, route?.params?.needs,
       route?.params?.when);
+  // Assign families: land on the first month that actually has an
+  // upcoming host/delivery need, not the current month (Kamal:
+  // late in a month it often has few/none left). Pending holds
+  // the preset filter key; it resolves only against the
+  // matching-months list fetched for exactly those filters, and
+  // any manual filter change cancels it.
+  const firstMatchKeyFor = (needs: NeedsKey[], mine: MineKey[],
+    when: WhenKey[], shelters: string[], cook: boolean) =>
+    [needs.join(','), mine.join(','), when.join(','),
+      shelters.join(','), cook, 'all'].join('|');
+  const [firstMatchPending, setFirstMatchPending] =
+    useState<string | null>(route?.params?.firstMatch
+      ? firstMatchKeyFor(initial.needs, initial.mineSel,
+        initial.whenSel, initial.shelters, initial.cookTogether)
+      : null);
   const [needsSel, setNeedsSel] = useState<NeedsKey[]>(initial.needs);
   const [mineSel, setMineSel] = useState<MineKey[]>(initial.mineSel);
   const [whenSel, setWhenSel] = useState<WhenKey[]>(initial.whenSel);
@@ -1147,6 +1163,7 @@ export function ShiftsScreen({ route }: {
     // does not name reset instead of silently retaining a shelter
     // or role filter from an earlier visit (#15).
     if (route?.params?.shiftId) {
+      setFirstMatchPending(null);
       // Exact landing wins over any filter the caller also sent:
       // clear everything that could hide the target card.
       setTargetShiftId(route.params.shiftId);
@@ -1159,11 +1176,16 @@ export function ShiftsScreen({ route }: {
       if (dy && dm) setMonth({ y: dy, m: dm - 1 });
     } else if (route?.params?.filter || route?.params?.role
       || route?.params?.shelterId || route?.params?.date
-      || route?.params?.needs || route?.params?.when) {
+      || route?.params?.needs || route?.params?.when
+      || route?.params?.firstMatch) {
       setTargetShiftId(undefined); setTargetCard(undefined);
       const p = preset(route.params.filter, route.params.role,
         route.params.shelterId, route.params.needs,
         route.params.when);
+      setFirstMatchPending(route.params.firstMatch
+        ? firstMatchKeyFor(p.needs, p.mineSel, p.whenSel,
+          p.shelters, p.cookTogether)
+        : null);
       setNeedsSel(p.needs); setMineSel(p.mineSel);
       setWhenSel(p.whenSel);
       setShelterSel(p.shelters); setCookTogether(p.cookTogether);
@@ -1179,7 +1201,7 @@ export function ShiftsScreen({ route }: {
   }, [route?.params?.filter, route?.params?.role,
     route?.params?.shelterId, route?.params?.date,
     route?.params?.needs, route?.params?.when,
-    route?.params?.shiftId,
+    route?.params?.firstMatch, route?.params?.shiftId,
     route?.params?.resetAt]);
   useEffect(() => {
     if (!targetShiftId) return;
@@ -1214,6 +1236,7 @@ export function ShiftsScreen({ route }: {
     set: (v: T[]) => void) => set(list.includes(value)
     ? list.filter((x) => x !== value) : [...list, value]);
   const clearFilters = () => {
+    setFirstMatchPending(null);
     setNeedsSel([]); setMineSel([]); setWhenSel([]); setShelterSel([]);
     setCookTogether(false);
   };
@@ -1244,6 +1267,24 @@ export function ShiftsScreen({ route }: {
   const nextTarget = matchingMonths
     ? matchingMonthTarget(matchingMonths, month, 1) : undefined;
   const monthsFailed = Boolean(monthsState.error) && !matchingMonths;
+  useEffect(() => {
+    if (!firstMatchPending) return;
+    if (monthsKey.split('|').slice(1).join('|')
+      !== firstMatchPending) {
+      setFirstMatchPending(null);
+    } else if (matchingMonths) {
+      const target = firstMatchingMonth(
+        matchingMonths, { y: curY, m: curM - 1 });
+      setFirstMatchPending(null);
+      if (target) setMonth(target);
+    } else if (monthsFailed && !monthsState.refreshing) {
+      // Months endpoint down: stay on the current month with the
+      // preset filters rather than trapping on a spinner.
+      setFirstMatchPending(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstMatchPending, matchingMonths, monthsFailed,
+    monthsState.refreshing, monthsKey]);
   // A tap while the matching-months fetch is still in flight (or
   // after it failed) must not be a dead arrow: queue the step,
   // refetch, and apply it to the nearest matching month when the
@@ -1251,6 +1292,7 @@ export function ShiftsScreen({ route }: {
   // failed refetch, so Sep + Mine + next lands on Dec, not Oct.
   const [pendingStep, setPendingStep] = useState<-1 | 1 | null>(null);
   const stepMonth = (delta: -1 | 1) => {
+    setFirstMatchPending(null);
     if (matchingMonths) {
       const target = delta < 0 ? prevTarget : nextTarget;
       if (target) setMonth(target);
@@ -1331,7 +1373,7 @@ export function ShiftsScreen({ route }: {
   }, [slug, hasFamily, monthKey], { pollMs: LIST_POLL_MS });
   const data = bundle.data;
   const bundleStale = !data || data.monthKey !== monthKey;
-  const showListLoading = bundle.loading
+  const showListLoading = Boolean(firstMatchPending) || bundle.loading
     || (bundleStale && !bundle.error);
   // Filters apply to the loaded month instantly, but the
   // matching-months list behind the arrows refetches; say so
@@ -1732,8 +1774,10 @@ export function ShiftsScreen({ route }: {
         </ResultCount>
       ) : null}
       {showListLoading ? (
-        <Loading label={'Loading Signups for '
-          + `${MONTH_NAMES[month.m]} ${month.y}…`} />
+        <Loading label={firstMatchPending
+          ? 'Finding the first month with Signups needing a family…'
+          : 'Loading Signups for '
+            + `${MONTH_NAMES[month.m]} ${month.y}…`} />
       )
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0 && visibleParties.length === 0
