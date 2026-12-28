@@ -47,3 +47,8 @@ class VolunteerHoursTests(APITestCase):
         self.assertEqual(self.review(self.staff, entry).status_code, 200)
         self.assertEqual(self.review(self.staff, entry).status_code, 400)
         self.assertEqual(VolunteerHours.objects.get().status, "approved")
+
+    def test_duplicate_is_blocked(self):
+        self.assertEqual(self.submit(self.user, self.me).status_code, 201)
+        self.assertEqual(self.submit(self.user, self.me).status_code, 400)
+        self.assertEqual(VolunteerHours.objects.count(), 1)

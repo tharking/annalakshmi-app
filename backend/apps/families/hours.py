@@ -61,6 +61,14 @@ class VolunteerHoursView(APIView):
                 raise PermissionDenied(
                     "You can only add hours for yourself, or for a child "
                     "if you are an adult.")
+        entry = serializer.validated_data
+        duplicate = VolunteerHours.objects.filter(
+            member=member, date=entry["date"],
+            description__iexact=entry["description"],
+        ).exclude(status=VolunteerHours.Status.REJECTED)
+        if duplicate.exists():
+            raise ValidationError(
+                {"detail": "These hours were already added."})
         serializer.save()
         return Response(serializer.data, status=201)
 
