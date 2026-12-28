@@ -1005,7 +1005,8 @@ export interface HomeVolunteer {
   pending_offers_count: number; pending_offers: HomeShiftRef[];
   history: { total_services: number; services_last_12m: number;
     meals_served: number; last_served?: string | null;
-    award_tier?: string | null; pending_post_services?: number };
+    award_tier?: string | null; pending_post_services?: number;
+    last_signup_date?: string | null };
   future_signups: { applications_pending: number;
     applications: (HomeShiftRef & { application_id: string; status: string })[];
     open_shifts: HomeShiftRef[] };

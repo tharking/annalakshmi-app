@@ -31,6 +31,9 @@ import {
   cardMenuLine, confirmDialogDetailLines, partyMenuLine,
 } from '../utils/menuDisplay';
 import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
+import {
+  matchingMonthTarget, skipsMonth, stepCalendarMonth,
+} from '../utils/signupMonths';
 import { useShelters } from './OnboardingScreens';
 import {
   FamilyInviteShareCard, OnboardingResumeCard,
@@ -1059,10 +1062,6 @@ export function ShiftsScreen({ route }: {
     new Date(month.y, month.m + 1, 0).getDate()).padStart(2, '0')}`;
   const isCurrentMonth = month.y === curY && month.m === curM - 1;
   const isPastMonth = monthKey < today.slice(0, 7);
-  const stepMonth = (delta: number) => {
-    const d = new Date(month.y, month.m + delta, 1);
-    setMonth({ y: d.getFullYear(), m: d.getMonth() });
-  };
 
   const preset = (f?: SignupFilter, role?: SignupRoleFilter,
     shelterId?: string, needsParam?: string) => {
@@ -1135,6 +1134,48 @@ export function ShiftsScreen({ route }: {
   };
   const appliedCount = needsSel.length + mineSel.length
     + shelterSel.length + (cookTogether ? 1 : 0);
+
+  // Issue #79: arrows skip months with no matching Signup. The
+  // months endpoint replicates the list predicates for the applied
+  // filters; on failure the pager falls back to calendar stepping.
+  const monthsKey = [slug ?? '', needsSel.join(','), mineSel.join(','),
+    shelterSel.join(','), cookTogether, matchMode].join('|');
+  const monthsState = useAsync(async () => ({
+    key: monthsKey,
+    months: (await api.shiftMonths(slug, {
+      needs: needsSel.join(',') || undefined,
+      mine: mineSel.join(',') || undefined,
+      shelter: shelterSel.join(',') || undefined,
+      cook_together: cookTogether || undefined,
+      match: matchMode,
+    })).months,
+  }), [monthsKey], { pollMs: LIST_POLL_MS });
+  const matchingMonths = monthsState.data?.key === monthsKey
+    ? monthsState.data.months : undefined;
+  const prevTarget = matchingMonths
+    ? matchingMonthTarget(matchingMonths, month, -1) : undefined;
+  const nextTarget = matchingMonths
+    ? matchingMonthTarget(matchingMonths, month, 1) : undefined;
+  const monthsFailed = Boolean(monthsState.error) && !matchingMonths;
+  const stepMonth = (delta: -1 | 1) => {
+    if (matchingMonths) {
+      const target = delta < 0 ? prevTarget : nextTarget;
+      if (target) setMonth(target);
+    } else if (monthsFailed) {
+      setMonth(stepCalendarMonth(month, delta));
+    }
+  };
+  const prevDisabled = matchingMonths ? !prevTarget : !monthsFailed;
+  const nextDisabled = matchingMonths ? !nextTarget : !monthsFailed;
+  const monthLabel = (t: { y: number; m: number }) =>
+    `${MONTH_NAMES[t.m]} ${t.y}`;
+  const skipCaption = matchingMonths
+    && (skipsMonth(month, prevTarget ?? null)
+      || skipsMonth(month, nextTarget ?? null))
+    ? `${prevTarget ? `‹ ${MONTH_SHORT[prevTarget.m]} ${prevTarget.y} · ` : ''}`
+      + `${nextTarget ? `${MONTH_SHORT[nextTarget.m]} ${nextTarget.y} › — ` : ''}`
+      + 'arrows skip months with no match'
+    : null;
 
   const bundle = useAsync(async () => {
     const shifts = await api.shifts(slug, {
@@ -1424,7 +1465,7 @@ export function ShiftsScreen({ route }: {
   );
 
   return (
-    <Screen onRefresh={() => void bundle.reload()}
+    <Screen onRefresh={() => { void bundle.reload(); void monthsState.reload(); }}
       refreshing={bundle.refreshing}>
       {/* Breathing space at top, inside the scroll content so it
           scrolls away — not a fixed header band (Kamal, Dec 25). */}
@@ -1440,11 +1481,15 @@ export function ShiftsScreen({ route }: {
           history. Smaller month label (Kamal, Dec 25). */}
       <View style={{ flexDirection: 'row', alignItems: 'center',
         gap: layout.gap }}>
-        <Pressable accessibilityRole="button"
-          accessibilityLabel="Previous month"
+        <Pressable accessibilityRole="button" disabled={prevDisabled}
+          accessibilityState={{ disabled: prevDisabled }}
+          accessibilityLabel={prevTarget
+            ? `Previous month with matching Signups, ${monthLabel(prevTarget)}`
+            : 'Previous month'}
           onPress={() => stepMonth(-1)}
           style={{ width: 44, height: 44, borderRadius: 22,
             alignItems: 'center', justifyContent: 'center',
+            opacity: prevDisabled ? 0.35 : 1,
             backgroundColor: colors.purpleTint }}>
           <Text style={{ fontFamily: fonts.bold, color: colors.purple,
             fontSize: layout.month }}>‹</Text>
@@ -1459,16 +1504,26 @@ export function ShiftsScreen({ route }: {
           <Chip label="Today"
             onPress={() => setMonth({ y: curY, m: curM - 1 })} />
         ) : null}
-        <Pressable accessibilityRole="button"
-          accessibilityLabel="Next month"
+        <Pressable accessibilityRole="button" disabled={nextDisabled}
+          accessibilityState={{ disabled: nextDisabled }}
+          accessibilityLabel={nextTarget
+            ? `Next month with matching Signups, ${monthLabel(nextTarget)}`
+            : 'Next month'}
           onPress={() => stepMonth(1)}
           style={{ width: 44, height: 44, borderRadius: 22,
             alignItems: 'center', justifyContent: 'center',
+            opacity: nextDisabled ? 0.35 : 1,
             backgroundColor: colors.purpleTint }}>
           <Text style={{ fontFamily: fonts.bold, color: colors.purple,
             fontSize: layout.month }}>›</Text>
         </Pressable>
       </View>
+      {skipCaption ? (
+        <Text style={{ textAlign: 'center', fontFamily: fonts.regular,
+          color: colors.muted, fontSize: layout.small }}>
+          {skipCaption}
+        </Text>
+      ) : null}
       {/* Only applied filters show, each with × to remove just
           that one. Nothing applied = no chip row at all. */}
       {appliedChips.length ? (<>

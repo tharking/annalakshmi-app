@@ -194,6 +194,7 @@ is connected to the new number instead of duplicated.
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
 | GET | `/shifts` | user | Shifts (filter `shelter`, `from`, `to`, `status`) |
+| GET | `/shifts/months/` | user | Months (`YYYY-MM`, ascending) with a Signup card matching `program`, `needs`, `mine`, `shelter`, `cook_together`, `match=all\|any` filters; Signups pager arrows skip empty months (#79) |
 | GET | `/shifts/{id}` | user | Shift detail |
 | POST | `/shifts/generate` | coordinator | Generate signups for a shelter/date range |
 | GET | `/offers/mine` | user | Offers for my family (pending first) |
@@ -358,7 +359,7 @@ their program through the shelter.
 | `GET /api/v1/programs/<slug>/claim-events/` | supervisor/admin | Volunteer records claimed via OTP, with name-mismatch / sensitive-history flags |
 | `POST /api/v1/programs/<slug>/claim-events/<id>/action/` | supervisor/admin | `{action: flag\|revoke_link\|clear, note?}`; revoke unlinks the login pending review, history stays with the family |
 | `GET /api/v1/programs/<slug>/roster/` | supervisor/admin | All shifts: shelter, date, cook family, delivery family, status; `?from=&to=&shelter=&status=` |
-| `GET /api/v1/programs/<slug>/home-summary/` | any role in program | Role-first Home payload: volunteer next shift/history/signups, coordinator shelter queues + pending, supervisor totals (engaged volunteers, meals/services 12m + all time) + per-shelter status; sections only for roles held, cross-program 404. Volunteer `help_signups` lists only unfilled host/delivery roles — a missing host menu never asks other families for help, and `menu_mode=outside_app` never counts as `needs_menu` |
+| `GET /api/v1/programs/<slug>/home-summary/` | any role in program | Role-first Home payload: volunteer next shift/history (incl. `last_signup_date`)/signups, needing-help only with no next Signup or pending action and host/delivery needs only (missing menu/outside_app never needs help), coordinator shelter queues + pending, supervisor totals (engaged volunteers, meals/services 12m + all time) + per-shelter status; sections only for roles held, cross-program 404 |
 | `GET /api/v1/programs/<slug>/supervisors/` | supervisor/admin | List supervisors |
 | `POST /api/v1/programs/<slug>/supervisors/` | admin only | Appoint supervisor by phone (multiple per program; no volunteer profile created) |
 | `DELETE /api/v1/programs/<slug>/supervisors/<user_id>/` | admin only | Deactivate one supervisor; last active one cannot be removed (`409`) |

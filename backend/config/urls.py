@@ -148,6 +148,7 @@ from apps.shifts.invite_link_views import (
     InviteLinkRedeemView,
     ShiftInviteLinksView,
 )
+from apps.shifts.month_views import ShiftMonthsView
 from apps.shifts.role_views import (
     ApplicationActionView,
     ApplicationWithdrawView,
@@ -454,6 +455,7 @@ api = [
          name="shelter-coordinator-detail"),
     path("shifts/", ShiftListView.as_view(), name="shift-list"),
     path("shifts/queue/", ShiftQueueView.as_view(), name="shift-queue"),
+    path("shifts/months/", ShiftMonthsView.as_view(), name="shift-months"),
     path("shifts/generate/", ShiftGenerateView.as_view(), name="shift-generate"),
     path("shifts/create/", ShiftCreateView.as_view(), name="shift-create"),
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),

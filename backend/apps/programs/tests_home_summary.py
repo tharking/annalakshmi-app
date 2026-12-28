@@ -121,6 +121,11 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         # families for help; the open-role Signup still does.
         outside = self._hosted_menu_only_shift(10, "outside_app")
         unset = self._hosted_menu_only_shift(11, "unset")
+        # Issue #79: needing-help shows only with no next Signup
+        # and no pending action, so clear the setup family's.
+        ShiftApplication.objects.filter(family=self.family).delete()
+        CookingParty.objects.filter(host_family=self.family).delete()
+        self.shift.delete()
         auth(self.client, self.vol_user)
         vol = self.client.get(self.url()).data["volunteer"]
         help_ids = [s["shift_id"] for s in vol["help_signups"]]
@@ -131,18 +136,16 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
                             for s in vol["help_signups"]))
 
     def test_outside_app_menu_is_never_needs_menu(self):
-        # With no open roles anywhere, hosted Signups surface as
-        # joinable; outside_app must not read as a missing menu,
-        # while an unset menu still may for the host/organizer.
+        # Issue #79: with no open host/delivery roles, Home shows
+        # no needing-help or joinable rows at all; menu is the
+        # host's own business.
         self.open_shift.delete()
-        outside = self._hosted_menu_only_shift(10, "outside_app")
-        unset = self._hosted_menu_only_shift(11, "unset")
+        self._hosted_menu_only_shift(10, "outside_app")
+        self._hosted_menu_only_shift(11, "unset")
         auth(self.client, self.vol_user)
         vol = self.client.get(self.url()).data["volunteer"]
         self.assertEqual(vol["help_signups"], [])
-        joinable = {s["shift_id"]: s for s in vol["joinable_signups"]}
-        self.assertFalse(joinable[str(outside.id)]["needs_menu"])
-        self.assertTrue(joinable[str(unset.id)]["needs_menu"])
+        self.assertEqual(vol["joinable_signups"], [])
         # Organizer party pending likewise ignores outside_app:
         # only the setup party + unset party count, not outside.
         auth(self.client, self.coord_user)

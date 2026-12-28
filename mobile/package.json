@@ -14,7 +14,7 @@
     "test:permissions": "node scripts/test-permissions.mjs",
     "test:profile-character": "node scripts/test-profile-character.mjs",
     "test:release": "node scripts/test-release.mjs",
-    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label && npm run test:auto-refresh && npm run test:telemetry && npm run test:hooks-order && npm run test:phone-lock && npm run test:profile-back && npm run test:onboarding-join-family && npm run test:home-menu",
+    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label && npm run test:auto-refresh && npm run test:telemetry && npm run test:hooks-order && npm run test:phone-lock && npm run test:profile-back && npm run test:onboarding-join-family && npm run test:signup-months && npm run test:home-menu",
     "test:e2e": "playwright test",
     "test:accessibility": "node scripts/test-accessibility.mjs",
     "test:menu-display": "node scripts/test-menu-display.mjs",
@@ -25,6 +25,7 @@
     "test:phone-lock": "node scripts/test-phone-lock.mjs",
     "test:profile-back": "node scripts/test-profile-back.mjs",
     "test:onboarding-join-family": "node scripts/test-onboarding-join-family.mjs",
+    "test:signup-months": "node scripts/test-signup-months.mjs",
     "test:home-menu": "node scripts/test-home-menu.mjs"
   },
   "dependencies": {

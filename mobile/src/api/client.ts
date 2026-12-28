@@ -596,6 +596,13 @@ export const api = {
     limit?: number; offset?: number;
   }) => list<Shift>(`shifts/${qs({ program: programSlug, ...query })}`),
   shift: (id: Id) => request<Shift>(`shifts/${id}/`),
+  /** Months with a Signup matching the Signups filters (#79 pager). */
+  shiftMonths: (programSlug?: string, query?: {
+    needs?: string; mine?: string; shelter?: string;
+    cook_together?: boolean; match?: 'all' | 'any';
+  }) => request<{ months: string[] }>(
+    `shifts/months/${qs({ program: programSlug, ...query,
+      cook_together: query?.cook_together ? 'true' : undefined })}`),
   /** Generate upcoming Signups (all my shelters, or one shelter).
    * Also offers the soonest open Signup per shelter to the next
    * family, so callers confirm first. */
