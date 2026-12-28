@@ -40,7 +40,7 @@ class HostMenuTests(AnnalakshmiAPITestCase):
         self.dal = MenuItem.objects.create(name="Test Dal")
         self.rice = MenuItem.objects.create(name="Test Rice")
 
-    def test_host_selects_library_menu_syncs_invite(self):
+    def test_host_selects_library_menu_on_signup(self):
         auth(self.client, self.host_user)
         resp = self.client.post(
             f"/api/v1/shifts/{self.shift.id}/menu/",
@@ -51,13 +51,7 @@ class HostMenuTests(AnnalakshmiAPITestCase):
         self.assertEqual(
             [m["name"] for m in resp.data["menu_items_detail"]],
             ["Test Dal", "Test Rice"])
-        party_id = resp.data["party_id"]
-        self.assertTrue(party_id)
-        resp = self.client.get(f"/api/v1/parties/{party_id}/")
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(
-            [m["name"] for m in resp.data["invite_card"]["menu"]],
-            ["Test Dal", "Test Rice"])
+        self.assertNotIn("party_id", resp.data)
 
     def test_custom_restaurant_menu_and_permissions(self):
         auth(self.client, self.other_user)
@@ -102,10 +96,7 @@ class HostMenuTests(AnnalakshmiAPITestCase):
             f"/api/v1/shifts/{self.shift.id}/menu/",
             {"menu_item_ids": [item_id]}, format="json")
         self.assertEqual(resp.data["menu_names"], ["Paneer Butter Masala"])
-        party_id = resp.data["party_id"]
-        resp = self.client.get(f"/api/v1/parties/{party_id}/")
-        invite_item = resp.data["invite_card"]["menu"][0]
-        self.assertEqual(invite_item["batches_needed"], 2)
+        invite_item = resp.data["menu_items_detail"][0]
         self.assertIn("Paneer 2 kg", invite_item["ingredients"])
         self.assertIn("Blend tomatoes", invite_item["prep_steps"])
         # Duplicate (case-insensitive) -> 409 with existing item.
@@ -202,19 +193,15 @@ class EndToEndFlowTests(AnnalakshmiAPITestCase):
         auth(self.client, organizer)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
         self.assertEqual(resp.data["lifecycle_stage"], "confirmed")
-        self.assertTrue(resp.data["party_id"])
-        party_id = resp.data["party_id"]
-        # 4 set menu, 5 invite card shows menu
+        self.assertNotIn("party_id", resp.data)
+        # 4 set menu, 5 Signup shows menu
         auth(self.client, host_user)
         dal = MenuItem.objects.get(name="Dal Tadka")
         resp = self.client.post(
             f"/api/v1/shifts/{shift.id}/menu/",
             {"menu_item_ids": [str(dal.id)]}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
-        resp = self.client.get(f"/api/v1/parties/{party_id}/")
-        self.assertEqual(
-            [m["name"] for m in resp.data["invite_card"]["menu"]],
-            ["Dal Tadka"])
+        self.assertEqual(resp.data["menu_names"], ["Dal Tadka"])
         # Sunday passes; placeholder family name must be fixed first.
         Shift.objects.filter(pk=shift.pk).update(
             date=timezone.localdate() - timedelta(days=1))

@@ -11,7 +11,7 @@ replacement, YES/MANUAL/LEAVE/STOP/START via
 communications.optin.handle_inbound_keyword, confirm a family invite,
 upload pictures, request/verify an OTP).
 
-Security shape mirrors party action links: 256-bit token in the URL,
+Security shape mirrors Signup action links: 256-bit token in the URL,
 only its SHA-256 hash stored (VolunteerActionToken with ``kind`` set
 and no party actions), short expiry, revocable, rate limited per
 token+IP, and invalid/expired/revoked/wrong-scope all collapse to the
@@ -224,6 +224,10 @@ def resolve_scope(data, user):
     if kind not in Kind.values:
         raise SimulationError(
             f"kind must be one of {', '.join(Kind.values)}.")
+    if kind == Kind.PARTY_DECISION:
+        raise SimulationError(
+            "Cook-together is now instant Join as contributor on "
+            "the Signup. No host approval is needed.", status=410)
 
     family = _fetch(Family, _id(data, "family_id", "family"), "family_id")
     member = _fetch(FamilyMember, _id(data, "member_id", "member"),
@@ -320,7 +324,7 @@ def resolve_scope(data, user):
                 "-created_at").first()
     elif kind == Kind.UPLOAD_PICS:
         if party is None and shift is None:
-            raise SimulationError("upload_pics needs party_id or shift_id.")
+            raise SimulationError("upload_pics needs shift_id.")
         if family is None and party is not None:
             family = party.host_family
         if family is None and shift is not None:
@@ -569,54 +573,15 @@ def simulation_context(token):
         else:
             ctx["actions"] = [
                 {"value": "confirm", "label": "Confirm my number"}]
-    elif kind == Kind.PARTY_DECISION and party:
-        ctx["title"] = "Cooking party"
-        ctx["details"] += [
-            ("Party", party.title),
-            ("Date", f"{party.date:%b %d, %Y}"),
-            ("Host family", party.host_family.name),
-            ("Party status", party.get_status_display()),
-        ]
-        if family.pk == party.host_family_id:
-            ctx["message"] = (
-                f"Namaste {family.name}! Here are the join requests "
-                f"for your cooking party on {party.date:%b %d}. "
-                f"Accepting shares your address with that family.")
-            for join in party.join_requests.select_related(
-                    "family").order_by("created_at"):
-                primary = join.family.members.filter(
-                    is_primary=True).first()
-                first = (primary.name.split()[0]
-                         if primary and primary.name
-                         else join.family.name.split()[0])
-                ctx["join_requests"].append({
-                    "id": str(join.id), "first_name": first,
-                    "guest_count": join.guest_count,
-                    "status": join.status,
-                    "status_label": join.get_status_display()})
-            if not ctx["join_requests"]:
-                ctx["state"] = "No join requests yet."
-        else:
-            join = token.join_request or party.join_requests.filter(
-                family=family).order_by("-created_at").first()
-            ctx["own_join"] = join
-            if join:
-                ctx["message"] = (
-                    f"Namaste {family.name}! Your request to join "
-                    f"{party.host_family.name}'s cooking party on "
-                    f"{party.date:%b %d} is "
-                    f"{join.get_status_display().lower()}.")
-                ctx["state"] = (
-                    f"Join request: {join.get_status_display()}.")
-            else:
-                ctx["message"] = (
-                    f"Namaste {family.name}! {party.host_family.name} "
-                    f"hosts a cooking party on {party.date:%b %d}.")
-                ctx["state"] = "No join request from your family yet."
+    elif kind == Kind.PARTY_DECISION:
+        ctx["title"] = "Join as contributor"
+        ctx["message"] = (
+            "Cook-together is now instant Join as contributor on "
+            "the Signup. No host approval is needed.")
+        ctx["state"] = "This preview link is no longer used."
     elif kind == Kind.UPLOAD_PICS:
         ctx["title"] = "Upload pictures"
-        where = (f"the cooking party on {party.date:%b %d}" if party
-                 else _shift_line(shift))
+        where = _shift_line(shift) if shift else "your Signup"
         ctx["message"] = (
             f"Namaste {family.name}! Please upload pictures from "
             f"{where} so we can share a thank-you post.")
@@ -808,11 +773,10 @@ def _perform_action(token, action, data, files=None):
                           f"part of {family.name}."}
 
     if kind == Kind.PARTY_DECISION:
-        # Host approval was removed: joining a cooking party
-        # confirms instantly, so there is no decision to simulate.
         raise SimulationActionError(
-            "Host approval is no longer available. Joining a "
-            "cooking party confirms instantly.", status=410)
+            "Cook-together is now instant Join as contributor on "
+            "the Signup. No host approval is needed.", status=410)
+
     if kind == Kind.UPLOAD_PICS:
         image = files.get("image")
         consent = str(data.get("consent_confirmed") or "") in (

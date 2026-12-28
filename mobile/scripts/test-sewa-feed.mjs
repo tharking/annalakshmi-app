@@ -135,4 +135,5 @@ assert.ok(navTypes.includes('shiftId?: string'));
 const ui = read('src/components/ui.tsx');
 assert.ok(ui.includes('onEndReached'));
 assert.ok(ui.includes('scrollToOffset'));
+assert.ok(!issues.includes('PartyDetail'), 'no party detail');
 console.log('sewa feed tests passed');

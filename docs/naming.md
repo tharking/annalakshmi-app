@@ -5,7 +5,10 @@
 - Plain **Annalakshmi** in-app.
 - **Signups**, not Sundays. Sunday only as a weekday/date and inside
   Meta-approved WhatsApp template bodies (editing those needs resubmission).
-- **Cook together**, not cooking party, in volunteer-facing copy.
+- **Cook together** is the tagline only ("Cook together. Serve with
+  love."); joining a hosted Signup is **Join as contributor**
+  (instant, unlimited). Never "cooking party", "guest spots", or
+  "ask to join" for a Signup.
 - **Organizer**, not Program Supervisor / coordinator, in user-facing copy.
 - No "Food Bank", no LEAD name/logo, no shelter list on the login screen.
 

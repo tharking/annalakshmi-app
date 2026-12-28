@@ -77,18 +77,14 @@ class ChainedJourneyTests(AnnalakshmiAPITestCase):
         self.assertTrue(AppNotification.objects.filter(
             kind="organizer_alert").exists())
 
-        # Menu selection is visible on the party invite card.
+        # Menu selection is visible on the Signup.
         dal = MenuItem.objects.get(name="Dal Tadka")
         resp = self.client.post(
             f"/api/v1/shifts/{shift.id}/menu/",
             {"menu_item_ids": [str(dal.id)]}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
-        party_id = resp.data["party_id"]
-        resp = self.client.get(f"/api/v1/parties/{party_id}/")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertIn(
-            "Dal Tadka",
-            [m["name"] for m in resp.data["invite_card"]["menu"]])
+        self.assertNotIn("party_id", resp.data)
+        self.assertIn("Dal Tadka", resp.data["menu_names"])
 
         # A second family instantly confirms delivery for same Signup.
         delivery_phone = "+14255550191"

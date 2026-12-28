@@ -51,7 +51,7 @@ TITLES = {
     "family_invite": "You were added to a family",
     "family_join": "Family join request",
     "family_join_request": "Family join request",
-    "party_join": "Cooking party update",
+    "party_join": "Signup update",  # historical rows only
     "service_completed": "Thank you for serving",
     "volunteer_claimed": "Volunteer record claimed",
     "signup_confirmed": "New Signup confirmed",

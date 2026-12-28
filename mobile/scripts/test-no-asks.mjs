@@ -30,7 +30,8 @@ const forbidden = [
   'Families who asked', 'acceptJoinRequest',
   'declineJoinRequest', 'partyJoinRequests',
   'requestToJoinParty', 'withdrawJoinRequest',
-  'Asked for auto-scheduling', 'family asked',
+  'Asked for auto-scheduling', 'family asked', 'joinPartyAsContributor',
+  'cancelContributorSpot', 'PartyDetail', 'PartyOnlyCard',
   'families asked', 'future_signups',
 ];
 for (const [name, text] of Object.entries(files)) {
@@ -38,21 +39,14 @@ for (const [name, text] of Object.entries(files)) {
     assert.ok(!text.includes(needle), `${name} still has ${needle}`);
   }
 }
-// Instant contributor join replaces the host-approval ask.
+// Instant contributor join replaces the host-approval ask;
+// cook-together party surface is folded into the Signup.
 for (const needle of [
-  'JoinAsContributorForm', 'title="Join as contributor"',
-  'no host', 'approval needed', 'after joining',
-  'Cancel our spot', "party.my_join_status === 'accepted'",
-  'api.joinPartyAsContributor', 'api.cancelContributorSpot',
-  'Joined as contributor', 'title="Assign family"',
+  'Join as contributor', 'isContributor', 'title="Assign family"',
 ]) assert.ok(files.main.includes(needle), `main missing ${needle}`);
-assert.ok(files.client.includes('joinPartyAsContributor'));
-assert.ok(files.client.includes('cancelContributorSpot'));
-// Contributors list, no accept/decline.
-assert.ok(files.volunteer.includes('Contributors who joined'));
-assert.ok(files.volunteer.includes("j.status === 'accepted'"));
+assert.ok(!files.client.includes('joinPartyAsContributor'));
+assert.ok(!files.volunteer.includes('JoinAsContributorForm'));
 assert.ok(!files.volunteer.includes('Accept (shares your address)'));
-assert.ok(files.volunteer.includes('JoinAsContributorForm'));
 // Rename only: requested auto-scheduling.
 assert.ok(files.role.includes('Requested auto-scheduling'));
 assert.ok(files.home.includes('families requested'));

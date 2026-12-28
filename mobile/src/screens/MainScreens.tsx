@@ -8,7 +8,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type {
-  DeliveryRun, Offer, Party, Replacement, Shelter, Shift, ShiftRole,
+  DeliveryRun, Offer, Replacement, Shelter, Shift, ShiftRole,
 } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
@@ -26,7 +26,7 @@ import { sundayActions } from '../utils/sundayActions';
 import { displayName } from '../utils/displayName';
 import { groupOffers } from '../utils/historyGroups';
 import {
-  cardMenuLine, confirmDialogDetailLines, partyMenuLine,
+  cardMenuLine, confirmDialogDetailLines,
 } from '../utils/menuDisplay';
 import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
 import {
@@ -84,7 +84,8 @@ const statusLabel = (status?: string | null) => (
     ?? status.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())) : '');
 const roleLabel = (role?: string | null) => (
   role === 'cook' ? 'Cooking' : role === 'delivery' ? 'Delivering'
-    : role === 'cook_delivery' ? 'Cooking and delivering' : '');
+    : role === 'cook_delivery' ? 'Cooking and delivering'
+    : role === 'contributor' ? 'Contributing' : '');
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 const organizerLabel = (program?: {
   roles?: string[]; my_role?: string | null;
@@ -107,109 +108,26 @@ const stageOf = (s: Shift) => s.lifecycle_stage
     : s.status === 'completed' ? 'completed'
     : s.status === 'cancelled' ? 'cancelled' : 'unassigned');
 
-export type SignupFilter = 'needs' | 'mine' | 'open' | 'cook' | 'upcoming' | 'all';
-export type SignupRoleFilter = 'all' | 'cook' | 'delivery' | 'together';
+export type SignupFilter = 'needs' | 'mine' | 'open' | 'upcoming' | 'all';
+export type SignupRoleFilter = 'all' | 'cook' | 'delivery' | 'contributor';
 
 interface SignupExtras {
-  party?: Party; offer?: Offer;
+  offer?: Offer;
   replacement?: Replacement; deliveryRun?: DeliveryRun;
 }
 
 /**
- * One Signup card in the one Signups list. Cook-together, offers,
- * substitutes and delivery all fold into this card's detail;
- * there is no separate Cook / Open / Substitute list.
+ * One Signup card in the one Signups list. Joining a hosted
+ * Signup is instant Join as contributor (unlimited, no host
+ * approval); menu/supplies/payment/pics live on the Signup.
  * Exactly one gold primary action per card; the rest are text links.
  */
-/** Join a cook-together as contributor: instant, no host
- * approval. The host address is shared after joining. Only a
- * joined (accepted) contributor can cancel their spot; a legacy
- * pending row is treated as not joined yet. */
-export function JoinAsContributorForm({ party, onDone }: {
-  party: Party; onDone: () => Promise<void>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [count, setCount] = useState(1);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
-  if (party.my_join_status === 'accepted') {
-    return (<>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      {party.my_join_request_id ? (
-        <TextLink danger disabled={busy}
-          title="Cancel our spot"
-          onPress={() => void (async () => {
-            if (!await confirmAction(
-              'Cancel your spot?',
-              'The host family will be told right away.',
-              'Cancel spot')) return;
-            setBusy(true); setError(undefined);
-            try {
-              await api.cancelContributorSpot(party.my_join_request_id!);
-              setNotice('Done. The host family has been told.');
-              await onDone();
-            } catch (e) {
-              setError(e instanceof Error ? e.message
-                : 'Could not cancel your spot.');
-            } finally { setBusy(false); }
-          })()} />
-      ) : null}
-    </>);
-  }
-  if (!open) {
-    return (<>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      <Button title="Join as contributor" loading={busy}
-        onPress={() => setOpen(true)} />
-    </>);
-  }
-  return (
-    <View style={{ gap: 8 }}>
-      <Text style={typography.small}>
-        How many of you are coming? Joining is instant, no host
-        approval needed. The host address is shared with you
-        after joining.
-      </Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <Chip label="−" onPress={() => setCount(Math.max(1, count - 1))} />
-        <Text style={typography.body}>
-          {count} {count === 1 ? 'person' : 'people'}
-        </Text>
-        <Chip label="+" onPress={() => setCount(Math.min(20, count + 1))} />
-      </View>
-      <TextField label="Message for the host (optional)" value={message}
-        onChangeText={setMessage} multiline
-        placeholder="e.g. We can bring dessert" />
-      {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="Join as contributor" loading={busy}
-        onPress={() => void (async () => {
-          setBusy(true); setError(undefined);
-          try {
-            await api.joinPartyAsContributor(
-              party.id, count, message.trim() || undefined);
-            setNotice('You are in as a contributor. '
-              + 'The host address is now shared with you.');
-            setOpen(false);
-            await onDone();
-          } catch (e) {
-            setError(e instanceof Error ? e.message
-              : 'Could not join as contributor.');
-          } finally { setBusy(false); }
-        })()} />
-      <TextLink title="Cancel" onPress={() => setOpen(false)} />
-    </View>
-  );
-}
-
 function SignupCard({ s, extras, canManage, canManageShelter, isHost,
-  isDelivery, isVolunteer, memberNames, myFamilyName, onDone,
+  isDelivery, isContributor, isVolunteer, memberNames, myFamilyName, onDone,
   highlighted = false }: {
   s: Shift; extras: SignupExtras; canManage: boolean;
   canManageShelter?: (id?: string | number) => boolean; isHost: boolean;
-  isDelivery: boolean; isVolunteer: boolean;
+  isDelivery: boolean; isContributor?: boolean; isVolunteer: boolean;
   memberNames: string[]; myFamilyName?: string;
   onDone: () => Promise<void>;
   /** Exact landing (Sewa Feed View Signup): details start open. */
@@ -217,7 +135,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
 }) {
   const navigation = useNav();
   const layout = useSignupsLayout();
-  const { party, offer, replacement, deliveryRun } = extras;
+  const { offer, replacement, deliveryRun } = extras;
   const actions = sundayActions(stageOf(s), String(s.date),
     localTodayISO(), Boolean(s.cook_family));
   const stage = actions.stage;
@@ -264,10 +182,10 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memberNames.join('|'), (s.menu_names ?? []).join('|'), totalMeals]);
   // Server prefill is the source of truth: attendees include accepted
-  // cook-together guest families (client-side member names cannot),
+  // contributor families (client-side member names cannot),
   // meal from the menu, meals from the delivery run. Fields the host
   // already typed in are never overwritten; confirm waits for the
-  // prefill so guest families are not silently dropped.
+  // prefill so contributor families are not silently dropped.
   const hostSubmitStage = actions.hostSubmit && (isHost || canManage);
   useEffect(() => {
     if (!hostSubmitStage) return;
@@ -282,9 +200,10 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       if (!edited.current.meals && pre.meals_count) {
         setMeals(String(pre.meals_count));
       }
-      if (pre.sources?.attendees === 'party') {
+      if (pre.sources?.attendees === 'contributors'
+          || pre.sources?.attendees === 'party') {
         setPrefillSource(
-          'Who attended includes your cook-together guest families.');
+          'Who attended includes your contributor families.');
       }
     }).catch(() => {
       // Offline/older backend: keep the client-side prefill above.
@@ -317,9 +236,11 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   if (!s.cook_family) openRoles.push('cook');
   openRoles.push('contributor');
   if (!s.delivery_family) openRoles.push('delivery');
-  // Default signup role is Cook, never cook+delivery by surprise.
+  // Default signup role is Cook (contributor on a hosted Signup),
+  // never cook+delivery by surprise.
   const chosenSignupRole = signupRole && openRoles.includes(signupRole)
-    ? signupRole : openRoles.includes('cook') ? 'cook' : openRoles[0];
+    ? signupRole : s.cook_family ? 'contributor'
+      : openRoles.includes('cook') ? 'cook' : openRoles[0];
   const confirmServe = async (
     role: ShiftRole, action: 'accept' | 'signup') => {
     setBusy(true); setError(undefined);
@@ -354,7 +275,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               name: g.name, address: g.address, notes: g.notes,
               city: g.city, area: g.area }))]),
       groupedRole && shelters.length > 1
-        ? 'Nearby shelters are grouped into one cooking party. '
+        ? 'Nearby shelters are grouped into one Signup. '
           + 'You can unlink a shelter later from this card if it is '
           + 'too much, including the first shelter in the group.'
         : 'Nearby shelters within 10 miles are grouped into one '
@@ -376,16 +297,11 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         + 'Confirmation sent on WhatsApp.');
     }
   };
-  const canSignUp = isVolunteer && !isHost && !isDelivery && !isPast
+  const canSignUp = isVolunteer && !isHost && !isDelivery
+    && !isContributor && !isPast
     && stage !== 'completed' && stage !== 'cancelled'
     && openRoles.length > 0
     && offer?.status !== 'offered' && offer?.status !== 'accepted';
-  const spotsLeft = party?.capacity_guests !== undefined
-    ? Math.max(0, party.capacity_guests - (party.accepted_guest_count ?? 0))
-    : party?.invite_card?.spots_left;
-  const canJoinParty = Boolean(party && isVolunteer && !isHost
-    && party.my_join_status !== 'accepted' && !party.invite_card?.is_host
-    && (spotsLeft === undefined || spotsLeft > 0) && !isPast);
   const replacementOpen = replacement?.status === 'open'
     && !replacement.is_mine && isVolunteer && !isPast;
   // Confirm substitute is for exactly who the backend accepts:
@@ -408,8 +324,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   } else if (hostSubmit && !(s.consented_photo_count ?? s.photo_count ?? 0)) {
     primary = <Button loading={busy} title="Add pics first"
       onPress={() => navigation.navigate('SignupDetail',
-        { shiftId: s.id, section: 'photos' })} />;
-  } else if (hostSubmit) {
+        { shiftId: s.id, section: 'photos' })} />;  } else if (hostSubmit) {
     primary = <Button loading={busy} disabled={prefillLoading}
       title={prefillLoading ? 'Loading who attended…'
         : 'Confirm, ready for post'}
@@ -469,15 +384,13 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         { shiftId: s.id, section: 'invites' })} />;
   } else if (canSignUp && chosenSignupRole) {
     primary = <Button loading={busy}
-      title="Sign up"
+      title={chosenSignupRole === 'contributor'
+        ? 'Join as contributor' : 'Sign up'}
       onPress={() => void confirmServe(chosenSignupRole, 'signup')} />;
-  } else if (canJoinParty && party) {
-    primary = <JoinAsContributorForm party={party} onDone={onDone} />;
   } else if (stage === 'confirmed' && !isPast && (isHost || canManage)) {
     primary = <Button title="Invite others" loading={busy}
       onPress={() => navigation.navigate('SignupDetail',
-        { shiftId: s.id, section: 'invites' })} />;
-  } else {
+        { shiftId: s.id, section: 'invites' })} />;  } else {
     primary = null;
   }
 
@@ -542,15 +455,11 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               marginTop: layout.gap * 0.4 }}>
               <Chip label={statusText} />
             </View>) : null}
-          {isHost || isDelivery ? (
+          {isHost || isDelivery || isContributor ? (
             <Text style={typography.small}>
-              {isHost ? 'Your family cooks' : 'Your family delivers'}
-              {party ? ` · cook-together${spotsLeft !== undefined ? `, ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}` : ''}
-            </Text>
-          ) : party ? (
-            <Text style={typography.small}>
-              Cook-together{spotsLeft !== undefined
-                ? ` · ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}
+              {isHost ? 'Your family cooks'
+                : isDelivery ? 'Your family delivers'
+                  : 'You are contributing'}
             </Text>
           ) : null}
         </View>
@@ -589,7 +498,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         }} />
       </Pressable>
       {/* Contributing people: overlapping profile-pic circles for
-          host, delivery and accepted joiners (adults only, from
+          host, delivery and contributors (adults only, from
           the API; older backend falls back to the two families). */}
       {(() => {
         const people = s.contributors?.length ? s.contributors
@@ -629,8 +538,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           accessibilityRole="button"
           accessibilityLabel="View signup photos"
           onPress={() => navigation.navigate('SignupDetail',
-            { shiftId: s.id, section: 'photos' })}
-          style={{ flexDirection: 'row', gap: layout.gap }}>
+            { shiftId: s.id, section: 'photos' })}          style={{ flexDirection: 'row', gap: layout.gap }}>
           {s.photo_thumbnails.slice(0, 4).map((uri, i) => (
             <Image key={`${uri}-${i}`} source={{ uri }}
               style={{ width: layout.thumb, height: layout.thumb,
@@ -645,7 +553,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           {[`${s.shelter?.name ?? 'Shelter'} (${s.meals_needed ?? 0})`,
             ...linked.map((g) => `${g.name} (${g.meals_needed})`)].join(' + ')}
           {' '}— cook {totalMeals} meals in one go, one menu, one
-          cooking party, one delivery pickup
+          one delivery pickup
           {s.group?.delivery_pickup
             ? ` from ${s.group.delivery_pickup.address
               || `the host family's place`}`
@@ -708,8 +616,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       </>) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {offer?.status === 'offered' ? <Chip label="Waiting for your reply" /> : null}
-        {party?.my_join_status === 'accepted'
-          ? <Chip label="Joined as contributor" /> : null}
+        {isContributor
+          ? <Chip label="You are contributing" selected /> : null}
         {replacement?.status === 'open'
           ? <Chip label={replacement.is_mine
             ? 'Looking for a substitute' : 'Substitute needed'} /> : null}
@@ -728,7 +636,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         return line ? <Text style={typography.small}>{line}</Text> : null;
       })()}
       {s.delivery_details && !isPast
-        && (isDelivery || isHost || canManage) ? (
+        && (isDelivery || isHost || isContributor || canManage) ? (
         <View style={{ gap: 2 }}>
           <Text style={typography.small}>
             Pickup: {s.delivery_details.pickup.address
@@ -817,19 +725,18 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       ) : null}
       {/* Upload pics is a main job after serving, not a detail:
           surface it on the card, not behind the Details toggle. */}
-      {(isHost || canManage) && actions.uploadPics ? (
+      {(isHost || isContributor || s.is_team_member || canManage)
+        && actions.uploadPics ? (
         <TextLink title={`Upload pics${s.consented_photo_count ? ` (${s.consented_photo_count} shared)` : ''}`}
           onPress={() => navigation.navigate('SignupDetail',
-            { shiftId: s.id, section: 'photos' })} />
-      ) : null}
+            { shiftId: s.id, section: 'photos' })} />      ) : null}
       {/* State secondary actions */}
       {stage === 'confirmed' && !isPast
         && (isHost || canManage || s.is_team_member
           || s.contribute_cta) ? (
         <TextLink title="Menu & supplies"
           onPress={() => navigation.navigate('SignupDetail',
-            { shiftId: s.id, section: 'menu' })} />) : null}
-      {!isPast && stage === 'confirmed'
+            { shiftId: s.id, section: 'menu' })} />) : null}      {!isPast && stage === 'confirmed'
         && (isDelivery || isHost || canManage) ? (
         <TextLink title="Delivery"
           onPress={() => navigation.navigate('SignupDetail',
@@ -858,42 +765,18 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 {sh.notes?.trim() ? `\n${sh.notes.trim()}` : ''}
               </Text>
             ))}
-          {party ? (<>
+          {s.cook_family && !isHost ? (
             <Text style={typography.small}>
-              Cook together with {displayName(party.host_family?.name, 'the host family')}
-              {party.address ? ` · ${party.address}`
-                : ' · address shared after joining as contributor.'}
-            </Text>
-            <TextLink title="Invite card and contributors"
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: s.id, section: 'invites' })} />
-            {party && party.my_join_status !== 'accepted' && !isHost && isPast ? (
-              <Text style={typography.small}>
-                This cook-together Signup has passed, so joining is closed.
-              </Text>
-            ) : party && party.my_join_status !== 'accepted' && !isHost
-              && spotsLeft !== undefined && spotsLeft <= 0 ? (
-              <Text style={typography.small}>
-                This cook-together is full — no guest spots are open.
-              </Text>
-            ) : null}
-            {canJoinParty && (canManage || canSignUp) ? (
-              <JoinAsContributorForm party={party} onDone={onDone} />
-            ) : null}
-            {party.my_join_status === 'accepted' ? (
-              <JoinAsContributorForm party={party} onDone={onDone} />
-            ) : null}
-          </>) : isHost && !isPast ? (
-            <Text style={typography.small}>
-              Invite other families to cook together from your invite
-              card once it appears here.
+              Hosted by {displayName(s.cook_family.name, 'the host family')}.
+              Join as a contributor to claim supplies, contribute
+              via PayPal/Venmo/Zelle, upload pics, and see the
+              host address.
             </Text>
           ) : null}
           {(isHost || canManage) && s.cook_family && actions.menu ? (
             <TextLink title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
               onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: s.id, section: 'menu' })} />
-          ) : null}
+                { shiftId: s.id, section: 'menu' })} />          ) : null}
           {offer?.status === 'accepted' && !replacement && actions.substitute ? (
             <TextLink title="Can't make it? Find a substitute" disabled={busy}
               onPress={() => void confirmThen('Find a substitute?',
@@ -930,7 +813,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 {openRoles.map((role) => (
                   <Chip key={role} selected={chosenSignupRole === role}
                     label={role === 'cook_delivery' ? 'Host (cook + deliver)'
-                      : role === 'cook' ? 'Cook' : 'Deliver'}
+                      : role === 'cook' ? 'Cook'
+                        : role === 'contributor' ? 'Contributor'
+                          : 'Deliver'}
                     onPress={() => setSignupRole(role)} />
                 ))}
               </View>
@@ -952,61 +837,6 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ) : null}
         </View>
       ) : null}
-    </Card>
-  );
-}
-
-/** Cook-together party with no Signup in the list (rare): same card
- * shape, join-as-contributor is its one gold action. */
-function PartyOnlyCard({ party, isVolunteer, onDone }: {
-  party: Party; isVolunteer: boolean; onDone: () => Promise<void>;
-}) {
-  const navigation = useNav();
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-  const spotsLeft = party.capacity_guests !== undefined
-    ? Math.max(0, party.capacity_guests - (party.accepted_guest_count ?? 0))
-    : party.invite_card?.spots_left;
-  return (
-    <Card accent="purple">
-      <Eyebrow>
-        Cook together · {formatDate(party.date)}
-        {party.start_time ? ` · ${formatTime(party.start_time)}` : ''}
-      </Eyebrow>
-      <Text style={typography.heading}>
-        {party.title ?? displayName(party.host_family?.name, 'Cook together')}
-      </Text>
-      <Text style={typography.small}>
-        Cook together
-        {party.invite_card?.shelter ? ` · serving ${party.invite_card.shelter.name}` : ''}
-        {spotsLeft !== undefined ? ` · ${spotsLeft} guest ${plural(spotsLeft, 'spot', 'spots')} open` : ''}
-        {party.address ? ` · ${party.address}` : ' · address shared after joining as contributor.'}
-      </Text>
-      <Text style={typography.small}>
-        {partyMenuLine(party.invite_card?.menu)}
-      </Text>
-      {party.my_join_status === 'accepted'
-        ? <Chip label="Joined as contributor" selected /> : null}
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      {isVolunteer && party.my_join_status !== 'accepted'
-        && !party.invite_card?.is_host
-        && String(party.date ?? '') < localTodayISO() ? (
-        <Notice message="This cook-together Signup has passed, so joining is closed." />
-      ) : isVolunteer && party.my_join_status !== 'accepted'
-        && !party.invite_card?.is_host
-        && spotsLeft !== undefined && spotsLeft <= 0 ? (
-        <Notice message="This cook-together is full — no guest spots are open." />
-      ) : isVolunteer && party.my_join_status !== 'accepted'
-        && !party.invite_card?.is_host
-        && (spotsLeft === undefined || spotsLeft > 0) ? (
-        <JoinAsContributorForm party={party} onDone={onDone} />
-      ) : party.my_join_status === 'accepted' ? (
-        <JoinAsContributorForm party={party} onDone={onDone} />
-      ) : null}
-      <TextLink title="Invite card, menu and photos"
-        onPress={() => navigation.navigate('PartyDetail', { partyId: party.id })} />
     </Card>
   );
 }
@@ -1101,13 +931,12 @@ export function ShiftsScreen({ route }: {
     return {
       needs, mineSel, whenSel,
       shelters: shelterId && shelterId !== 'all' ? [shelterId] : [],
-      cookTogether: f === 'cook' || role === 'together',
     };
   };
   const initial = route?.params?.shiftId
     ? { needs: [] as NeedsKey[], mineSel: [] as MineKey[],
         whenSel: [] as WhenKey[],
-        shelters: [] as string[], cookTogether: false }
+        shelters: [] as string[] }
     : preset(route?.params?.filter, route?.params?.role,
       route?.params?.shelterId, route?.params?.needs,
       route?.params?.when);
@@ -1118,19 +947,18 @@ export function ShiftsScreen({ route }: {
   // matching-months list fetched for exactly those filters, and
   // any manual filter change cancels it.
   const firstMatchKeyFor = (needs: NeedsKey[], mine: MineKey[],
-    when: WhenKey[], shelters: string[], cook: boolean) =>
+    when: WhenKey[], shelters: string[]) =>
     [needs.join(','), mine.join(','), when.join(','),
-      shelters.join(','), cook, 'all'].join('|');
+      shelters.join(','), 'all'].join('|');
   const [firstMatchPending, setFirstMatchPending] =
     useState<string | null>(route?.params?.firstMatch
       ? firstMatchKeyFor(initial.needs, initial.mineSel,
-        initial.whenSel, initial.shelters, initial.cookTogether)
+        initial.whenSel, initial.shelters)
       : null);
   const [needsSel, setNeedsSel] = useState<NeedsKey[]>(initial.needs);
   const [mineSel, setMineSel] = useState<MineKey[]>(initial.mineSel);
   const [whenSel, setWhenSel] = useState<WhenKey[]>(initial.whenSel);
   const [shelterSel, setShelterSel] = useState<string[]>(initial.shelters);
-  const [cookTogether, setCookTogether] = useState(initial.cookTogether);
   const [matchMode, setMatchMode] = useState<'all' | 'any'>('all');
   const [sortKey, setSortKey] = useState<SortKey>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -1168,7 +996,7 @@ export function ShiftsScreen({ route }: {
       setTargetCard(undefined); setTargetError(undefined);
       scrolledFor.current = undefined;
       setNeedsSel([]); setMineSel([]); setWhenSel([]); setShelterSel([]);
-      setCookTogether(false); setMatchMode('all');
+      setMatchMode('all');
       setSortKey('date'); setSortDir('asc');
       const [dy, dm] = (route.params.date ?? '').split('-').map(Number);
       if (dy && dm) setMonth({ y: dy, m: dm - 1 });
@@ -1182,11 +1010,11 @@ export function ShiftsScreen({ route }: {
         route.params.when);
       setFirstMatchPending(route.params.firstMatch
         ? firstMatchKeyFor(p.needs, p.mineSel, p.whenSel,
-          p.shelters, p.cookTogether)
+          p.shelters)
         : null);
       setNeedsSel(p.needs); setMineSel(p.mineSel);
       setWhenSel(p.whenSel);
-      setShelterSel(p.shelters); setCookTogether(p.cookTogether);
+      setShelterSel(p.shelters);
       setMatchMode('all');
       // Exact Signup links land in that Signup's month, not
       // always the current month.
@@ -1226,7 +1054,7 @@ export function ShiftsScreen({ route }: {
     return () => { live = false; };
   }, [targetShiftId, route?.params?.resetAt]);
   const filtersKey = [needsSel.join(','), mineSel.join(','),
-    whenSel.join(','), shelterSel.join(','), cookTogether,
+    whenSel.join(','), shelterSel.join(','),
     matchMode, sortKey,
     sortDir].join('|');
   useEffect(() => { setShowCount(30); }, [monthKey, filtersKey]);
@@ -1236,16 +1064,15 @@ export function ShiftsScreen({ route }: {
   const clearFilters = () => {
     setFirstMatchPending(null);
     setNeedsSel([]); setMineSel([]); setWhenSel([]); setShelterSel([]);
-    setCookTogether(false);
   };
   const appliedCount = needsSel.length + mineSel.length
-    + whenSel.length + shelterSel.length + (cookTogether ? 1 : 0);
+    + whenSel.length + shelterSel.length;
 
   // Issue #79: arrows skip months with no matching Signup. The
   // months endpoint replicates the list predicates for the applied
   // filters; on failure the pager falls back to calendar stepping.
   const monthsKey = [slug ?? '', needsSel.join(','), mineSel.join(','),
-    whenSel.join(','), shelterSel.join(','), cookTogether,
+    whenSel.join(','), shelterSel.join(','),
     matchMode].join('|');
   const monthsState = useAsync(async () => ({
     key: monthsKey,
@@ -1254,7 +1081,6 @@ export function ShiftsScreen({ route }: {
       mine: mineSel.join(',') || undefined,
       when: whenSel.join(',') || undefined,
       shelter: shelterSel.join(',') || undefined,
-      cook_together: cookTogether || undefined,
       match: matchMode,
     })).months,
   }), [monthsKey], { pollMs: LIST_POLL_MS });
@@ -1329,7 +1155,7 @@ export function ShiftsScreen({ route }: {
       from: monthFrom, to: monthTo, limit: 500,
     });
     const optional = await Promise.allSettled([
-      api.parties(slug), api.myOffers(),
+      api.myOffers(),
       api.replacements(slug, 'open'), api.replacements(slug, 'claimed'),
       api.myDeliveryRuns(),
       hasFamily ? api.myFamily() : Promise.resolve(undefined),
@@ -1338,7 +1164,7 @@ export function ShiftsScreen({ route }: {
       optional[i].status === 'fulfilled'
         ? (optional[i] as PromiseFulfilledResult<T>).value : fallback);
     const replacements = [
-      ...pick<Replacement[]>(2, []), ...pick<Replacement[]>(3, [])];
+      ...pick<Replacement[]>(1, []), ...pick<Replacement[]>(2, [])];
     // A live substitute request in the shown month must land on
     // its card even when its Signup was outside the month fetch
     // (opened on a linked shelter). Fetch those few directly.
@@ -1361,11 +1187,10 @@ export function ShiftsScreen({ route }: {
       // "No Signups" before the real list arrives (Kamal).
       monthKey,
       shifts: [...shifts, ...fetched],
-      parties: pick<Party[]>(0, []),
-      offers: pick<Offer[]>(1, []),
+      offers: pick<Offer[]>(0, []),
       replacements,
-      deliveryRuns: pick<DeliveryRun[]>(4, []),
-      family: pick(5, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
+      deliveryRuns: pick<DeliveryRun[]>(3, []),
+      family: pick(4, undefined as Awaited<ReturnType<typeof api.myFamily>> | undefined),
     };
   }, [slug, hasFamily, monthKey], { pollMs: LIST_POLL_MS });
   const data = bundle.data;
@@ -1393,14 +1218,6 @@ export function ShiftsScreen({ route }: {
     || String(s.id) === String(targetCard?.id ?? '')
     || (s.linked_shifts ?? []).some(
       (g) => String(g.shift_id) === targetShiftId));
-  const partyByShift = new Map<string, Party>();
-  for (const p of data?.parties ?? []) {
-    if (p.shift) partyByShift.set(String(p.shift), p);
-  }
-  const shiftIds = new Set(sorted.map((s) => String(s.id)));
-  const partyOnly = (data?.parties ?? []).filter(
-    (p) => (!p.shift || !shiftIds.has(String(p.shift)))
-      && String(p.date ?? '').startsWith(monthKey));
   const offerByShift = new Map((data?.offers ?? [])
     .filter((o) => o.shift?.id).map((o) => [String(o.shift!.id), o]));
   const replacementRank = (r: Replacement) => (
@@ -1422,9 +1239,6 @@ export function ShiftsScreen({ route }: {
     String(user.family_id) === String(s.cook_family?.id ?? '')
     || String(user.family_id) === String(s.delivery_family?.id ?? '')));
   const extrasFor = (s: Shift): SignupExtras => ({
-    party: partyByShift.get(String(s.id))
-      ?? (s.party_id ? (data?.parties ?? []).find(
-        (p) => String(p.id) === String(s.party_id)) : undefined),
     offer: offerByShift.get(String(s.id)),
     replacement: replacementByShift.get(String(s.id))
       ?? (s.linked_shifts ?? []).map(
@@ -1491,9 +1305,6 @@ export function ShiftsScreen({ route }: {
       sections.push(whenSel.some((k) => whenPred(String(s.date), k)));
     }
     if (shelterSel.length) sections.push(shelterPred(s));
-    if (cookTogether) {
-      sections.push(Boolean(s.party_id || extrasFor(s).party));
-    }
     if (!sections.length) return true;
     return matchMode === 'all'
       ? sections.every(Boolean) : sections.some(Boolean);
@@ -1522,21 +1333,6 @@ export function ShiftsScreen({ route }: {
     return cmp * dir
       || String(a.date).localeCompare(String(b.date));
   });
-  const visibleParties = partyOnly.filter((p) => {
-    if (whenSel.length && !whenSel.some(
-      (k) => whenPred(String(p.date ?? ''), k))) return false;
-    if (needsSel.length && !cookTogether) return false;
-    if (shelterSel.length && !shelterSel.some((id) =>
-      String(p.invite_card?.shelter?.id ?? '') === id
-      || p.invite_card?.shelter?.name === id
-      || (p.linked_shifts ?? p.group_shelters ?? []).some(
-        (g) => String(g.shelter_id) === id || g.name === id))) {
-      return false;
-    }
-    if (mineSel.length && !p.my_join_status
-      && !p.invite_card?.is_host) return false;
-    return true;
-  });
   const memberNames = (data?.family?.members ?? [])
     .map((m) => m.name).filter(Boolean);
   const appliedChips: { key: string; label: string;
@@ -1561,10 +1357,6 @@ export function ShiftsScreen({ route }: {
       label: shelters.find(([sid]) => sid === id)?.[1] ?? 'Shelter',
       remove: () => setShelterSel(shelterSel.filter((x) => x !== id)),
     })),
-    ...(cookTogether ? [{
-      key: 'cook-together', label: 'Cook together',
-      remove: () => setCookTogether(false),
-    }] : []),
   ];
   const circleButton = (label: string, glyph: string,
     onPress: () => void, badge?: number) => (
@@ -1762,8 +1554,8 @@ export function ShiftsScreen({ route }: {
       ) : null}
       {!showListLoading && !bundle.error ? (
         <ResultCount>
-          {visible.length + visibleParties.length}{' '}
-          {visible.length + visibleParties.length === 1 ? 'Signup' : 'Signups'}{' '}
+          {visible.length}{' '}
+          {visible.length === 1 ? 'Signup' : 'Signups'}{' '}
           in {MONTH_NAMES[month.m]} {month.y}
           {appliedCount ? ' matching filters' : ''}
         </ResultCount>
@@ -1775,7 +1567,7 @@ export function ShiftsScreen({ route }: {
             + `${MONTH_NAMES[month.m]} ${month.y}…`} />
       )
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
-        : visible.length === 0 && visibleParties.length === 0
+        : visible.length === 0
           ? (
             <EmptyState
               title={appliedCount
@@ -1803,6 +1595,9 @@ export function ShiftsScreen({ route }: {
                       && String(user.family_id) === String(s.cook_family.id))}
                     isDelivery={Boolean(user?.family_id && s.delivery_family?.id
                       && String(user.family_id) === String(s.delivery_family.id))}
+                    isContributor={Boolean(user?.family_id
+                      && (s.contributor_family_ids ?? []).map(String)
+                        .includes(String(user.family_id)))}
                     isVolunteer={isVolunteer} memberNames={memberNames}
                     myFamilyName={data?.family?.name}
                     highlighted={isTarget(s)}
@@ -1837,10 +1632,6 @@ export function ShiftsScreen({ route }: {
                   </View>
                 );
               })}
-              {visibleParties.map((p) => (
-                <PartyOnlyCard key={String(p.id)} party={p}
-                  isVolunteer={isVolunteer} onDone={bundle.reload} />
-              ))}
               {visible.length > showCount ? (
                 <Button variant="secondary"
                   title={`Show more Signups (${visible.length - showCount} more)`}
@@ -1937,7 +1728,7 @@ export function ShiftsScreen({ route }: {
   );
 }
 
-export function MenuPartyCardScreen(
+export function MenuSuppliesScreen(
   { route }: { route: { params?: { shiftId?: string | number;
     section?: 'menu' | 'supplies' | 'contributions' } } },
 ) {
@@ -1963,8 +1754,12 @@ export function MenuPartyCardScreen(
   const [newPrepSteps, setNewPrepSteps] = useState('');
   const [adding, setAdding] = useState(false);
   const [claimQty, setClaimQty] = useState<Record<string, string>>({});
+  const { isOrganizer } = useAuth();
   const myFamily = useAsync(
     () => api.myFamily().catch(() => undefined), []);
+  const canEditMenu = Boolean(isOrganizer || (myFamily.data?.id
+    && shift.data?.cook_family?.id
+    && String(myFamily.data.id) === String(shift.data.cook_family.id)));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -2025,7 +1820,7 @@ export function MenuPartyCardScreen(
       });
       setSelected((saved.menu_items ?? []).map(String));
       setCustom('');
-      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Signup and invite card.`);
+      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Signup.`);
       await shift.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the menu.');
@@ -2041,12 +1836,12 @@ export function MenuPartyCardScreen(
         .includes(menuQuery.trim().toLowerCase())));
   const selectedCount = current.length + (custom.trim() ? 1 : 0);
   return (
-    <Screen footer={(
+    <Screen footer={canEditMenu ? (
       <Button title={`Save · ${selectedCount} selected`} loading={busy}
         disabled={!selectedCount}
         onPress={() => void save()} />
-    )}>
-      <Text style={typography.title}>Menu for your Signup</Text>
+    ) : undefined}>
+      <Text style={typography.title}>Menu & supplies</Text>
       {shift.data ? (
         <Text style={typography.body}>
           {formatDate(shift.data.date)} · {shift.data.shelter?.name ?? 'Signup'}
@@ -2078,6 +1873,7 @@ export function MenuPartyCardScreen(
                 ? 'The host is handling menu and supplies outside the app.'
                 : 'The host has not decided yet. No menu is set automatically.'}
           </Text>
+          {canEditMenu ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <Chip label="Set menu in the app"
               selected={shift.data.menu_mode === 'in_app'}
@@ -2094,6 +1890,7 @@ export function MenuPartyCardScreen(
                 .catch((e) => setError(e instanceof Error
                   ? e.message : 'Only the host can decide this.'))} />
           </View>
+          ) : null}
           {shift.data.payment_handles ? (
             <Text style={typography.body}>
               {`Pay ${shift.data.payment_handles.host_family} for supplies`
@@ -2177,6 +1974,7 @@ export function MenuPartyCardScreen(
                 e instanceof Error ? e.message : 'Could not save that tick.'));
           }} />
       ) : null}
+      {canEditMenu ? (<>
       <TextField label="Search menu" value={menuQuery}
         onChangeText={setMenuQuery} placeholder="e.g. rajma, salad, pizza" />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -2250,15 +2048,11 @@ export function MenuPartyCardScreen(
           value={customServes} onChangeText={setCustomServes}
           keyboardType="numeric" />
       ) : null}
+      </>) : null}
       {/* Feedback at the button too: the top notice is off-screen
           after scrolling the long menu library to Save. */}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      {shift.data?.party_id ? (
-        <Text style={typography.small}>
-          Saved menu appears on your cook-together invite card too.
-        </Text>
-      ) : null}
     </Screen>
   );
 }

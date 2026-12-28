@@ -49,7 +49,6 @@ export type MainStackParamList = {
   InviteLanding: { token: string };
   FamilyInviteLanding: { token: string };
   ProgramSelect: undefined;
-  PartyDetail: { partyId: Id };
   /** One Signup landing: summary + rows to its subpages. Every
    * View Signup link (Feed, alerts, push, shelter, history,
    * volunteer, Home) lands here for the exact Signup; a section
@@ -60,7 +59,7 @@ export type MainStackParamList = {
   SignupContributions: { shiftId: Id };
   Notifications: undefined;
   NotificationSettings: undefined;
-  MenuPartyCard: { shiftId?: Id;
+  MenuSupplies: { shiftId?: Id;
     section?: 'menu' | 'supplies' | 'contributions' } | undefined;
   AddMembers: undefined;
   FamilyProfile: { section?: 'privacy' | 'whatsapp' | 'family'
@@ -70,7 +69,7 @@ export type MainStackParamList = {
   JoinProgram: undefined;
   // Volunteer
   MyShelters: undefined;
-  PhotoUpload: { partyId?: Id; shiftId?: Id };
+  PhotoUpload: { shiftId?: Id };
   // Supervisor / coordinator
   ShelterEdit: { shelterId?: Id } | undefined;
   Volunteers: { filter?: VolunteerFilter } | undefined;

@@ -205,7 +205,7 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
     if (e instanceof ApiError && e.status === 409
       && /confirmed/i.test(e.message)) {
       const force = await confirmAction('Confirmed assignments exist',
-        `${e.message}\n\nForce-delete cancels assignments, party and delivery, and notifies the families.`,
+        `${e.message}\n\nForce-delete cancels assignments and delivery, and notifies the families.`,
         'Force delete');
       if (!force) return false;
       await api.deleteShift(shiftId, true);
@@ -614,7 +614,7 @@ export function ShiftManageScreen(
     if (roleTouched || !shift.data) return;
     setRole(!loadedCook ? 'cook'
       : !loadedDelivery ? 'delivery'
-      : loadedContributors < 8 ? 'contributor' : 'any');
+      : 'contributor');
   }, [roleTouched, shift.data, loadedCook, loadedDelivery,
     loadedContributors]);
 
@@ -638,7 +638,6 @@ export function ShiftManageScreen(
   const contributorNames = (s.contributors ?? [])
     .filter((c) => c.role === 'contributor')
     .map((c) => displayName(c.family_name ?? c.name));
-  const seatsLeft = Math.max(0, 8 - contributorCount);
   const hostOpen = !s.cook_family;
   const deliveryOpen = !s.delivery_family;
   const sameFamilyBothJobs = Boolean(s.cook_family && s.delivery_family
@@ -751,7 +750,7 @@ export function ShiftManageScreen(
       setSharedLinkId(link.id);
       const blurb = inviteShareBlurb({
         shelterName, date: s.date, meals: soloMeals,
-        hostOpen, deliveryOpen, contributorOpen: seatsLeft > 0,
+        hostOpen, deliveryOpen,
         url: link.url,
       });
       const result = await shareOrCopy(blurb);
@@ -836,13 +835,7 @@ export function ShiftManageScreen(
   const assignHint = role === 'any'
     ? 'Pick a role to assign'
     : role === 'contributor'
-      ? seatsLeft === 0
-        ? 'Contributor seats are full (8 of 8)'
-        : selected.size > seatsLeft
-          ? `Pick up to ${seatsLeft} `
-            + `${seatsLeft === 1 ? 'family' : 'families'} to assign `
-            + 'as contributors'
-          : undefined
+      ? undefined
       : selected.size !== 1
         ? `Pick 1 family to assign as ${roleLabel}`
         : undefined;
@@ -1117,14 +1110,10 @@ export function ShiftManageScreen(
             s.menu_names?.length
               ? `Menu: ${s.menu_names.join(', ')} — change`
               : 'Choose menu',
-            () => navigation.navigate('MenuPartyCard', { shiftId }))
+            () => navigation.navigate('MenuSupplies', { shiftId }))
             : overflowItem(s.menu_names?.length
               ? `Menu: ${s.menu_names.join(', ')}`
               : 'Menu: assign a host first, then choose together')}
-          {s.party_id ? overflowItem(
-            'View cook-together Signup / invite card',
-            () => navigation.navigate('PartyDetail',
-              { partyId: s.party_id! })) : null}
           {future && s.cook_family && s.delivery_family
             ? overflowItem('Unassign host + delivery', () => void act(
               () => api.unassignShift(shiftId, 'cook_delivery'),
@@ -1184,7 +1173,7 @@ export function ShiftManageScreen(
             ? () => unassign('delivery') : undefined,
           future && s.delivery_family
             ? 'Tap to unassign delivery' : undefined)}
-        {statusChip(`Contributors ${contributorCount} of 8`,
+        {statusChip(`Contributors ${contributorCount}`,
           contributorCount ? contributorNames[0] : null,
           (s.contributors ?? []).find(
             (c) => c.role === 'contributor')?.avatar_url,

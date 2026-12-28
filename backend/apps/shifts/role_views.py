@@ -11,7 +11,6 @@ Permission shape (program-first):
   numbers are refused before confirmation.
 - Replacement confirm: original family or coordinator/supervisor.
 """
-import math
 from datetime import date as date_cls
 
 from django.db import IntegrityError
@@ -43,9 +42,6 @@ from .models import (
     ShiftOffer,
 )
 from .serializers import (
-    CookingPartySerializer,
-    JoinRequestSerializer,
-    MenuItemSerializer,
     ReplacementRequestSerializer,
     ShiftApplicationSerializer,
     ShiftSerializer,
@@ -645,93 +641,5 @@ class ReplacementActionView(APIView):
             req, context={"request": request}).data)
 
 
-class PartyDetailView(APIView):
-    """GET parties/{id}/ — host invite card. Address only for host,
-    accepted guests, shelter coordinator, or program supervisor."""
-
-    serializer_class = CookingPartySerializer
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(operation_id="parties_detail_retrieve")
-    def get(self, request, party_id):
-        party = get_object_or_404(
-            CookingParty.objects.select_related(
-                "host_family", "program", "shift__shelter__program")
-            .prefetch_related("menu_items", "join_requests__family"),
-            pk=party_id)
-        program = party.program or (
-            party.shift.shelter.program if party.shift_id else None)
-        if program is not None and not can_access_program(request.user, program):
-            raise Http404("Party not found.")
-        data = CookingPartySerializer(party, context={"request": request}).data
-        meals = party.total_meals or (
-            party.shift.meals_needed if party.shift_id else None)
-        menu = []
-        party_menu = list(party.menu_items.all())
-        if party.shift_id and services.primary_of(
-                party.shift).menu_mode != "in_app":
-            party_menu = []
-        elif not party_menu and party.shift_id:
-            party_menu = list(party.shift.menu_items.all())
-        for item in party_menu:
-            entry = MenuItemSerializer(item).data
-            entry["batches_needed"] = (
-                math.ceil(meals / item.serves) if meals and item.serves else None)
-            entry["quantity_for_meals"] = meals
-            menu.append(entry)
-        family = get_user_family(request.user)
-        is_host = bool(family and family.id == party.host_family_id)
-        data["invite_card"] = {
-            "date": str(party.date), "start_time": data["start_time"],
-            "title": party.title,
-            "shelter": ({"id": str(party.shift.shelter_id),
-                         "name": party.shift.shelter.name,
-                         "address": party.shift.shelter.address,
-                         "city": party.shift.shelter.city}
-                        if party.shift_id else None),
-            "host_family": data["host_family"],
-            "shelters": data.get("group_shelters") or [],
-            "linked_shifts": data.get("linked_shifts") or [],
-            "total_meals": party.total_meals,
-            "menu": menu, "meals_needed": meals,
-            "capacity_guests": party.capacity_guests,
-            "accepted_guest_count": party.accepted_guest_count,
-            "spots_left": max(party.capacity_guests
-                              - party.accepted_guest_count, 0),
-            # Serializer already nulls address unless host/accepted/
-            # coordinator-of-program; invite card mirrors that exactly.
-            "address": data["address"], "is_host": is_host,
-        }
-        if is_host or (party.shift_id and can_coordinate_shelter(
-                request.user, party.shift.shelter)):
-            data["join_requests"] = JoinRequestSerializer(
-                party.join_requests.all(), many=True).data
-        return Response(data)
 
 
-class PartyJoinRequestsView(APIView):
-    """GET parties/{id}/join-requests/list/ — host/coordinator
-    list of joined families. (POST instant join lives in
-    shifts.views.PartyJoinRequestView.)"""
-
-    serializer_class = JoinRequestSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, party_id):
-        party = get_object_or_404(
-            CookingParty.objects.select_related("shift__shelter__program"),
-            pk=party_id)
-        program = party.program or (
-            party.shift.shelter.program if party.shift_id else None)
-        if program is not None and not can_access_program(request.user, program):
-            raise Http404("Party not found.")
-        family = get_user_family(request.user)
-        is_host = bool(family and family.id == party.host_family_id)
-        is_coord = bool(party.shift_id and can_coordinate_shelter(
-            request.user, party.shift.shelter))
-        if not (is_host or is_coord):
-            return Response(
-                {"detail": "Only the host or an organizer can see "
-                           "joined families."}, status=403)
-        return Response(JoinRequestSerializer(
-            party.join_requests.select_related("family"), many=True).data)

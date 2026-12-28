@@ -5,7 +5,7 @@
 Annalakshmi is a volunteer coordination app for Sewa Seattle's Signup
 cooking, pickup, and delivery service to homeless shelters. Families sign
 up once, get offered a fair share of signups over WhatsApp and the
-mobile app, cook together, and deliver a
+mobile app, join as contributors, and deliver a
 meal to a shelter. The app handles the scheduling, reminders, menus,
 delivery status, photos, thank-you posts so
 organizers do not have to run it all from spreadsheets and group chats.
@@ -55,10 +55,11 @@ Brand: Sewa Seattle + Annalakshmi. Deep purple, maroon, gold, and cream.
   WhatsApp code. No shelter pick and no organizer-access flow for
   volunteers. Organizer access changes only in organizer
   Manage > Setup > Program settings, which also holds blocked numbers.
-  Volunteers can host an open signup, sign up to deliver, or
-  request to join an existing Signup. A host must accept a
-  join request before their address is shared, and joining
-  counts as a service.
+  Volunteers can host an open Signup, sign up to deliver, or
+  join a hosted Signup instantly as a contributor (unlimited,
+  no host approval). Contributors can claim supplies, contribute
+  via PayPal/Venmo/Zelle, upload pics, and see the host address
+  as part of the Signup team.
 - **Thank-you posts.** Thank-you posts name the volunteers who
   served. Awards are per shelter on a rolling 12-month window: top 5
   families Platinum, next 10 Gold, the rest Silver.

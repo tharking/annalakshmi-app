@@ -360,7 +360,7 @@ export interface ClaimEvent {
 
 export interface ServiceRecord {
   id: Id; family?: PublicFamily; shelter?: Id; shift?: Id | null;
-  party?: Id | null; service_date?: string; kind?: string;
+  service_date?: string; kind?: string;
   meals_served?: number; verified?: boolean; source?: string;
   created_at?: string;
   // Defensive extras for cross-program history payloads.
@@ -398,7 +398,7 @@ export interface RosterRow {
   meals_needed?: number;
   shelter: { id: string; name: string };
   cook_family: PublicFamily | null; delivery_family: PublicFamily | null;
-  party_id: string | null; delivery_run_status?: string | null;
+  delivery_run_status?: string | null;
 }
 
 export interface ImportRow {
@@ -679,9 +679,9 @@ export interface Family {
 export type SignupStage = 'unassigned' | 'confirmed' | 'waiting_for_pics'
   | 'ready_for_post' | 'completed' | 'cancelled';
 /** Nearby shelters (within 10 miles) grouped onto ONE primary
- * Signup: lifecycle/menu/party/delivery/pics/post live on the
+ * Signup: lifecycle/menu/delivery/pics/post live on the
  * primary, linked shelters keep their own meals. Cook total_meals
- * in one go, one cooking party, one delivery pickup at the host
+ * in one go, one delivery pickup at the host
  * family's place (address gated by the API). Lists show the
  * primary only. */
 export interface LinkedShift {
@@ -718,7 +718,6 @@ export interface ShiftGroup {
   shelters: LinkedShift[];
   linked_shifts: LinkedShift[];
   total_meals: number;
-  party_id?: string | null;
   delivery_pickup?: {
     label: string; host_family?: string;
     address?: string | null;
@@ -766,7 +765,6 @@ export interface Shift {
   assigned_family?: PublicFamily | null;
   cook_family?: PublicFamily | null;
   delivery_family?: PublicFamily | null;
-  party_id?: string | null;
   /** Null on the primary (and solo Signups); linked shifts point
    * at their primary and never appear as separate list cards. */
   primary_shift_id?: string | null;
@@ -779,7 +777,7 @@ export interface Shift {
    * assigned cook+delivery with grouping on (shift detail). */
   nearby_group_preview?: NearbyGroupPreview | null;
   open_replacements?: number;
-  /** Adult contributing people (host, delivery, accepted joiners);
+  /** Adult contributing people (host, delivery, contributors);
    * minors never included. Capped at 12; count is the true total. */
   contributors?: { name: string; avatar_url?: string | null;
     role?: string; family_name?: string }[];
@@ -804,14 +802,14 @@ export interface DeliveryDetails {
   total_meals: number;
 }
 /** GET shifts/<id>/host-submit/ prefill: attendees include accepted
- * cook-together guest families; sources label where each value came
+ * contributor families; sources label where each value came
  * from so a guess is never presented as confirmed fact. */
 export interface HostSubmitPrefill {
   shift_id: string; stage?: string; can_submit?: boolean;
   attendees: string; attendee_names?: string[];
   meal: string; meals_count: number | null;
   family_name?: string; needs_family_name?: boolean;
-  menu_names?: string[]; party_id?: string | null;
+  menu_names?: string[];
   photo_count?: number; consented_photo_count?: number;
   missing?: string[];
   sources?: { attendees?: string; meal?: string; meals_count?: string };
@@ -825,7 +823,7 @@ export interface UnlinkShiftResult {
   was_primary?: boolean; promoted_shift_id?: string | null;
   promoted_shelter_name?: string | null;
   meals_removed: number; previous_total_meals: number;
-  new_total_meals: number; party_total_meals?: number | null;
+  new_total_meals: number;
   remaining_linked_shift_ids: string[]; organizers_notified: number;
   detail?: string; shift: Shift; unlinked_shift: Shift;
 }
@@ -867,44 +865,6 @@ export interface Replacement {
   fairness?: Fairness; claimed_by_fairness?: Fairness | null;
 }
 
-export interface InviteMenuItem extends Menu {
-  batches_needed?: number | null; quantity_for_meals?: number | null;
-}
-export interface InviteCard {
-  date?: string; start_time?: string; title?: string;
-  shelter?: { id: string; name: string; address?: string; city?: string } | null;
-  host_family?: PublicFamily; menu: InviteMenuItem[];
-  meals_needed?: number | null; capacity_guests?: number;
-  accepted_guest_count?: number; spots_left?: number;
-  address?: string | null; is_host?: boolean;
-}
-/** A family that joined a cook-together as contributor.
- * Joining is instant (no host approval); only accepted rows are
- * contributors, legacy pending rows are never shown. */
-export interface PartyContributor {
-  id: Id; party: Id; family?: PublicFamily; status: string;
-  guest_count?: number; message?: string; created_at?: string;
-}
-export interface Party {
-  id: Id; title?: string;
-  host_family?: PublicFamily;
-  program?: Id; shift?: Id | null;
-  primary_shift_id?: string | null; total_meals?: number | null;
-  group_shelters?: LinkedShift[];
-  linked_shifts?: LinkedShift[];
-  date?: string; start_time?: string; capacity_guests?: number;
-  accepted_guest_count?: number; status?: string; my_join_status?: string | null;
-  my_join_request_id?: string | null;
-  menu_items?: Menu[]; supplies_checklist?: SupplyLine[];
-  // Address is only sent by the API to host / joined contributors / coordinator.
-  address?: string | null; notes?: string;
-  invite_card?: InviteCard; join_requests?: PartyContributor[];
-}
-export interface ActionLink {
-  id: Id; family_id?: string; actions?: string[];
-  expires_at?: string; revoked_at?: string | null; use_count?: number;
-  url?: string;
-}
 /** Staging/local-only WhatsApp simulation link kinds (backend
  * VolunteerActionToken.SimulationKind). Dead in production. */
 export type SimulationKind =
@@ -916,7 +876,7 @@ export interface SimulationLink {
   family_id?: string; family_name?: string;
   program_id?: string | null; program_slug?: string | null;
   shift_id?: string | null; offer_id?: string | null;
-  replacement_id?: string | null; party_id?: string | null;
+  replacement_id?: string | null;
   member_id?: string | null;
   expires_at?: string; revoked_at?: string | null;
   use_count?: number; last_action?: string; last_result?: string;
@@ -927,7 +887,7 @@ export interface SimulationLink {
 export interface SimulationLinkCreate {
   kind: SimulationKind; program_slug?: string;
   family_id?: Id; shift_id?: Id; offer_id?: Id;
-  replacement_id?: Id; party_id?: Id; member_id?: Id;
+  replacement_id?: Id; member_id?: Id;
   expires_in_hours?: number;
 }
 export interface Menu {
@@ -941,7 +901,7 @@ export interface DeliveryRun {
   pickup_time?: string; delivered_at?: string; meals_delivered?: number; notes?: string;
 }
 export interface Photo {
-  id: Id; shift?: Id | null; party?: Id | null; delivery_run?: Id | null;
+  id: Id; shift?: Id | null; delivery_run?: Id | null;
   image?: string | null; image_url?: string; caption?: string;
   consent_confirmed?: boolean; created_at?: string;
   uploaded_by?: Id | null; can_delete?: boolean;
@@ -976,21 +936,20 @@ export interface HomeShiftRef {
   role?: string | null; meals_needed?: number; total_meals?: number;
   linked_shifts?: { shift_id: string; shelter_id: string; name: string; meals_needed: number }[];
   status?: string;
-  menu?: string[]; party_id?: string | null; party_title?: string | null;
+  menu?: string[];
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
   needs_menu?: boolean; host_family_name?: string | null;
   host_family_avatar_url?: string | null;
   contributor_open?: boolean; contributor_count?: number;
   source?: string; expires_at?: string | null;
 }
-export interface HomePartyPending {
-  parties_needing_menu: number;
-  parties_needing_photos: number;
-  items: { party_id: string; title: string; date: string;
-    host_family_name: string; shelter_name?: string | null;
-    shift_id?: string | null;
-    needs_menu: boolean;
-    needs_photos: boolean }[];
+export interface HomeSignupPending {
+  signups_needing_menu: number;
+  signups_needing_photos: number;
+  items: { title: string; date: string;
+    host_family_name?: string | null; shelter_name?: string | null;
+    shift_id: string;
+    needs_menu: boolean; needs_photos: boolean }[];
 }
 export interface HomeVolunteer {
   family_name: string; next_shift: HomeShiftRef | null;
@@ -1002,7 +961,6 @@ export interface HomeVolunteer {
     award_tier?: string | null; pending_post_services?: number;
     last_signup_date?: string | null;
     last_signup_shift_id?: string | null };
-  party_actions?: HomePartyPending;
   whatsapp_messages_enabled?: boolean;
   help_signups?: HomeShiftRef[]; joinable_signups?: HomeShiftRef[];
   waiting_for_pics_items?: { shift_id: string; date: string;
@@ -1029,7 +987,7 @@ export interface HomeCoordinatorShelter extends HomeShelterQueue {
   shelter: { id: string; name: string; city?: string; area?: string };
   next_available_slot: HomeShiftRef | null;
   upcoming_shifts: number; upcoming_unfilled_count: number;
-  party_host_pending?: HomePartyPending;
+  signup_pending: HomeSignupPending;
   recognition_pending_count: number;
   recognition_pending: { id: string; title: string; shelter_name: string }[];
 }

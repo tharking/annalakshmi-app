@@ -69,15 +69,15 @@ they get shifts, and scheduling/awards/service records treat them
 identically. WhatsApp offer/confirmation/reminder messages to a
 phone-only family include a **secure action link** (generated at send
 time; console provider logs it in dev) to a public, mobile-friendly,
-program-branded page — no app/account — where they can view/download
-the cooking-party invite card, upload pictures (consent required),
-and approve/decline join requests to their party (requester first
-names only; host address shown only on the host's own link).
+program-branded page — no app/account — where they can view the
+Signup invite page and upload pictures (consent required). Host
+address is shown only on the host's own link. Joining a hosted
+Signup as a contributor is instant in the app; there is no host
+approval queue.
 
 Link safety: 256-bit bearer token, **SHA-256 hash at rest** (raw token
 only in the WhatsApp message), scoped to one volunteer + one
-party/shift + explicit action set (`view_invite`, `upload_photos`,
-`manage_join_requests`), expires 3 days after the service date,
+Signup + explicit action set (`view_invite`, `upload_photos`), expires 3 days after the service date,
 revocable by host/coordinator/supervisor
 (`POST /action-links/<id>/revoke/`, list/create via
 `/parties/<id>/action-links/`), rate-limited per token+IP, and
@@ -150,8 +150,8 @@ carries only `claim_conflict: true`, never another family's details.
 | Approve/edit/reject FB/IG recognition posts | ✅ program-wide | ✅ own shelter | ❌ |
 | Publish approved posts via providers | ✅ | ✅ own shelter | ❌ |
 | Join/leave shelters, apply for open shifts/runs | only if also volunteer | only if also volunteer | ✅ |
-| Host party (invite card); guests join instantly as contributors | only if also volunteer | only if also volunteer | ✅ host |
-| Photo upload (party/run linked, consent) | ✅ | ✅ | ✅ |
+| Join as contributor (instant, unlimited) | only if also volunteer | only if also volunteer | ✅ |
+| Photo upload (Signup/run linked, consent) | ✅ | ✅ | ✅ |
 | Request replacement, claim open replacements | only if also volunteer | confirm for own shelter | ✅ |
 
 A coordinator listing program volunteers is read-only: adding, editing,
@@ -178,7 +178,7 @@ wrong-role access inside your program returns `403`.
   return 410.
 - **Cook and delivery are separate slots**; one family may hold both
   (`cook_delivery`) or two families split them. Assignment syncs the
-  offer, delivery run, cooking party (host = cook family), and shift
+  offer, delivery run, and shift
   status. Reassigning one slot of a `cook_delivery` family leaves them
   the other slot.
 - **Replacement:** requesting one opens a claimable request while the

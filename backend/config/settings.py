@@ -308,8 +308,6 @@ WHATSAPP_SERVICE_COMPLETED_TEMPLATE = os.environ.get(
     "WHATSAPP_SERVICE_COMPLETED_TEMPLATE", "service_completed")
 WHATSAPP_REPLACEMENT_TEMPLATE = os.environ.get(
     "WHATSAPP_REPLACEMENT_TEMPLATE", "replacement_needed")
-WHATSAPP_PARTY_JOIN_TEMPLATE = os.environ.get(
-    "WHATSAPP_PARTY_JOIN_TEMPLATE", "party_join_decision")
 # Config-gated generic templates (docs/whatsapp-templates.md):
 # blank until Meta approves each one. Blank = inbox+push only,
 # no WhatsApp and no borrowing an unrelated approved template.

@@ -1,6 +1,7 @@
-"""Asks to serve removed (Kamal, Dec 28 2026): instant signup and
-instant cook-together contributor join, 410 approval endpoints, and
-the one-time legacy pending cleanup. Fictional data only."""
+"""Asks to serve removed (Kamal, Dec 28 2026): instant signup,
+cook-together folded into instant unlimited contributor join (party
+endpoints 410), 410 approval endpoints, and the one-time legacy
+pending cleanup. Fictional data only."""
 from datetime import timedelta
 from io import StringIO
 
@@ -62,109 +63,41 @@ class AsksRemovedBase(AnnalakshmiAPITestCase):
         return fam
 
 
-class InstantPartyJoinTests(AsksRemovedBase):
-    def test_join_confirms_contributor_and_shares_address(self):
+class PartyEndpointsGoneTests(AsksRemovedBase):
+    def test_parties_gone_contributor_join_instant(self):
         auth(self.client, self.guest_user)
-        rows = self.client.get("/api/v1/parties/").data
-        self.assertIsNone(rows[0]["address"])
+        self.assertEqual(self.client.get("/api/v1/parties/").data, [])
         resp = self.client.post(
             f"/api/v1/parties/{self.party.id}/join-requests/",
             {"guest_count": 2}, format="json")
+        self.assertEqual(resp.status_code, 410, resp.data)
+        self.assertEqual(resp.data["code"], "cook_together_removed")
+        self.assertFalse(JoinRequest.objects.filter(
+            party=self.party, family=self.guest).exists())
+        # Joining the hosted Signup as contributor is instant and
+        # shares the host address with the Signup team.
+        before = self.client.get(f"/api/v1/shifts/{self.shift.id}/")
+        self.assertIsNone(before.data["delivery_details"])
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/apply/",
+            {"role": "contributor"}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(resp.data["status"], "accepted")
-        join_id = resp.data["id"]
         self.assertTrue(ShiftOffer.objects.filter(
             shift=self.shift, family=self.guest, role="contributor",
             status="accepted").exists())
-        self.assertTrue(ShiftApplication.objects.filter(
-            shift=self.shift, family=self.guest, role="contributor",
-            status="approved").exists())
-        # Host notified the family joined (not asked).
-        self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255550110",
-            body__contains="joined your cooking group").exists())
-        rows = self.client.get("/api/v1/parties/").data
-        self.assertEqual(rows[0]["address"], "9 Host Home Ln")
-        # Idempotent re-join.
-        resp = self.client.post(
-            f"/api/v1/parties/{self.party.id}/join-requests/",
-            {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(JoinRequest.objects.filter(
-            party=self.party, family=self.guest,
-            status="accepted").count(), 1)
+        after = self.client.get(f"/api/v1/shifts/{self.shift.id}/")
+        self.assertEqual(
+            after.data["delivery_details"]["pickup"]["address"],
+            "9 Host Home Ln")
         # Host accept/decline are gone.
         auth(self.client, self.host_user)
-        for action in ("accept", "decline"):
+        for action in ("accept", "decline", "withdraw"):
             resp = self.client.post(
-                f"/api/v1/join-requests/{join_id}/{action}/",
+                f"/api/v1/join-requests/{self.party.id}/{action}/",
                 {}, format="json")
             self.assertEqual(resp.status_code, 410, resp.data)
             self.assertEqual(
-                resp.data["code"], "party_join_approval_removed")
-
-    def test_join_guards_capacity_cap_blocked_past_full(self):
-        auth(self.client, self.guest_user)
-        # Capacity: party-only, already at capacity.
-        small = CookingParty.objects.create(
-            host_family=self.host, program=self.program,
-            title="Small party", date=self.today + timedelta(days=7),
-            capacity_guests=1)
-        other = self.family("Other Family", "+14255550112")
-        JoinRequest.objects.create(
-            party=small, family=other, guest_count=1, status="accepted")
-        resp = self.client.post(
-            f"/api/v1/parties/{small.id}/join-requests/", {},
-            format="json")
-        self.assertEqual(resp.status_code, 409, resp.data)
-        self.assertEqual(resp.data["code"], "party_full")
-        self.assertFalse(JoinRequest.objects.filter(
-            party=small, family=self.guest).exists())
-        # Contributor cap of 8 on the Signup.
-        capped_shift = Shift.objects.create(
-            shelter=self.shelter, date=self.today + timedelta(days=14))
-        ShiftOffer.objects.create(
-            shift=capped_shift, family=self.host, role="cook",
-            status="accepted")
-        for i in range(8):
-            fam = self.family(f"Contributor {chr(65 + i)} Family",
-                              f"+1425555012{i}")
-            ShiftOffer.objects.create(
-                shift=capped_shift, family=fam, role="contributor",
-                status="accepted")
-        capped = CookingParty.objects.create(
-            host_family=self.host, program=self.program,
-            shift=capped_shift, title="Capped party",
-            date=capped_shift.date, capacity_guests=20)
-        resp = self.client.post(
-            f"/api/v1/parties/{capped.id}/join-requests/", {},
-            format="json")
-        self.assertEqual(resp.status_code, 409, resp.data)
-        self.assertEqual(resp.data["code"], "party_full")
-        # Past and full-status parties.
-        past = CookingParty.objects.create(
-            host_family=self.host, program=self.program,
-            title="Past party", date=self.today - timedelta(days=1))
-        resp = self.client.post(
-            f"/api/v1/parties/{past.id}/join-requests/", {},
-            format="json")
-        self.assertEqual(resp.data["code"], "party_past")
-        full = CookingParty.objects.create(
-            host_family=self.host, program=self.program,
-            title="Full party", date=self.today + timedelta(days=7),
-            status="full")
-        resp = self.client.post(
-            f"/api/v1/parties/{full.id}/join-requests/", {},
-            format="json")
-        self.assertEqual(resp.data["code"], "party_full")
-        # Blocked family cannot join.
-        self.program.blocked_phone_numbers = ["+14255550111"]
-        self.program.save(update_fields=["blocked_phone_numbers"])
-        resp = self.client.post(
-            f"/api/v1/parties/{self.party.id}/join-requests/", {},
-            format="json")
-        self.assertEqual(resp.status_code, 403, resp.data)
-        self.assertEqual(resp.data["code"], "number_blocked")
+                resp.data["code"], "cook_together_removed")
 
 
 class AskEndpointsGoneTests(AsksRemovedBase):
@@ -229,8 +162,8 @@ class LegacyCleanupTests(AsksRemovedBase):
         app_next = self._pending_app(blocked_shift, next_family)
         self.program.blocked_phone_numbers = ["+14255550135"]
         self.program.save(update_fields=["blocked_phone_numbers"])
-        # Party joins: earliest fits capacity, next does not; past
-        # party join closes.
+        # Pending party joins all close (cook-together folded;
+        # accepted legacy guests convert via migration 0022).
         party = CookingParty.objects.create(
             host_family=self.host, program=self.program,
             title="Legacy party", date=self.today + timedelta(days=21),
@@ -254,8 +187,8 @@ class LegacyCleanupTests(AsksRemovedBase):
         self.assertEqual(dry["applications_closed_notified"], 2)
         self.assertEqual(dry["applications_closed_quietly"], 3)
         self.assertEqual(dry["join_requests_pending"], 3)
-        self.assertEqual(dry["join_requests_accepted"], 1)
-        self.assertEqual(dry["join_requests_closed"], 2)
+        self.assertEqual(dry["join_requests_accepted"], 0)
+        self.assertEqual(dry["join_requests_closed"], 3)
         # Dry run changed and sent nothing.
         self.assertEqual(ShiftApplication.objects.filter(
             status="pending").count(), 7)
@@ -294,7 +227,7 @@ class LegacyCleanupTests(AsksRemovedBase):
         join_winner.refresh_from_db()
         join_later.refresh_from_db()
         join_past.refresh_from_db()
-        self.assertEqual(join_winner.status, "accepted")
+        self.assertEqual(join_winner.status, "cancelled")
         self.assertEqual(join_later.status, "cancelled")
         self.assertEqual(join_past.status, "cancelled")
 

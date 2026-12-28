@@ -81,7 +81,7 @@ flowchart TB
 - **Scheduling service:** the heart of the app. Generates signups
   per shelter, offers them fairly to family units (target 2–3
   cook+delivery services per family per year), handles Yes/No plus up to
-  3 alternates, cooking-party joins, and the
+  3 alternates, instant contributor joins, and the
   1-month / 1-week reminder + replacement flow.
 - **Notification service:** sends WhatsApp template messages (offers,
   reminders, party updates, recognition) and processes inbound
@@ -144,17 +144,17 @@ coordinator (identity re-verification), not by a weaker login path.
    services in the rolling window first, respecting the 2–3/year target,
    recent declines, and shelter preference — and creates offers.
 3. Each offer is sent on WhatsApp (and shown in-app) with the date,
-   shelter, menu/party details, **Yes / No**, and **up to 3 alternate
+   shelter, menu details, **Yes / No**, and **up to 3 alternate
    dates**. Replying on WhatsApp and tapping in the app hit the same
    offer state machine.
 4. Declines and expiries free the slot for the next family or the
-   Acceptances create/attach a cooking party and a delivery
-   run.
+   Acceptances create/attach a delivery run.
 5. Reminders at ~1 month and ~1 week; a late dropout triggers the
    replacement flow (nearby families first).
 6. New volunteers from social links who cannot be placed within
-   3 months request to join a party; the host
-   accepts before any address is shared. Joining counts as a service.
+   3 months join a hosted Signup instantly as a contributor
+   (unlimited, no host approval); the host address is then shared
+   with them as Signup team. Joining counts as a service.
 
 The exact fairness ranking is a product decision owned by coordinators;
 keep it in one service module with tests, and record *why* each offer

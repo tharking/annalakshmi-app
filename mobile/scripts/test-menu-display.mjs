@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  capMenuNames, cardMenuLine, confirmDialogDetailLines, partyMenuLine,
+  capMenuNames, cardMenuLine, confirmDialogDetailLines,
 } from '../src/utils/menuDisplay.ts';
 
 assert.equal(capMenuNames(['Rajma', 'Rice']), 'Rajma, Rice');
@@ -24,6 +24,4 @@ assert.deepEqual(confirmDialogDetailLines(['Rajma', 'Rice'], [
   'Harbor Shelter notes: Side door',
   'Garden Shelter address: Eastside, Bellevue']);
 assert.deepEqual(confirmDialogDetailLines([], [{ name: 'X' }]), []);
-assert.equal(partyMenuLine([{ name: 'Rajma' }]), 'Menu: Rajma');
-assert.equal(partyMenuLine([]), 'Menu not chosen yet');
 console.log('menu display tests passed');

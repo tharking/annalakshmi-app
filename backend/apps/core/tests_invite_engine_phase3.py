@@ -242,11 +242,9 @@ class PaymentHandlePrivacyTests(Phase3Base):
     def test_handles_never_in_share_caption_or_public_family(self):
         caption = sunday_post_caption(self.shift)
         public = json.dumps(PublicFamilySerializer(self.host).data)
-        party_id = self.detail(self.outsider_user)["party_id"]
-        auth(self.client, self.outsider_user)
-        party = self.client.get(f"/api/v1/parties/{party_id}/")
-        self.assertEqual(party.status_code, 200, party.data)
-        blob = caption + public + json.dumps(party.data, default=str)
+        detail = self.detail(self.outsider_user)
+        self.assertNotIn("party_id", detail)
+        blob = caption + public + json.dumps(detail, default=str)
         for handle in HANDLES:
             self.assertNotIn(handle, blob)
 

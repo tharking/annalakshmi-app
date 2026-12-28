@@ -41,15 +41,15 @@ class InviteEnginePhase1Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(slot_family(base, "cook"), self.host)
         self.assertEqual(contributor_count(base), 1)
 
-    def test_contributor_cap_eight(self):
+    def test_contributor_unlimited(self):
         base = self.shifts["Base Shelter"]
         for i in range(8):
             _u, fam = self.make(f"Helper {chr(65+i)} Family",
                                 f"+142555504{i:02d}")
             confirm_self_signup(base, fam, "contributor")
         _u, ninth = self.make("Helper Z Family", "+14255550499")
-        with self.assertRaises(ValueError):
-            confirm_self_signup(base, ninth, "contributor")
+        confirm_self_signup(base, ninth, "contributor")
+        self.assertEqual(contributor_count(base), 9)
 
     def test_pending_invite_survives_clubbing(self):
         near = self.shifts["Near Shelter"]

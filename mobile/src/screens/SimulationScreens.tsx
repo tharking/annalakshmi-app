@@ -22,7 +22,7 @@ const KINDS: { kind: SimulationKind; label: string; help: string }[] = [
   { kind: 'replacement', label: 'Replacement', help: 'Cover / decline a substitute ask. Pick the open replacement and the family being asked to cover.' },
   { kind: 'welcome', label: 'Welcome', help: 'YES / MANUAL / LEAVE / STOP / START replies for a volunteer family.' },
   { kind: 'family_invite', label: 'Family invite', help: 'The invited member confirms their number. Paste the member ID (from the family record).' },
-  { kind: 'upload_pics', label: 'Upload pics', help: 'Upload a picture with consent. Pick the party (or a Signup) and optionally the family.' },
+  { kind: 'upload_pics', label: 'Upload pics', help: 'Upload a picture with consent. Pick the Signup and optionally the family.' },
   { kind: 'otp', label: 'Sign-in code', help: 'Request and verify a sign-in code. The code is shown on the preview page only.' },
 ];
 
@@ -65,7 +65,6 @@ export function SimulationLinksScreen() {
   const [familyId, setFamilyId] = useState<string | undefined>();
   const [shiftId, setShiftId] = useState<string | undefined>();
   const [replacementId, setReplacementId] = useState<string | undefined>();
-  const [partyId, setPartyId] = useState<string | undefined>();
   const [offerId, setOfferId] = useState('');
   const [memberId, setMemberId] = useState('');
   const [expiresHours, setExpiresHours] = useState('72');
@@ -76,15 +75,15 @@ export function SimulationLinksScreen() {
 
   const context = useAsync(async () => {
     if (!slug) return undefined;
-    const [members, shifts, replacements, parties] = await Promise.allSettled([
+    const [members, shifts, replacements] = await Promise.allSettled([
       api.programMembers(slug), api.shifts(slug),
-      api.replacements(slug, 'open'), api.parties(slug),
+      api.replacements(slug, 'open'),
     ]);
     const value = <T,>(r: PromiseSettledResult<T[]>) =>
       (r.status === 'fulfilled' ? r.value : []);
     return {
       members: value(members), shifts: value(shifts),
-      replacements: value(replacements), parties: value(parties),
+      replacements: value(replacements),
     };
   }, [slug]);
   const links = useAsync(
@@ -122,12 +121,6 @@ export function SimulationLinksScreen() {
     label: `${formatDate(r.shift_date)} · ${r.shelter?.name ?? 'Signup'}`
       + (r.requested_by_family ? ` · ${r.requested_by_family.name} needs cover` : ''),
   }));
-  const partyOptions = (context.data?.parties ?? []).map((p) => ({
-    id: p.id,
-    label: `${formatDate(p.date)} · ${p.title}`
-      + (p.host_family ? ` · ${p.host_family.name}` : ''),
-  }));
-
   const generate = async () => {
     const body: SimulationLinkCreate = { kind, program_slug: slug };
     const hours = Number(expiresHours);
@@ -143,8 +136,7 @@ export function SimulationLinksScreen() {
     } else if (kind === 'family_invite') {
       body.member_id = memberId.trim() || undefined;
     } else if (kind === 'upload_pics') {
-      if (partyId) body.party_id = partyId; else body.shift_id = shiftId;
-      body.family_id = familyId;
+      body.shift_id = shiftId; body.family_id = familyId;
     }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
@@ -210,10 +202,6 @@ export function SimulationLinksScreen() {
         {kind === 'replacement' ? (
           <Picker label="Open replacement" options={replacementOptions}
             selected={replacementId} onSelect={setReplacementId} />
-        ) : null}
-        {kind === 'upload_pics' ? (
-          <Picker label="Cooking party" options={partyOptions}
-            selected={partyId} onSelect={setPartyId} />
         ) : null}
         {kind !== 'family_invite' ? (
           <Picker label="Family"

@@ -51,15 +51,15 @@ Delivery notes must never identify shelter residents.
 
 ## Who sees what
 
-| Data | Public / social | Other volunteers | Party members (accepted) | Own family | Coordinators |
+| Data | Public / social | Other volunteers | Signup team | Own family | Coordinators |
 | --- | --- | --- | --- | --- | --- |
 | Shelter name, meal date | ✅ (recognition) | ✅ | ✅ | ✅ | ✅ |
 | Family display name in recognition | ✅ with consent | ✅ | ✅ | ✅ | ✅ |
-| Host first name on party card | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Host home address | ❌ | ❌ | ✅ after joining the team | ✅ | ✅ |
+| Host family name on Signup | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Host home address | ❌ | ❌ | ✅ after instant contributor join | ✅ | ✅ |
 | Phone numbers | ❌ | ❌ | Host number to that Signup's delivery family by default, unless host hid it | ✅ | ✅ always, to coordinate |
 | Tagging in thank-you posts | Allowed by default, unless member turned on do-not-tag | — | — | ✅ controls opt-out | Honors opt-out |
-| Minors' names/photos | Only with guardian consent, first name only | ❌ | First name in-party only | ✅ | ✅ |
+| Minors' names/photos | Only with guardian consent, first name only | ❌ | ❌ | ✅ | ✅ |
 | Service history / award tier | Tier + family name with consent | Tier lists per shelter | — | ✅ full own history | ✅ |
 | Shelter delivery instructions/contact | ❌ | ❌ | Assigned delivery family | Assigned only | ✅ |
 

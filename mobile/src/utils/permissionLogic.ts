@@ -97,11 +97,11 @@ export const PERMISSION_RATIONALE: Record<PermissionKind, string> = {
     + 'nothing else: WhatsApp messages and the inbox above still work.',
   camera:
     'The camera is only used when you tap Take photo, for '
-    + 'cook-together pictures for the thank-you post. You can '
+    + 'Signup pictures for the thank-you post. You can '
     + 'always pick pictures you already took instead.',
   photos:
     'Picking pictures opens your photo picker so you choose '
-    + 'exactly which cook-together pictures to upload. Nothing '
+    + 'exactly which Signup pictures to upload. Nothing '
     + 'else in your library is read.',
 };
 

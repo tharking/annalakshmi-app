@@ -28,7 +28,7 @@ TEMPLATE_KINDS = ("otp", "offer", "signup_invite", "confirmed", "reminder_1month
                   "reminder_1week", "recognition", "family_invite",
                   "family_join_request",
                   "intro", "service_completed", "replacement",
-                  "party_join", "signup_update", "organizer_alert",
+                  "signup_update", "organizer_alert",
                   "account_update", "family_join_decision",
                   "signup_pics_needed")
 _ENV_TEMPLATE = {
@@ -44,7 +44,6 @@ _ENV_TEMPLATE = {
     "intro": "WHATSAPP_INTRO_TEMPLATE",
     "service_completed": "WHATSAPP_SERVICE_COMPLETED_TEMPLATE",
     "replacement": "WHATSAPP_REPLACEMENT_TEMPLATE",
-    "party_join": "WHATSAPP_PARTY_JOIN_TEMPLATE",
     "signup_update": "WHATSAPP_SIGNUP_UPDATE_TEMPLATE",
     "organizer_alert": "WHATSAPP_ORGANIZER_ALERT_TEMPLATE",
     "account_update": "WHATSAPP_ACCOUNT_UPDATE_TEMPLATE",

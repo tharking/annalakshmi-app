@@ -233,7 +233,7 @@ class MyFamilyView(APIView):
         fam = _own_family_or_404(request)
         if fam is None:
             return Response({"detail": "No family yet. POST families/ to register, "
-                                       "or continue on your own and cook together with another family."},
+                                       "or join another family."},
                             status=404)
         return Response(FamilySerializer(fam, context={"request": request}).data)
 

@@ -16,14 +16,10 @@ the arrows never land on a month the list would render empty:
   live replacement requested/claimed by the family;
 - shelter section: primary or linked shelter (or the chosen live
   replacement's shelter);
-- cook_together section: a party hangs off the Signup;
+- has_host section (legacy cook_together alias): a host is
+  confirmed, so families can join as contributors;
 - sections combine with match=all|any;
-- party-only cards (future open parties whose Signup is not a
-  visible primary card that month) follow visibleParties: hidden
-  when a needs filter is applied without cook_together, shelter
-  matches linked shelters only, mine matches an accepted join.
 """
-from django.db.models import Q
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -34,7 +30,6 @@ from apps.programs.models import ProgramMembership
 from apps.programs.permissions import can_coordinate_shelter, user_program_ids
 
 from .models import (
-    CookingParty,
     ReplacementRequest,
     Shift,
     ShiftOffer,
@@ -84,8 +79,10 @@ class ShiftMonthsView(APIView):
         mine_keys = _csv(request, "mine")
         when_keys = _csv(request, "when")
         shelters = _csv(request, "shelter")
-        cook_together = request.query_params.get(
-            "cook_together", "").lower() in ("1", "true", "yes")
+        cook_together = any(
+            request.query_params.get(name, "").lower()
+            in ("1", "true", "yes")
+            for name in ("has_host", "cook_together"))
         match = request.query_params.get("match", "all")
         if set(needs) - NEEDS_KEYS:
             return Response(
@@ -110,7 +107,7 @@ class ShiftMonthsView(APIView):
 
         shifts = (Shift.objects.filter(primary_shift__isnull=True)
                   .select_related("shelter", "shelter__program")
-                  .prefetch_related("offers", "menu_items", "parties",
+                  .prefetch_related("offers", "menu_items",
                                     "linked_shifts__shelter"))
         if program_ids is not None:
             shifts = shifts.filter(shelter__program_id__in=program_ids)
@@ -121,9 +118,9 @@ class ShiftMonthsView(APIView):
             status__in=[Shift.Status.OPEN, Shift.Status.OFFERED,
                         Shift.Status.CANCELLED])
         shifts = list(shifts)
-        visible_shift_ids = {s.id for s in shifts}
-
-        # Mine extras: offered offer by its own shift id, live
+        
+        # Mine extras, keyed exactly like the mobile maps: pending
+        # application / offered offer by their own shift id, live
         # replacement folded onto primary or linked shift.
         offered_shift_ids = set()
         if family_id:
@@ -247,59 +244,9 @@ class ShiftMonthsView(APIView):
             if shelters:
                 sections.append(shelter_pred(shift))
             if cook_together:
-                sections.append(bool(shift.parties.all()))
+                sections.append(bool(cook_id) and shift.date >= today)
             if not sections or (all(sections) if match == "all"
                                 else any(sections)):
                 months.add(shift.date.strftime("%Y-%m"))
-
-        # Party-only cards: future open parties (the parties list
-        # default) whose Signup is not a visible primary card in the
-        # party's month.
-        parties = (CookingParty.objects.filter(
-            date__gte=today, status=CookingParty.Status.OPEN)
-            .select_related("host_family", "program",
-                            "shift__shelter__program")
-            .prefetch_related("join_requests",
-                              "shift__linked_shifts__shelter"))
-        if program_ids is not None:
-            parties = parties.filter(
-                Q(program_id__in=program_ids)
-                | Q(program__isnull=True,
-                    shift__shelter__program_id__in=program_ids))
-        if program_slug:
-            parties = parties.filter(program__slug=program_slug)
-        for party in parties:
-            shift = party.shift
-            if shift is not None and shift.id in visible_shift_ids \
-                    and shift.date.strftime("%Y-%m") == \
-                    party.date.strftime("%Y-%m"):
-                continue  # rides on its Signup card, not party-only
-            if when_keys and not any(
-                    (party.date >= today) == (k == "upcoming")
-                    for k in when_keys):
-                continue
-            if needs and not cook_together:
-                continue
-            if shelters:
-                linked_ids = set()
-                if shift is not None:
-                    primary_id = shift.primary_shift_id or shift.id
-                    # group_shelters lists the whole group; mobile
-                    # checks linked_shifts (primary excluded).
-                    linked = list(Shift.objects.filter(
-                        primary_shift_id=primary_id)
-                        .select_related("shelter"))
-                    linked_ids = {str(g.shelter_id) for g in linked}
-                    linked_ids |= {g.shelter.name for g in linked}
-                if not any(s in linked_ids for s in shelters):
-                    continue
-            if mine_keys:
-                joined = bool(family_id and any(
-                    jr.family_id == family_id
-                    and jr.status == "accepted"
-                    for jr in party.join_requests.all()))
-                if not joined:
-                    continue
-            months.add(party.date.strftime("%Y-%m"))
 
         return Response({"months": sorted(months)})

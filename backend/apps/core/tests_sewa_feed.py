@@ -16,10 +16,8 @@ from apps.programs.models import (
 from apps.shelters.models import CoordinatorAssignment, Shelter
 from apps.shifts import feed, services
 from apps.shifts.models import (
-    CookingParty,
     DeliveryRun,
     FeedEvent,
-    JoinRequest,
     MenuItem,
     Photo,
     Shift,
@@ -404,15 +402,16 @@ class FeedInstrumentationTests(FeedBase):
         self.assertNotIn("River", reopened.headline + reopened.detail)
         self.assertEqual(reopened.actor_family_id, None)
 
-    def test_party_joined(self):
-        party = CookingParty.objects.create(
-            host_family=self.family, program=self.program,
-            shift=self.shift, title="Cooking", date=self.shift.date)
-        join = JoinRequest.objects.create(
-            party=party, family=self.other_family)
-        services.accept_join_request(join)
-        self.assertEqual(self.kinds().count("party_joined"), 1)
-        card = FeedEvent.objects.get(kind="party_joined")
+    def test_contributor_joined_not_party(self):
+        services.assign_family(
+            self.shift, self.family, "cook",
+            actor=self.user, notify=False, group_nearby=False)
+        services.assign_family(
+            self.shift, self.other_family, "contributor",
+            actor=self.other_user, notify=False, group_nearby=False)
+        self.assertNotIn("party_joined", self.kinds())
+        self.assertEqual(self.kinds().count("contributor_joined"), 1)
+        card = FeedEvent.objects.get(kind="contributor_joined")
         self.assertEqual(card.actor_family_id, self.other_family.id)
 
     def test_menu_supplies_claims_photos_coalesce(self):

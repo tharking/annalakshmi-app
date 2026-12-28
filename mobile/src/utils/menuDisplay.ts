@@ -47,9 +47,3 @@ export function confirmDialogDetailLines(
   return lines;
 }
 
-export function partyMenuLine(
-  menu: { name?: string }[] | undefined,
-): string {
-  const names = (menu ?? []).map((m) => m.name ?? '').filter(Boolean);
-  return names.length ? `Menu: ${capMenuNames(names)}` : 'Menu not chosen yet';
-}
