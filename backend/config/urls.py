@@ -170,6 +170,7 @@ from apps.shifts.role_views import (
     ShiftAssignView,
     ShiftCreateView,
     ShiftDetailView,
+    ShiftInviteRemindView,
     ShiftInvitesView,
 )
 from apps.shifts.simulation_views import (
@@ -486,6 +487,8 @@ api = [
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),
     path("shifts/<uuid:shift_id>/invites/",
          ShiftInvitesView.as_view(), name="shift-invites"),
+    path("shifts/<uuid:shift_id>/invites/remind/",
+         ShiftInviteRemindView.as_view(), name="shift-invite-remind"),
     # Generic organizer invite links (Phase 4): coordinator CRUD
     # per Signup, public landing, signed-in redemption.
     path("shifts/<uuid:shift_id>/invite-links/",

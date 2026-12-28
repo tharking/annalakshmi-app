@@ -1553,11 +1553,15 @@ def invite_expires_at(shift, offered_at=None):
 
 
 def create_invite(shift, family, role=ShiftOffer.Role.COOK_DELIVERY,
-                  source=ShiftOffer.Source.AUTO, invited_by=None):
+                  source=ShiftOffer.Source.AUTO, invited_by=None,
+                  override_terminal=False):
     """Create a pending invite, enforcing never-re-invite and one
-    live invite per family + Signup. Returns None if blocked."""
+    live invite per family + Signup. Returns None if blocked.
+    override_terminal is organizer-only explicit lookup/add of a
+    family whose earlier invite declined/expired (Kamal Dec 28);
+    auto invites never override."""
     primary = primary_of(shift)
-    if has_terminal_invite(family, primary):
+    if not override_terminal and has_terminal_invite(family, primary):
         return None
     if ShiftOffer.objects.filter(
             shift__in=grouped_shifts(primary), family=family,
@@ -1571,7 +1575,8 @@ def create_invite(shift, family, role=ShiftOffer.Role.COOK_DELIVERY,
 
 # --- Invite engine Phase 2: eligibility, candidates, sending -------
 
-def invite_ineligibility_reason(shift, family, auto=False, today=None):
+def invite_ineligibility_reason(shift, family, auto=False, today=None,
+                                override_terminal=False):
     """Why `family` cannot be invited to this Signup, or "" if it can.
 
     Shared by organizer invites, auto top-up and organizer
@@ -1641,7 +1646,7 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None):
             user__isnull=False).exists():
         return {"opt_in_unknown": "unknown",
                 "opted_out": "opted_out"}.get(wa_reason, wa_reason)
-    if has_terminal_invite(family, primary):
+    if not override_terminal and has_terminal_invite(family, primary):
         return "terminal_invite"
     if ShiftOffer.objects.filter(
             shift__in=grouped, family=family,
@@ -1725,7 +1730,8 @@ def send_invite_notification(offer, reminder=False):
         whatsapp_block_reason=block)
 
 def invite_families(shift, families, source, invited_by=None,
-                    role=ShiftOffer.Role.COOK_DELIVERY, today=None):
+                    role=ShiftOffer.Role.COOK_DELIVERY, today=None,
+                    override_terminal=False):
     """Create + send invites for eligible families only.
     Returns (created_offers, skipped[{family_id, reason}])."""
     primary = primary_of(shift)
@@ -1733,11 +1739,18 @@ def invite_families(shift, families, source, invited_by=None,
     for family in families:
         reason = invite_ineligibility_reason(
             primary, family,
-            auto=(source == ShiftOffer.Source.AUTO), today=today)
+            auto=(source == ShiftOffer.Source.AUTO), today=today,
+            override_terminal=bool(
+                override_terminal
+                and source == ShiftOffer.Source.ORGANIZER))
         offer = None
         if not reason:
-            offer = create_invite(primary, family, role=role,
-                                  source=source, invited_by=invited_by)
+            offer = create_invite(
+                primary, family, role=role, source=source,
+                invited_by=invited_by,
+                override_terminal=bool(
+                    override_terminal
+                    and source == ShiftOffer.Source.ORGANIZER))
             if offer is None:
                 reason = "already_invited_or_team"
         if offer is None:
@@ -1758,6 +1771,40 @@ def pending_invite_count(shift):
     return ShiftOffer.objects.filter(
         shift__in=grouped_shifts(primary),
         status=ShiftOffer.Status.OFFERED).count()
+
+
+def remind_pending_invites(shift, now=None):
+    """Organizer 'remind all pending' for one Signup. Same-day
+    guard: a family invited or reminded today is skipped, so the
+    button cannot spam. Returns (sent, skipped)."""
+    primary = primary_of(shift)
+    now = now or timezone.now()
+    sent = skipped = 0
+    pending = (ShiftOffer.objects.filter(
+        shift__in=grouped_shifts(primary),
+        status=ShiftOffer.Status.OFFERED)
+        .select_related("shift", "shift__shelter", "family")
+        .order_by("offered_at"))
+    for offer in pending:
+        if offer_expires_at(offer) <= now:
+            skipped += 1
+            continue
+        last_touch = offer.last_offer_reminder_at or offer.offered_at
+        if last_touch and timezone.localtime(last_touch).date() \
+                == timezone.localtime(now).date():
+            skipped += 1
+            continue
+        try:
+            send_invite_notification(offer, reminder=True)
+        except Exception:
+            skipped += 1
+            continue
+        offer.last_offer_reminder_at = now
+        offer.reminders_sent = (offer.reminders_sent or 0) + 1
+        offer.save(update_fields=["last_offer_reminder_at",
+                                  "reminders_sent", "updated_at"])
+        sent += 1
+    return sent, skipped
 
 
 def top_up_auto_invites(shift, today=None, dry_run=False):

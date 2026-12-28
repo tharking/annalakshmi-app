@@ -108,6 +108,69 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(row["status"], "accepted")
         self.assertEqual(row["accepted_role"], "contributor")
 
+    def test_organizer_lookup_override_reinvites_declined(self):
+        base = self.shifts["Base Shelter"]
+        _u, declined = self.make("Declined Again Family",
+                                 "+14255550650")
+        ShiftOffer.objects.create(
+            shift=base, family=declined,
+            status=ShiftOffer.Status.DECLINED,
+            terminal_reason=ShiftOffer.TerminalReason.DECLINED,
+            responded_at=timezone.now())
+        self.auth(self.organizer)
+        # Without explicit override: still terminal, never re-invited.
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/",
+            {"family_ids": [str(declined.id)], "role": "cook"},
+            format="json")
+        self.assertEqual(resp.data["created_count"], 0, resp.data)
+        # Explicit organizer lookup/add overrides terminal only.
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/",
+            {"family_ids": [str(declined.id)], "role": "cook",
+             "override_terminal": True}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["created_count"], 1)
+        offer = ShiftOffer.objects.get(
+            family=declined, status=ShiftOffer.Status.OFFERED)
+        self.assertEqual(offer.role, "cook")
+        self.assertEqual(offer.source, "organizer")
+
+    def test_remind_all_pending_same_day_guard_and_next_auto(self):
+        base = self.shifts["Base Shelter"]
+        _u1, pending = self.make("Pending Family", "+14255550660")
+        _u2, fresh = self.make("Fresh Family", "+14255550661")
+        _u3, auto_next = self.make("Auto Next Family",
+                                   "+14255550662", auto=True)
+        old = ShiftOffer.objects.create(
+            shift=base, family=pending, source="organizer",
+            expires_at=timezone.now() + timedelta(days=2))
+        ShiftOffer.objects.filter(pk=old.pk).update(
+            offered_at=timezone.now() - timedelta(days=1, hours=1))
+        ShiftOffer.objects.create(
+            shift=base, family=fresh, source="organizer",
+            expires_at=timezone.now() + timedelta(days=3))
+        self.auth(self.organizer)
+        resp = self.client.get(f"/api/v1/shifts/{base.id}/invites/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertIn("Auto Next Family",
+                      [r["family_name"] for r in
+                       resp.data["next_auto_candidates"]])
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/remind/", {},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        # Yesterday's invite reminded; today's invite skipped.
+        self.assertEqual(resp.data["reminded_count"], 1)
+        self.assertEqual(resp.data["reminder_skipped_count"], 1)
+        old.refresh_from_db()
+        self.assertEqual(old.reminders_sent, 1)
+        # Second click same day reminds nobody again.
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/invites/remind/", {},
+            format="json")
+        self.assertEqual(resp.data["reminded_count"], 0)
+
     def test_organizer_invite_beyond_three_warns(self):
         base = self.shifts["Base Shelter"]
         ids = []

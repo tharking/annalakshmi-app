@@ -227,10 +227,10 @@ class ShiftInvitesView(APIView):
     def _payload(self, shift):
         primary = services.primary_of(shift)
         pending = services.pending_invite_count(primary)
-        suggestions = []
-        for cand in services.invite_candidates(primary, auto=False):
+
+        def row(cand):
             fam = cand["family"]
-            suggestions.append({
+            return {
                 "family_id": str(fam.id),
                 "family_name": fam.name,
                 "days_since_last_signup":
@@ -240,13 +240,24 @@ class ShiftInvitesView(APIView):
                 "last_served": (cand["last_served"].isoformat()
                                 if cand["last_served"] else None),
                 "auto_scheduling_on": cand["auto_on"],
-            })
+            }
+
+        suggestions = [row(c) for c in
+                       services.invite_candidates(primary, auto=False)]
+        # Next families auto-scheduling would invite (host still
+        # open) once pending invites expire/decline: auto-eligible,
+        # stale-first, same order the daily top-up uses.
+        host_open = services.slot_family(primary, "cook") is None
+        next_auto = ([row(c) for c in
+                      services.invite_candidates(primary, auto=True)[:3]]
+                     if host_open else [])
         return {
             "shift_id": str(primary.id),
             "date": primary.date.isoformat(),
             "shelter_name": primary.shelter.name,
             "invites": services.invite_status_rows(primary),
             "suggestions": suggestions,
+            "next_auto_candidates": next_auto,
             "pending_count": pending,
             "pending_target": services.AUTO_PENDING_TARGET,
             "over_pending_target":
@@ -290,7 +301,12 @@ class ShiftInvitesView(APIView):
                 families.append(family)
         created, invite_skipped = services.invite_families(
             primary, families, source=ShiftOffer.Source.ORGANIZER,
-            invited_by=request.user, role=role)
+            invited_by=request.user, role=role,
+            # Explicit organizer lookup/add may re-invite a family
+            # whose earlier invite declined/expired; suggestions
+            # and auto invites still never do.
+            override_terminal=bool(
+                request.data.get("override_terminal")))
         payload = self._payload(primary)
         payload["created"] = [str(o.id) for o in created]
         payload["created_count"] = len(created)
@@ -301,6 +317,31 @@ class ShiftInvitesView(APIView):
                 f"pending invite for this Signup (auto target is "
                 f"{services.AUTO_PENDING_TARGET}).")
         return Response(payload, status=201 if created else 200)
+
+
+class ShiftInviteRemindView(APIView):
+    """POST shifts/{id}/invites/remind/ — organizer reminder to
+    every pending invite for this Signup (same-day guard in
+    services.remind_pending_invites)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        err = require_coordinator(request, shift.shelter)
+        if err:
+            return err
+        primary = services.primary_of(shift)
+        if primary.date < timezone.localdate():
+            return Response(
+                {"detail": "That Signup has passed, so pending "
+                           "invites can no longer be reminded."},
+                status=409)
+        sent, skipped = services.remind_pending_invites(primary)
+        payload = ShiftInvitesView()._payload(primary)
+        payload["reminded_count"] = sent
+        payload["reminder_skipped_count"] = skipped
+        return Response(payload)
 
 
 class ShiftAssignView(APIView):
