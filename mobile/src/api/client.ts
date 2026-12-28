@@ -25,7 +25,7 @@ import type {
   WhatsAppSendBatch,
   ShiftInvitesPayload,
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
-  InviteLinkRoleIntent, HealthUsage,
+  InviteLinkRoleIntent, SharedInviteLink, HealthUsage,
   FeedComment, FeedEvent, FeedPage, FeedPerson,
 } from './types';
 import type {
@@ -743,6 +743,10 @@ export const api = {
     max_uses?: number;
   }) => request<InviteLink>(`shifts/${id}/invite-links/`,
     { method: 'POST', body }),
+  /** One-tap share: create-or-reuse this Signup's shared link. */
+  shareShiftInviteLink: (id: Id) =>
+    request<SharedInviteLink>(`shifts/${id}/invite-links/share/`,
+      { method: 'POST', body: {} }),
   revokeInviteLink: (linkId: Id) =>
     request<InviteLink>(`invite-links/${linkId}/revoke/`,
       { method: 'POST', body: {} }),
