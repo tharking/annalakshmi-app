@@ -11,7 +11,7 @@
 
 ## Documented exceptions (intentionally kept)
 
-- Organizer-only "Program settings" (Organizer Profile > Program settings),
+- Organizer-only "Program settings" (Organizer Manage > Setup > Program settings),
   Kamal-approved standing term.
 - Meta-approved WhatsApp template bodies and template names
   (`sunday_cooking_slot`, `sunday_confirmed`, "Annalakshmi scheduling").

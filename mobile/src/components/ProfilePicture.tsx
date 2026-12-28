@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, Animated, Image, Platform, StyleSheet,
+  AccessibilityInfo, Animated, Image, Platform, Pressable, StyleSheet,
   Text, View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -157,11 +157,16 @@ export function ProfileCharacterAvatar({ name, size = 96 }: {
  * picture is the bubble beside their name/family for signed-in
  * volunteers (Signups, Sewa Feed, lists), never public or in
  * thank-you posts. Copy below says so before upload (consent). */
-export function ProfilePictureCard({ name, pictureUrl, onChanged }: {
+export function ProfilePictureCard({ name, pictureUrl, onChanged,
+  compact, subtitle, children }: {
   name: string;
   pictureUrl?: string | null;
   onChanged: () => Promise<void>;
+  compact?: boolean;
+  subtitle?: string;
+  children?: React.ReactNode;
 }) {
+  const [actionsOpen, setActionsOpen] = useState(!compact);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
@@ -250,34 +255,56 @@ export function ProfilePictureCard({ name, pictureUrl, onChanged }: {
     } finally { setBusy(false); }
   };
 
+  const avatarSize = compact ? 64 : 96;
+  const avatar = pictureUrl ? (
+    <Image source={{ uri: pictureUrl.startsWith('http')
+        ? pictureUrl
+        : API_BASE_URL.replace(/\/api\/v1\/?$/, '') + pictureUrl }}
+      style={{ width: avatarSize, height: avatarSize,
+        borderRadius: avatarSize / 2 }}
+      accessibilityLabel={`Profile picture for ${name}`} />
+  ) : (
+    <ProfileCharacterAvatar name={name} size={avatarSize} />
+  );
   return (
     <Card>
-      <Text style={typography.heading}>Profile picture (optional)</Text>
+      {compact ? null : (
+        <Text style={typography.heading}>Profile picture (optional)</Text>
+      )}
       <View style={styles.row}>
-        {pictureUrl ? (
-          <Image source={{ uri: pictureUrl.startsWith('http')
-              ? pictureUrl
-              : API_BASE_URL.replace(/\/api\/v1\/?$/, '') + pictureUrl }}
-            style={styles.photo}
-            accessibilityLabel={`Profile picture for ${name}`} />
-        ) : (
-          <ProfileCharacterAvatar name={name} size={96} />
-        )}
+        {compact ? (
+          <Pressable accessibilityRole="button"
+            accessibilityLabel={pictureUrl
+              ? 'Change profile picture' : 'Add a profile picture'}
+            accessibilityState={{ expanded: actionsOpen }}
+            onPress={() => setActionsOpen((open) => !open)}>
+            {avatar}
+          </Pressable>
+        ) : avatar}
         <View style={styles.flex}>
           <Text style={typography.body}>{name}</Text>
+          {subtitle ? (
+            <Text style={typography.small}>{subtitle}</Text>
+          ) : null}
           <Text style={typography.small}>
-            {pictureUrl
-              ? 'Signed-in volunteers see this beside your name '
-                + 'and family in the app (Signups, Sewa Feed, lists). '
-                + 'It is never public or in thank-you posts. '
-                + 'Remove it any time.'
-              : 'This is your Annalakshmi character, picked from '
-                + 'your name. Add a picture only if you like; '
-                + 'signed-in volunteers will see it beside your name '
-                + 'and family in the app, never publicly.'}
+            {compact
+              ? 'Tap your picture to take, change or remove it. '
+                + 'Signed-in volunteers see it beside your name '
+                + 'and family in the app, never publicly or in '
+                + 'thank-you posts.'
+              : pictureUrl
+                ? 'Signed-in volunteers see this beside your name '
+                  + 'and family in the app (Signups, Sewa Feed, lists). '
+                  + 'It is never public or in thank-you posts. '
+                  + 'Remove it any time.'
+                : 'This is your Annalakshmi character, picked from '
+                  + 'your name. Add a picture only if you like; '
+                  + 'signed-in volunteers will see it beside your name '
+                  + 'and family in the app, never publicly.'}
           </Text>
         </View>
       </View>
+      {children}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {deniedKind ? (
@@ -289,19 +316,21 @@ export function ProfilePictureCard({ name, pictureUrl, onChanged }: {
             onPress={() => void openAppSettings()} />
         </>
       ) : null}
-      {Platform.OS !== 'web' ? (
-        <Button title="Take photo" variant="secondary"
-          icon="camera-outline" loading={busy}
-          onPress={() => void takePhoto()} />
-      ) : null}
-      <Button
-        title={pictureUrl ? 'Change picture' : 'Add a picture'}
-        variant="secondary" icon="images-outline" loading={busy}
-        onPress={() => void pick()} />
-      {pictureUrl ? (
-        <TextLink title="Remove picture" danger
-          onPress={() => void remove()} />
-      ) : null}
+      {actionsOpen ? (<>
+        {Platform.OS !== 'web' ? (
+          <Button title="Take photo" variant="secondary"
+            icon="camera-outline" loading={busy}
+            onPress={() => void takePhoto()} />
+        ) : null}
+        <Button
+          title={pictureUrl ? 'Change picture' : 'Add a picture'}
+          variant="secondary" icon="images-outline" loading={busy}
+          onPress={() => void pick()} />
+        {pictureUrl ? (
+          <TextLink title="Remove picture" danger
+            onPress={() => void remove()} />
+        ) : null}
+      </>) : null}
     </Card>
   );
 }

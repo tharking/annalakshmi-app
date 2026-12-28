@@ -429,7 +429,7 @@ export const api = {
     request<unknown>(
       `programs/${enc(slug)}/members/${familyId}/family-members/${memberId}/`,
       { method: 'DELETE' }),
-  /** Organizer access + blocked numbers. Profile > Program
+  /** Organizer access + blocked numbers. Manage > Setup > Program
    * settings is the only place either list changes. */
   accessSettings: (slug: string) =>
     request<AccessSettings>(`programs/${enc(slug)}/access-settings/`),

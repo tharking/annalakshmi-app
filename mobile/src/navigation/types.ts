@@ -38,6 +38,7 @@ export type MainStackParamList = {
   ProgramSelect: undefined;
   PartyDetail: { partyId: Id };
   Notifications: undefined;
+  NotificationSettings: undefined;
   MenuPartyCard: { shiftId?: Id } | undefined;
   AddMembers: undefined;
   FamilyProfile: { section?: 'privacy' | 'whatsapp' | 'family'

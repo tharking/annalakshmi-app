@@ -11,6 +11,7 @@ import {
   LogoHeader, Notice, Screen, TextLink, ToggleRow,
 } from '../components/ui';
 import { useAsync } from '../hooks/useAsync';
+import { useAuth } from '../context/AuthContext';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, radius, shadow, spacing, typography } from '../theme';
@@ -134,13 +135,7 @@ export function NotificationsScreen() {
   const navigation = useNavigation<Nav>();
   const inbox = useAsync(() => api.myNotifications(), [],
     { pollMs: LIST_POLL_MS });
-  const prefs = useAsync(() => api.notificationPreferences(), []);
   const [busyId, setBusyId] = useState<string | undefined>();
-  const [pushStep, setPushStep] = useState<PermissionStep | undefined>();
-  const refreshPushStep = useCallback(async () => {
-    setPushStep(await pushPermissionStep());
-  }, []);
-  useEffect(() => { void refreshPushStep(); }, [refreshPushStep]);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [markingAll, setMarkingAll] = useState(false);
@@ -237,6 +232,27 @@ export function NotificationsScreen() {
           )}
         </Card>
       ))}
+      <PushNotificationsCard />
+    </Screen>
+  );
+}
+
+/** Push toggle card, shared by the inbox and Profile > Notifications.
+ * Permission is asked just-in-time on the toggle tap; a setup error
+ * never rewrites the saved preference. */
+export function PushNotificationsCard() {
+  const prefs = useAsync(() => api.notificationPreferences(), []);
+  const [pushStep, setPushStep] = useState<PermissionStep | undefined>();
+  const refreshPushStep = useCallback(async () => {
+    setPushStep(await pushPermissionStep());
+  }, []);
+  useEffect(() => { void refreshPushStep(); }, [refreshPushStep]);
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  return (
+    <>
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
       <Card>
         <Text style={typography.heading}>Push notifications</Text>
         <Text style={typography.small}>
@@ -313,6 +329,73 @@ export function NotificationsScreen() {
             })()} />
         )}
       </Card>
+    </>
+  );
+}
+
+/** Profile > Notifications: one page for how the app reaches you —
+ * push on this phone plus WhatsApp messages. Sign-in codes always
+ * arrive on WhatsApp either way. */
+export function NotificationSettingsScreen() {
+  const { currentProgram, hasFamily } = useAuth();
+  const slug = currentProgram?.slug;
+  const whatsapp = useAsync(
+    () => (slug && hasFamily
+      ? api.myWhatsAppMessages(slug) : Promise.resolve(undefined)),
+    [slug, hasFamily]);
+  const [whatsappEnabled, setWhatsappEnabled] =
+    useState<boolean | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  return (
+    <Screen>
+      <Text style={typography.title}>Notifications</Text>
+      <Text style={typography.small}>
+        How Annalakshmi reaches you about Signup offers,
+        confirmations and reminders.
+      </Text>
+      {notice ? <Notice message={notice} tone="success" /> : null}
+      {error ? <Notice message={error} tone="error" /> : null}
+      <PushNotificationsCard />
+      {hasFamily ? (
+        <Card>
+          <Text style={typography.heading}>WhatsApp messages</Text>
+          <ToggleRow label="WhatsApp messages"
+            description={whatsapp.loading
+              ? 'Loading your WhatsApp setting...'
+              : whatsapp.error
+                ? 'Could not load your WhatsApp setting.'
+                : 'Signup offers, confirmations and reminders on '
+                  + 'WhatsApp. Turning this off stops those '
+                  + 'messages, but sign-in codes still arrive. '
+                  + 'Changes save as you tap.'}
+            value={whatsappEnabled ?? whatsapp.data?.enabled ?? false}
+            disabled={whatsapp.loading || Boolean(whatsapp.error)}
+            onChange={(v) => void (async () => {
+              if (!slug) return;
+              const before = whatsappEnabled
+                ?? whatsapp.data?.enabled ?? false;
+              setWhatsappEnabled(v);
+              setNotice(undefined); setError(undefined);
+              try {
+                const result = await api.setMyWhatsAppMessages(slug, v);
+                setWhatsappEnabled(result.enabled);
+                setNotice(result.enabled
+                  ? 'WhatsApp messages are on.'
+                  : 'WhatsApp messages are off.');
+                await whatsapp.reload();
+              } catch (e) {
+                setWhatsappEnabled(before);
+                setError(e instanceof Error ? e.message
+                  : 'Could not save that. Please try again.');
+              }
+            })()} />
+          {whatsapp.error ? (
+            <Button title="Try again" variant="secondary"
+              onPress={() => void whatsapp.reload()} />
+          ) : null}
+        </Card>
+      ) : null}
     </Screen>
   );
 }

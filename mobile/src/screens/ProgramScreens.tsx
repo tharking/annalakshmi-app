@@ -70,7 +70,7 @@ export function isSupervisorOfCurrent(
 
 
 /** Organizer numbers + blocked numbers. This card, on the
- * organizer's Profile > Program settings page, is the only place
+ * organizer's Manage > Setup > Program settings page, is the only place
  * either list changes. */
 function AccessSettingsCard({ slug }: { slug: string }) {
   const access = useAsync(() => api.accessSettings(slug), [slug]);

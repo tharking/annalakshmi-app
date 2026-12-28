@@ -17,9 +17,6 @@ import {
   type ScreenHandle,
   ResultCount, ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
 } from '../components/ui';
-import {
-  AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate, mainShelterOf,
-} from '../components/guardrails';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -42,7 +39,6 @@ import { GenerateSignupsButton } from '../components/GenerateSundays';
 import {
   FamilyInviteShareCard, OnboardingResumeCard,
 } from './OnboardingWizardScreens';
-import { ProgramSwitcher } from './ProgramScreens';
 import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
 import {
   APP_VERSION, RELEASE_TRACK, checkForOtaUpdate, restartForUpdate,
@@ -2257,32 +2253,18 @@ export function MenuPartyCardScreen(
   );
 }
 
-/**
- * Profile split into Family / Shelters / History sections (one
- * screen, segmented) instead of a stack of equal buttons leading
- * to three more lists. Each section shows its summary inline and
- * has one gold primary action; account/organizer links are text.
- */
-
-/** Version + over-the-air update check. Most fixes arrive OTA
- * on this build's channel; no store update needed. */
+/** App version row + over-the-air update check. Most fixes arrive
+ * OTA on this build's channel; no store update needed. */
 function ReleaseCard() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | undefined>();
   const [downloaded, setDownloaded] = useState(false);
   return (
     <Card>
-      <Text style={typography.heading}>App version</Text>
-      <Text style={typography.small}>
-        {`Version ${APP_VERSION} · `
-          + (TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK)}
-      </Text>
-      <Text style={typography.small}>
-        Most updates arrive automatically in the background, with
-        no app-store update. You can also check now.
-      </Text>
-      <Button title="Check for updates" variant="secondary"
-        loading={busy}
+      <ListRow icon="information-circle" title="App version"
+        subtitle={`Version ${APP_VERSION} · `
+          + `${TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK}. `
+          + 'Most updates arrive automatically.'}
         onPress={() => void (async () => {
           setBusy(true); setMessage(undefined);
           const result = await checkForOtaUpdate();
@@ -2290,6 +2272,7 @@ function ReleaseCard() {
           setDownloaded(result.kind === 'downloaded');
           setBusy(false);
         })()} />
+      {busy ? <Loading label="Checking for updates…" /> : null}
       {downloaded ? (
         <Button title="Restart now to apply update"
           onPress={() => void restartForUpdate()} />
@@ -2299,14 +2282,21 @@ function ReleaseCard() {
   );
 }
 
+/**
+ * Profile = me + my family (Dec 28 IA): one scroll, grouped rows
+ * with live summaries, same layout for organizer and volunteer.
+ * Organizer adds only the view switch in the header; program and
+ * channel settings live in Manage > Setup, so volunteer view is
+ * exactly what volunteers see.
+ */
 export function ProfilePrivacyScreen() {
   const navigation = useNav();
   const {
-    user, signOut, currentProgram, isSupervisor, isCoordinator,
-    isVolunteer, hasFamily, rolePrograms, viewMode, setViewMode,
-    actualIsOrganizer, actualIsSupervisor, refreshSession,
+    user, signOut, currentProgram, isVolunteer, hasFamily,
+    rolePrograms, viewMode, setViewMode, actualIsOrganizer,
+    refreshSession, setCurrentProgram,
   } = useAuth();
-  const [section, setSection] = useState<'family' | 'shelters' | 'history'>('family');
+  const [inviteOpen, setInviteOpen] = useState(false);
   const family = useAsync(
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
@@ -2322,6 +2312,7 @@ export function ProfilePrivacyScreen() {
     () => (slug && hasFamily
       ? api.myWhatsAppMessages(slug) : Promise.resolve(undefined)),
     [slug, hasFamily]);
+  const pushPrefs = useAsync(() => api.notificationPreferences(), []);
   // Returning from My shelters must show the shelter just joined.
   const mappingsLoaded = useRef(false);
   useEffect(() => {
@@ -2329,44 +2320,38 @@ export function ProfilePrivacyScreen() {
   }, [mappings.data]);
   useFocusEffect(useCallback(() => {
     if (mappingsLoaded.current) void mappings.reload();
+    void whatsapp.reload();
+    void pushPrefs.reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, isVolunteer]));
   const joined = (mappings.data ?? []).filter((m) => m.joined ?? m.is_active);
   const mainMapping = joined.find(
     (m) => m.is_main_shelter || m.is_main || m.main_shelter);
   const totals = history.data?.totals;
-  const recent = groupOffers((history.data?.programs ?? [])
-    .flatMap((p) => p.past_shifts)).slice(0, 3);
+  const members = family.data?.members ?? [];
+  const autoOn = Boolean(family.data?.auto_scheduling
+    ?.auto_scheduling_enabled);
+  const canInvite = hasFamily
+    && !members.some((m) => m.is_minor && m.phone && user?.phone
+      && m.phone.replace(/\D/g, '') === user.phone.replace(/\D/g, ''));
+  const headerSubtitle = [
+    user?.phone,
+    currentProgram
+      ? `${currentProgram.brand_name ?? currentProgram.name} · `
+        + organizerLabel(currentProgram)
+      : null,
+  ].filter(Boolean).join('\n');
 
   return (
     <Screen>
       <Text style={typography.title}>Profile</Text>
-      <ProfilePictureCard
+      <OnboardingResumeCard />
+      <ProfilePictureCard compact
         name={user?.name ?? 'Annalakshmi volunteer'}
         pictureUrl={user?.profile_picture_url}
-        onChanged={refreshSession} />
-      <OnboardingResumeCard />
-      <Card>
-        <Text style={typography.body}>
-          {user?.name ?? 'Signed in'}{user?.phone ? ` · ${user.phone}` : ''}
-        </Text>
-        {currentProgram ? (
-          <Text style={typography.small}>
-            {currentProgram.brand_name ?? currentProgram.name} · {organizerLabel(currentProgram)}
-          </Text>
-        ) : null}
-        {rolePrograms.length > 1 ? (
-          <Text style={typography.small}>
-            Your roles elsewhere: {rolePrograms
-              .filter((p) => p.slug !== currentProgram?.slug)
-              .map((p) => `${p.brand_name ?? p.name} (${organizerLabel(p)})`)
-              .join(' · ')}
-          </Text>
-        ) : null}
-      </Card>
-      {actualIsOrganizer ? (
-        <Card>
-          <Text style={typography.heading}>View</Text>
+        subtitle={headerSubtitle || undefined}
+        onChanged={refreshSession}>
+        {actualIsOrganizer ? (<>
           <Text style={typography.small}>
             {viewMode === 'volunteer'
               ? 'You are seeing the simple volunteer view. '
@@ -2382,186 +2367,108 @@ export function ProfilePrivacyScreen() {
               selected={viewMode === 'volunteer'}
               onPress={() => setViewMode('volunteer')} />
           </View>
-          {actualIsSupervisor ? (
-            <Button title="Program settings" variant="secondary"
-              onPress={() => navigation.navigate('ProgramSettings')} />
-          ) : null}
-        </Card>
-      ) : null}
-      {rolePrograms.length ? <ProgramSwitcher /> : null}
-      <FilterRow value={section} onChange={setSection} options={[
-        ['family', 'Family'], ['shelters', 'Shelters'], ['history', 'History'],
-      ]} />
-      {section === 'family' ? (
+        </>) : null}
+        {rolePrograms.length > 1 ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {rolePrograms.map((p) => (
+              <Chip key={p.slug}
+                label={`${p.brand_name ?? p.name} (${organizerLabel(p)})`}
+                selected={p.slug === currentProgram?.slug}
+                onPress={() => setCurrentProgram(p)} />
+            ))}
+          </View>
+        ) : null}
+      </ProfilePictureCard>
+
+      <Eyebrow>My family</Eyebrow>
+      {hasFamily ? (<>
+        <ListRow icon="people" title="Family members"
+          subtitle={family.loading ? 'Loading…'
+            : family.error ? `Family profile: ${family.error}`
+            : members.length
+              ? `${members.length} ${plural(members.length, 'member', 'members')} · `
+                + members.map((m) => m.name).join(', ')
+              : 'Add members, children under 18'}
+          onPress={() => navigation.navigate('FamilyProfile',
+            { section: 'members' })} />
+        <ListRow icon="home" title="Family details"
+          subtitle="Family name, home address, payment handles"
+          onPress={() => navigation.navigate('FamilyProfile',
+            { section: 'family' })} />
+        {canInvite ? (
+          <ListRow icon="person-add" title="Invite a family member"
+            subtitle="Share a link so they join your family group"
+            onPress={() => setInviteOpen((open) => !open)} />
+        ) : null}
+        {canInvite && inviteOpen ? <FamilyInviteShareCard /> : null}
+      </>) : (
         <Card>
-          <Text style={typography.heading}>Family</Text>
-          {hasFamily
-            ? (family.loading ? <Loading />
-              : family.error
-                ? <Text style={typography.small}>Family profile: {family.error}</Text>
-                : (<>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit ${family.data?.name ?? 'family'} profile`}
-                      onPress={() => navigation.navigate('FamilyProfile')}>
-                      <Text style={typography.body}>
-                        {family.data?.name ?? 'Family'} — Edit ›
-                        {family.data?.members?.length
-                          ? ` · ${family.data.members.length} ${plural(family.data.members.length, 'member', 'members')}` : ''}
-                      </Text>
-                    </Pressable>
-                    {(family.data?.members ?? []).map((m) => (
-                      <Text key={String(m.id ?? m.name)} style={typography.small}>
-                        {m.name}{m.is_primary ? ' · primary' : ''}
-                        {m.is_minor ? ' · under 18' : ''}
-                      </Text>
-                    ))}
-                  </>))
-            : (
-              <Text style={typography.small}>
-                No family profile on this account.
-                {' Add your family to volunteer.'}
-              </Text>
-            )}
-          {hasFamily
-            && !(family.data?.members ?? []).some((m) => m.is_minor
-              && m.phone && user?.phone
-              && m.phone.replace(/\D/g, '')
-                === user.phone.replace(/\D/g, ''))
-            ? <FamilyInviteShareCard /> : null}
-          {hasFamily ? (<>
-            <ListRow title="My privacy choices"
-              subtitle="Hide my number, do not tag me. Only you can change these."
-              onPress={() => navigation.navigate('FamilyProfile',
-                { section: 'privacy' })} />
-            <ListRow title="WhatsApp messages"
-              subtitle={whatsapp.loading ? 'Loading…'
-                : whatsapp.error ? "Couldn't load. Tap to check."
-                : whatsapp.data?.enabled
-                  ? 'On. Sign-in codes always arrive.'
-                  : 'Off. Sign-in codes still arrive.'}
-              onPress={() => navigation.navigate('FamilyProfile',
-                { section: 'whatsapp' })} />
-            <ListRow title="Family details"
-              subtitle="Family name, home address"
-              onPress={() => navigation.navigate('FamilyProfile',
-                { section: 'family' })} />
-            <ListRow title="Family members / Add member"
-              subtitle="Members, children under 18, add a member"
-              onPress={() => navigation.navigate('FamilyProfile',
-                { section: 'members' })} />
-          </>) : (
-            <Button title="Add a family to volunteer"
-              onPress={() => navigation.navigate('JoinProgram')} />
-          )}
+          <Text style={typography.small}>
+            No family profile on this account. Add your family to
+            volunteer.
+          </Text>
+          <Button title="Add a family to volunteer"
+            onPress={() => navigation.navigate('JoinProgram')} />
         </Card>
+      )}
+
+      <Eyebrow>My serving</Eyebrow>
+      <ListRow icon="home" title="My shelters"
+        subtitle={!isVolunteer
+          ? 'Add your family as volunteers first'
+          : mappings.loading ? 'Loading…'
+          : mappings.error ? mappings.error
+          : joined.length
+            ? `${mainMapping ? `Main: ${mainMapping.shelter_name} · ` : ''}`
+              + `${joined.length} joined`
+            : 'No shelter joined yet'}
+        onPress={() => navigation.navigate(
+          isVolunteer ? 'MyShelters' : 'JoinProgram')} />
+      {isVolunteer ? (
+        <ListRow icon="repeat" title="Auto-scheduling"
+          subtitle={family.loading ? 'Loading…'
+            : autoOn
+              ? `On${mainMapping ? ` · main shelter ${mainMapping.shelter_name}` : ''}. `
+                + 'We invite you when a Signup needs a family.'
+              : 'Off. Turn on to get invites when a Signup '
+                + 'needs a family.'}
+          badgeCount={autoOn ? 1 : 0}
+          badgeLabel="Auto-scheduling on"
+          onPress={() => navigation.navigate('MyShelters')} />
       ) : null}
-      {section === 'shelters' ? (
-        <>
-          <Card>
-            <Text style={typography.heading}>Shelters</Text>
-            {!isVolunteer ? (
-              <Text style={typography.small}>
-                Add your family as volunteers first, then join
-                shelters to serve at.
-              </Text>
-            ) : mappings.loading ? <Loading />
-              : mappings.error
-                ? <Text style={typography.small}>{mappings.error}</Text>
-                : joined.length === 0
-                  ? <Text style={typography.small}>
-                      No shelter joined yet. Join one to serve
-                      there, or pick an open Signup yourself. An
-                      your family picks its main shelter and turns
-                      auto-scheduling on or off.
-                    </Text>
-                  : joined.map((m) => (
-                    <ListRow key={String(m.id)} title={m.shelter_name}
-                      onPress={() => navigation.navigate('Tabs', {
-                        screen: 'Shifts',
-                        params: { filter: 'upcoming',
-                          shelterId: String(m.shelter_id) },
-                      })}
-                      subtitle={[m.shelter_city, m.shelter_area]
-                        .filter(Boolean).join(' · ')
-                        + ((m.is_main_shelter || m.is_main
-                            || m.main_shelter)
-                          ? ' · main shelter'
-                          : '')} />
-                  ))}
-            <Button title={joined.length
-                ? 'Join or leave shelters' : 'Join a shelter'}
-              onPress={() => navigation.navigate(
-                isVolunteer ? 'MyShelters' : 'JoinProgram')} />
-          </Card>
-          {isVolunteer ? (
-            <AutoSchedulingStatusCard
-              info={family.data?.auto_scheduling}
-              mainShelterId={mainMapping
-                ? String(mainMapping.shelter_id) : undefined}
-              mainShelterName={mainMapping?.shelter_name
-                ?? mainShelterOf(family.data?.auto_scheduling,
-                  family.data).name}
-              joinedShelterNames={joined.map((m) => m.shelter_name)}
-              lastCookingPartyDate={lastSuccessfulCookingPartyDate({
-                serviceRecords: (history.data?.programs ?? [])
-                  .flatMap((entry) => entry.service_records),
-                pastOffers: (history.data?.programs ?? [])
-                  .flatMap((entry) => entry.past_shifts),
-              })}
-              programSlug={slug}
-              onChanged={async () => {
-                await family.reload(); await mappings.reload();
-              }}
-              onJoinShelter={() => navigation.navigate('MyShelters')} />
-          ) : null}
-        </>
+      <ListRow icon="ribbon" title="Service history"
+        subtitle={!hasFamily
+          ? 'Appears here once your family serves'
+          : history.loading ? 'Loading…'
+          : history.error ? history.error
+          : totals
+            ? `${totals.service_records} `
+              + `${plural(totals.service_records, 'Signup', 'Signups')} served · `
+              + `${totals.meals_served} meals · `
+              + `${totals.services_last_12m} in the last 12 months`
+            : 'No history yet'}
+        onPress={() => navigation.navigate('MyHistory')} />
+
+      <Eyebrow>My settings</Eyebrow>
+      <ListRow icon="notifications" title="Notifications"
+        subtitle={`Push ${pushPrefs.loading ? '…'
+            : pushPrefs.data?.push_enabled ? 'on' : 'off'} · `
+          + `WhatsApp ${whatsapp.loading ? '…'
+            : whatsapp.data?.enabled ? 'on' : 'off'}. `
+          + 'Sign-in codes always arrive.'}
+        onPress={() => navigation.navigate('NotificationSettings')} />
+      {hasFamily ? (
+        <ListRow icon="lock-closed" title="My privacy choices"
+          subtitle="Hide my number, do not tag me. Only you can change these."
+          onPress={() => navigation.navigate('FamilyProfile',
+            { section: 'privacy' })} />
       ) : null}
-      {section === 'history' ? (
-        <Card>
-          <Text style={typography.heading}>History</Text>
-          {!hasFamily ? (
-            <Text style={typography.small}>
-              Service history appears here once your family serves.
-            </Text>
-          ) : history.loading ? <Loading />
-            : history.error
-              ? <Text style={typography.small}>{history.error}</Text>
-              : totals ? (<>
-                  <Text style={typography.body}>
-                    {totals.service_records}{' '}
-                    {plural(totals.service_records, 'Signup', 'Signups')} served ·{' '}
-                    {totals.meals_served} meals · {totals.services_last_12m} in
-                    the last 12 months · {totals.upcoming} upcoming
-                  </Text>
-                  {recent.map((group) => (
-                    <Text key={group.key} style={typography.small}>
-                      {formatDate(group.date)}
-                      {group.shelterNames.length
-                        ? ` · ${group.shelterNames.join(' + ')}` : ''}
-                      {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
-                      {group.roles.length
-                        ? ` · ${group.roles.map((role) => roleLabel(role)).join(' · ')}`
-                        : ''}
-                    </Text>
-                  ))}
-                </>)
-              : <Text style={typography.small}>No history yet.</Text>}
-          <Button title="See full service history"
-            onPress={() => navigation.navigate('MyHistory')} />
-          <TextLink title="My upcoming Signups"
-            onPress={() => navigation.navigate('Tabs',
-              { screen: 'Shifts', params: { filter: 'mine' } })} />
-        </Card>
-      ) : null}
-      <TextLink title="Change phone number (WhatsApp verified)"
+      <ListRow icon="call" title="Change phone number"
+        subtitle="Verified with a WhatsApp code to the new number"
         onPress={() => navigation.navigate('PhoneChange')} />
-      {isSupervisor ? (<>
-        <TextLink title="WhatsApp / Facebook / Instagram settings"
-          onPress={() => navigation.navigate('ChannelSettings')} />
-      </>) : null}
+
       <ReleaseCard />
-      <TextLink danger title="Sign out" onPress={async () => {
+      <Button title="Sign out" variant="secondary" onPress={async () => {
         if (await confirmAction('Sign out?', 'You will need a WhatsApp code to sign in again.', 'Sign out')) {
           void signOut();
         }
