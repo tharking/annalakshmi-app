@@ -179,7 +179,7 @@ def _record_claim_event(user, member, phone, signup_name="",
     consented during signup.
     """
     from apps.communications.models import WhatsAppOptIn
-    from apps.communications.optin import ensure_opt_in, is_suppressed
+    from apps.communications.optin import ensure_opt_in
     from apps.programs.models import Program
 
     family = member.family
@@ -225,18 +225,28 @@ def _record_claim_event(user, member, phone, signup_name="",
         if supervision.user_id in seen or supervision.user_id == user.id:
             continue
         seen.add(supervision.user_id)
-        if is_suppressed(supervision.user.phone, supervision.program):
-            continue
         flag = (" Name mismatch with sensitive history — please review."
                 if event.needs_review else "")
         try:
+            from apps.communications.providers import (
+                first_name,
+                template_param_text,
+            )
+
+            body = (f"{family.name} claimed their volunteer record "
+                    f"in {supervision.program.name} by signing in "
+                    f"with their phone.{flag}")
             send_whatsapp(
-                supervision.user.phone, "volunteer_claimed",
-                body=(f"{family.name} claimed their volunteer record "
-                      f"in {supervision.program.name} by signing in "
-                      f"with their phone.{flag}"),
+                supervision.user.phone or "", "",
+                body=body,
+                payload={"template_params": [
+                    first_name(supervision.user.name),
+                    template_param_text(body)]},
                 user=supervision.user, reference_type="claim_event",
-                reference_id=event.id, program=supervision.program)
+                reference_id=event.id, program=supervision.program,
+                template_kind="organizer_alert",
+                dedupe_key=f"claim_event:{event.id}:"
+                           f"{supervision.user_id}")
         except Exception:  # notification must never break signup
             pass
     return event
@@ -310,8 +320,8 @@ def _join_program_from_signup(user, program, shelter_slug=None):
     program's membership to the SAME family, preserving history in
     every other program. Signup never maps the family to a shelter:
     a legacy shelter_slug is accepted for compatibility and ignored
-    (no shelter mapping, no preferred shelter change; an organizer
-    sets the main shelter for auto-scheduling). No family yet ->
+    (no shelter mapping; the family picks a nearby shelter
+    later). No family yet ->
     no-op (family registration with program_slug creates the
     membership)."""
     from apps.core.permissions import get_user_family
@@ -567,9 +577,20 @@ def verify_phone_change(user, code, program=None):
                         "number. If this was not you, contact your "
                         "organizer.")):
         try:
-            send_whatsapp(phone, "phone_change", body=body, user=user,
-                          reference_type="phone_change",
-                          reference_id=log.id, program=program)
+            from apps.communications.providers import (
+                first_name,
+                template_param_text,
+            )
+
+            send_whatsapp(
+                phone, "", body=body,
+                payload={"template_params": [
+                    first_name(getattr(user, "name", "")),
+                    template_param_text(body)]},
+                user=user, reference_type="phone_change",
+                reference_id=log.id, program=program,
+                template_kind="account_update",
+                dedupe_key=f"phone_change:{log.id}:{phone}")
         except Exception:  # notification must never undo the switch
             pass
     return {"old_phone": old_phone, "new_phone": new_phone,

@@ -5,7 +5,7 @@ import {
 } from './permissionLogic';
 
 export {
-  PERMISSION_DENIED, PERMISSION_RATIONALE,
+  PERMISSION_DENIED, PERMISSION_RATIONALE, PUSH_EDUCATION,
   type PermissionKind, type PermissionStep,
 } from './permissionLogic';
 

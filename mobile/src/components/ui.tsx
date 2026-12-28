@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet,
+  AccessibilityInfo, ActivityIndicator, findNodeHandle, Image, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet,
   Text, TextInput, useWindowDimensions, View, type TextInputProps,
 } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
@@ -9,22 +9,64 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, fonts, radius, shadow, spacing, typography } from '../theme';
 import type { Menu, Shelter } from '../api/types';
 
-export function Screen({ children, scroll = true, footer }: {
+export interface ScreenHandle {
+  /** Scroll the screen's list to a content offset (exact-card
+   * landings, e.g. Sewa Feed View Signup). */
+  scrollToOffset: (y: number) => void;
+}
+export const Screen = forwardRef<ScreenHandle, {
   children: React.ReactNode; scroll?: boolean;
   /** Sticky bar pinned under the scroll area (assign/save bars). */
   footer?: React.ReactNode;
-}) {
+  /** Pull-to-refresh for list screens (issue #82). Native only;
+   * web lists rely on polling + foreground refetch. */
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  /** Infinite lists (Sewa Feed): fired when the scroll position
+   * nears the bottom. The caller guards loading / no-more-pages /
+   * error, so repeat fires while parked at the bottom are safe. */
+  onEndReached?: () => void;
+}>(function Screen(
+  { children, scroll = true, footer, onRefresh, refreshing, onEndReached },
+  ref,
+) {
+  const scrollRef = useRef<ScrollView>(null);
+  useImperativeHandle(ref, () => ({
+    scrollToOffset: (y: number) => {
+      scrollRef.current?.scrollTo({ y: Math.max(0, y), animated: true });
+    },
+  }), []);
   const inner = <View style={styles.content}>{children}</View>;
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
-      {scroll ? <ScrollView contentContainerStyle={styles.scroll}>{inner}</ScrollView> : inner}
+      {scroll ? (
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll}
+          onScroll={onEndReached ? (e) => {
+            const { contentOffset, contentSize, layoutMeasurement } =
+              e.nativeEvent;
+            // Within one screenful of the bottom: start the next
+            // page before the reader actually runs out of cards.
+            if (contentOffset.y + layoutMeasurement.height
+              >= contentSize.height - layoutMeasurement.height) {
+              onEndReached();
+            }
+          } : undefined}
+          scrollEventThrottle={onEndReached ? 200 : undefined}
+          refreshControl={onRefresh ? (
+            <RefreshControl refreshing={Boolean(refreshing)}
+              onRefresh={onRefresh} tintColor={colors.purple}
+              colors={[colors.purple]} />
+          ) : undefined}>
+          {inner}
+        </ScrollView>
+      ) : inner}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
       {/* Global confirm host: confirmAction() renders here, on every
           platform. Alert.alert is a silent no-op on web (audit P0-1). */}
       <ConfirmHost />
     </SafeAreaView>
   );
-}
+});
 
 /**
  * Branding, once. The logo already carries the name and tagline, so no
@@ -120,18 +162,37 @@ export function FilterRow<T extends string>({ options, value, onChange }: {
   );
 }
 
-export function TextField({ label, hint, ...props }: { label?: string; hint?: string } & TextInputProps) {
+export function TextField({ label, hint, required, ...props }: {
+  label?: string; hint?: string; required?: boolean;
+} & TextInputProps) {
   const [focused, setFocused] = useState(false);
+  const shownLabel = label && required && !/\(required\)/i.test(label)
+    ? `${label} (required)` : label;
+  const accessibilityLabel = props.accessibilityLabel && required
+    && !/\brequired\b/i.test(props.accessibilityLabel)
+    ? `${props.accessibilityLabel}, required`
+    : props.accessibilityLabel ?? shownLabel;
+  const webProps = Platform.OS === 'web' && required
+    ? ({ 'aria-required': true } as Record<string, unknown>) : {};
   return (
     <View style={styles.field}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
-      <TextInput {...props} accessibilityLabel={props.accessibilityLabel ?? label}
+      {shownLabel ? <Text style={styles.label}>{shownLabel}</Text> : null}
+      <TextInput {...props} {...webProps}
+        accessibilityLabel={accessibilityLabel}
         placeholderTextColor={colors.muted}
         onFocus={(e) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e) => { setFocused(false); props.onBlur?.(e); }}
         style={[styles.input, focused && styles.inputFocused]} />
       {hint ? <Text style={typography.small}>{hint}</Text> : null}
     </View>
+  );
+}
+
+/** Result count announced politely when filters change (#27). */
+export function ResultCount({ children }: { children: React.ReactNode }) {
+  return (
+    <Text style={typography.small} accessibilityLiveRegion="polite"
+      accessibilityRole="text">{children}</Text>
   );
 }
 
@@ -206,7 +267,7 @@ export function statusTone(label: string): ChipTone {
   if (/needs a family|needs attention|needs a check|unassigned|open roles|looking for/.test(l)) return 'needs';
   if (/waiting|not confirmed|not set|pending|asked/.test(l)) return 'waiting';
   if (/cook confirmed|driver confirmed|partial/.test(l)) return 'partial';
-  if (/confirmed|on track|joined|completed|approved|last used|on this shelter|main shelter|^on$/.test(l)) return 'confirmed';
+  if (/confirmed|on track|joined|completed|approved|last used|on this shelter|^on$/.test(l)) return 'confirmed';
   if (/platinum|gold|silver|award/.test(l)) return 'award';
   return 'neutral';
 }
@@ -227,6 +288,9 @@ export function Chip({ label, selected, onPress, tone }: {
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{ selected: Boolean(selected) }} hitSlop={4}
       style={({ pressed }) => [styles.chip, selected && styles.chipSelected, pressed && styles.pressed]}>
+      {selected ? <Text style={styles.chipCheck}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants">✓</Text> : null}
       <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
     </Pressable>
   );
@@ -340,9 +404,10 @@ export function IconLabel({ icon, label }: {
 /** Shelter radio list, minimal: search + first five, show-all on
  * demand, so signup is not a wall of shelters before the form.
  * The selected shelter always stays visible. */
-export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
+export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote, label = 'Shelter' }: {
   shelters: Shelter[]; selectedId?: Shelter['id'];
   onSelect: (s: Shelter) => void; offlineNote?: boolean;
+  label?: string;
 }) {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -351,12 +416,14 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
     || s.name.toLowerCase().includes(q)
     || (s.city ?? '').toLowerCase().includes(q));
   const visible = showAll || q ? matches : matches.slice(0, 5);
-  const selected = shelters.find((s) => s.id === selectedId);
-  const rows = selected && !visible.some((s) => s.id === selected.id)
+  const selected = shelters.find(
+    (s) => String(s.id) === String(selectedId));
+  const rows = selected && !visible.some(
+    (s) => String(s.id) === String(selected.id))
     ? [selected, ...visible] : visible;
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>Shelter</Text>
+      <Text style={styles.label}>{label}</Text>
       {offlineNote ? <Text style={styles.warning}>
         Could not reach the server, so this is the starting shelter list. Your choice is confirmed when you are back online.
       </Text> : null}
@@ -369,8 +436,11 @@ export function ShelterPicker({ shelters, selectedId, onSelect, offlineNote }: {
       {rows.map((s) => (
         <Pressable key={String(s.id)} onPress={() => onSelect(s)} accessibilityRole="radio"
           accessibilityLabel={s.city ? `${s.name}, ${s.city}` : s.name}
-          accessibilityState={{ selected: s.id === selectedId }}
-          style={[styles.shelterRow, s.id === selectedId && styles.shelterSelected]}>
+          accessibilityState={{
+            selected: String(s.id) === String(selectedId) }}
+          style={[styles.shelterRow,
+            String(s.id) === String(selectedId)
+            && styles.shelterSelected]}>
           <Text style={typography.body}>{s.name}</Text>
           {s.city ? <Text style={typography.small}>{s.city}</Text> : null}
         </Pressable>
@@ -428,7 +498,7 @@ export function ToggleRow({ label, description, value, onChange, disabled }: {
         importantForAccessibility="no-hide-descendants"
         style={{ width: trackW, height: trackH,
           borderRadius: trackH / 2,
-          backgroundColor: value ? colors.success : '#B9B0C4',
+          backgroundColor: value ? colors.success : colors.switchOff,
           justifyContent: 'center' }}>
         <Text style={{ position: 'absolute',
           [value ? 'left' : 'right']: pad + 2,
@@ -467,7 +537,15 @@ export function CheckboxRow({ label, description, value, onChange, disabled }: {
 }
 
 /** Shared loading / empty / error states so every screen behaves the same. */
-export function Loading() { return <View style={styles.state}><ActivityIndicator color={colors.purple} size="large" /></View>; }
+export function Loading({ label }: { label?: string } = {}) {
+  return (
+    <View style={styles.state} accessibilityRole="progressbar"
+      accessibilityLabel={label ?? 'Loading'}>
+      <ActivityIndicator color={colors.purple} size="large" />
+      {label ? <Text style={typography.small}>{label}</Text> : null}
+    </View>
+  );
+}
 /** Empty state always names the next action: pass actionTitle +
  * onAction for the one next step (or a message that says
  * exactly what to do next when the action is already on screen). */
@@ -582,8 +660,20 @@ function ConfirmHost() {
 
   const request = confirmQueue[0];
   const isActiveHost = confirmHosts[confirmHosts.length - 1] === hostId.current;
+  // Hooks must run on every render, before the early return below:
+  // returning first and calling hooks only once a request arrives
+  // changes the hook count and crashes ("Rendered more hooks than
+  // during the previous render") the moment any confirm opens,
+  // e.g. Sign out on Profile.
+  const titleRef = React.useRef<Text>(null);
+  React.useEffect(() => {
+    if (!request || !isActiveHost) return;
+    const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
+    if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    AccessibilityInfo.announceForAccessibility(
+      `${request.title}. ${request.message}`);
+  }, [request?.id, isActiveHost]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!request || !isActiveHost) return null;
-
   const cancel = () => settleConfirm(request, false);
   const confirm = () => settleConfirm(request, true);
   return (
@@ -594,7 +684,7 @@ function ConfirmHost() {
         <View style={styles.confirmCard} accessibilityViewIsModal
           importantForAccessibility="yes" accessibilityRole="alert"
           accessibilityLabel={`${request.title}. ${request.message}`}>
-          <Text style={styles.confirmTitle}>{request.title}</Text>
+          <Text ref={titleRef} style={styles.confirmTitle}>{request.title}</Text>
           <Text style={styles.confirmMessage}>{request.message}</Text>
           <View style={styles.confirmButtons}>
             <Pressable onPress={cancel} accessibilityRole="button"
@@ -679,7 +769,7 @@ const styles = StyleSheet.create({
   field: { gap: spacing.sm },
   label: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text },
   input: { backgroundColor: colors.inputFill, borderWidth: 1.5,
-    borderColor: 'transparent', borderRadius: radius.md,
+    borderColor: colors.muted, borderRadius: radius.md,
     paddingHorizontal: spacing.md, paddingVertical: 13,
     fontFamily: fonts.regular, fontSize: 16, color: colors.text, minHeight: 52 },
   inputFocused: { borderColor: colors.purple, backgroundColor: colors.surface },
@@ -705,13 +795,14 @@ const styles = StyleSheet.create({
   roleTileName: { flex: 1, fontFamily: fonts.semibold, fontSize: 14.5,
     lineHeight: 19, color: colors.text },
   roleTileNameOpen: { color: colors.warning },
-  chip: { backgroundColor: colors.surface, borderWidth: 1,
+  chip: { flexDirection: 'row', gap: 6, backgroundColor: colors.surface, borderWidth: 1,
     borderColor: colors.hairline, borderRadius: radius.pill,
     minHeight: 44, paddingHorizontal: 16, paddingVertical: 8,
     alignSelf: 'flex-start', alignItems: 'center', justifyContent: 'center' },
-  chipSelected: { backgroundColor: colors.purple, borderColor: colors.purple },
+  chipSelected: { backgroundColor: colors.purple, borderColor: colors.purpleDeep, borderWidth: 2 },
+  chipCheck: { color: '#fff', fontFamily: fonts.bold, fontSize: 14 },
   chipText: { color: colors.text, fontFamily: fonts.semibold, fontSize: 14 },
-  chipTextSelected: { color: '#fff' },
+  chipTextSelected: { color: '#fff', fontFamily: fonts.bold },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 6,
     borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6,
     alignSelf: 'flex-start', minHeight: 32 },
@@ -727,8 +818,8 @@ const styles = StyleSheet.create({
   statusDot_partial: { backgroundColor: colors.purple },
   statusText_partial: { color: colors.purple },
   status_award: { backgroundColor: colors.goldTint },
-  statusDot_award: { backgroundColor: colors.gold },
-  statusText_award: { color: colors.gold },
+  statusDot_award: { backgroundColor: colors.goldText },
+  statusText_award: { color: colors.goldText },
   status_waiting: { backgroundColor: colors.dangerTint },
   statusDot_waiting: { backgroundColor: colors.danger },
   statusText_waiting: { color: colors.danger },

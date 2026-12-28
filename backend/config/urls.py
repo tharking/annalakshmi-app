@@ -33,12 +33,32 @@ from apps.core.admin_views import (
     MergeDuplicatesView,
     NotificationLogsView,
 )
+from apps.core.telemetry_views import (
+    ClientErrorIngestView,
+    OrganizerHealthUsageView,
+    TelemetryEventIngestView,
+)
 from apps.families.join_views import (
     FamilyJoinRequestActionView,
     FamilyJoinRequestCreateView,
     FamilyJoinRequestsForMeView,
     FamilySearchView,
     MyFamilyJoinRequestsView,
+)
+from apps.families.onboarding_views import (
+    FamilyInviteCreateView,
+    FamilyInviteLandingView,
+    OnboardingConfirmView,
+    OnboardingContextView,
+    OnboardingFamilyCreateView,
+    OnboardingFamilySkipView,
+    OnboardingFamilySuggestionsView,
+    OnboardingNameView,
+    OnboardingProgramPickView,
+    OnboardingProgramSkipView,
+    OnboardingProgramsView,
+    OnboardingStateView,
+    ProgramOnboardingInviteCreateView,
 )
 from apps.families.organizer_views import FamilyMergeView, OrphanCleanupView
 from apps.families.views import (
@@ -122,6 +142,23 @@ from apps.shifts.exception_views import (
     ShiftExceptionView,
     WaitingForPicsNudgeView,
 )
+from apps.shifts.feed_views import (
+    FeedCommentDeleteView,
+    FeedCommentsView,
+    FeedDetailView,
+    FeedHeartsView,
+    FeedHeartView,
+    FeedHideView,
+    FeedListView,
+)
+from apps.shifts.invite_link_views import (
+    InviteLinkActionView,
+    InviteLinkLandingView,
+    InviteLinkRedeemView,
+    ShiftInviteLinkShareView,
+    ShiftInviteLinksView,
+)
+from apps.shifts.month_views import ShiftMonthsView
 from apps.shifts.role_views import (
     ApplicationActionView,
     ApplicationWithdrawView,
@@ -134,6 +171,8 @@ from apps.shifts.role_views import (
     ShiftAssignView,
     ShiftCreateView,
     ShiftDetailView,
+    ShiftInviteRemindView,
+    ShiftInvitesView,
 )
 from apps.shifts.simulation_views import (
     SimulationLinkRevokeView,
@@ -161,10 +200,12 @@ from apps.shifts.views import (
     SignupMenuView,
     SignupPostView,
     SignupSuppliesView,
+    SignupSupplyClaimActionView,
+    SignupSupplyClaimsView,
     WaitlistGoneView,
 )
 
-admin.site.site_header = "Annalakshmi — Sewa Seattle"
+admin.site.site_header = "Annalakshmi by Sewa Seattle"
 admin.site.site_title = "Annalakshmi admin"
 admin.site.index_title = "Coordinator admin"
 
@@ -210,6 +251,22 @@ api = [
          name="program-my-whatsapp-messages"),
     path("programs/<slug:slug>/home-summary/",
          ProgramHomeSummaryView.as_view(), name="program-home-summary"),
+    # Sewa Feed: program activity timeline, hearts, comments.
+    path("programs/<slug:slug>/feed/", FeedListView.as_view(),
+         name="program-feed"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/",
+         FeedDetailView.as_view(), name="program-feed-detail"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/heart/",
+         FeedHeartView.as_view(), name="program-feed-heart"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/hearts/",
+         FeedHeartsView.as_view(), name="program-feed-hearts"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/comments/",
+         FeedCommentsView.as_view(), name="program-feed-comments"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/comments/"
+         "<uuid:comment_id>/", FeedCommentDeleteView.as_view(),
+         name="program-feed-comment-delete"),
+    path("programs/<slug:slug>/feed/<uuid:event_id>/hide/",
+         FeedHideView.as_view(), name="program-feed-hide"),
     path("programs/<slug:slug>/members/", ProgramMembersView.as_view(),
          name="program-members"),
     path("programs/<slug:slug>/members/<uuid:family_id>/",
@@ -247,6 +304,9 @@ api = [
     path("programs/<slug:slug>/duplicate-reviews/<uuid:review_id>/resolve/",
          DuplicateReviewResolveView.as_view(),
          name="program-duplicate-review-resolve"),
+    path("programs/<slug:slug>/onboarding-invites/",
+         ProgramOnboardingInviteCreateView.as_view(),
+         name="program-onboarding-invite-create"),
     path("programs/<slug:slug>/families/merge/",
          FamilyMergeView.as_view(), name="program-family-merge"),
     path("programs/<slug:slug>/families/orphan-cleanup/",
@@ -301,6 +361,14 @@ api = [
     # redirects here, we redirect on to the app deep link.
     path("meta/connect/callback/", MetaConnectCallbackView.as_view(),
          name="meta-connect-callback"),
+    # Telemetry Phase A ($0): scrubbed crash/event ingest (signed in,
+    # hashed family id, opt-out respected) + organizer dashboard.
+    path("telemetry/errors/", ClientErrorIngestView.as_view(),
+         name="telemetry-errors"),
+    path("telemetry/events/", TelemetryEventIngestView.as_view(),
+         name="telemetry-events"),
+    path("organizer/health-usage/", OrganizerHealthUsageView.as_view(),
+         name="organizer-health-usage"),
     path("auth/otp/request/", OTPRequestView.as_view(), name="otp-request"),
     path("auth/otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("auth/me/", MeView.as_view(), name="auth-me"),
@@ -351,6 +419,38 @@ api = [
     path("families/me/join-requests/",
          FamilyJoinRequestsForMeView.as_view(),
          name="family-join-requests-for-me"),
+    # Onboarding join-family (Dec 27 2026): state, name, program
+    # pick/auto, family suggestions/create/skip, link-context
+    # confirmation, family/organizer invite links.
+    path("onboarding/state/", OnboardingStateView.as_view(),
+         name="onboarding-state"),
+    path("onboarding/name/", OnboardingNameView.as_view(),
+         name="onboarding-name"),
+    path("onboarding/programs/", OnboardingProgramsView.as_view(),
+         name="onboarding-programs"),
+    path("onboarding/program/", OnboardingProgramPickView.as_view(),
+         name="onboarding-program-pick"),
+    path("onboarding/program/skip/",
+         OnboardingProgramSkipView.as_view(),
+         name="onboarding-program-skip"),
+    path("onboarding/family-suggestions/",
+         OnboardingFamilySuggestionsView.as_view(),
+         name="onboarding-family-suggestions"),
+    path("onboarding/family-search/", FamilySearchView.as_view(),
+         name="onboarding-family-search"),
+    path("onboarding/family/", OnboardingFamilyCreateView.as_view(),
+         name="onboarding-family-create"),
+    path("onboarding/family/skip/", OnboardingFamilySkipView.as_view(),
+         name="onboarding-family-skip"),
+    path("onboarding/context/", OnboardingContextView.as_view(),
+         name="onboarding-context"),
+    path("onboarding/confirm/", OnboardingConfirmView.as_view(),
+         name="onboarding-confirm"),
+    path("onboarding/invites/<str:raw_token>/",
+         FamilyInviteLandingView.as_view(),
+         name="onboarding-invite-landing"),
+    path("families/me/invites/", FamilyInviteCreateView.as_view(),
+         name="family-invite-create"),
     path("families/me/", MyFamilyView.as_view(), name="family-me"),
     path("families/me/members/", FamilyMemberListCreateView.as_view(), name="member-create"),
     path("families/me/members/<uuid:member_id>/", FamilyMemberDetailView.as_view(),
@@ -382,9 +482,32 @@ api = [
          name="shelter-coordinator-detail"),
     path("shifts/", ShiftListView.as_view(), name="shift-list"),
     path("shifts/queue/", ShiftQueueView.as_view(), name="shift-queue"),
+    path("shifts/months/", ShiftMonthsView.as_view(), name="shift-months"),
     path("shifts/generate/", ShiftGenerateView.as_view(), name="shift-generate"),
     path("shifts/create/", ShiftCreateView.as_view(), name="shift-create"),
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),
+    path("shifts/<uuid:shift_id>/invites/",
+         ShiftInvitesView.as_view(), name="shift-invites"),
+    path("shifts/<uuid:shift_id>/invites/remind/",
+         ShiftInviteRemindView.as_view(), name="shift-invite-remind"),
+    # Generic organizer invite links (Phase 4): coordinator CRUD
+    # per Signup, public landing, signed-in redemption.
+    path("shifts/<uuid:shift_id>/invite-links/",
+         ShiftInviteLinksView.as_view(), name="shift-invite-links"),
+    # One-tap shared link: create-or-reuse per primary Signup.
+    path("shifts/<uuid:shift_id>/invite-links/share/",
+         ShiftInviteLinkShareView.as_view(),
+         name="shift-invite-link-share"),
+    path("invite-links/<uuid:link_id>/revoke/",
+         InviteLinkActionView.as_view(action="revoke"),
+         name="invite-link-revoke"),
+    path("invite-links/<uuid:link_id>/rotate/",
+         InviteLinkActionView.as_view(action="rotate"),
+         name="invite-link-rotate"),
+    path("invite-links/<str:raw_token>/",
+         InviteLinkLandingView.as_view(), name="invite-link-landing"),
+    path("invite-links/<str:raw_token>/redeem/",
+         InviteLinkRedeemView.as_view(), name="invite-link-redeem"),
     path("shifts/<uuid:shift_id>/assign/",
          ShiftAssignView.as_view(action="assign"), name="shift-assign"),
     path("shifts/<uuid:shift_id>/unassign/",
@@ -397,6 +520,11 @@ api = [
          SignupMenuView.as_view(), name="sunday-menu"),
     path("shifts/<uuid:shift_id>/supplies/",
          SignupSuppliesView.as_view(), name="sunday-supplies"),
+    path("shifts/<uuid:shift_id>/supplies/claims/",
+         SignupSupplyClaimsView.as_view(), name="signup-supply-claims"),
+    path("shifts/<uuid:shift_id>/supplies/claims/<uuid:claim_id>/",
+         SignupSupplyClaimActionView.as_view(),
+         name="signup-supply-claim-action"),
     path("shifts/<uuid:shift_id>/nudge/",
          WaitingForPicsNudgeView.as_view(), name="shift-nudge"),
     path("shifts/<uuid:shift_id>/exception/",

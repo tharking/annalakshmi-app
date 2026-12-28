@@ -9,7 +9,11 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
 from apps.accounts.models import User
-from apps.communications.models import WhatsAppOptIn
+from apps.communications.models import (
+    WhatsAppOptIn,
+    WhatsAppSendBatch,
+    WhatsAppSendBatchItem,
+)
 from apps.families.models import Consent
 from apps.programs.models import (
     Program,
@@ -83,8 +87,7 @@ class PrivacyDeliveryTests(Dec23Base):
         party = CookingParty.objects.create(
             host_family=self.host, program=self.program,
             date=self.today + timedelta(days=7),
-            address="42 Secret Street", city="Bellevue",
-            area="Bellevue", capacity_guests=10)
+            address="42 Secret Street", capacity_guests=10)
         auth(self.client, self.guest_user)
         resp = self.client.get(f"/api/v1/parties/{party.id}/")
         self.assertEqual(resp.status_code, 200, resp.data)
@@ -105,6 +108,8 @@ class PrivacyDeliveryTests(Dec23Base):
         details = resp.data["delivery_details"]
         self.assertEqual(details["pickup"]["address"],
                          "42 Secret Street")
+        self.assertNotIn("city", details["pickup"])
+        self.assertNotIn("area", details["pickup"])
         # Default: host number visible to Signup team.
         self.assertEqual(details["pickup"]["host_contact"]["phone"],
                          self.host_user.phone)
@@ -173,6 +178,10 @@ class AttentionTests(Dec23Base):
         WhatsAppOptIn.objects.create(
             program=self.program, family=self.guest,
             auto_scheduling_requested_at=timezone.now())
+        batch = WhatsAppSendBatch.objects.create(program=self.program)
+        WhatsAppSendBatchItem.objects.create(
+            batch=batch, family=self.guest, phone="+14255550460",
+            status=WhatsAppSendBatchItem.Status.QUEUED)
         placeholder, _ = make_family("My family", phone="+14255550450")
         join_program(placeholder, self.program)
         auth(self.client, self.organizer)
@@ -184,6 +193,7 @@ class AttentionTests(Dec23Base):
         self.assertNotIn("waitlist_waiting", att)
         self.assertEqual(att["approved_unpublished"], 1)
         self.assertEqual(att["auto_scheduling_requests"], 1)
+        self.assertEqual(att["welcome_waiting"], 1)
         self.assertGreaterEqual(att["needs_name"], 1)
         self.assertGreaterEqual(att["unfilled_14d"], 1)
         self.assertGreaterEqual(att["inactive"], 1)
@@ -442,6 +452,7 @@ class SundayStageDateTests(Dec23Base):
 
 class DefaultMenuSuppliesTests(Dec23Base):
     def test_cook_confirmed_gets_default_menu_and_checklist(self):
+        # Phase 3: default menu only after host picks in_app.
         from apps.shifts.models import MenuItem
         for name, cat in (("Rajma Masala", "main"),
                           ("Jeera Rice", "bread"),
@@ -455,6 +466,14 @@ class DefaultMenuSuppliesTests(Dec23Base):
         shift.meals_needed = 120
         shift.save(update_fields=["meals_needed"])
         assign_family(shift, self.host, "cook_delivery", notify=False)
+        shift.refresh_from_db()
+        self.assertEqual(shift.menu_mode, "unset")
+        self.assertFalse(shift.menu_items.exists())
+        auth(self.client, self.host_user)
+        resp = self.client.post(
+            f"/api/v1/shifts/{shift.id}/menu/",
+            {"menu_mode": "in_app"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
         shift.refresh_from_db()
         self.assertEqual(
             {m.name for m in shift.menu_items.all()},

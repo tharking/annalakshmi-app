@@ -27,7 +27,7 @@ Services in each environment:
 | `Postgres` | Railway Postgres plugin | Provides `DATABASE_URL` reference variable |
 | `Redis` | Railway Redis plugin | Provides `REDIS_URL`; shared cache for rate limits |
 | `cron-reminders` | Same repo/image, cron schedule | Daily `send_reminders`; see Cron below |
-| `cron-auto-scheduling` | Same repo/image, cron schedule | Daily `run_auto_scheduling` (offer expiry + eligible-family scan); see Cron below |
+| `cron-auto-scheduling` | Same repo/image, cron schedule | Daily `run_auto_scheduling` (offer expiry + eligible-family scan); see Cron below. Telemetry retention: add a daily cron (or extend an existing one) running `python manage.py cleanup_telemetry` to delete diagnostics older than 90 days |
 | `web` | GitHub repo, Root Directory `mobile`, `Dockerfile.web` | Expo web export + same-origin `/api` proxy to backend; see Step 4b |
 
 Staging first. Production is a copy of staging with its own database,
@@ -213,7 +213,10 @@ Only after staging validates end-to-end with actual users:
    fail-loud validation), **fresh** `DJANGO_SECRET_KEY` and
    `PROGRAM_SECRETS_ENCRYPTION_KEY`, `WHATSAPP_PROVIDER=program`
    (supervisors connect their own WhatsApp in-app; see
-   [meta-connect.md](meta-connect.md)), `MEDIA_STORAGE_BACKEND=s3`
+   [meta-connect.md](meta-connect.md)). Until a program's WhatsApp
+   is connected, sign-in codes fail loudly with an error in the app
+   (no silent console fallback), so connect WhatsApp before inviting
+   volunteers. `MEDIA_STORAGE_BACKEND=s3`
    with bucket credentials, no volume, no seed data.
 3. Production deploys: manual approval or deploy on release tag —
    not every push to `main`. Staging keeps auto-deploy.

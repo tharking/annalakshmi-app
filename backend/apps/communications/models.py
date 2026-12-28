@@ -91,13 +91,13 @@ class WhatsAppOptIn(TimeStampedUUIDModel):
     intro_sent_at = models.DateTimeField(null=True, blank=True)
     # Auto-scheduling is OFF by default for every volunteer
     # (Kamal, Dec 22 2026). An organizer or the family explicitly
-    # enables it (an organizer-set main shelter is required)
-    # before any Signup is offered automatically.
+    # enables it (with at least one mapped shelter) before any
+    # Signup is offered automatically.
     # Signup/login/YES never enable it.
     auto_scheduling_enabled = models.BooleanField(default=False,
                                                   db_index=True)
-    # Family asked to turn auto-scheduling on before an organizer
-    # had set a main shelter. Organizers see this request; it
+    # Family asked to turn auto-scheduling on before picking a
+    # nearby shelter. Organizers see this request; it
     # clears when auto-scheduling is turned on or the family
     # cancels/turns it off.
     auto_scheduling_requested_at = models.DateTimeField(
@@ -112,15 +112,6 @@ class WhatsAppOptIn(TimeStampedUUIDModel):
     auto_scheduling_opted_out = models.BooleanField(default=False, db_index=True)
     auto_scheduling_changed_at = models.DateTimeField(null=True, blank=True)
     auto_scheduling_source = models.CharField(max_length=40, blank=True)
-    # Family overrides of program auto-scheduling defaults.
-    # Null = use the program default.
-    auto_gap_days = models.PositiveSmallIntegerField(null=True, blank=True)
-    auto_max_cooks_per_quarter = models.PositiveSmallIntegerField(
-        null=True, blank=True)
-    auto_confirmation_wait_days = models.PositiveSmallIntegerField(
-        null=True, blank=True)
-    auto_reminder_cadence_days = models.PositiveSmallIntegerField(
-        null=True, blank=True)
 
     class Meta:
         ordering = ["program__name", "family__name"]
@@ -462,12 +453,22 @@ class AppNotification(TimeStampedUUIDModel):
     # app | whatsapp — which channel resolved the action first.
     action_channel = models.CharField(max_length=20, blank=True)
     push_status = models.CharField(max_length=20, blank=True)
+    # Idempotency key for one logical event to one recipient
+    # (e.g. "host_submit:<shift>:<user>"); blank = not deduped.
+    dedupe_key = models.CharField(
+        max_length=200, blank=True, db_index=True)
 
     class Meta:
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["recipient_phone", "-created_at"]),
             models.Index(fields=["family", "-created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["dedupe_key"],
+                condition=~models.Q(dedupe_key=""),
+                name="uniq_appnotification_dedupe_key"),
         ]
 
     def __str__(self):
@@ -496,6 +497,44 @@ class PushDevice(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.user} {self.platform} push device"
+
+
+class PushTicket(TimeStampedUUIDModel):
+    """One Expo push ticket: proof Expo accepted a message for a
+    device, kept so the receipt can be fetched later (Expo holds
+    receipts ~24h; fetch_push_receipts runs on cron). A receipt
+    error of DeviceNotRegistered disables the device so dead
+    tokens stop receiving pushes. Ticket ids are not secrets and
+    carry no message content."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Receipt not fetched yet"
+        OK = "ok", "Delivered to push service"
+        ERROR = "error", "Receipt reported an error"
+
+    notification = models.ForeignKey(
+        AppNotification, on_delete=models.CASCADE,
+        related_name="push_tickets")
+    device = models.ForeignKey(
+        PushDevice, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="push_tickets")
+    ticket_id = models.CharField(max_length=200, unique=True,
+                                 db_index=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices,
+        default=Status.PENDING, db_index=True)
+    # Expo receipt error code, e.g. DeviceNotRegistered.
+    error_code = models.CharField(max_length=80, blank=True)
+    receipt_checked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"push ticket {self.ticket_id} {self.status}"
 
 
 class AppNotificationPreference(TimeStampedUUIDModel):

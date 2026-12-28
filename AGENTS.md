@@ -71,8 +71,8 @@ Monorepo:
 
 - **Roles are two levels:** Organizer and Volunteer. Exactly five
   organizers today; everyone else is a volunteer. Organizer access
-  changes in exactly one place: organizer Profile > Program
-  settings, by number. No promote/demote anywhere else, and no
+  changes in exactly one place: organizer Manage > Setup >
+  Program settings, by number. No promote/demote anywhere else, and no
   volunteer-facing "become an organizer" flow or copy. That page
   also holds blocked numbers: a blocked number (and its family)
   cannot host, join, or deliver a signup and is never
@@ -89,12 +89,34 @@ Monorepo:
   is primary, others link to it. Host/organizer can unlink a shelter;
   removing the primary promotes a linked shelter. No meal cap.
 - **Auto-scheduling is OFF by default** for every volunteer. The
-  family turns it on/off itself, picking its main shelter in the
-  same flow; no organizer approval (Dec 25 2026). An organizer
-  can also set it; blocked families get no offers and cannot
-  sign up. Eligibility
-  starts one week after the last successful cooking party. Signup,
-  login, and joining a shelter never enable it.
+  family turns it on/off itself, picking a nearby shelter in the
+  same flow (mapped to it plus direct 10-mile neighbors; there is
+  no main/primary shelter, Dec 28 2026); no organizer approval
+  (Dec 25 2026). New shelters auto-attach families serving
+  nearby shelters; per-shelter leaves stick. An organizer
+  can also set it; blocked families get no invites and cannot
+  sign up. Invite engine Phase 2: daily auto tops future no-host
+  Signups up to 3 pending invites, stale-first, one pending auto
+  per family, reminders day 1/day 2, expiry day 3 + organizer
+  notify, never re-invite terminal family+Signup. No
+  gap/cap/cooldown/ranking boosts; only the program kill switch.
+  Signup, login, and joining a shelter never enable it.
+- **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
+  unset/in_app/outside_app; no auto-default menu until in_app.
+  Team families claim supplies first-come with partial
+  quantities, release/brought. Host Zelle/Venmo/PayPal handles
+  are serializer-gated to the Signup team + organizers only;
+  others get a contribute CTA without handles. Never put
+  handles in share cards, WhatsApp, captions, or public APIs.
+- **Generic invite link (Phase 4):** organizer share link per
+  Signup, role intent any/host/contributor/delivery, defaults
+  7-day expiry (or Signup date) and 10 uses, hashed token,
+  revoke/rotate, redemption audit. Public landing shows date,
+  shelters, total meals, open roles, host family name only:
+  never address/phone/payment. Redeem joins the team via
+  instant confirmation (source=link); a non-member family
+  joins the program on redeem; blocked refused; filled role
+  offers contributor/alternate, never a waitlist.
 - **Terminology is Signups** (Kamal, Dec 24 2026): people host a
   signup, join an existing signup, or sign up to deliver. Do not
   call the entity a "Sunday" in UI/messages/docs; Sunday remains

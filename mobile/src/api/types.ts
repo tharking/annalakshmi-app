@@ -10,7 +10,7 @@ export type Id = number | string;
  * DisplayRole); label UI from display_role_label, never from Role. */
 export type Role = 'admin' | 'supervisor' | 'coordinator' | 'volunteer';
 export type DisplayRole = 'organizer' | 'volunteer';
-export type ShiftRole = 'cook' | 'delivery' | 'cook_delivery';
+export type ShiftRole = 'cook' | 'contributor' | 'delivery' | 'cook_delivery';
 
 export interface Program {
   id: Id; name: string; slug: string; description?: string; city?: string;
@@ -36,10 +36,6 @@ export interface Program {
   shelters?: Shelter[]; selected_shelter_slug?: string;
   /** Organizer auto-scheduling defaults (family overrides win). */
   auto_scheduling_enabled?: boolean;
-  auto_gap_days?: number;
-  auto_max_cooks_per_quarter?: number;
-  auto_confirmation_wait_days?: number;
-  auto_reminder_cadence_days?: number;
   test_phone_numbers?: string[];
 }
 
@@ -64,7 +60,7 @@ export interface User {
   programs?: Program[]; supervised_program_slugs?: string[];
   program_roles?: ProgramRoleEntry[];
   volunteer_program_slugs?: string[];
-  /** Optional, Profile page only; null = character default. */
+  /** Optional upload shown in in-app bubbles; null = character. */
   profile_picture_url?: string | null;
 }
 
@@ -75,11 +71,17 @@ export interface Shelter {
   address_missing?: boolean;
   contact_name?: string; contact_phone?: string;
   program?: Id; program_slug?: string; program_name?: string;
+  /** Families auto-mapped from nearby shelters on create/edit,
+   * when the API reports it. */
+  added_family_count?: number;
+  families_added_from_nearby?: number;
+  nearby_families_added?: number;
+  mapped_family_count?: number;
 }
 
 /** Privacy-safe family view used in lists (no phone/address/DOB). */
 export interface PublicFamily {
-  id: Id; name: string; city?: string; area?: string; member_count?: number;
+  id: Id; name: string; member_count?: number;
   /** Primary adult's profile picture; null = character placeholder. */
   avatar_url?: string | null;
 }
@@ -88,15 +90,12 @@ export interface PublicFamily {
  * only; inactive/left rows included, flagged by is_active). */
 export interface ProgramMemberShelterMapping {
   id: string; shelter_id: string; shelter_name: string;
-  shelter_slug?: string; eligible: boolean; preferred: boolean;
+  shelter_slug?: string; eligible: boolean;
   is_active: boolean; source?: string;
-  /** The organizer-set main shelter for auto-scheduling. */
-  is_main_shelter?: boolean; is_main?: boolean;
 }
 
 /** Assign-time fairness, one shape on pool / asks / shelter
- * volunteers / claimed replacements. Distance is an
- * area/city proxy (no coordinates exist; distance_km is null). */
+ * volunteers / claimed replacements. */
 export interface Fairness {
   last_served?: string | null;
   services_last_12m?: number; services_12m?: number;
@@ -104,11 +103,7 @@ export interface Fairness {
   never_served?: boolean;
   target_services_per_year?: number;
   has_upcoming_accepted_shift?: boolean;
-  distance?: {
-    basis?: string | null; label?: string;
-    same_area?: boolean | null; same_city?: boolean | null;
-    prefers_this_shelter?: boolean; distance_km?: number | null;
-  } | null;
+  mapped_here?: boolean;
 }
 
 /** Privacy-safe program volunteer row from GET programs/<slug>/members/
@@ -127,7 +122,7 @@ export interface ProgramMembership {
   /** Present only if the API sends the full payload on a list row. */
   whatsapp_opt_in?: WhatsAppOptIn;
   auto_scheduling?: AutoSchedulingInfo | null;
-  main_shelter_id?: Id | null; main_shelter_name?: string | null;
+  mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
   offered_sunday?: OfferedSignup | null;
   joined_via?: string; created_at?: string; updated_at?: string;
   /** Assign-time fairness (nested object from the API); flat
@@ -162,16 +157,14 @@ export interface PastCookPhoto {
 }
 
 export interface SupervisorFamily {
-  family_id: string; name: string; city?: string; area?: string;
-  contact_email?: string; preferred_shelter_id?: string | null;
+  family_id: string; name: string;
   primary_name?: string; primary_phone?: string; member_count?: number;
   members?: SupervisorFamilyMember[];
   membership_status?: string | null; joined_via?: string | null;
   is_active?: boolean;
   whatsapp_opt_in?: WhatsAppOptIn;
   auto_scheduling?: AutoSchedulingInfo | null;
-  main_shelter_id?: Id | null; main_shelter_name?: string | null;
-  main_shelter?: { id: Id; name: string } | null;
+  mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
   offered_sunday?: OfferedSignup | null;
   next_offered_sunday?: OfferedSignup | null;
   last_successful_cooking_party_date?: string | null;
@@ -194,26 +187,25 @@ export type WhatsAppOptInStatus =
 export type SchedulingMode = 'auto' | 'manual_only';
 /** Auto-scheduling is off by default for every volunteer. An
  * organizer or the family explicitly enables it; turning it on
- * requires an organizer-set main shelter. */
+ * requires at least one mapped shelter (select a nearby shelter
+ * and its direct 10-mile neighbors are mapped too). */
 /** The Signup currently offered to a family by auto-scheduling. */
 export interface OfferedSignup {
   shift_id?: Id; date?: string; start_time?: string | null;
   shelter_id?: Id; shelter_name?: string; status?: string;
 }
 /** Auto-scheduling state. The family or an organizer sets the
- * mode; only an organizer sets the main shelter. Eligibility:
- * no offer before
- * one week after the last successful cooking party, so
- * eligible_from is that party date + 7 days when the API sends it. */
+ * mode and selects a nearby shelter. No gap/cap/
+ * cooldown knobs (Phase 2): families sort by days since last
+ * Signup; eligible_from is always null. */
 export interface AutoSchedulingInfo {
   scheduling_mode?: SchedulingMode;
   auto_scheduling_enabled?: boolean;
   auto_scheduling_opted_out?: boolean;
   auto_scheduling_requested?: boolean;
   auto_scheduling_requested_at?: string | null;
-  main_shelter_id?: Id | null;
-  main_shelter_name?: string | null;
-  main_shelter?: { id: Id; name: string } | null;
+  mapped_shelter_ids?: Id[];
+  mapped_shelter_names?: string[];
   offered_sunday?: OfferedSignup | null;
   next_offered_sunday?: OfferedSignup | null;
   last_successful_cooking_party_date?: string | null;
@@ -222,17 +214,11 @@ export interface AutoSchedulingInfo {
   eligible_from?: string | null;
   eligibility_date?: string | null;
   config?: AutoSchedulingConfig;
-  config_overrides?: Partial<Record<keyof AutoSchedulingConfig, number | null>>;
-  program_config?: Partial<AutoSchedulingConfig>;
   program_auto_scheduling_enabled?: boolean;
 }
 
 export interface AutoSchedulingConfig {
   program_enabled?: boolean;
-  gap_days: number;
-  max_cooks_per_quarter: number;
-  confirmation_wait_days: number;
-  reminder_cadence_days: number;
 }
 export type OptInStrictness = 'attestation_allowed' | 'confirmation_required';
 /** What a supervisor may record via whatsapp-opt-in/ (basis mandatory). */
@@ -257,9 +243,8 @@ export interface WhatsAppOptIn {
   scheduling_mode?: SchedulingMode;
   auto_scheduling_changed_at?: string | null;
   auto_scheduling_source?: string;
-  main_shelter_id?: Id | null;
-  main_shelter_name?: string | null;
-  main_shelter?: { id: Id; name: string } | null;
+  mapped_shelter_ids?: Id[];
+  mapped_shelter_names?: string[];
   offered_sunday?: OfferedSignup | null;
   next_offered_sunday?: OfferedSignup | null;
   last_successful_cooking_party_date?: string | null;
@@ -346,7 +331,7 @@ export interface DuplicatePhoneReview {
   phone: string; reason: DuplicateReviewReason;
   status: 'open' | 'resolved' | 'discarded';
   incoming_name?: string; incoming_family_name?: string;
-  incoming_email?: string; incoming_shelter?: Id | null;
+  incoming_shelter?: Id | null;
   incoming_shelter_name?: string; opt_in_basis?: string;
   existing_family?: Id | null; existing_family_name?: string;
   existing_member?: Id | null; uploaded_by_phone?: string | null;
@@ -464,21 +449,16 @@ export interface MyShelterMapping {
   shelter_id: string; shelter_name: string; shelter_slug?: string;
   shelter_city?: string; shelter_area?: string;
   program_id: string; program_slug: string; program_name: string;
-  joined: boolean; eligible: boolean; preferred: boolean;
+  joined: boolean; eligible: boolean;
   is_active: boolean; source?: string;
-  /** The organizer-set main shelter for auto-scheduling
-   * (read-only for the volunteer). */
-  is_main_shelter?: boolean; is_main?: boolean;
-  main_shelter?: boolean;
   created_at?: string; updated_at?: string;
 }
 export interface ShelterVolunteer {
   id: Id; shelter: Id; shelter_name?: string; family: Id;
-  family_name?: string; family_area?: string; primary_phone?: string;
-  eligible: boolean; preferred: boolean; is_active: boolean;
-  /** The organizer-set main shelter for auto-scheduling. */
-  is_main_shelter?: boolean; is_main?: boolean;
+  family_name?: string; primary_phone?: string;
+  eligible: boolean; is_active: boolean;
   source?: string; notes?: string; fairness?: Fairness;
+  mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
 }
 export interface ShelterMenuSelection {
   id: Id; shelter: Id; menu_item: Id; menu_item_detail?: Menu;
@@ -494,6 +474,7 @@ export interface ChannelConfig {
   whatsapp_business_account_id?: string; whatsapp_display_number?: string;
   whatsapp_api_version?: string; whatsapp_template_language?: string;
   whatsapp_otp_template?: string; whatsapp_offer_template?: string;
+  whatsapp_signup_invite_template?: string;
   whatsapp_confirmed_template?: string;
   whatsapp_reminder_1month_template?: string;
   whatsapp_reminder_1week_template?: string;
@@ -652,11 +633,13 @@ export interface FamilyMember {
   is_primary?: boolean; phone_verified?: boolean; profile_complete?: boolean;
   profile_details_source?: string;
   consents?: Consent[];
+  /** Adult member upload; always null for minors. */
+  avatar_url?: string | null;
 }
-/** Privacy-safe family search result: name/city/adult first names
+/** Privacy-safe family search result: name/adult first names
  * only. Never a phone, address, email, or a child's name. */
 export interface FamilySearchResult {
-  id: Id; name: string; city?: string;
+  id: Id; name: string;
   adult_first_names: string[]; already_requested?: boolean;
 }
 export type FamilyJoinStatus =
@@ -664,7 +647,7 @@ export type FamilyJoinStatus =
 /** My request to join an existing family (requester's view). */
 export interface FamilyJoinRequest {
   id: Id; status: FamilyJoinStatus;
-  family: { id: Id; name: string; city?: string };
+  family: { id: Id; name: string };
   relationship?: string; message?: string;
   created_at?: string; decided_at?: string | null;
 }
@@ -675,14 +658,19 @@ export interface IncomingFamilyJoinRequest {
   adults_joining: number; children_joining: number;
   relationship?: string; message?: string;
   created_at?: string; decided_at?: string | null;
-  decided_via?: string; merged?: boolean;
+  decided_via?: string; merged?: boolean; marked_minor?: boolean;
 }
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
-  home_address?: string; contact_email?: string;
-  city?: string; area?: string;
-  preferred_shelter?: Id | null; target_services_per_year?: number;
-  main_shelter_id?: Id | null; main_shelter_name?: string | null;
+  home_address?: string;
+  /** Coarse home ZIP for closest-shelter matching. Own family only. */
+  home_zip?: string;
+  /** Payment handles: own family + organizers here; on a Signup,
+   * team + organizers only. Never share/WhatsApp/public. */
+  zelle_handle?: string; venmo_handle?: string;
+  paypal_handle?: string; payment_display_name?: string;
+  target_services_per_year?: number;
+  mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
   auto_scheduling?: AutoSchedulingInfo | null;
   program_slug?: string; shelter_slug?: string;
   primary_name?: string;
@@ -711,6 +699,7 @@ export interface LinkedShift {
  * `added_meals` what grouping adds over this shelter alone. */
 export interface NearbyGroupShelter {
   shift_id: Id; shelter_id: Id; name: string;
+  address?: string | null; notes?: string | null;
   city?: string | null; area?: string | null;
   meals_needed: number;
   distance_miles?: number | null;
@@ -732,13 +721,28 @@ export interface ShiftGroup {
   party_id?: string | null;
   delivery_pickup?: {
     label: string; host_family?: string;
-    address?: string | null; city?: string; area?: string;
+    address?: string | null;
   } | null;
+}
+export interface SupplyClaim {
+  id: string; line_key: string; family_id: string;
+  family_name: string; quantity: string;
+  status: 'claimed' | 'brought' | 'released'; created_at?: string | null;
 }
 export interface SupplyLine {
   key: string; menu_item: string;
   kind: 'ingredient' | 'supply' | 'packing';
   label: string; batches: number; total_meals: number; checked: boolean;
+  claims?: SupplyClaim[];
+}
+export type MenuMode = 'unset' | 'in_app' | 'outside_app';
+export interface PaymentHandles {
+  host_family: string; display_name?: string;
+  zelle?: string; venmo?: string; paypal?: string;
+}
+export interface ContributeCta {
+  can_contribute_supplies: boolean; can_pay_for_supplies: boolean;
+  message: string;
 }
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
@@ -747,9 +751,18 @@ export interface Shift {
   host_attendees?: string; host_meal?: string;
   host_meals_count?: number | null; host_submitted_at?: string | null;
   posted_at?: string | null; photo_count?: number;
+  /** Photos shared with consent; the count the waiting stage
+   * gates on (#77). photo_count counts every upload. */
+  consented_photo_count?: number;
   post_caption?: string | null;
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
+  menu_mode?: MenuMode;
   supplies_checklist?: SupplyLine[];
+  supply_claims?: SupplyClaim[];
+  /** Team + organizers only; null for everyone else. */
+  payment_handles?: PaymentHandles | null;
+  contribute_cta?: ContributeCta | null;
+  is_team_member?: boolean;
   assigned_family?: PublicFamily | null;
   cook_family?: PublicFamily | null;
   delivery_family?: PublicFamily | null;
@@ -771,15 +784,17 @@ export interface Shift {
   contributors?: { name: string; avatar_url?: string | null;
     role?: string; family_name?: string }[];
   contributor_count?: number;
+  contributor_family_ids?: string[];
   /** Uploaded photo URLs (max 4); empty/absent = show no strip. */
   photo_thumbnails?: string[];
   /** Organizer-only on shift detail: waiting offers. */
   offers?: Offer[];
+  invites?: InviteStatusRow[];
   delivery_details?: DeliveryDetails | null;
 }
 export interface DeliveryDetails {
   pickup: { label: string; host_family?: string | null;
-    address?: string | null; city?: string; area?: string;
+    address?: string | null;
     time?: string | null;
     host_contact?: { name: string; phone: string } | null };
   dropoffs: { shelter_id: string; name: string; address?: string;
@@ -797,7 +812,8 @@ export interface HostSubmitPrefill {
   meal: string; meals_count: number | null;
   family_name?: string; needs_family_name?: boolean;
   menu_names?: string[]; party_id?: string | null;
-  photo_count?: number; missing?: string[];
+  photo_count?: number; consented_photo_count?: number;
+  missing?: string[];
   sources?: { attendees?: string; meal?: string; meals_count?: string };
 }
 /** POST shifts/<id>/unlink/ — host/organizer removes one shelter
@@ -869,7 +885,7 @@ export interface InviteCard {
   host_family?: PublicFamily; menu: InviteMenuItem[];
   meals_needed?: number | null; capacity_guests?: number;
   accepted_guest_count?: number; spots_left?: number;
-  address?: string | null; city?: string; area?: string; is_host?: boolean;
+  address?: string | null; is_host?: boolean;
 }
 export interface JoinRequest {
   id: Id; party: Id; family?: PublicFamily; status: string;
@@ -887,7 +903,7 @@ export interface Party {
   my_join_request_id?: string | null;
   menu_items?: Menu[]; supplies_checklist?: SupplyLine[];
   // Address is only sent by the API to host / accepted guests / coordinator.
-  address?: string | null; city?: string; area?: string; notes?: string;
+  address?: string | null; notes?: string;
   invite_card?: InviteCard; join_requests?: JoinRequest[];
 }
 export interface ActionLink {
@@ -969,24 +985,29 @@ export interface HomeShiftRef {
   menu?: string[]; party_id?: string | null; party_title?: string | null;
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
   needs_menu?: boolean; host_family_name?: string | null;
+  host_family_avatar_url?: string | null;
+  contributor_open?: boolean; contributor_count?: number;
+  source?: string; expires_at?: string | null;
 }
 export interface HomePartyPending {
   join_requests_pending: number; parties_needing_menu: number;
   parties_needing_photos: number;
   items: { party_id: string; title: string; date: string;
     host_family_name: string; shelter_name?: string | null;
+    shift_id?: string | null;
     pending_join_requests: number; needs_menu: boolean;
     needs_photos: boolean }[];
 }
 export interface HomeVolunteer {
   family_name: string; next_shift: HomeShiftRef | null;
-  /** Read-only for the volunteer: mode + main shelter are set by
-   * an organizer. */
+  /** Auto-scheduling mode and mapped shelters for the family. */
   auto_scheduling?: AutoSchedulingInfo | null;
   pending_offers_count: number; pending_offers: HomeShiftRef[];
   history: { total_services: number; services_last_12m: number;
     meals_served: number; last_served?: string | null;
-    award_tier?: string | null; pending_post_services?: number };
+    award_tier?: string | null; pending_post_services?: number;
+    last_signup_date?: string | null;
+    last_signup_shift_id?: string | null };
   future_signups: { applications_pending: number;
     applications: (HomeShiftRef & { application_id: string; status: string })[];
     open_shifts: HomeShiftRef[] };
@@ -995,6 +1016,7 @@ export interface HomeVolunteer {
   help_signups?: HomeShiftRef[]; joinable_signups?: HomeShiftRef[];
   waiting_for_pics_items?: { shift_id: string; date: string;
     shelter_name: string; shelter_id: string; photo_count: number;
+    consented_photo_count?: number;
     total_meals?: number }[];
 }
 export interface AttentionCounts {
@@ -1004,6 +1026,7 @@ export interface AttentionCounts {
   unfilled_14d: number;
   duplicate_reviews_open: number; auto_scheduling_requests: number;
   needs_name: number; inactive: number; claim_conflicts_open: number;
+  welcome_waiting?: number;
   total: number;
 }
 export interface HomeShelterQueue {
@@ -1041,12 +1064,14 @@ export interface HomeLifecycleItem {
   last_nudged_at?: string | null;
   host_attendees?: string; host_meal?: string;
   host_meals_count?: number | null;
-  photo_count: number; caption?: string | null; photos: string[];
+  photo_count: number; consented_photo_count?: number;
+  caption?: string | null; photos: string[];
 }
 export interface NudgeResult {
   shift_id: string; missing: string[];
   checklist: { items: WaitingChecklistItem[]; missing: string[];
-    ready: boolean; photo_count: number };
+    ready: boolean; photo_count: number;
+    consented_photo_count?: number };
   notification: { id: string; status: string; template: string;
     simulation: boolean; environment: string;
     blocked_reason?: string | null; created_at: string };
@@ -1125,6 +1150,7 @@ export interface HomeSummary {
 }
 
 export interface AccessSettings {
+  requires_organizer_invite?: boolean;
   organizers: { phone: string; name: string; user_id: string;
     is_self: boolean }[];
   blocked_numbers: { phone: string }[];
@@ -1144,4 +1170,199 @@ export interface AppNotification {
 }
 export interface AppNotificationsResponse {
   unread_count: number; notifications: AppNotification[];
+}
+
+/** Organizer invite dashboard (Phase 2). */
+export interface InviteStatusRow {
+  id: Id; family_id: Id; family_name: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired';
+  role?: string; invited_role?: string;
+  accepted_role?: string | null;
+  source?: string; invited_by?: string | null;
+  offered_at?: string; expires_at?: string | null;
+  reminders_sent?: number; terminal_reason?: string | null;
+}
+export interface InviteSuggestion {
+  family_id: Id; family_name: string;
+  days_since_last_signup?: number | null;
+  never_served?: boolean;
+  services_last_12m?: number;
+  last_served?: string | null;
+  auto_scheduling_on?: boolean;
+}
+export interface ShiftInvitesPayload {
+  shift_id: Id; date?: string; shelter_name?: string;
+  invites: InviteStatusRow[];
+  suggestions: InviteSuggestion[];
+  /** Next 3 auto-eligible families auto-scheduling would invite
+   * while the host job is open, stale-first. */
+  next_auto_candidates?: InviteSuggestion[];
+  pending_count: number; pending_target: number;
+  over_pending_target: boolean;
+  created?: Id[]; created_count?: number;
+  skipped?: { family_id: Id; family_name?: string; reason: string }[];
+  warning?: string;
+  reminded_count?: number; reminder_skipped_count?: number;
+}
+
+/** Generic organizer invite link (Phase 4). */
+export type InviteLinkRoleIntent =
+  'any' | 'host' | 'contributor' | 'delivery';
+export type InviteLinkStatus =
+  'active' | 'expired' | 'revoked' | 'exhausted';
+export interface InviteLinkRedemption {
+  id: Id; family_id?: Id | null; family_name?: string | null;
+  role?: string | null; outcome: string;
+  joined_program?: boolean; created_at: string;
+}
+export interface InviteLink {
+  id: Id; shift_id: Id;
+  role_intent: InviteLinkRoleIntent; label?: string;
+  status: InviteLinkStatus; expires_at: string;
+  max_uses: number; uses: number; remaining_uses: number;
+  revoked_at?: string | null; created_by?: string | null;
+  created_at: string; redemptions: InviteLinkRedemption[];
+  /** One-time only, in the create/rotate response. */
+  token?: string; url?: string; deep_link?: string;
+}
+/** POST shifts/{id}/invite-links/share/ — create-or-reuse the one
+ * shared link for a Signup (1-year expiry, unlimited uses). */
+export interface SharedInviteLink {
+  id: Id; url: string; deep_link?: string;
+  expires_at: string; reused: boolean;
+}
+export interface InviteLinkLanding {
+  date: string;
+  shelters: { name: string; meals_needed: number }[];
+  total_meals: number;
+  open_roles: string[];
+  host_family_name?: string | null;
+  role_intent: InviteLinkRoleIntent;
+  label?: string; status: InviteLinkStatus; expires_at: string;
+}
+export interface InviteLinkRedeemResult {
+  detail: string; shift_id: Id; date: string; shelter_name: string;
+  role?: string | null; offer_id?: Id | null;
+  already_team: boolean; joined_program: boolean;
+  link_status: InviteLinkStatus; uses: number; max_uses: number;
+}
+
+/** Organizer Health & usage dashboard (telemetry Phase A).
+ * Aggregates only; mirrors dashboard_payload in
+ * backend/apps/core/telemetry.py. Rates are 0..1 or null. */
+export interface HealthUsageFunnelRow {
+  sent: number; accepted: number; declined: number;
+  skipped: number; expired: number;
+  accept_rate: number | null;
+  median_time_to_accept_hours: number | null;
+}
+export interface HealthUsage {
+  range_days: number;
+  shelter_id: string | null;
+  cards: {
+    crash_free_pct: number | null;
+    js_error_count: number;
+    app_open_count: number;
+    api_p50_ms: number | null;
+    api_p95_ms: number | null;
+    api_5xx_rate: number | null;
+    api_request_count: number;
+    invite_accept_rate: number | null;
+    median_time_to_accept_hours: number | null;
+    signup_fill_rate: number | null;
+    host_fill_rate: number | null;
+    delivery_fill_rate: number | null;
+  };
+  invite_funnel_by_source: Record<string, HealthUsageFunnelRow>;
+  signup_fill_by_shelter: {
+    shelter_id: string; shelter_name: string; signups: number;
+    host_filled: number; delivery_filled: number;
+    contributors: number;
+    host_fill_rate: number | null;
+    delivery_fill_rate: number | null;
+  }[];
+  signup_count: number;
+  alternate_date: {
+    offers_alternate_taken: number; telemetry_picked: number;
+  };
+  generic_link: {
+    redemption_attempts: number; accepted: number;
+    redemption_rate: number | null;
+  };
+  health: {
+    healthz: string;
+    cron_jobs: Record<string, string>;
+    whatsapp_by_template: Record<string, {
+      sent: number; failed: number; blocked: number;
+      queued: number; dev: number;
+    }>;
+    otp: {
+      requested: number; verified: number;
+      success_rate: number | null;
+    };
+  };
+  adoption: {
+    active_families_per_week: {
+      week_start: string; active_families: number;
+    }[];
+    build_ota_distribution: {
+      app_version: string; build_number: string;
+      ota_update_id: string; count: number; families: number;
+    }[];
+    stale_version_families: number;
+  };
+  top_js_errors: {
+    error_type: string; screen: string; build_number: string;
+    ota_update_id: string; count: number;
+    first_seen: string; last_seen: string;
+  }[];
+  retention_days: number;
+}
+
+// --- Sewa Feed (GET programs/{slug}/feed/ …)
+export interface FeedActor {
+  family_name: string;
+  avatar_url?: string | null;
+}
+export interface FeedPerson {
+  name?: string | null;
+  family_name?: string | null;
+  avatar_url?: string | null;
+}
+export interface FeedComment {
+  id: Id;
+  body: string;
+  created_at: string;
+  author: FeedPerson & { is_organizer?: boolean };
+  can_delete: boolean;
+}
+export interface FeedEvent {
+  id: Id;
+  kind: string;
+  headline: string;
+  detail?: string | null;
+  created_at: string;
+  last_activity_at?: string | null;
+  actor: FeedActor;
+  signup: {
+    shift_id: Id;
+    date: string;
+    shelter_name: string;
+    linked_shelter_names?: string[];
+    total_meals?: number | null;
+  } | null;
+  photos: { id: Id; url: string }[];
+  heart_count: number;
+  hearted_by_me: boolean;
+  hearts_preview: FeedPerson[];
+  comment_count: number;
+  comments_preview: FeedComment[];
+  can_heart: boolean;
+  can_comment: boolean;
+  can_hide: boolean;
+  can_delete: boolean;
+}
+export interface FeedPage<T> {
+  results: T[];
+  next_cursor: string | null;
 }
