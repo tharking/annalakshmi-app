@@ -1306,3 +1306,50 @@ export interface HealthUsage {
   }[];
   retention_days: number;
 }
+
+// --- Sewa Feed (GET programs/{slug}/feed/ …)
+export interface FeedActor {
+  family_name: string;
+  avatar_url?: string | null;
+}
+export interface FeedPerson {
+  name?: string | null;
+  family_name?: string | null;
+  avatar_url?: string | null;
+}
+export interface FeedComment {
+  id: Id;
+  body: string;
+  created_at: string;
+  author: FeedPerson & { is_organizer?: boolean };
+  can_delete: boolean;
+}
+export interface FeedEvent {
+  id: Id;
+  kind: string;
+  headline: string;
+  detail?: string | null;
+  created_at: string;
+  last_activity_at?: string | null;
+  actor: FeedActor;
+  signup: {
+    shift_id: Id;
+    date: string;
+    shelter_name: string;
+    linked_shelter_names?: string[];
+    total_meals?: number | null;
+  } | null;
+  photos: { id: Id; url: string }[];
+  heart_count: number;
+  hearted_by_me: boolean;
+  hearts_preview: FeedPerson[];
+  comment_count: number;
+  comments_preview: FeedComment[];
+  can_heart: boolean;
+  can_comment: boolean;
+  can_hide: boolean;
+}
+export interface FeedPage<T> {
+  results: T[];
+  next_cursor: string | null;
+}

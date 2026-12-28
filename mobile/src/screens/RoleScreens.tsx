@@ -312,7 +312,8 @@ export function ManageHubScreen() {
         { value: thankYouWaiting, label: 'Thank-you posts',
           onPress: () => navigation.navigate('RecognitionQueue') },
         { value: myShelters.filter((sh) => sh.is_active !== false).length,
-          label: isSupervisor ? 'Shelters' : 'Your shelters' },
+          label: isSupervisor ? 'Shelters' : 'Your shelters',
+          onPress: () => navigation.navigate('ShelterIssues') },
       ]} />
       {isSupervisor ? (<>
         <ListRow tone="maroon" icon="calendar" title="Signups"
@@ -333,6 +334,9 @@ export function ManageHubScreen() {
             + (att?.recognition_drafts ?? 0)
             + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow tone="purple" icon="home" title="Shelters"
+          subtitle="Needs attention, on track and closed shelters"
+          onPress={() => navigation.navigate('ShelterIssues')} />
         <ListRow tone="green" icon="pulse" title="Health & usage"
           subtitle="Crashes, invites, Signup fill, delivery"
           onPress={() => navigation.navigate('HealthUsage')} />
@@ -362,51 +366,13 @@ export function ManageHubScreen() {
             + (att?.recognition_drafts ?? 0)
             + (att?.approved_unpublished ?? 0)}
           onPress={() => navigation.navigate('RecognitionQueue')} />
+        <ListRow tone="purple" icon="home" title="Shelters"
+          subtitle="Needs attention, on track and closed shelters"
+          onPress={() => navigation.navigate('ShelterIssues')} />
         <ListRow tone="green" icon="pulse" title="Health & usage"
           subtitle="Crashes, invites, Signup fill, delivery"
           onPress={() => navigation.navigate('HealthUsage')} />
       </>) : null}
-      <Text style={typography.heading}>
-        {isSupervisor ? 'Shelters' : 'Your shelters'}
-      </Text>
-      {!isSupervisor && (isCoordinator || isOrganizer) ? (
-        <Text style={typography.small}>
-          You organize {myShelters.length} {myShelters.length === 1 ? 'shelter' : 'shelters'}.
-          Signup assignments, asks to serve, main-shelter families, menus and
-          thank-you approval for your shelter are under Manage shelter.
-        </Text>
-      ) : null}
-      {shelters.loading ? <Loading />
-        : shelters.error ? <ErrorState message={shelters.error} onRetry={shelters.reload} />
-        : myShelters.length === 0
-          ? <EmptyState title="No shelters to manage"
-              message={isSupervisor
-                ? 'Add the first shelter to start scheduling Signups.'
-                : 'No shelter is assigned to you yet. Ask an organizer, then check Signups.'}
-              actionTitle={isSupervisor ? 'Add a shelter' : 'See Signups'}
-              onAction={() => (isSupervisor
-                ? navigation.navigate('ShelterEdit', {})
-                : navigation.navigate('Tabs',
-                  { screen: 'Shifts', params: { filter: 'needs' } }))} />
-          : (<>
-              {myShelters.filter((sh) => sh.is_active !== false).map(s => (
-                <ListRow tone="purple" icon="home" key={String(s.id)} title={s.name}
-                  subtitle={([s.city, s.area].filter(Boolean).join(' · ')
-                    + (s.meals_needed ? ` · ${s.meals_needed} meals` : '')
-                    + ((s.address_missing ?? !s.address?.trim())
-                      ? ' · Address missing — Add address' : ''))}
-                  onPress={() => navigation.navigate('ShelterManage',
-                    { shelterId: s.id, shelterName: s.name })} />))}
-              {myShelters.some((sh) => sh.is_active === false) ? (<>
-                <Text style={typography.heading}>Closed shelters</Text>
-                {myShelters.filter((sh) => sh.is_active === false).map(s => (
-                  <ListRow icon="home" key={String(s.id)} title={s.name}
-                    subtitle="Closed. Tap to reopen"
-                    onPress={() => navigation.navigate('ShelterManage',
-                      { shelterId: s.id, shelterName: s.name,
-                        section: 'closure' })} />))}
-              </>) : null}
-            </>)}
     </Screen>
   );
 }
