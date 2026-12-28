@@ -171,6 +171,10 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
     # Snapshots for display/audit; never a phone number.
     requester_name = models.CharField(max_length=120, blank=True)
     requester_family_name = models.CharField(max_length=160, blank=True)
+    # Approver marked the requester as under 18 on approval
+    # (Kamal, Dec 27 2026): member record becomes minor, phone
+    # cleared, never messaged/shown publicly.
+    marked_minor = models.BooleanField(default=False)
     # How the requester is related to the family (spouse/parent/...),
     # applied to their member record on approval when given.
     relationship = models.CharField(
@@ -213,7 +217,7 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
 
 
 class FamilyInvite(TimeStampedUUIDModel):
-    """Single-use 7-day invite link (Kamal, Dec 27 2026).
+    """Single-use 1-year invite link (Kamal, Dec 27 2026).
 
     Two flavours, one token shape (hash only, raw shown once):
     - family invite: an adult member invites someone into THEIR
@@ -221,11 +225,13 @@ class FamilyInvite(TimeStampedUUIDModel):
     - organizer invite: family is null, program is set; an organizer
       adding a volunteer by link. Redeeming joins that program;
       family setup then runs as normal onboarding.
-    invited_phone, when set, binds the link to that number: only a
-    login with that number can redeem it.
+    invited_phone_hash, when set, binds the link to that number:
+    only a login with that number redeems it. A different number
+    (forwarded invite) ignores the invite entirely and onboards
+    as a fresh download. Only the hash is stored, never the number.
     """
 
-    EXPIRY_DAYS = 7
+    EXPIRY_DAYS = 365
 
     family = models.ForeignKey(
         Family, null=True, blank=True, on_delete=models.CASCADE,
@@ -235,7 +241,10 @@ class FamilyInvite(TimeStampedUUIDModel):
         on_delete=models.CASCADE, related_name="onboarding_invites")
     token_hash = models.CharField(max_length=64, unique=True, db_index=True)
     invited_name = models.CharField(max_length=120, blank=True)
+    # Legacy plain number: cleared by migration 0012, no longer
+    # written. Kept one release; invited_phone_hash is the binding.
     invited_phone = models.CharField(max_length=20, blank=True)
+    invited_phone_hash = models.CharField(max_length=64, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="family_invites_created")
@@ -268,9 +277,10 @@ class FamilyInvite(TimeStampedUUIDModel):
         return self.status == "active"
 
     def save(self, *args, **kwargs):
-        if self.invited_phone:
-            from apps.core.utils import normalize_phone
-            self.invited_phone = normalize_phone(self.invited_phone)
+        if self.invited_phone and not self.invited_phone_hash:
+            from apps.core.utils import phone_hash
+            self.invited_phone_hash = phone_hash(self.invited_phone)
+            self.invited_phone = ""
         super().save(*args, **kwargs)
 
     def __str__(self):

@@ -31,6 +31,7 @@ from django.utils import timezone
 from apps.core.permissions import get_user_family
 from apps.core.utils import (
     display_name,
+    phone_hash,
     is_placeholder_family_name,
     is_placeholder_person_name,
     normalize_phone,
@@ -131,6 +132,8 @@ def program_payload(program, joined=False):
         "tagline": program.tagline, "logo_url": program.logo_url,
         "city": program.city, "region": program.region,
         "is_default": program.is_default, "joined": joined,
+        "requires_organizer_invite": bool(
+            getattr(program, "requires_organizer_invite", False)),
     }
 
 
@@ -266,7 +269,9 @@ def derive(user, state=None):
     # A family-invite / existing-family confirmation settles the
     # family step; do not also demand family setup before it.
     family_skipped = bool(state.family_skipped_at) and needs_family
-    program_skipped = bool(state.program_skipped_at) and needs_program
+    # Phase 2: no program skip. Every user must belong to a
+    # program before anything else; only family setup may skip.
+    program_skipped = False
     is_complete = not (needs_name or needs_program or needs_family
                        or pending or confirmation)
     if needs_name:
@@ -275,10 +280,6 @@ def derive(user, state=None):
         next_step = "confirm_context"
     elif pending:
         next_step = "family_join_pending"
-    elif needs_program and not program_skipped:
-        next_step = "program"
-    elif needs_family and not family_skipped:
-        next_step = "family"
     elif needs_program:
         next_step = "program"
     elif needs_family:
@@ -286,14 +287,11 @@ def derive(user, state=None):
     else:
         next_step = "done"
     resumable = []
-    if program_skipped:
-        resumable.append("program")
     if family_skipped:
         resumable.append("family")
     if pending:
         resumable.append("family_join_pending")
-    blocking = bool(needs_name or confirmation
-                    or (needs_program and not program_skipped)
+    blocking = bool(needs_name or confirmation or needs_program
                     or (needs_family and not family_skipped and not pending))
     return {
         "state": state, "family": family, "first_name": first,
@@ -326,9 +324,12 @@ def state_payload(user):
     joined_ids = {p.id for p in d["joined_programs"]}
     auto_program = None
     if d["needs_program"]:
-        if state.context_program_id:
+        if state.context_program_id and (
+                state.context_family_invite_id
+                or state.context_signup_invite_id
+                or not state.context_program.requires_organizer_invite):
             auto_program = state.context_program
-        elif len(active) == 1:
+        elif len(active) == 1 and not active[0].requires_organizer_invite:
             auto_program = active[0]
     pending = d["pending_join_request"]
     return {
@@ -417,10 +418,19 @@ def ensure_default_family(user):
     return family
 
 
-def _join_program(user, family, program, joined_via):
+def _join_program(user, family, program, joined_via, via_invite=False):
     from apps.programs.access import user_blocked
     from apps.programs.models import ProgramMembership
 
+    already = ProgramMembership.objects.filter(
+        program=program, family=family,
+        status=ProgramMembership.Status.ACTIVE).exists()
+    if (program.requires_organizer_invite and not via_invite
+            and not already):
+        raise OnboardingError(
+            "This program is invite-only. Ask an organizer to "
+            "invite your number, then open that invite link.",
+            "organizer_invite_required", status=403)
     if user_blocked(program, user, family):
         raise OnboardingError(
             "This number is blocked from signups in this program. "
@@ -486,11 +496,12 @@ def pick_program(user, program_slug=None):
 
 
 def skip_program(user):
-    state = get_state(user)
-    if not state.program_skipped_at:
-        state.program_skipped_at = timezone.now()
-        state.save(update_fields=["program_skipped_at", "updated_at"])
-    return state_payload(user)
+    """No program skip (Kamal, Dec 27 2026): every user must
+    belong to a program. Only family setup may be skipped."""
+    raise OnboardingError(
+        "Join a program to continue. Family setup can be "
+        "skipped, joining a program cannot.",
+        "program_required", status=409)
 
 
 def same_last_name_suggestions(user, last_name=None):
@@ -691,7 +702,7 @@ def create_invite(user, family=None, program=None, invited_name="",
     invite = FamilyInvite.objects.create(
         family=family, program=program, token_hash=_hash_token(raw),
         invited_name=str(invited_name or "").strip()[:120],
-        invited_phone=normalize_phone(invited_phone or ""),
+        invited_phone_hash=phone_hash(invited_phone or ""),
         created_by=user,
         expires_at=timezone.now() + timedelta(
             days=FamilyInvite.EXPIRY_DAYS))
@@ -751,12 +762,17 @@ def _check_invite_usable(user, invite):
             "Please ask for a new link.",
             f"invite_{invite.status}", status=410,
             extra={"invite_status": invite.status})
-    if invite.invited_phone and normalize_phone(user.phone) \
-            != invite.invited_phone:
-        raise OnboardingError(
-            "This invite was sent to a different mobile number. "
-            "Sign in with that number to use it.",
-            "invite_phone_mismatch", status=403)
+
+
+def _invite_for_other_number(user, invite):
+    """Forwarded invite: bound by number hash to someone else.
+    Kamal, Dec 27 2026: ignore the invite part entirely and treat
+    the opener as a fresh download -- never an error, never a
+    join, and the invite stays live for its real recipient."""
+    bound = invite.invited_phone_hash or (
+        phone_hash(invite.invited_phone) if invite.invited_phone
+        else "")
+    return bool(bound) and bound != phone_hash(user.phone or "")
 
 
 @transaction.atomic
@@ -766,6 +782,8 @@ def redeem_invite(user, invite):
     invite = FamilyInvite.objects.select_for_update(of=("self",)).select_related(
         "family", "program").get(pk=invite.pk)
     _check_invite_usable(user, invite)
+    if _invite_for_other_number(user, invite):
+        return {"ignored": True, "reason": "forwarded_invite"}
     state = get_state(user)
     family = _fresh_family(user)
     result = {"kind": "family" if invite.family_id else "organizer"}
@@ -795,7 +813,8 @@ def redeem_invite(user, invite):
         joined = _joined_programs(family)
         program = joined[0] if joined else None
     if program is not None:
-        _join_program(user, family, program, "invite_link")
+        _join_program(user, family, program, "invite_link",
+                      via_invite=True)
         state.program_completed_at = timezone.now()
         state.program_skipped_at = None
         result["joined_program"] = program_payload(program, joined=True)
@@ -828,6 +847,17 @@ def set_context(user, data):
             raise OnboardingError("This invite link is not valid.",
                                   "invite_not_found", status=404)
         _check_invite_usable(user, invite)
+        if _invite_for_other_number(user, invite):
+            # Forwarded invite: ignore it, onboard as a download.
+            for field, value in updates.items():
+                setattr(state, field, value)
+            state.source = OnboardingState.Source.APP
+            state.context_set_at = None
+            state.save(update_fields=[*updates.keys(), "source",
+                                      "updated_at"])
+            payload = state_payload(user)
+            payload["invite_ignored"] = True
+            return payload
         updates["context_family_invite"] = invite
         updates["context_family"] = invite.family
         updates["context_program"] = invite.program

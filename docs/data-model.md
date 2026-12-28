@@ -130,10 +130,13 @@ merge, so name snapshots keep the request readable.
 
 ### FamilyInvite / OnboardingState (Dec 27 2026)
 
-`FamilyInvite`: 7-day single-use invite link, SHA-256 token hash only.
+`FamilyInvite`: 1-year single-use invite link, SHA-256 token hash only.
 `family` set = family invite (direct add on redeem, no approval);
 `family` null + `program` set = organizer invite (joins the program).
-Optional `invited_phone` binds redemption to that number.
+Optional invited number binds redemption by `invited_phone_hash` only
+(never stored plain); a forwarded invite opened by another number is
+ignored. `Program.requires_organizer_invite` (default off) makes a
+program invite-only for new volunteers.
 `redeemed_by/at`, `revoked_at` make it single-use.
 
 `OnboardingState`: one row per login persisting onboarding progress

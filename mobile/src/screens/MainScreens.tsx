@@ -2055,7 +2055,7 @@ export function ProfilePrivacyScreen() {
           ) : null}
         </Card>
       ) : null}
-      {rolePrograms.length > 1 ? <ProgramSwitcher /> : null}
+      {rolePrograms.length ? <ProgramSwitcher /> : null}
       <FilterRow value={section} onChange={setSection} options={[
         ['family', 'Family'], ['shelters', 'Shelters'], ['history', 'History'],
       ]} />

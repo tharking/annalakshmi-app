@@ -98,6 +98,19 @@ def merge_families(surviving, absorbed, actor=None):
                 same = surviving.members.filter(phone=member.phone).first()
             if same is None and member.user_id:
                 same = surviving.members.filter(user_id=member.user_id).first()
+            if same is None:
+                # Same person recorded twice, one side name-only
+                # (parent added the name, kid later signed up):
+                # case-insensitive exact name + same minor flag
+                # folds into one record, history together.
+                for candidate in surviving.members.filter(
+                        name__iexact=member.name):
+                    if bool(candidate.is_minor_override) == bool(
+                            member.is_minor_override) and not (
+                            candidate.phone and member.phone
+                            and candidate.phone != member.phone):
+                        same = candidate
+                        break
             if same is not None:
                 _merge_member_into(same, member)
             else:

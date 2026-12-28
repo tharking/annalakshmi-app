@@ -511,7 +511,8 @@ def _ensure_requester_member(join_request, target):
         relationship=join_request.relationship)
 
 
-def decide_join_request(join_request, approver_member, approve, via):
+def decide_join_request(join_request, approver_member, approve, via,
+                        mark_minor=False):
     """Expiry is settled outside the decision transaction, so the
     expired mark survives the refusal it raises."""
     fresh = FamilyJoinRequest.objects.filter(pk=join_request.pk).first()
@@ -531,11 +532,12 @@ def decide_join_request(join_request, approver_member, approve, via):
                 "This request expired after 14 days. They can ask "
                 "again from the app.", "request_expired", status=410)
     return _decide_join_request(join_request, approver_member,
-                                approve, via)
+                                approve, via, mark_minor=mark_minor)
 
 
 @transaction.atomic
-def _decide_join_request(join_request, approver_member, approve, via):
+def _decide_join_request(join_request, approver_member, approve, via,
+                         mark_minor=False):
     """Approve (merge history into the target family) or decline.
 
     Returns (join_request, merge_counts_or_None). Raises
@@ -586,7 +588,23 @@ def _decide_join_request(join_request, approver_member, approve, via):
 
             merge_counts = merge_families(
                 target, current_family, actor=requester)
-        _ensure_requester_member(join_request, target)
+        member = _ensure_requester_member(join_request, target)
+        if mark_minor:
+            # Approver says this person is under 18 (Kamal, Dec 27
+            # 2026): minor record, phone cleared, never messaged
+            # or shown publicly. Login stays but carries no
+            # activity rights as a minor member.
+            join_request.marked_minor = True
+            member.is_minor_override = True
+            member.phone = ""
+            member.phone_verified = False
+            if member.relationship in (
+                    FamilyMember.Relationship.SELF,
+                    FamilyMember.Relationship.OTHER):
+                member.relationship = FamilyMember.Relationship.CHILD
+            member.save(update_fields=[
+                "is_minor_override", "phone", "phone_verified",
+                "relationship", "updated_at"])
         join_request.status = FamilyJoinRequest.Status.APPROVED
     else:
         join_request.status = FamilyJoinRequest.Status.DECLINED
@@ -595,7 +613,7 @@ def _decide_join_request(join_request, approver_member, approve, via):
     join_request.decided_at = timezone.now()
     join_request.save(update_fields=[
         "status", "decided_by_member", "decided_via", "decided_at",
-        "updated_at"])
+        "marked_minor", "updated_at"])
     _sync_onboarding_after_decision(join_request)
     if approve:
         transaction.on_commit(
@@ -661,4 +679,5 @@ def approver_payload(join_request):
         "decided_at": (join_request.decided_at.isoformat()
                        if join_request.decided_at else None),
         "decided_via": join_request.decided_via,
+        "marked_minor": join_request.marked_minor,
     }

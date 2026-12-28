@@ -209,10 +209,16 @@ class ProgramAccessSettingsView(APIView):
                 beta_add(program, request.user, phone)
             elif action == "beta_remove":
                 beta_remove(program, request.user, phone)
+            elif action in ("require_invite_on", "require_invite_off"):
+                program.requires_organizer_invite = (
+                    action == "require_invite_on")
+                program.save(update_fields=[
+                    "requires_organizer_invite", "updated_at"])
             else:
                 return Response(
                     {"detail": "Choose add_organizer, remove_organizer, "
-                               "block, unblock, beta_add, or beta_remove.",
+                               "block, unblock, beta_add, beta_remove, "
+                               "require_invite_on, or require_invite_off.",
                      "code": "action_required"}, status=400)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
@@ -247,6 +253,15 @@ class ProgramJoinView(APIView):
         if user_blocked(program, request.user, family):
             return Response({"detail": BLOCKED_DETAIL,
                              "code": BLOCKED_CODE}, status=403)
+        if program.requires_organizer_invite and not (
+                ProgramMembership.objects.filter(
+                    program=program, family=family,
+                    status=ProgramMembership.Status.ACTIVE).exists()):
+            return Response(
+                {"detail": "This program is invite-only. Ask an "
+                           "organizer to invite your number, then "
+                           "open that invite link.",
+                 "code": "organizer_invite_required"}, status=403)
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,
@@ -416,6 +431,15 @@ class ProgramMembersView(APIView):
         if user_blocked(program, request.user, family):
             return Response({"detail": BLOCKED_DETAIL,
                              "code": BLOCKED_CODE}, status=403)
+        if program.requires_organizer_invite and not (
+                ProgramMembership.objects.filter(
+                    program=program, family=family,
+                    status=ProgramMembership.Status.ACTIVE).exists()):
+            return Response(
+                {"detail": "This program is invite-only. Ask an "
+                           "organizer to invite your number, then "
+                           "open that invite link.",
+                 "code": "organizer_invite_required"}, status=403)
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,

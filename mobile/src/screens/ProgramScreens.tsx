@@ -82,8 +82,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const act = async (
-    action: 'add_organizer' | 'remove_organizer' | 'block' | 'unblock'
-      | 'beta_add' | 'beta_remove',
+    action: string,
     phone: string, done: string, name?: string) => {
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
@@ -138,6 +137,20 @@ function AccessSettingsCard({ slug }: { slug: string }) {
             + 'they sign in from that number.',
           orgName.trim() || undefined)
           .then(() => { setOrgName(''); setOrgPhone(''); })} />
+    </Card>
+    <Card>
+      <Text style={typography.heading}>Who can join</Text>
+      <ToggleRow
+        label="Invite-only program"
+        description={'Off: anyone who downloads the app can join. '
+          + 'On: new volunteers need an organizer, family, or '
+          + 'Signup invite. Existing members are unaffected.'}
+        value={Boolean(data?.requires_organizer_invite)}
+        disabled={busy || access.loading}
+        onChange={(v) => void act(
+          v ? 'require_invite_on' : 'require_invite_off', '',
+          v ? 'Program is now invite-only.'
+            : 'Anyone can join this program now.')} />
     </Card>
     <Card>
       <Text style={typography.heading}>Blocked numbers</Text>

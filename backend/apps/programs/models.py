@@ -59,6 +59,10 @@ class Program(TimeStampedUUIDModel):
     # knob left; gap/cap/wait/cadence deleted). Off pauses all
     # auto invites; organizer invites and manual signup still work.
     auto_scheduling_enabled = models.BooleanField(default=True)
+    # Kamal, Dec 27 2026: when ON, new volunteers can only join via
+    # an organizer/family/Signup invite. Default OFF: anyone who
+    # downloads the app may join. Existing members unaffected.
+    requires_organizer_invite = models.BooleanField(default=False)
     # Organizer-controlled test numbers: prefilled sign-in code, no
     # WhatsApp sent. In production ONLY numbers on this explicit
     # list get that treatment; staging/local also accept the

@@ -3,7 +3,7 @@
 OTP -> first/last name -> link-context confirmation -> program
 pick/auto -> family suggestions/search/create/skip; family invite
 direct add; join-request approval merge + 14-day expiry; invite
-7-day single-use; privacy (family name + adult first names/avatar
+1-year single-use; privacy (family name + adult first names/avatar
 only); one family per user; established-family merge blocked.
 Fictional people/555 numbers only.
 """
@@ -147,7 +147,7 @@ class NewUserFlowTests(OnboardingBase):
         self.assertTrue(NotificationLog.objects.filter(
             phone="+14255550202").exists())
 
-    def test_multiple_programs_require_pick_and_skip_resumes(self):
+    def test_multiple_programs_require_pick_no_skip(self):
         other = Program.objects.create(
             name="Other Program", slug="other-program")
         self.otp_login("+14255550211")
@@ -157,11 +157,12 @@ class NewUserFlowTests(OnboardingBase):
         self.assertEqual(resp.status_code, 400, resp.data)
         self.assertEqual(resp.data["code"], "program_required")
         self.assertEqual(len(resp.data["available_programs"]), 2)
-        # Skip is resumable, then pick works.
+        # No program skip (Kamal, Dec 27 2026): must join one.
         resp = self.client.post("/api/v1/onboarding/program/skip/", {},
                                 format="json")
-        self.assertTrue(resp.data["program_skipped"])
-        self.assertIn("program", resp.data["resumable_steps"])
+        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.data["code"], "program_required")
+        self.assertTrue(self.state()["blocking"])
         resp = self.client.post(
             "/api/v1/onboarding/program/",
             {"program_slug": other.slug}, format="json")
@@ -347,13 +348,20 @@ class InviteTests(OnboardingBase):
             self.assertNotIn(leaked, blob)
         self.assertEqual(resp.data["family"]["name"], "Sharma family")
 
-        # Wrong number cannot use it.
+        # Forwarded invite: wrong number ignores it entirely,
+        # onboards as a fresh download, invite stays live.
         self.otp_login("+14255550272")
         self.submit_name("Other", "Person")
         resp = self.client.post("/api/v1/onboarding/context/", {
             "family_invite_token": invite["token"]}, format="json")
-        self.assertEqual(resp.status_code, 403, resp.data)
-        self.assertEqual(resp.data["code"], "invite_phone_mismatch")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["invite_ignored"])
+        self.assertIsNone(resp.data["confirmation"])
+        self.assertEqual(FamilyInvite.objects.get(
+            pk=invite["id"]).status, "active")
+        row = FamilyInvite.objects.get(pk=invite["id"])
+        self.assertEqual(row.invited_phone, "")  # hash only
+        self.assertTrue(row.invited_phone_hash)
 
         # Invited number: confirmation card, then direct add.
         self.otp_login("+14255550271")
@@ -383,11 +391,13 @@ class InviteTests(OnboardingBase):
             "family_invite_token": invite["token"]}, format="json")
         self.assertEqual(resp.status_code, 410, resp.data)
 
-    def test_family_invite_expires_in_7_days(self):
+    def test_family_invite_expires_in_1_year(self):
         invite = self.create_family_invite()
         row = FamilyInvite.objects.get(pk=invite["id"])
+        self.assertGreaterEqual(
+            (row.expires_at - timezone.now()).days, 364)
         self.assertLessEqual(
-            (row.expires_at - timezone.now()).days, 7)
+            (row.expires_at - timezone.now()).days, 365)
         FamilyInvite.objects.filter(pk=row.pk).update(
             expires_at=timezone.now() - timedelta(hours=1))
         self.client.credentials()
@@ -519,3 +529,111 @@ class ExistingNumberAndEstablishedTests(OnboardingBase):
         # Token not consumed by the blocked attempt.
         self.assertEqual(FamilyInvite.objects.get(
             token_hash__isnull=False).status, "active")
+
+
+class Phase2RulesTests(OnboardingBase):
+    """Kamal, Dec 27 2026 phase 2: invite-only program setting,
+    minor mark on approval, blocked join, merge dedupe,
+    case/format-insensitive matching."""
+
+    def test_invite_only_program_blocks_self_join_invite_works(self):
+        self.program.requires_organizer_invite = True
+        self.program.save(update_fields=["requires_organizer_invite"])
+        self.otp_login("+14255550401")
+        self.submit_name("Priya", "Sharma")
+        data = self.state()
+        self.assertFalse(data["program_auto_assign"]["available"])
+        self.assertTrue(
+            data["available_programs"][0]["requires_organizer_invite"])
+        resp = self.client.post("/api/v1/onboarding/program/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"],
+                         "organizer_invite_required")
+        # Organizer invite still joins.
+        organizer = make_user("+14255550402", "Organizer One")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=organizer)
+        auth(self.client, organizer)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/onboarding-invites/",
+            {"invited_phone": "(425) 555-0401"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        token = resp.data["token"]
+        from django.contrib.auth import get_user_model
+        auth(self.client, get_user_model().objects.get(
+            phone="+14255550401"))
+        resp = self.client.post("/api/v1/onboarding/context/", {
+            "family_invite_token": token}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        resp = self.client.post("/api/v1/onboarding/confirm/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["needs_program"])
+
+    def test_blocked_number_cannot_join_program(self):
+        self.program.blocked_phone_numbers = ["+14255550411"]
+        self.program.save(update_fields=["blocked_phone_numbers"])
+        self.otp_login("4255550411")
+        self.submit_name("Blocked", "Person")
+        resp = self.client.post("/api/v1/onboarding/program/", {},
+                                format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "number_blocked")
+
+    def test_approver_marks_minor_on_join_approval(self):
+        approver, target = self.make_existing_family()
+        self.otp_login("+14255550421")
+        self.submit_name("Kabir", "Sharma")
+        self.client.post("/api/v1/onboarding/program/", {},
+                         format="json")
+        resp = self.client.post("/api/v1/families/join-requests/", {
+            "family_id": str(target.id)}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        request_id = resp.data["id"]
+        auth(self.client, approver)
+        resp = self.client.post(
+            f"/api/v1/families/join-requests/{request_id}/approve/",
+            {"mark_minor": True}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["marked_minor"])
+        member = target.members.get(name="Kabir Sharma")
+        self.assertTrue(member.is_minor)
+        self.assertEqual(member.phone, "")
+        self.assertEqual(member.relationship, "child")
+
+    def test_merge_dedupes_name_only_member_and_membership(self):
+        from apps.families.merge import merge_families
+        from apps.programs.models import ProgramMembership
+
+        _approver, target = self.make_existing_family(
+            extra_members=[("kabir sharma", "", True)])
+        kid_family = Family.objects.create(name="Kabir family")
+        FamilyMember.objects.create(
+            family=kid_family, name="Kabir Sharma",
+            relationship="child", is_minor_override=True)
+        join_program(kid_family, self.program)
+        counts = merge_families(target, kid_family)
+        self.assertEqual(
+            target.members.filter(name__iexact="kabir sharma").count(),
+            1)
+        self.assertEqual(ProgramMembership.objects.filter(
+            program=self.program, family=target).count(), 1)
+        self.assertGreaterEqual(counts["duplicate_rows_dropped"], 1)
+        self.assertFalse(Family.objects.filter(
+            pk=kid_family.pk).exists())
+
+    def test_phone_and_name_format_insensitive(self):
+        from apps.core.utils import normalize_phone, phone_hash
+
+        self.assertEqual(normalize_phone("001 (425) 555-0101"),
+                         "+14255550101")
+        self.assertEqual(normalize_phone("425.555.0101"),
+                         "+14255550101")
+        self.assertEqual(phone_hash("+91 98110 12345"),
+                         phone_hash("00919811012345"))
+        self.make_existing_family()
+        self.otp_login("+14255550431")
+        data = self.submit_name("Priya", "SHARMA")
+        self.assertEqual(
+            len(data["same_last_name_suggestions"]), 1)

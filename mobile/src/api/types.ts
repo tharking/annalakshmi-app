@@ -660,7 +660,7 @@ export interface IncomingFamilyJoinRequest {
   adults_joining: number; children_joining: number;
   relationship?: string; message?: string;
   created_at?: string; decided_at?: string | null;
-  decided_via?: string; merged?: boolean;
+  decided_via?: string; merged?: boolean; marked_minor?: boolean;
 }
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
@@ -1147,6 +1147,7 @@ export interface HomeSummary {
 }
 
 export interface AccessSettings {
+  requires_organizer_invite?: boolean;
   organizers: { phone: string; name: string; user_id: string;
     is_self: boolean }[];
   blocked_numbers: { phone: string }[];

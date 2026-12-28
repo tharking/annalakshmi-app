@@ -135,7 +135,8 @@ class FamilyJoinRequestActionView(APIView):
             join_request, merge_counts = decide_join_request(
                 join_request, member,
                 approve=self.action == "approve",
-                via=FamilyJoinRequest.DecidedVia.APP)
+                via=FamilyJoinRequest.DecidedVia.APP,
+                mark_minor=bool(request.data.get("mark_minor")))
         except JoinRequestError as exc:
             return _error(exc)
         payload = approver_payload(join_request)
