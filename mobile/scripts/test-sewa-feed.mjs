@@ -101,13 +101,12 @@ for (const needle of [
   'From Sewa Feed', 'scrollToOffset',
 ]) assert.ok(main.includes(needle), `MainScreens missing ${needle}`);
 
-// Manage: Shelters row in both organizer scopes, tile to issues,
-// bottom shelter list gone.
+// Manage: one Shelters queue row for every organizer scope, no
+// duplicate tiles; bottom shelter list gone.
 const role = read('src/screens/RoleScreens.tsx');
-assert.equal(role.split('title="Shelters"').length - 1, 2);
-assert.ok(role.includes(
-  "label: isSupervisor ? 'Shelters' : 'Your shelters',\n"
-  + "          onPress: () => navigation.navigate('ShelterIssues')"));
+assert.equal(role.split('title="Shelters"').length - 1, 1);
+assert.ok(role.includes("onPress={() => navigation.navigate('ShelterIssues')}"));
+assert.ok(!role.includes('StatTiles'));
 assert.ok(!role.includes('Closed shelters'));
 assert.ok(!role.includes('No shelters to manage'));
 
