@@ -302,9 +302,9 @@ export const api = {
     + `${approve ? 'approve' : 'decline'}/`,
     { method: 'POST', body: { mark_minor: markMinor } }),
   signupHours: () => request<SignupForHours[]>('volunteer-hours/signups/'),
-  markSignupHelper: (shiftId: Id, member: Id) =>
-    request<VolunteerHoursEntry>(`volunteer-hours/signups/${shiftId}/`,
-      { method: 'POST', body: { member } }),
+  setAttended: (entryId: Id, attended: boolean) =>
+    request<VolunteerHoursEntry>(`volunteer-hours/${entryId}/attendance/`,
+      { method: 'POST', body: { attended } }),
   adjustableHours: () =>
     request<VolunteerHoursEntry[]>('volunteer-hours/adjustable/'),
   adjustHours: (id: Id, hours: string) =>

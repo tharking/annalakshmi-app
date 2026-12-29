@@ -15,13 +15,11 @@ from apps.communications.app_notifications import send_push
 from apps.communications.models import AppNotification
 from apps.core.permissions import get_user_family, is_coordinator
 from apps.shelters.models import Shelter
-from apps.shifts.models import ServiceRecord
-from apps.shifts.services import organizer_recipients, primary_of
+from apps.shifts.services import organizer_recipients
 
 from .models import FamilyMember, VolunteerHours
 
 logger = logging.getLogger(__name__)
-SIGNUP_HOURS = 3  # host, fellow cooks and delivery alike
 
 
 class VolunteerHoursSerializer(serializers.ModelSerializer):
@@ -123,55 +121,66 @@ def check_not_duplicate(values, ignore=None):
         rows = rows.exclude(pk=ignore.pk)
     if rows.exists():
         raise ValidationError({"detail": "These hours were already added."})
-
-
-def served_signups(family):
-    """Completed Signups (last 90 days) this family served, by primary."""
-    since = timezone.localdate() - timedelta(days=90)
-    records = ServiceRecord.objects.filter(
-        family=family, shift__isnull=False, verified=True,
-        service_date__gte=since,
-    ).select_related("shift__shelter").order_by("-service_date")
-    signups = {}
-    for record in records:
-        shift = primary_of(record.shift)
-        signups[shift.pk] = shift
-    return signups
+    if VolunteerHours.objects.filter(
+            member=values["member"], date=values["date"],
+            shift__isnull=False,
+            status=VolunteerHours.Status.APPROVED).exists():
+        raise ValidationError(
+            {"detail": "A Signup already counts hours for that day."})
 
 
 class SignupHoursView(APIView):
-    """GET: my family's completed Signups. POST: mark who helped."""
+    """GET: who counts as attending on my family's past Signups."""
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         family = get_user_family(request.user)
         if family is None:
             return Response([])
-        return Response([{
-            "shift": shift.pk, "date": shift.date,
-            "shelter": shift.shelter.name,
-            "members": list(VolunteerHours.objects.filter(
-                shift=shift, member__family=family,
-            ).values_list("member_id", flat=True)),
-        } for shift in served_signups(family).values()])
+        since = timezone.localdate() - timedelta(days=365)
+        mine = VolunteerHours.objects.filter(
+            member__family=family, shift__isnull=False, date__gte=since)
+        rows = VolunteerHours.objects.filter(
+            shift__in=mine.values("shift")
+        ).select_related("member", "shift__shelter").order_by(
+            "-date", "shift", "member__name")
+        signups = {}
+        for row in rows:
+            # Children are only ever shown to their own family.
+            if row.member.family_id != family.pk and row.member.is_minor:
+                continue
+            signup = signups.setdefault(row.shift_id, {
+                "shift": row.shift_id, "date": row.date,
+                "shelter": row.shift.shelter.name, "people": []})
+            signup["people"].append({
+                "entry": row.pk, "name": row.member.name,
+                "hours": row.hours,
+                "attended": row.status == VolunteerHours.Status.APPROVED})
+        return Response(list(signups.values()))
 
-    @transaction.atomic
-    def post(self, request, shift_id):
+
+class AttendanceView(APIView):
+    """POST {attended}: check or uncheck one person on a Signup."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, entry_id):
+        entry = get_object_or_404(
+            VolunteerHours, pk=entry_id, shift__isnull=False)
         family = get_user_family(request.user)
-        shift = served_signups(family).get(shift_id) if family else None
-        if shift is None:
-            raise PermissionDenied(
-                "Your family has no completed Signup like that.")
-        member = get_object_or_404(
-            FamilyMember, pk=request.data.get("member"), family=family)
-        check_can_write(request.user, member)
-        entry, created = VolunteerHours.objects.get_or_create(
-            member=member, shift=shift, defaults={
-                "date": shift.date, "hours": SIGNUP_HOURS,
-                "description": f"Signup: {shift.shelter.name}"[:200],
-                "status": VolunteerHours.Status.APPROVED})
-        return Response(VolunteerHoursSerializer(entry).data,
-                        status=201 if created else 200)
+        own = family is not None and entry.member.family_id == family.pk
+        same_signup = family is not None and VolunteerHours.objects.filter(
+            shift=entry.shift, member__family=family).exists()
+        if not own and (entry.member.is_minor or not (
+                same_signup or can_review(request.user, entry.member.family))):
+            raise PermissionDenied("You can't change this person.")
+        attended = serializers.BooleanField().run_validation(
+            request.data.get("attended"))
+        entry.status = (VolunteerHours.Status.APPROVED if attended
+                        else VolunteerHours.Status.REJECTED)
+        entry.reviewed_by = request.user
+        entry.reviewed_at = timezone.now()
+        entry.save()
+        return Response(VolunteerHoursSerializer(entry).data)
 
 
 class AdjustableHoursView(APIView):
@@ -236,8 +245,7 @@ class VolunteerHoursEntryView(APIView):
         entry = get_object_or_404(
             VolunteerHours.objects.select_for_update(), pk=entry_id)
         check_can_write(request.user, entry.member)
-        unadjusted = entry.shift_id and not entry.reviewed_by_id
-        if entry.status != VolunteerHours.Status.PENDING and not unadjusted:
+        if entry.status != VolunteerHours.Status.PENDING:
             raise ValidationError(
                 {"detail": "This entry can no longer be removed."})
         entry.delete()

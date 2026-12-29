@@ -84,18 +84,12 @@ export function VolunteerHoursScreen() {
       {signups.data?.map((s) => (
         <Card key={s.shift}>
           <Text style={typography.heading}>{s.shelter} · {formatDate(s.date)}</Text>
-          <Text style={typography.small}>
-            Tap everyone who helped. Each person gets 3 hours.
-          </Text>
+          <Text style={typography.small}>Uncheck anyone who did not attend.</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {family.data?.members?.map((m) => (
-              <Chip key={m.id} label={m.name} selected={s.members.includes(m.id!)}
-                onPress={() => run(async () => {
-                  const entry = mine.data?.find(
-                    (r) => r.shift === s.shift && r.member === m.id);
-                  if (entry) await api.withdrawVolunteerHours(entry.id);
-                  else await api.markSignupHelper(s.shift, m.id!);
-                })} />
+            {s.people.map((p) => (
+              <Chip key={p.entry} selected={p.attended}
+                label={`${p.attended ? '☑' : '☐'} ${p.name}`}
+                onPress={() => run(() => api.setAttended(p.entry, !p.attended))} />
             ))}
           </View>
         </Card>
@@ -173,8 +167,8 @@ export function VolunteerHoursScreen() {
       <Text style={typography.heading}>Your family&apos;s entries</Text>
       {mine.loading ? <Loading />
         : mine.error ? <ErrorState message={mine.error} onRetry={mine.reload} />
-        : !mine.data?.length ? <Text style={typography.small}>Nothing yet.</Text>
-        : mine.data.map((r) => (
+        : !mine.data?.some((r) => !r.shift) ? <Text style={typography.small}>Nothing yet.</Text>
+        : mine.data.filter((r) => !r.shift).map((r) => (
           <Card key={r.id}>
             <Text style={typography.body}>{r.member_name} · {r.hours} hours · {r.status}</Text>
             <Text style={typography.small}>{formatDate(r.date)} · {r.description}</Text>

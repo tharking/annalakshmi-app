@@ -666,7 +666,8 @@ export interface VolunteerHoursEntry {
   shift: Id | null;
 }
 export interface SignupForHours {
-  shift: Id; date: string; shelter: string; members: Id[];
+  shift: Id; date: string; shelter: string;
+  people: { entry: Id; name: string; hours: string; attended: boolean }[];
 }
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
