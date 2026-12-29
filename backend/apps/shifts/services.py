@@ -2,12 +2,19 @@
 
 Phase 2 (Kamal, Dec 26 2026): one invite engine, three triggers
 (manual, organizer, shelter-driven daily auto). Auto tops future
-no-host Signups up to 3 pending invites from auto-ON families sorted
-by days since last Signup, longest (never served) first. No knobs,
-no decline cooldown, no ranking boosts: the only switch is the
-program auto-scheduling kill switch. Invites expire in 3 days with
-reminders on day 1 and day 2; decline/skip/expiry/cancel is terminal
-for that family + Signup (never re-invited).
+no-host Signups up to 3 pending invites from auto-ON families,
+inactive first. Anti-nagging guards (Kamal, Dec 29 2026, auto
+invites only; organizer invites and self-signup unrestricted):
+upcoming host/delivery within 30 days (contributor 21), served
+within 30 days, any pending invite, max 1 auto invite per 30 days,
+decline/skip cooldown 30 days, no-reply cooldown 45 days. A Signup
+<=7 days away may relax recent-service and the frequency cap only
+(never upcoming/pending/cooldowns), stamped in the Signup notes.
+When auto still cannot reach 3 pending because the pool is
+exhausted, organizers get one shortfall alert per shelter cluster
+per threshold (T-21/T-7/T-2) with reason counts. Invites expire in
+3 days with reminders on day 1 and day 2; decline/skip/expiry/
+cancel is terminal for that family + Signup (never re-invited).
 """
 import logging
 import math
@@ -44,6 +51,19 @@ AUTO_PENDING_TARGET = 3
 AUTO_CANCEL_GRACE_DAYS = 7
 INVITE_EXPIRY_DAYS = 3
 INVITE_REMINDER_DAYS = (1, 2)
+# Anti-nagging guards for auto invites (Kamal, Dec 29 2026).
+AUTO_UPCOMING_HOST_DELIVERY_DAYS = 30
+AUTO_UPCOMING_CONTRIBUTOR_DAYS = 21
+AUTO_RECENT_SERVICE_DAYS = 30
+AUTO_FREQUENCY_DAYS = 30  # max 1 auto invite per family per 30d
+AUTO_DECLINE_COOLDOWN_DAYS = 30
+AUTO_NO_REPLY_COOLDOWN_DAYS = 45
+AUTO_URGENCY_DAYS = 7
+AUTO_SHORTFALL_THRESHOLDS = (21, 7, 2)
+# Reasons the <=7-day urgency escape may relax. Upcoming, pending
+# and decline/no-reply cooldowns are never relaxed.
+AUTO_URGENCY_RELAXABLE_REASONS = ("recent_service",
+                                  "auto_frequency_cap")
 
 
 def auto_scheduling_config(program, family=None):
@@ -152,17 +172,18 @@ def last_successful_cooking_party_date(program, family, today=None):
 
 def auto_scheduling_eligible_from_date(last_cooking_party_date,
                                        gap_days=None):
-    """No gap rule in Phase 2: recent families sort last naturally
-    by days since last Signup. Kept returning None so old clients
-    reading eligible_from see no wait."""
+    """Kept returning None so old clients reading eligible_from
+    see no wait; anti-nagging guards live in invite eligibility,
+    not in this legacy date field."""
     return None
 
 
 def auto_scheduling_eligibility(program, family, today=None,
                                 last_date=_UNSET):
-    """Last-service dates for organizer/volunteer APIs. There is no
-    eligibility wait any more: is_eligible is always True and
-    eligible_from always null (fields kept for old OTA clients)."""
+    """Last-service dates for organizer/volunteer APIs.
+    is_eligible stays True and eligible_from null for old OTA
+    clients; whether an auto invite may go out today is decided
+    by invite_ineligibility_reason's anti-nagging guards."""
     today = today or timezone.localdate()
     if last_date is _UNSET:
         last_date = last_successful_cooking_party_date(
@@ -268,11 +289,28 @@ def auto_scheduling_payload(program, family, today=None, last_date=_UNSET,
 
 def _family_stats(family_ids, today):
     since = today - timedelta(days=365)
-    rows = (ServiceRecord.objects.filter(family_id__in=family_ids, verified=True)
+    rows = (ServiceRecord.objects.filter(
+                family_id__in=family_ids, verified=True,
+                service_date__lte=today)
             .values("family_id")
             .annotate(last_served=Max("service_date"),
-                      services_12m=Count("id", filter=Q(service_date__gte=since))))
+                      services_12m=Count(
+                          "id", filter=Q(service_date__gte=since))))
     return {r["family_id"]: r for r in rows}
+
+
+def inactive_tier(days_since_last_signup):
+    """Auto ranking tier, inactive first: 1 = never served or
+    >180 days, 2 = 91-180, 3 = 31-90, 4 = served within the
+    30-day recent-service guard (urgency relax / organizer
+    suggestions only)."""
+    if days_since_last_signup is None or days_since_last_signup > 180:
+        return 1
+    if days_since_last_signup > 90:
+        return 2
+    if days_since_last_signup > AUTO_RECENT_SERVICE_DAYS:
+        return 3
+    return 4
 
 
 def signup_invite_elapsed_service_phrase(program, family, today=None):
@@ -314,13 +352,14 @@ def signup_invite_elapsed_service_phrase(program, family, today=None):
 
 
 def rank_families(shelter=None, today=None, families=None):
-    """Stale-first family order: days since last Signup descending,
-    never served first; tie-break fewer services in 12 months, then
-    name. No score boosts, no decline cooldown,
-    no upcoming penalty (Phase 2). Mapped-ineligible families for
-    this shelter are excluded. Returns [{family, score, reasons,
+    """Inactive-first family order: tier (never/>180d, 91-180d,
+    31-90d, <=30d), then days since last Signup descending,
+    tie-break fewer services in 12 months, mapped here, then name.
+    Anti-nagging guards are applied by invite eligibility, not
+    ranking. Mapped-ineligible families for this shelter are
+    excluded. Returns [{family, score, reasons,
     services_last_12m, last_served, days_since_last_signup,
-    manual_only, mapped_here}] best-first; score is
+    inactive_tier, manual_only, mapped_here}] best-first; score is
     days since last Signup (9999 when never) for legacy callers."""
     today = today or timezone.localdate()
     qs = families if families is not None else Family.objects.filter(is_active=True)
@@ -370,15 +409,19 @@ def rank_families(shelter=None, today=None, families=None):
             "last_served": last,
             "days_since_last_signup": days_since,
             "never_served": last is None,
+            "inactive_tier": inactive_tier(days_since),
             "manual_only": manual_only,
             "last_successful_cooking_party_date": last_cooking.get(fam.id),
             "auto_scheduling_eligible_from": None,
             "mapped_here": bool(mapping and mapping.eligible),
         })
     return sorted(ranked, key=lambda r: (
-        0 if r["never_served"] else 1,
-        -(r["days_since_last_signup"] or 0),
-        r["services_last_12m"], r["family"].name))
+        r["inactive_tier"],
+        -(r["days_since_last_signup"]
+          if r["days_since_last_signup"] is not None else 9999),
+        r["services_last_12m"],
+        0 if r["mapped_here"] else 1,
+        r["family"].name))
 
 
 def next_sundays(start, count):
@@ -468,7 +511,8 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
     if pending_invite_count(primary) >= AUTO_PENDING_TARGET:
         report["skipped_counts"]["pending_cap_reached"] = 1
         return None, report
-    candidates = [c for c in invite_candidates(primary, auto=True)
+    candidates = [c for c in _auto_candidates(
+                      primary, timezone.localdate(), 1)
                   if c["family"].id not in exclude_family_ids]
     if candidates:
         # Name mapped families passed over for the stalest invitee.
@@ -504,7 +548,10 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
         return None, report
     created, _skipped = invite_families(
         primary, [candidates[0]["family"]],
-        source=ShiftOffer.Source.AUTO, role=invite_role)
+        source=ShiftOffer.Source.AUTO, role=invite_role,
+        urgency_relax_family_ids=(
+            [candidates[0]["family"].id]
+            if candidates[0]["urgency_relaxed"] else ()))
     if not created:
         return None, report
     from apps.shelters.models import ShelterVolunteer
@@ -523,8 +570,10 @@ def offer_next_open_sunday_to_family(program, family,
                                      actor=None, today=None):
     """When auto-scheduling is switched on for a family, invite it
     to the earliest future no-host Signup across ALL its mapped
-    shelters that still has pending-invite room (top-up-to-3). No
-    main shelter, no gap, no cap, no cooldown. Returns {offer,
+    shelters that still has pending-invite room (top-up-to-3),
+    subject to the anti-nagging guards (strict here: the urgency
+    escape belongs to the pool top-up, not to switching auto on).
+    Returns {offer,
     created, reason, eligibility...}; reason is
     "no_mapped_shelter" when the family has no mapped shelter.
     """
@@ -586,6 +635,7 @@ def offer_next_open_sunday_to_family(program, family,
         status__in=[Shift.Status.OPEN, Shift.Status.ASSIGNED])
         .select_related("shelter", "shelter__program")
         .order_by("date", "shelter__name"))
+    last_guard_reason = ""
     for shift in candidates:
         intent, invite_role = auto_invite_intent(shift)
         if intent is None:
@@ -597,18 +647,24 @@ def offer_next_open_sunday_to_family(program, family,
         if reason:
             if reason in ("number_blocked", "membership_not_active",
                           "auto_scheduling_off",
-                          "already_pending_auto_invite",
+                          "pending_invite_any_source",
+                          "recent_service", "auto_frequency_cap",
+                          "decline_cooldown", "no_reply_cooldown",
                           "unknown", "opted_out",
                           "no_adult_contact",
                           "minor_no_adult_contact"):
                 return done(reason)
+            # upcoming_signup / terminal / shelter mismatch are
+            # per-Signup: a later Signup may still be clear.
+            if reason == "upcoming_signup":
+                last_guard_reason = reason
             continue
         created, _skipped = invite_families(
             shift, [family], source=ShiftOffer.Source.AUTO,
             invited_by=actor, today=today, role=invite_role)
         if created:
             return done("offered", offer=created[0], created=True)
-    return done("no_open_sunday")
+    return done(last_guard_reason or "no_open_sunday")
 
 
 def alternate_shifts(offer, limit=3):
@@ -1669,16 +1725,134 @@ def create_invite(shift, family, role=ShiftOffer.Role.COOK_DELIVERY,
         invited_by=invited_by,
         expires_at=invite_expires_at(primary))
 
-# --- Invite engine Phase 2: eligibility, candidates, sending -------
+# --- Invite engine: eligibility, candidates, sending -------------
+
+def _auto_guard_reasons(primary, family_ids, today):
+    """Bulk anti-nagging guard reasons for auto invites.
+
+    Returns {family_id: (strict_reason, urgency_reason)} where
+    urgency_reason drops the relaxable recent-service/frequency
+    guards. "" means the guards pass. Offers on the target Signup
+    group itself are excluded: those surface as the more precise
+    already_invited_or_team / terminal_invite reasons. Windows:
+    upcoming host/delivery accepted date within 30 days of today
+    or of the target date (contributor 21); verified service or a
+    completed/accepted Signup within the last 30 days; any pending
+    invite for a future Signup; an auto invite sent <30 days ago;
+    decline/skip <30 days ago; expiry (no reply) <45 days ago.
+    Decline/no-reply count from any source: the family already
+    said not-now, or did not answer, whoever asked."""
+    family_ids = list(dict.fromkeys(family_ids or []))
+    if not family_ids:
+        return {}
+    grouped_ids = [g.pk for g in grouped_shifts(primary)]
+    pending, upcoming, recent = set(), set(), set()
+    decline, no_reply, frequency = set(), set(), set()
+
+    offers = ShiftOffer.objects.filter(
+        family_id__in=family_ids).exclude(
+        shift_id__in=grouped_ids).exclude(
+        shift__status=Shift.Status.CANCELLED)
+    # Any pending invite, any source: one open ask at a time.
+    pending.update(offers.filter(
+        status=ShiftOffer.Status.OFFERED,
+        shift__date__gte=today).values_list("family_id", flat=True))
+    # Upcoming accepted commitment near today or near the target.
+    for family_id, role, accepted_role, shift_date in offers.filter(
+            status__in=[ShiftOffer.Status.ACCEPTED,
+                        ShiftOffer.Status.COMPLETED],
+            shift__date__gte=today).values_list(
+                "family_id", "role", "accepted_role", "shift__date"):
+        window = (AUTO_UPCOMING_CONTRIBUTOR_DAYS
+                  if (accepted_role or role)
+                  == ShiftOffer.Role.CONTRIBUTOR
+                  else AUTO_UPCOMING_HOST_DELIVERY_DAYS)
+        if (shift_date - today).days <= window or \
+                abs((shift_date - primary.date).days) <= window:
+            upcoming.add(family_id)
+    # Served recently: accepted/completed Signup in the window
+    # (verified service records below cover recorded service with
+    # no surviving offer row).
+    recent.update(offers.filter(
+        status__in=[ShiftOffer.Status.ACCEPTED,
+                    ShiftOffer.Status.COMPLETED],
+        shift__date__gte=today - timedelta(
+            days=AUTO_RECENT_SERVICE_DAYS),
+        shift__date__lte=today).values_list("family_id", flat=True))
+    recent.update(ServiceRecord.objects.filter(
+        family_id__in=family_ids, verified=True,
+        service_date__gte=today - timedelta(
+            days=AUTO_RECENT_SERVICE_DAYS),
+        service_date__lte=today).values_list("family_id", flat=True))
+    # Completed cooking parties (host/join) count as served too,
+    # even with no service record row.
+    recent_cutoff = today - timedelta(days=AUTO_RECENT_SERVICE_DAYS)
+    recent.update(
+        family_id for family_id, when in
+        last_successful_cooking_party_dates(
+            primary.shelter.program, family_ids, today=today).items()
+        if when >= recent_cutoff)
+    # Frequency + cooldowns from invite history. Event date is the
+    # response date, falling back to when the invite was sent for
+    # rows that never recorded a response time.
+    horizon = today - timedelta(days=AUTO_NO_REPLY_COOLDOWN_DAYS)
+    for row in offers.filter(
+            Q(responded_at__date__gt=horizon)
+            | Q(responded_at__isnull=True,
+                offered_at__date__gt=horizon)).values(
+                    "family_id", "source", "status",
+                    "terminal_reason", "offered_at", "responded_at"):
+        family_id = row["family_id"]
+        offered_date = timezone.localtime(row["offered_at"]).date()
+        event = row["responded_at"] or row["offered_at"]
+        event_date = timezone.localtime(event).date()
+        if row["source"] == ShiftOffer.Source.AUTO and \
+                (today - offered_date).days < AUTO_FREQUENCY_DAYS:
+            frequency.add(family_id)
+        if (row["status"] == ShiftOffer.Status.DECLINED
+                or row["terminal_reason"] in (
+                    ShiftOffer.TerminalReason.DECLINED,
+                    ShiftOffer.TerminalReason.SKIPPED)) and \
+                (today - event_date).days < AUTO_DECLINE_COOLDOWN_DAYS:
+            decline.add(family_id)
+        if (row["status"] == ShiftOffer.Status.EXPIRED
+                or row["terminal_reason"]
+                == ShiftOffer.TerminalReason.EXPIRED) and \
+                (today - event_date).days < AUTO_NO_REPLY_COOLDOWN_DAYS:
+            no_reply.add(family_id)
+
+    def pick(family_id, relax):
+        if family_id in pending:
+            return "pending_invite_any_source"
+        if family_id in upcoming:
+            return "upcoming_signup"
+        if family_id in decline:
+            return "decline_cooldown"
+        if family_id in no_reply:
+            return "no_reply_cooldown"
+        if not relax and family_id in recent:
+            return "recent_service"
+        if not relax and family_id in frequency:
+            return "auto_frequency_cap"
+        return ""
+
+    return {family_id: (pick(family_id, False), pick(family_id, True))
+            for family_id in family_ids}
+
 
 def invite_ineligibility_reason(shift, family, auto=False, today=None,
-                                override_terminal=False):
+                                override_terminal=False,
+                                urgency_relax=False, _guard_reasons=None):
     """Why `family` cannot be invited to this Signup, or "" if it can.
 
     Shared by organizer invites, auto top-up and organizer
     suggestions so terminal invites are excluded everywhere.
-    WhatsApp opt-out is NOT ineligibility: the invite still lands
-    via push/Home/inbox, only the WhatsApp channel is skipped.
+    Anti-nagging guards apply only when auto=True (organizer
+    invites stay unrestricted); urgency_relax drops only the
+    recent-service/frequency guards for a <=7-day Signup whose
+    strict pool cannot fill the pending target. WhatsApp opt-out
+    is NOT ineligibility: the invite still lands via
+    push/Home/inbox, only the WhatsApp channel is skipped.
     """
     from apps.programs.access import family_blocked
     from apps.programs.models import ProgramMembership
@@ -1717,12 +1891,16 @@ def invite_ineligibility_reason(shift, family, auto=False, today=None,
             return "program_auto_scheduling_off"
         if not is_auto_scheduling_enabled(program, family):
             return "auto_scheduling_off"
-        # One pending auto invite per family at a time (spam guard).
-        if ShiftOffer.objects.filter(
-                family=family, source=ShiftOffer.Source.AUTO,
-                status=ShiftOffer.Status.OFFERED,
-                shift__date__gte=today).exists():
-            return "already_pending_auto_invite"
+        # Anti-nagging guards (pending any source, upcoming,
+        # cooldowns, recent service, frequency cap).
+        guards = _guard_reasons
+        if guards is None:
+            guards = _auto_guard_reasons(primary, [family.id], today)
+        strict_reason, urgency_reason = guards.get(
+            family.id, ("", ""))
+        guard_reason = urgency_reason if urgency_relax else strict_reason
+        if guard_reason:
+            return guard_reason
     # Reachable channel: WhatsApp allowed, or a login for
     # push/Home/inbox when WhatsApp is opted out/unknown. A
     # phone-only family WhatsApp cannot reach is never invited
@@ -1782,11 +1960,14 @@ def test_family_ids(families):
                         for p in phones[fam.id]))}
 
 
-def invite_candidates(shift, auto=False, today=None):
-    """Eligible families for this Signup, stale-first (never served
-    first, then days since last Signup descending). Each row:
-    {family, days_since_last_signup, never_served,
-    services_last_12m, last_served, auto_on}.
+def invite_candidates(shift, auto=False, today=None,
+                      urgency_relax=False):
+    """Eligible families for this Signup, inactive-tier first.
+    Each row: {family, days_since_last_signup, never_served,
+    inactive_tier, services_last_12m, last_served, auto_on,
+    urgency_relaxed}. With urgency_relax (auto only), families
+    blocked solely by recent-service/frequency are included and
+    flagged urgency_relaxed.
 
     Test/fictional families (is_demo, or only fictional 555
     numbers) never appear here, so suggestions, next auto
@@ -1796,26 +1977,52 @@ def invite_candidates(shift, auto=False, today=None):
     from apps.communications.optin import is_auto_scheduling_enabled
 
     primary = primary_of(shift)
+    today = today or timezone.localdate()
     ranked = rank_families(shelter=primary.shelter, today=today)
     test_ids = test_family_ids([row["family"] for row in ranked])
+    guards = (_auto_guard_reasons(
+        primary, [row["family"].id for row in ranked], today)
+        if auto else None)
     out = []
     for row in ranked:
         fam = row["family"]
         if fam.id in test_ids:
             continue
-        if invite_ineligibility_reason(primary, fam, auto=auto,
-                                       today=today):
+        if invite_ineligibility_reason(
+                primary, fam, auto=auto, today=today,
+                urgency_relax=urgency_relax, _guard_reasons=guards):
             continue
+        strict_reason = guards.get(fam.id, ("", ""))[0] if guards else ""
         out.append({
             "family": fam,
             "days_since_last_signup": row["days_since_last_signup"],
             "never_served": row["never_served"],
+            "inactive_tier": row["inactive_tier"],
             "services_last_12m": row["services_last_12m"],
             "last_served": row["last_served"],
             "auto_on": is_auto_scheduling_enabled(
                 primary.shelter.program, fam),
+            "urgency_relaxed": bool(
+                urgency_relax
+                and strict_reason in AUTO_URGENCY_RELAXABLE_REASONS),
         })
     return out
+
+
+def _auto_candidates(primary, today, need):
+    """Strict auto candidates, plus the urgency-relaxed second
+    pass when the Signup is <=7 days away and the strict pool
+    cannot fill `need` pending slots. Relaxed families keep
+    inactive-first order after every strict candidate."""
+    candidates = invite_candidates(primary, auto=True, today=today)
+    if len(candidates) >= need or \
+            not 0 <= (primary.date - today).days <= AUTO_URGENCY_DAYS:
+        return candidates
+    strict_ids = {c["family"].id for c in candidates}
+    relaxed = [c for c in invite_candidates(
+        primary, auto=True, today=today, urgency_relax=True)
+        if c["family"].id not in strict_ids]
+    return candidates + relaxed
 
 
 def send_invite_notification(offer, reminder=False):
@@ -1872,15 +2079,21 @@ def send_invite_notification(offer, reminder=False):
 
 def invite_families(shift, families, source, invited_by=None,
                     role=ShiftOffer.Role.COOK_DELIVERY, today=None,
-                    override_terminal=False):
+                    override_terminal=False,
+                    urgency_relax_family_ids=()):
     """Create + send invites for eligible families only.
-    Returns (created_offers, skipped[{family_id, reason}])."""
+    Returns (created_offers, skipped[{family_id, reason}]).
+    urgency_relax_family_ids are auto families admitted by the
+    <=7-day escape; each such invite is stamped in the Signup
+    notes so the relax is auditable in invite history review."""
     primary = primary_of(shift)
+    relax_ids = set(urgency_relax_family_ids or ())
     created, skipped = [], []
     for family in families:
         reason = invite_ineligibility_reason(
             primary, family,
             auto=(source == ShiftOffer.Source.AUTO), today=today,
+            urgency_relax=family.id in relax_ids,
             override_terminal=bool(
                 override_terminal
                 and source == ShiftOffer.Source.ORGANIZER))
@@ -1901,6 +2114,16 @@ def invite_families(shift, families, source, invited_by=None,
             continue
         created.append(offer)
         send_invite_notification(offer)
+    relaxed_created = [o for o in created if o.family_id in relax_ids]
+    if relaxed_created:
+        for offer in relaxed_created:
+            _append_note(
+                primary, "urgency_relax",
+                f"Auto invite to {offer.family.name} relaxed "
+                "recent-service/frequency guard: Signup within "
+                f"{AUTO_URGENCY_DAYS} days and strict pool could "
+                "not fill the pending target.", None)
+        primary.save(update_fields=["notes", "updated_at"])
     if created and primary.status == Shift.Status.OPEN:
         primary.status = Shift.Status.OFFERED
         primary.save(update_fields=["status", "updated_at"])
@@ -1951,8 +2174,10 @@ def remind_pending_invites(shift, now=None):
 def top_up_auto_invites(shift, today=None, dry_run=False):
     """Shelter-driven auto: top pending invites up to 3 on a future
     Signup while host OR delivery is open, from auto-ON
-    stale-first families. Both open = Any-role invites; host
-    filled = Delivery-intent; delivery filled = Host-intent.
+    inactive-first families passing the anti-nagging guards
+    (urgency relax at <=7 days only when the strict pool is
+    short). Both open = Any-role invites; host filled =
+    Delivery-intent; delivery filled = Host-intent.
     Returns (created_offers, skipped_reasons_counter_dict)."""
     primary = primary_of(shift)
     today = today or timezone.localdate()
@@ -1968,14 +2193,22 @@ def top_up_auto_invites(shift, today=None, dry_run=False):
     need = AUTO_PENDING_TARGET - pending_invite_count(primary)
     if need <= 0:
         return [], skipped
-    candidates = invite_candidates(primary, auto=True, today=today)
+    candidates = _auto_candidates(primary, today, need)
     if dry_run:
         return [], {"would_offer": min(need, len(candidates))}
+    chosen = candidates[:need]
     created, skipped_rows = invite_families(
-        primary, [c["family"] for c in candidates[:need]],
-        source=ShiftOffer.Source.AUTO, today=today, role=invite_role)
+        primary, [c["family"] for c in chosen],
+        source=ShiftOffer.Source.AUTO, today=today, role=invite_role,
+        urgency_relax_family_ids=[
+            c["family"].id for c in chosen if c["urgency_relaxed"]])
     for row in skipped_rows:
         skipped[row["reason"]] = skipped.get(row["reason"], 0) + 1
+    relaxed = sum(1 for o in created
+                  if o.family_id in {c["family"].id for c in chosen
+                                     if c["urgency_relaxed"]})
+    if relaxed:
+        skipped["urgency_relaxed"] = relaxed
     return created, skipped
 
 
@@ -4748,6 +4981,169 @@ def auto_cancel_past_unfilled(today=None, dry_run=False):
                 logger.exception("auto-cancel flag failed")
     return {"cancelled": cancelled, "flagged": flagged}
 
+def shelter_cluster(shelter):
+    """The shelter cluster around `shelter`: active shelters in
+    the program connected by direct 10-mile nearby links
+    (connected component, name order). Shortfall alerts batch by
+    cluster, not per shelter, so nearby shelters short on the
+    same date produce one organizer message. A shelter without
+    coordinates is its own cluster."""
+    from apps.shelters.nearby import nearby_shelters
+
+    seen, stack = {}, [shelter]
+    while stack:
+        current = stack.pop()
+        if current.id in seen:
+            continue
+        seen[current.id] = current
+        for neighbor in nearby_shelters(current):
+            if neighbor.id not in seen:
+                stack.append(neighbor)
+    return sorted(seen.values(), key=lambda s: s.name)
+
+
+def _shortfall_threshold(days_until):
+    """Alert threshold for a Signup this many days out, or None.
+    A Signup first seen inside a threshold alerts at that
+    threshold; dedupe keeps it to once per threshold."""
+    for threshold in sorted(AUTO_SHORTFALL_THRESHOLDS):
+        if days_until <= threshold:
+            return threshold
+    return None
+
+
+_SHORTFALL_REASON_LABELS = {
+    "auto_scheduling_off": "auto off",
+    "shelter_mismatch": "not mapped to cluster",
+    "upcoming_signup": "upcoming Signup",
+    "recent_service": "served recently",
+    "pending_invite_any_source": "pending invite",
+    "auto_frequency_cap": "auto invite in last 30 days",
+    "decline_cooldown": "decline cooldown",
+    "no_reply_cooldown": "no-reply cooldown",
+    "terminal_invite": "already declined/expired here",
+    "already_invited_or_team": "already invited/team here",
+    "accepted_same_date": "accepted same date",
+    "test_family": "test family",
+    "invited_now": "invited in this run",
+    "eligible_left": "eligible left",
+}
+# When a family is blocked for different reasons on different
+# Signups in the cluster, count it once under the first reason in
+# this order (most actionable / trust guard first).
+_SHORTFALL_REASON_PRIORITY = (
+    "pending_invite_any_source", "upcoming_signup",
+    "decline_cooldown", "no_reply_cooldown", "recent_service",
+    "auto_frequency_cap", "terminal_invite",
+    "already_invited_or_team", "accepted_same_date",
+    "auto_scheduling_off", "shelter_mismatch")
+
+
+def _cluster_shortfall_reason_counts(signups, today, invited_ids):
+    """{reason: count} over the program family pool for a cluster
+    shortfall, each family counted once. Families invited in this
+    run count as invited_now (they were eligible); eligible_left
+    is families still invitable to some Signup in the cluster
+    (0 when the pool is truly exhausted). Counts only, no names."""
+    first = signups[0]
+    ranked = rank_families(shelter=first.shelter, today=today)
+    test_ids = test_family_ids([row["family"] for row in ranked])
+    counts = {}
+    for row in ranked:
+        fam = row["family"]
+        if fam.id in test_ids:
+            reason = "test_family"
+        elif fam.id in invited_ids:
+            reason = "invited_now"
+        else:
+            reasons = []
+            for signup in signups:
+                relax = (signup.date - today).days <= AUTO_URGENCY_DAYS
+                reasons.append(invite_ineligibility_reason(
+                    signup, fam, auto=True, today=today,
+                    urgency_relax=relax))
+            if "" in reasons:
+                reason = "eligible_left"
+            else:
+                reason = next(
+                    (r for r in _SHORTFALL_REASON_PRIORITY
+                     if r in reasons), reasons[0])
+        counts[reason] = counts.get(reason, 0) + 1
+    return counts
+
+
+def _send_cluster_shortfall_alerts(shortfalls, today):
+    """One organizer alert per shelter cluster + date + threshold
+    for Signups still below the pending target with the pool
+    exhausted. `shortfalls` rows: {shift, intent, pending,
+    invited_ids}. Dedupe prefix makes repeats across daily runs
+    a no-op; a new threshold (T-21 -> T-7 -> T-2) alerts again.
+    Returns alerts sent (organizer notifications)."""
+    groups = {}
+    for row in shortfalls:
+        shift = row["shift"]
+        cluster = shelter_cluster(shift.shelter)
+        cluster_key = str(min(s.id for s in cluster))
+        threshold = _shortfall_threshold((shift.date - today).days)
+        if threshold is None:
+            continue
+        key = (shift.shelter.program_id, cluster_key,
+               shift.date, threshold)
+        group = groups.setdefault(key, {
+            "cluster": cluster, "threshold": threshold,
+            "rows": [], "invited_ids": set()})
+        group["rows"].append(row)
+        group["invited_ids"].update(row["invited_ids"])
+    sent = 0
+    for (_program_id, cluster_key, date, threshold), group in \
+            sorted(groups.items(), key=lambda item: item[0][2]):
+        rows = sorted(group["rows"],
+                      key=lambda r: r["shift"].shelter.name)
+        signups = [r["shift"] for r in rows]
+        counts = _cluster_shortfall_reason_counts(
+            signups, today, group["invited_ids"])
+        if counts.get("eligible_left"):
+            continue  # pool not exhausted; auto can still fill
+        cluster_names = ", ".join(s.name for s in group["cluster"])
+        lines = []
+        for row in rows:
+            shift = row["shift"]
+            ended = ShiftOffer.objects.filter(
+                shift__in=grouped_shifts(shift),
+                status__in=[ShiftOffer.Status.DECLINED,
+                            ShiftOffer.Status.EXPIRED]).count()
+            lines.append(
+                f"{shift.shelter.name} {shift.date:%b %d}: "
+                f"{row['intent']} open, {row['pending']}/"
+                f"{AUTO_PENDING_TARGET} pending, {ended} "
+                "declined/expired")
+        reason_text = ", ".join(
+            f"{_SHORTFALL_REASON_LABELS.get(reason, reason)} {count}"
+            for reason, count in sorted(
+                counts.items(), key=lambda item: -item[1]))
+        body = (
+            f"Auto-scheduling shortfall (T-{threshold} days) for "
+            f"the {cluster_names} cluster: " + "; ".join(lines)
+            + ". No eligible auto families left. Pool: "
+            + reason_text
+            + ". Please invite families manually, ask families to "
+            "enable auto-scheduling, or share the Signup link.")
+        first = signups[0]
+        try:
+            sent += notify_organizers(
+                first.shelter.program, body,
+                shelters=group["cluster"],
+                reference_type="auto_shortfall",
+                reference_id=first.id,
+                dedupe_prefix=(
+                    f"auto_shortfall:{first.shelter.program_id}:"
+                    f"{cluster_key}:{date.isoformat()}:{threshold}"),
+                shift=first, section="invite")
+        except Exception:
+            logger.exception("auto shortfall alert failed")
+    return sent
+
+
 def run_daily_auto_scheduling(today=None, dry_run=False):
     """One daily cron pass, shelter-driven (Phase 2).
 
@@ -4758,15 +5154,19 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
     4. For every future Signup with host or delivery open in a
        program whose kill switch is on, top pending invites up
        to 3 (Any / Host-intent / Delivery-intent) from auto-ON
-       families sorted by days since last Signup (never first),
-       one pending auto invite per family, never re-inviting a
-       family to a Signup it declined/skipped/expired on.
+       inactive-first families passing the anti-nagging guards,
+       never re-inviting a family to a Signup it
+       declined/skipped/expired on.
+    5. Signups within 21 days still below 3 pending with the
+       pool exhausted feed one organizer shortfall alert per
+       shelter cluster + date at T-21/T-7/T-2 (deduped).
     Returns a counts/reasons report (no names/phones, safe to log).
     """
     today = today or timezone.localdate()
     report = {"expired": 0, "reminded": 0, "scanned": 0,
               "offered": 0, "skipped": {}, "dry_run": dry_run,
-              "auto_cancelled": 0, "auto_cancel_flagged": 0}
+              "auto_cancelled": 0, "auto_cancel_flagged": 0,
+              "shortfalls": 0, "shortfall_alerts": 0}
 
     def skip(reason, count=1):
         report["skipped"][reason] = \
@@ -4790,8 +5190,10 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
         shelter__program__is_active=True)
         .select_related("shelter", "shelter__program")
         .order_by("date", "shelter__name"))
+    shortfalls = []
     for shift in signups:
-        if auto_invite_intent(shift)[0] is None:
+        intent = auto_invite_intent(shift)[0]
+        if intent is None:
             continue
         if pending_invite_count(shift) >= AUTO_PENDING_TARGET:
             continue
@@ -4803,4 +5205,22 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
             skip(reason, count)
         if dry_run and skipped.get("would_offer"):
             report["offered"] += 0  # would_offer counted in skipped
+        # Shortfall: still below target after top-up and inside
+        # the first alert threshold. Pool-exhausted is verified
+        # when the cluster alert computes reason counts
+        # (eligible_left must be 0).
+        pending = pending_invite_count(shift)
+        if dry_run:
+            pending += skipped.get("would_offer", 0)
+        if pending < AUTO_PENDING_TARGET and \
+                _shortfall_threshold((shift.date - today).days) \
+                is not None:
+            shortfalls.append({
+                "shift": shift, "intent": intent,
+                "pending": pending,
+                "invited_ids": {o.family_id for o in created}})
+    report["shortfalls"] = len(shortfalls)
+    if shortfalls and not dry_run:
+        report["shortfall_alerts"] = _send_cluster_shortfall_alerts(
+            shortfalls, today)
     return report
