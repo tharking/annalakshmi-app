@@ -27,6 +27,7 @@ import type {
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, SharedInviteLink, HealthUsage,
   FeedComment, FeedEvent, FeedPage, FeedPerson,
+  FamilyDetail, ShelterDetail,
 } from './types';
 import type {
   CreateFamilyGroupBody, FamilyInvite, OnboardingContextBody,
@@ -299,6 +300,25 @@ export const api = {
     + `${approve ? 'approve' : 'decline'}/`,
     { method: 'POST', body: { mark_minor: markMinor } }),
   myFamily: () => request<Family>('families/me/'),
+  /** One Family details landing, server-gated by viewer
+   * (self / organizer / other volunteer public view). */
+  familyDetail: (familyId: Id, programSlug?: string) =>
+    request<FamilyDetail>(
+      `families/${enc(String(familyId))}/detail/${qs({
+        program: programSlug })}`),
+  updateFamilyDetail: (familyId: Id, body: {
+    name?: string; home_address?: string; home_zip?: string;
+    zelle_handle?: string; venmo_handle?: string;
+    paypal_handle?: string; payment_display_name?: string;
+    program_slug?: string;
+  }) => request<FamilyDetail>(
+    `families/${enc(String(familyId))}/detail/`,
+    { method: 'PATCH', body }),
+  /** One Shelter details landing, server-gated (contact is
+   * Signup-team + organizer only; issues organizer only). */
+  shelterDetail: (shelterId: Id) =>
+    request<ShelterDetail>(
+      `shelters/${enc(String(shelterId))}/detail/`),
   updateMyFamily: (body: Partial<Family>) => request<Family>('families/me/', { method: 'PATCH', body }),
   addMember: (body: FamilyMember) => request<FamilyMember>('families/me/members/', { method: 'POST', body }),
   updateMember: (memberId: Id, body: Partial<FamilyMember>) =>

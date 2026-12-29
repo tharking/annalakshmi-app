@@ -24,6 +24,12 @@ from apps.communications.notification_views import (
 )
 from apps.communications.views import WhatsAppWebhookView
 from apps.core import views as web
+from apps.core.detail_views import (
+    FamilyDetailView as FamilyDetailLandingView,
+)
+from apps.core.detail_views import (
+    ShelterDetailView as ShelterDetailLandingView,
+)
 from apps.core.admin_views import (
     CleanupNamesView,
     CleanupOrphanFamiliesView,
@@ -446,6 +452,8 @@ api = [
          name="onboarding-invite-landing"),
     path("families/me/invites/", FamilyInviteCreateView.as_view(),
          name="family-invite-create"),
+    path("families/<uuid:family_id>/detail/",
+         FamilyDetailLandingView.as_view(), name="family-detail"),
     path("families/me/", MyFamilyView.as_view(), name="family-me"),
     path("families/me/members/", FamilyMemberListCreateView.as_view(), name="member-create"),
     path("families/me/members/<uuid:member_id>/", FamilyMemberDetailView.as_view(),
@@ -456,6 +464,8 @@ api = [
          MemberConsentView.as_view(), name="member-consents"),
     path("shelters/", ShelterListCreateView.as_view(), name="shelter-list"),
     path("shelters/<uuid:shelter_id>/", ShelterDetailView.as_view(), name="shelter-detail"),
+    path("shelters/<uuid:shelter_id>/detail/",
+         ShelterDetailLandingView.as_view(), name="shelter-detail-landing"),
     path("shelters/<uuid:shelter_id>/volunteers/",
          ShelterVolunteersView.as_view(), name="shelter-volunteers"),
     path("shelters/<uuid:shelter_id>/volunteers/<uuid:family_id>/",

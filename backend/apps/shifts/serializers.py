@@ -294,6 +294,7 @@ class ShiftSerializer(serializers.ModelSerializer):
             "pickup": {
                 "label": "Host family's place",
                 "host_family": cook.name if cook else None,
+                "host_family_id": str(cook.id) if cook else None,
                 "address": pickup_address or None,
                 "time": (primary.start_time.isoformat()
                          if primary.start_time else None),
@@ -408,7 +409,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                 avatar = adult_avatar_url(
                     getattr(member, "user", None))
                 adults.append({"name": name, "avatar_url": avatar,
-                               "role": role,
+                               "role": role, "family_id": str(fam.id),
                                "family_name": display_name(fam.name)})
             if adults:
                 people.extend(adults)
@@ -419,7 +420,8 @@ class ShiftSerializer(serializers.ModelSerializer):
                 people.append({
                     "name": display_name(fam.name),
                     "avatar_url": family_avatar_url(fam),
-                    "role": role, "family_name": display_name(fam.name)})
+                    "role": role, "family_id": str(fam.id),
+                    "family_name": display_name(fam.name)})
         cache[primary.pk] = people
         return people
 

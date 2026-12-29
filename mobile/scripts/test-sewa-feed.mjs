@@ -119,7 +119,7 @@ for (const needle of [
   'Needs attention', 'On track', 'Closed',
   'Address missing — Add address',
   "'SignupDetail'", "section: 'invites'", "'RecognitionQueue'",
-  'Add a shelter', 'isSupervisor', "'ShelterManage'",
+  'Add a shelter', 'isSupervisor', "'ShelterDetail'",
   'No organizer yet — Add organizer',
 ]) assert.ok(issues.includes(needle), `issues missing ${needle}`);
 

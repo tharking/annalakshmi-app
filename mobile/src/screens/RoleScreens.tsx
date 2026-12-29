@@ -1274,16 +1274,16 @@ export function VolunteersScreen({ route }: {
               <Card key={String(m.id)}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Edit ${displayName(memberName(m))} profile`}
+                  accessibilityLabel={`Open ${displayName(memberName(m))} family details`}
                   onPress={() => fid && navigation.navigate(
-                    'VolunteerDetail', { familyId: fid })}>
+                    'FamilyDetail', { familyId: fid })}>
                   <View style={{ flexDirection: 'row',
                     alignItems: 'center', gap: 8 }}>
                     <FamilyAvatar
                       name={displayName(memberName(m))}
                       avatarUrl={m.family?.avatar_url} size={36} />
                     <Text style={typography.body}>
-                      {displayName(memberName(m))} — Edit ›
+                      {displayName(memberName(m))} ›
                     </Text>
                   </View>
                   {(m.member_names ?? []).length ? (
@@ -1320,7 +1320,7 @@ export function VolunteersScreen({ route }: {
                   <Button title="Review & turn on auto-scheduling"
                     variant="secondary"
                     onPress={() => navigation.navigate(
-                      'VolunteerDetail', { familyId: fid })} />
+                      'FamilyDetail', { familyId: fid, section: 'auto' })} />
                 ) : null}
                 {isSupervisor && fid
                   && (showFilters.includes('possible_duplicates')

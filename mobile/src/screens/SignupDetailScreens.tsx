@@ -9,6 +9,7 @@ import {
   RoleTiles, Screen, TextField, TextLink,
 } from '../components/ui';
 import { FamilyAvatar } from '../components/ProfilePicture';
+import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -70,14 +71,21 @@ function Header({ s }: { s: Shift }) {
         {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
         {total ? ` · ${total} meals${linked.length ? ' total' : ''}` : ''}
       </Text>
-      <Text style={typography.title}>{names.join(' + ')}</Text>
+      <ShelterLink shelterId={s.shelter?.id}
+        name={names.join(' + ')} textStyle={typography.title} />
+      {linked.length ? linked.map((g) => (
+        <ShelterLink key={String(g.shelter_id ?? g.name)}
+          shelterId={g.shelter_id} name={g.name}
+          subtitle={`${g.meals_needed} meals`} />
+      )) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Chip label={stageLabel(s)} />
         {s.is_team_member ? <Chip label="Your family is on this Signup" /> : null}
       </View>
       <RoleTiles
         cook={{
-          label: 'Host', emptyLabel: 'Needs host',
+          label: 'Host', familyId: s.cook_family?.id,
+          emptyLabel: 'Needs host',
           name: s.cook_family
             ? displayName(s.cook_family.name, 'host family') : undefined,
           avatar: s.cook_family ? (
@@ -87,7 +95,8 @@ function Header({ s }: { s: Shift }) {
           ) : undefined,
         }}
         delivery={{
-          label: 'Delivery', emptyLabel: 'Needs delivery',
+          label: 'Delivery', familyId: s.delivery_family?.id,
+          emptyLabel: 'Needs delivery',
           name: s.delivery_family
             ? displayName(s.delivery_family.name, 'delivery family')
             : undefined,
@@ -360,16 +369,12 @@ export function SignupPeopleScreen({ route }: {
         <Text style={typography.heading}>Contributing</Text>
         {(s.contributors ?? []).length ? (s.contributors ?? []).map(
           (person, i) => (
-            <View key={`${person.name}-${i}`}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <FamilyAvatar name={person.name}
-                avatarUrl={person.avatar_url} size={36} />
-              <Text style={typography.body}>
-                {person.name}
-                {person.role ? ` · ${person.role}` : ''}
-                {person.family_name ? ` · ${person.family_name}` : ''}
-              </Text>
-            </View>
+            <FamilyLink key={`${person.name}-${i}`}
+              familyId={person.family_id}
+              name={person.family_name ?? person.name}
+              avatarUrl={person.avatar_url} size={36}
+              subtitle={[person.name, person.role]
+                .filter(Boolean).join(' · ')} />
           )) : (
           <Text style={typography.small}>
             Nobody has signed up yet.
@@ -379,10 +384,13 @@ export function SignupPeopleScreen({ route }: {
       {linked.length ? (
         <Card>
           <Text style={typography.heading}>Grouped shelters</Text>
-          {[`${s.shelter?.name ?? 'Signup'} · ${s.meals_needed ?? 0} meals`,
-            ...linked.map((g) => `${g.name} · ${g.meals_needed} meals`),
-          ].map((line) => (
-            <Text key={line} style={typography.body}>{line}</Text>
+          <ShelterLink shelterId={s.shelter?.id}
+            name={s.shelter?.name ?? 'Signup'}
+            subtitle={`${s.meals_needed ?? 0} meals`} />
+          {linked.map((g) => (
+            <ShelterLink key={String(g.shelter_id ?? g.name)}
+              shelterId={g.shelter_id} name={g.name}
+              subtitle={`${g.meals_needed} meals`} />
           ))}
         </Card>
       ) : null}
@@ -423,6 +431,15 @@ export function SignupDeliveryScreen({ route }: {
           {details?.pickup.time
             ? ` · ${formatTime(details.pickup.time)}` : ''}
         </Text>
+        {details?.pickup.host_family_id || s.cook_family ? (
+          <FamilyLink
+            familyId={details?.pickup.host_family_id
+              ?? s.cook_family?.id}
+            name={details?.pickup.host_family
+              ?? s.cook_family?.name}
+            avatarUrl={s.cook_family?.avatar_url} size={36}
+            subtitle="Host family" />
+        ) : null}
         {details?.pickup.host_contact ? (
           <Text style={typography.small}>
             {details.pickup.host_contact.name} ·{' '}
@@ -439,9 +456,9 @@ export function SignupDeliveryScreen({ route }: {
           meals_needed: s.meals_needed ?? 0,
         }]).map((drop) => (
           <View key={drop.shelter_id || drop.name} style={{ gap: 2 }}>
-            <Text style={typography.body}>
-              {drop.name} · {drop.meals_needed} meals
-            </Text>
+            <ShelterLink shelterId={drop.shelter_id || undefined}
+              name={drop.name}
+              subtitle={`${drop.meals_needed} meals`} />
             {drop.address ? (
               <Text style={typography.small}>{drop.address}</Text>
             ) : null}

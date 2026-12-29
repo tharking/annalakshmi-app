@@ -16,6 +16,10 @@ export type VolunteerFilter = 'needs_name' | 'inactive'
 export type SignupSection = 'overview' | 'people' | 'menu'
   | 'supplies' | 'contributions' | 'invites' | 'delivery'
   | 'photos' | 'post';
+export type FamilySection = 'overview' | 'members' | 'details'
+  | 'shelters' | 'auto' | 'history' | 'invites' | 'notifications';
+export type ShelterSection = 'overview' | 'address' | 'signups'
+  | 'history' | 'rotation' | 'menus' | 'edit' | 'closure';
 export type SignupParams = {
   programSlug?: string; shelterId?: string; shelterSlug?: string;
 };
@@ -55,6 +59,19 @@ export type MainStackParamList = {
    * deep link opens that action subpage directly. */
   SignupDetail: { shiftId: Id; section?: SignupSection };
   SignupPeople: { shiftId: Id };
+  /** One Family details landing: summary rows to subpages.
+   * Every family bubble/name tap lands here; a section deep link
+   * (family/<id>?section=history) opens that subpage on top. */
+  FamilyDetail: { familyId: Id; section?: FamilySection;
+    programSlug?: string };
+  FamilySection: { familyId: Id; section: FamilySection;
+    programSlug?: string };
+  /** One Shelter details landing, same pattern
+   * (shelter/<id>?section=signups|menus|rotation...). */
+  ShelterDetail: { shelterId: Id; section?: ShelterSection;
+    shelterName?: string };
+  ShelterSection: { shelterId: Id; section: ShelterSection;
+    shelterName?: string };
   SignupDelivery: { shiftId: Id };
   SignupContributions: { shiftId: Id };
   Notifications: undefined;

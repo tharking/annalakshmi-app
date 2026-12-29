@@ -41,7 +41,7 @@ interface Issue {
  * on Home and at the bottom of Manage — the Home shelters tile,
  * the Manage shelters tile, and the Manage Shelters row all land
  * here. Every issue line goes to the exact screen/section where
- * that job is done; the card itself opens Manage shelter. */
+ * that job is done; the card itself opens Shelter details. */
 export function ShelterIssuesScreen() {
   const navigation = useNavigation<Nav>();
   const layout = useFeedLayout();
@@ -106,9 +106,9 @@ export function ShelterIssuesScreen() {
 
   const issuesFor = (row: ShelterRow): Issue[] => {
     const { shelter, sup, coord } = row;
-    const manage = (section?: 'Signups'
-      | 'volunteers' | 'menus' | 'closure') => () =>
-      navigation.navigate('ShelterManage', {
+    const manage = (section?: 'signups' | 'rotation'
+      | 'menus' | 'closure' | 'edit' | 'history') => () =>
+      navigation.navigate('ShelterDetail', {
         shelterId: shelter.id, shelterName: shelter.name,
         ...(section ? { section } : {}),
       });
@@ -123,15 +123,13 @@ export function ShelterIssuesScreen() {
       issues.push({
         key: 'coordinates',
         label: 'Add coordinates to auto-map nearby families',
-        onPress: () => navigation.navigate('ShelterEdit',
-          { shelterId: shelter.id }),
+onPress: manage('edit'),
       });
     }
     if (shelter.address_missing ?? !shelter.address?.trim()) {
       issues.push({
         key: 'address', label: 'Address missing — Add address',
-        onPress: () => navigation.navigate('ShelterEdit',
-          { shelterId: shelter.id }),
+onPress: manage('edit'),
       });
     }
     for (const attention of sup?.attention ?? []) {
@@ -145,7 +143,7 @@ export function ShelterIssuesScreen() {
         issues.push({
           key: 'no-signups',
           label: 'No upcoming Signups published — Add or generate Signups',
-          onPress: manage('Signups'),
+          onPress: manage('signups'),
         });
       } else {
         issues.push({
@@ -159,7 +157,7 @@ export function ShelterIssuesScreen() {
       issues.push({
         key: 'no-signups',
         label: 'No upcoming Signups published — Add or generate Signups',
-        onPress: manage('Signups'),
+        onPress: manage('signups'),
       });
     }
     const unfilled = Math.max(
@@ -277,8 +275,8 @@ export function ShelterIssuesScreen() {
           accessibilityLabel={`${shelter.name}. ${
             group === 'attention' ? 'Needs attention. '
               : group === 'closed' ? 'Closed. ' : 'On track. '
-          }Manage ${shelter.name}`}
-          onPress={() => navigation.navigate('ShelterManage', {
+          }Open ${shelter.name} shelter details`}
+          onPress={() => navigation.navigate('ShelterDetail', {
             shelterId: shelter.id, shelterName: shelter.name,
             ...(group === 'closed'
               ? { section: 'closure' as const } : {}),
@@ -320,8 +318,8 @@ export function ShelterIssuesScreen() {
               color={colors.purple} />
           </Pressable>
         ))}
-        <Button title={`Manage ${shelter.name}`} variant="secondary"
-          onPress={() => navigation.navigate('ShelterManage', {
+        <Button title={`Open ${shelter.name}`} variant="secondary"
+          onPress={() => navigation.navigate('ShelterDetail', {
             shelterId: shelter.id, shelterName: shelter.name,
             ...(group === 'closed'
               ? { section: 'closure' as const } : {}),

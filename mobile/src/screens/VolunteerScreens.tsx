@@ -13,6 +13,7 @@ import {
   Notice, Screen, TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import { FamilyAvatar } from '../components/ProfilePicture';
+import { ShelterLink } from '../components/EntityLinks';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
   mappedShelterNamesOf,
@@ -254,11 +255,11 @@ export function MySheltersScreen() {
             const isJoined = Boolean(mapping?.joined ?? mapping?.is_active);
             return (
               <Card key={String(s.id)}>
-                <Text style={typography.heading}>{s.name}</Text>
-                <Text style={typography.small}>
-                  {[s.city, s.area].filter(Boolean).join(' · ')}
-                  {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-                </Text>
+                <ShelterLink shelterId={s.id} name={s.name}
+                  textStyle={typography.heading}
+                  subtitle={[s.city, s.area].filter(Boolean).join(' · ')
+                    + (s.meals_needed
+                      ? ` · ${s.meals_needed} meals` : '')} />
                 {isJoined ? <Chip label="Joined" selected /> : null}
                 {isJoined ? (
                   <Button title={`See Signups at ${s.name}`} variant="ghost"

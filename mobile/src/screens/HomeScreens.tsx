@@ -18,6 +18,7 @@ import { NotificationBell } from '../components/NotificationBell';
 import { SewaFeed, type SewaFeedHandle } from '../components/SewaFeed';
 import { OnboardingResumeCard } from './OnboardingWizardScreens';
 import { FamilyAvatar } from '../components/ProfilePicture';
+import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -277,10 +278,12 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             {shared ? 'Confirm your details' : 'Your pics are needed'}
           </Text>
           <Text style={typography.body}>
-            {formatDate(w.date)} · {w.shelter_name}
+            {formatDate(w.date)}
             {w.total_meals ? ` · ${w.total_meals} meals` : ''}
             {shared ? ` · ${shared}` : ' · no pics yet'}
           </Text>
+          <ShelterLink shelterId={w.shelter_id}
+            name={w.shelter_name} />
           <Text style={typography.small}>
             {shared
               ? 'Confirm who attended and the meal so we can make your thank-you post.'
@@ -356,6 +359,24 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               {next.menu?.length ? next.menu.join(', ')
                 : 'Menu not chosen yet — tap Menu below to choose.'}
             </Text>
+            <ShelterLink shelterId={next.shelter.id}
+              name={next.shelter.name}
+              textStyle={{ fontFamily: fonts.semibold,
+                color: '#FFFFFF', fontSize: layout.body }} />
+            {(next.linked_shifts ?? []).map((g) => (
+              <ShelterLink key={g.shelter_id} shelterId={g.shelter_id}
+                name={g.name}
+                textStyle={{ fontFamily: fonts.semibold,
+                  color: '#FFFFFF', fontSize: layout.body }} />
+            ))}
+            {next.host_family_name ? (
+              <FamilyLink familyId={next.host_family_id}
+                name={next.host_family_name}
+                avatarUrl={next.host_family_avatar_url} size={32}
+                subtitle="Host"
+                textStyle={{ fontFamily: fonts.semibold,
+                  color: '#FFFFFF', fontSize: layout.body }} />
+            ) : null}
             {openLabel(next.open_roles)
               ? <Chip label={openLabel(next.open_roles)} /> : null}
             {next.replacement_requested
@@ -448,16 +469,18 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                     { shiftId: x.shift_id, section: 'invites' })}
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
-                    <FamilyAvatar name={x.host_family_name ?? x.shelter.name}
-                      avatarUrl={x.host_family_avatar_url}
-                      size={Math.round(layout.buttonH * 0.72)} />
                     <View style={styles.flex}>
                       <Text style={typography.small}>{formatDate(x.date)}
                         {x.total_meals ? ` · ${x.total_meals} meals` : ''}</Text>
-                      <Text style={typography.bodyStrong}>
-                        {[x.shelter.name,
-                          ...(x.linked_shifts ?? []).map((g) => g.name)].join(' + ')}
-                      </Text>
+                      <ShelterLink shelterId={x.shelter.id}
+                        name={[x.shelter.name,
+                          ...(x.linked_shifts ?? []).map((g) => g.name)].join(' + ')} />
+                      {x.host_family_name ? (
+                        <FamilyLink familyId={x.host_family_id}
+                          name={x.host_family_name}
+                          avatarUrl={x.host_family_avatar_url}
+                          size={32} subtitle="Host" />
+                      ) : null}
                       {need ? <Text style={typography.small}>{need}</Text> : null}
                     </View>
                     <Chip label="Sign up" />
@@ -485,9 +508,15 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
       <SectionTitle>Your history</SectionTitle>
       <RelativeTiles layout={layout} tiles={[
         { value: vol.history.services_last_12m, label: 'Services (12 mo)',
-          onPress: () => navigation.navigate('MyHistory') },
+          onPress: () => (vol.family_id
+          ? navigation.navigate('FamilyDetail', {
+            familyId: vol.family_id, section: 'history' })
+          : navigation.navigate('MyHistory')) },
         { value: vol.history.meals_served, label: 'Meals credited',
-          onPress: () => navigation.navigate('MyHistory') },
+          onPress: () => (vol.family_id
+          ? navigation.navigate('FamilyDetail', {
+            familyId: vol.family_id, section: 'history' })
+          : navigation.navigate('MyHistory')) },
         { value: vol.history.pending_post_services ?? 0,
           label: 'Thank-you posts waiting' },
       ]} />
@@ -704,16 +733,26 @@ export function HomeScreen() {
                 </Text>
                 {needsFamilyName ? (
                   <Button title="Add your real family name"
-                    onPress={() => navigation.navigate('FamilyProfile')} />
+                    onPress={() => (user?.family_id
+                      ? navigation.navigate('FamilyDetail', {
+                        familyId: user.family_id, section: 'details' })
+                      : navigation.navigate('FamilyProfile'))} />
                 ) : !hasFamily || (family.data
                     && (family.data.members?.length ?? 0) <= 1) ? (
                   <Button title="Add your family"
-                    onPress={() => navigation.navigate('FamilyProfile')} />
+                    onPress={() => (user?.family_id
+                      ? navigation.navigate('FamilyDetail', {
+                        familyId: user.family_id, section: 'members' })
+                      : navigation.navigate('FamilyProfile'))} />
                 ) : null}
                 {user?.profile_setup_needed && hasFamily ? (
                   <Button title="Confirm profile and permissions"
                     variant="secondary"
-                    onPress={() => navigation.navigate('FamilyProfile')} />
+                    onPress={() => (user?.family_id
+                      ? navigation.navigate('FamilyDetail', {
+                        familyId: user.family_id,
+                        section: 'notifications' })
+                      : navigation.navigate('FamilyProfile'))} />
                 ) : null}
                 {!needsFamilyName ? (
                   <Button title="Not now" variant="ghost"

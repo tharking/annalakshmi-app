@@ -780,7 +780,7 @@ export interface Shift {
   /** Adult contributing people (host, delivery, contributors);
    * minors never included. Capped at 12; count is the true total. */
   contributors?: { name: string; avatar_url?: string | null;
-    role?: string; family_name?: string }[];
+    role?: string; family_id?: string; family_name?: string }[];
   contributor_count?: number;
   contributor_family_ids?: string[];
   /** Uploaded photo URLs (max 4); empty/absent = show no strip. */
@@ -792,6 +792,7 @@ export interface Shift {
 }
 export interface DeliveryDetails {
   pickup: { label: string; host_family?: string | null;
+    host_family_id?: string | null;
     address?: string | null;
     time?: string | null;
     host_contact?: { name: string; phone: string } | null };
@@ -831,6 +832,7 @@ export interface UnlinkShiftResult {
 export interface ShiftQueueItem extends Shift {
   queue_stage: 'ready_for_post' | 'waiting_for_pics';
   checklist?: WaitingChecklistItem[]; missing?: string[];
+  family_id?: string | null;
   family_name?: string | null; needs_family_name?: boolean;
   last_nudged_at?: string | null;
   caption?: string | null; photos?: string[];
@@ -938,7 +940,8 @@ export interface HomeShiftRef {
   status?: string;
   menu?: string[];
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
-  needs_menu?: boolean; host_family_name?: string | null;
+  needs_menu?: boolean; host_family_id?: string | null;
+  host_family_name?: string | null;
   host_family_avatar_url?: string | null;
   contributor_open?: boolean; contributor_count?: number;
   source?: string; expires_at?: string | null;
@@ -947,12 +950,14 @@ export interface HomeSignupPending {
   signups_needing_menu: number;
   signups_needing_photos: number;
   items: { title: string; date: string;
-    host_family_name?: string | null; shelter_name?: string | null;
+    host_family_id?: string | null;
+    host_family_name?: string | null; shelter_id?: string | null;
+    shelter_name?: string | null;
     shift_id: string;
     needs_menu: boolean; needs_photos: boolean }[];
 }
 export interface HomeVolunteer {
-  family_name: string; next_shift: HomeShiftRef | null;
+  family_id?: string; family_name: string; next_shift: HomeShiftRef | null;
   /** Auto-scheduling mode and mapped shelters for the family. */
   auto_scheduling?: AutoSchedulingInfo | null;
   pending_offers_count: number; pending_offers: HomeShiftRef[];
@@ -1007,6 +1012,7 @@ export interface WaitingChecklistItem {
 export interface HomeLifecycleItem {
   shift_id: string; date: string; shelter_name: string;
   shelter_id: string; family_name?: string | null;
+  family_id?: string | null;
   needs_family_name?: boolean; stage: string;
   checklist?: WaitingChecklistItem[]; missing?: string[];
   last_nudged_at?: string | null;
@@ -1092,7 +1098,8 @@ export interface HomeSummary {
       facebook_enabled: boolean; facebook_handle?: string;
       instagram_enabled: boolean; instagram_handle?: string;
       posting_mode: string };
-    recent_service: { date: string; shelter_name?: string | null;
+    recent_service: { date: string; shelter_id?: string | null;
+      shelter_name?: string | null; family_id?: string;
       family_name: string; kind: string; meals_served: number }[];
   } | null;
 }
@@ -1269,11 +1276,12 @@ export interface HealthUsage {
 
 // --- Sewa Feed (GET programs/{slug}/feed/ …)
 export interface FeedActor {
-  family_name: string;
+  family_id?: string | null; family_name: string;
   avatar_url?: string | null;
 }
 export interface FeedPerson {
   name?: string | null;
+  family_id?: string | null;
   family_name?: string | null;
   avatar_url?: string | null;
 }
@@ -1295,7 +1303,9 @@ export interface FeedEvent {
   signup: {
     shift_id: Id;
     date: string;
+    shelter_id?: string | null;
     shelter_name: string;
+    linked_shelters?: { id: string; name: string }[];
     linked_shelter_names?: string[];
     total_meals?: number | null;
   } | null;
@@ -1313,4 +1323,115 @@ export interface FeedEvent {
 export interface FeedPage<T> {
   results: T[];
   next_cursor: string | null;
+}
+
+/* --- Family + Shelter detail landings (Dec 28 2026) ---
+ * Server-gated payloads: keys the viewer may not see are absent,
+ * never nulled-and-hidden in the UI. */
+export interface ShelterRef {
+  id: string; name: string; city?: string; area?: string;
+  meals_needed?: number; is_active?: boolean;
+}
+export interface FamilyRef {
+  id: string; name: string; avatar_url?: string | null;
+}
+export interface DetailSignupRow {
+  offer_id?: string; shift_id: string; date: string;
+  start_time?: string | null; shelter?: ShelterRef | null;
+  role?: string; role_label?: string; status?: string;
+  meals_needed?: number; lifecycle_stage?: string;
+  lifecycle_label?: string;
+  host_family?: FamilyRef | null;
+  delivery_family?: FamilyRef | null;
+  contributor_count?: number; needs?: string[];
+  source?: string; reminders_sent?: number;
+  expires_at?: string | null; offered_at?: string | null;
+}
+export interface DetailPhoto {
+  id: string; url: string; caption?: string;
+  shift_id?: string | null; date?: string | null;
+}
+export interface FamilyDetailMember {
+  id?: string; name: string; relationship?: string; phone?: string;
+  phone_verified?: boolean; is_primary?: boolean; is_minor?: boolean;
+  is_minor_override?: boolean | null; has_login?: boolean;
+  avatar_url?: string | null;
+}
+export interface FamilyDetail {
+  family_id: string; name: string; avatar_url?: string | null;
+  viewer: 'self' | 'organizer' | 'volunteer';
+  program?: { id: string; slug: string; name: string;
+    brand_name?: string } | null;
+  membership_status?: string | null; is_active?: boolean;
+  since?: string | null;
+  stats: { signups: number; upcoming: number;
+    meals_credited: number; services: number };
+  members: FamilyDetailMember[];
+  shelters: { id: string; shelter: ShelterRef; joined: boolean;
+    eligible: boolean; source?: string }[];
+  history: {
+    upcoming: DetailSignupRow[]; past: DetailSignupRow[];
+    service_records: { id: string; date: string;
+      shelter?: ShelterRef | null; shift_id?: string | null;
+      meals_served: number; kind?: string }[];
+    photos: DetailPhoto[];
+    totals: { upcoming: number; past: number;
+      meals_credited: number; services: number };
+  };
+  permissions: {
+    can_edit_members: boolean; can_edit_details: boolean;
+    can_edit_shelters: boolean; can_edit_auto: boolean;
+    can_edit_invites: boolean; can_merge_remove_delete: boolean;
+    can_view_notifications_privacy: boolean;
+  };
+  /** Self + organizer only; absent for other volunteers. */
+  details?: {
+    name: string; home_address: string; home_zip: string;
+    zelle_handle: string; venmo_handle: string;
+    paypal_handle: string; payment_display_name: string;
+  };
+  auto_scheduling?: (AutoSchedulingInfo & {
+    pending_invites?: number }) | null;
+  invites?: {
+    signups: DetailSignupRow[];
+    family_invites: { id: string; invited_name: string;
+      expires_at: string; expired: boolean }[];
+    pending_count: number;
+  };
+  /** Own family only; absent for organizers and everyone else. */
+  notifications_privacy?: {
+    member_id?: string | null;
+    consents: Record<string, boolean>;
+    whatsapp_enabled?: boolean | null;
+    push_enabled: boolean;
+  };
+}
+export interface ShelterDetail {
+  shelter_id: string; name: string; city?: string; area?: string;
+  meals_needed?: number; is_active?: boolean;
+  status_label: string;
+  program: { id: string; slug: string; name: string;
+    brand_name?: string };
+  next_service?: DetailSignupRow | null;
+  address: string; notes: string;
+  address_missing?: boolean; coordinates_missing?: boolean;
+  upcoming: DetailSignupRow[]; past: DetailSignupRow[];
+  photos: DetailPhoto[];
+  rotation: (FamilyRef & { mapping_id: string; eligible: boolean;
+    is_own_family?: boolean; primary_phone?: string })[];
+  menus: { id: string; menu_item_id: string; name: string;
+    category?: string; description?: string; serves?: number;
+    notes?: string }[];
+  joined: boolean;
+  viewer: 'organizer' | 'team' | 'volunteer';
+  permissions: {
+    can_edit: boolean; can_manage_signups: boolean;
+    can_manage_rotation: boolean; can_manage_menus: boolean;
+    can_close_reopen: boolean; can_join_leave: boolean;
+  };
+  /** Organizers of this shelter only. */
+  issues?: { key: string; label: string; section: string;
+    shift_id?: string }[];
+  /** Signup team for this shelter + its organizers only. */
+  contact?: { name: string; phone: string };
 }

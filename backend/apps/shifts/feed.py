@@ -727,6 +727,7 @@ def can_delete_event(event, ctx, host_family_id=_HOST_UNSET):
 def _person_payload(user, family, fallback=""):
     name = family_display(family) if family else fallback
     return {"name": name, "family_name": family_display(family),
+            "family_id": str(family.id) if family else None,
             "avatar_url": _avatar_url(user)}
 
 
@@ -772,7 +773,10 @@ def _signup_payload(event):
                       .order_by("shelter__name"))
     return {
         "shift_id": str(shift.id), "date": shift.date.isoformat(),
+        "shelter_id": str(shift.shelter_id),
         "shelter_name": shift.shelter.name,
+        "linked_shelters": [{"id": str(g.shelter_id),
+                             "name": g.shelter.name} for g in linked],
         "linked_shelter_names": [g.shelter.name for g in linked],
         "total_meals": shift.meals_needed
         + sum(g.meals_needed for g in linked),
@@ -845,6 +849,8 @@ def event_payload(event, ctx, heart_count=None, comment_count=None,
         "created_at": event.created_at.isoformat(),
         "last_activity_at": event.last_activity_at.isoformat(),
         "actor": {
+            "family_id": (str(event.actor_family_id)
+                          if event.actor_family_id else None),
             "family_name": actor_name,
             "avatar_url": _avatar_url(event.actor_user)
             or _family_avatar_url(event.actor_family),

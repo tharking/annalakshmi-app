@@ -99,7 +99,8 @@ def _shift_ref(shift, role=None, offer_id=None):
         "needs_menu": bool(host)
         and shift.menu_mode != "outside_app"
         and not shift.menu_items.all(),
-        "host_family_name": host.name if host else None,
+        "host_family_id": str(host.id) if host else None,
+                "host_family_name": host.name if host else None,
         "host_family_avatar_url": (
             family_avatar_url(host) if host else None),
     }
@@ -175,6 +176,7 @@ def _signup_pending(program, shelter_ids=None, today=None):
                 "shift_id": str(shift.id),
                 "title": f"{shift.shelter.name} Signup",
                 "date": shift.date.isoformat(),
+                "host_family_id": str(host.id) if host else None,
                 "host_family_name": host.name if host else None,
                 "shelter_name": shift.shelter.name,
                 "needs_menu": needs_menu,
@@ -216,6 +218,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
             "shelter_id": str(shift.shelter_id),
+            "family_id": str(cook.id) if cook else None,
             "family_name": cook.name if cook else None,
             "needs_family_name": _placeholder_family(shift),
             "stage": shift.lifecycle_stage,
@@ -228,7 +231,8 @@ def _lifecycle_items(program, shelter_ids=None):
             "total_meals": shift.meals_needed + sum(
                 g.meals_needed for g in shift.linked_shifts.all()),
             "linked_shifts": [
-                {"shift_id": str(g.id), "name": g.shelter.name,
+                {"shift_id": str(g.id), "shelter_id": str(g.shelter_id),
+                 "name": g.shelter.name,
                  "meals_needed": g.meals_needed}
                 for g in shift.linked_shifts.all()],
             "photo_count": shift.photos.count(),
@@ -261,6 +265,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
             "shelter_id": str(shift.shelter_id),
+            "family_id": str(cook.id) if cook else None,
             "family_name": cook.name if cook else None,
             "needs_family_name": _placeholder_family(shift),
             "stage": "waiting_for_pics",
@@ -392,7 +397,7 @@ def _volunteer_section(program, family, today):
     last_signup_date = (last_signup["shift__date"]
                         if last_signup else None)
     return {
-        "family_name": family.name,
+        "family_id": str(family.id), "family_name": family.name,
         "waiting_for_pics_items": waiting_items,
         # Auto-scheduling mode + mapped shelters; no eligibility
         # wait after the last successful hosted Signup.
@@ -614,7 +619,9 @@ def _supervisor_section(program, today):
         "channels": channels,
         "recent_service": [{
             "date": r.service_date.isoformat(),
+            "shelter_id": str(r.shelter_id) if r.shelter_id else None,
             "shelter_name": r.shelter.name if r.shelter else None,
+            "family_id": str(r.family_id),
             "family_name": r.family.name, "kind": r.kind,
             "meals_served": r.meals_served,
         } for r in recent],
