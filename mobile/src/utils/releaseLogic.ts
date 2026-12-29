@@ -10,6 +10,19 @@ export interface AppConfig {
   latest_app_version: string;
   maintenance_message: string;
   feature_flags: Record<string, boolean>;
+  // Force update (native builds only; see forceUpdateLogic.ts).
+  // Optional so older backends without the fields still parse;
+  // the gate applies its documented defaults for missing values
+  // and an explicit force_update_enabled=false disables it.
+  force_update_enabled?: boolean;
+  min_android_version_code?: number;
+  min_ios_build_number?: number;
+  latest_android_version_code?: number;
+  latest_ios_build_number?: number;
+  force_update_after?: string;
+  android_update_url?: string;
+  ios_update_url?: string;
+  update_url?: string;
 }
 
 /** -1 / 0 / 1 numeric semver-ish compare; missing parts are 0. */

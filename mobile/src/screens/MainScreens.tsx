@@ -41,7 +41,8 @@ import {
 } from './OnboardingWizardScreens';
 import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
 import {
-  APP_VERSION, RELEASE_TRACK, checkForOtaUpdate, restartForUpdate,
+  APP_VERSION, NATIVE_BUILD, RELEASE_TRACK, checkForOtaUpdate,
+  restartForUpdate,
 } from '../utils/release';
 import { TRACK_LABEL } from '../utils/releaseLogic';
 
@@ -2093,8 +2094,9 @@ function ReleaseCard() {
   return (
     <Card>
       <ListRow icon="information-circle" title="App version"
-        subtitle={`Version ${APP_VERSION} · `
-          + `${TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK}. `
+        subtitle={`Version ${APP_VERSION}`
+          + (NATIVE_BUILD !== null ? ` (build ${NATIVE_BUILD})` : '')
+          + ` · ${TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK}. `
           + 'Most updates arrive automatically.'}
         onPress={() => void (async () => {
           setBusy(true); setMessage(undefined);

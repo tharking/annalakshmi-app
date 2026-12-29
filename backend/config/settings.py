@@ -46,6 +46,27 @@ MIN_SUPPORTED_APP_VERSION = os.environ.get(
     "MIN_SUPPORTED_APP_VERSION", "0.1.0")
 LATEST_APP_VERSION = os.environ.get("LATEST_APP_VERSION", "0.1.0")
 MAINTENANCE_MESSAGE = os.environ.get("MAINTENANCE_MESSAGE", "")
+# Native-build force update gate (Dec 28 2026): same app version can
+# span several native builds, so gate on build number per platform.
+# Kill switch FORCE_UPDATE_ENABLED=false disables the gate entirely.
+FORCE_UPDATE_ENABLED = env_bool("FORCE_UPDATE_ENABLED", True)
+MIN_ANDROID_VERSION_CODE = int(os.environ.get(
+    "MIN_ANDROID_VERSION_CODE", "5"))
+MIN_IOS_BUILD_NUMBER = int(os.environ.get("MIN_IOS_BUILD_NUMBER", "9"))
+LATEST_ANDROID_VERSION_CODE = int(os.environ.get(
+    "LATEST_ANDROID_VERSION_CODE", "5"))
+LATEST_IOS_BUILD_NUMBER = int(os.environ.get(
+    "LATEST_IOS_BUILD_NUMBER", "9"))
+# Grace end date (local day, inclusive): below-minimum builds get a
+# daily soft prompt through this date and are hard-blocked after it.
+FORCE_UPDATE_AFTER = os.environ.get("FORCE_UPDATE_AFTER", "2027-01-04")
+UPDATE_MESSAGE = os.environ.get("UPDATE_MESSAGE", "")
+ANDROID_UPDATE_URL = os.environ.get(
+    "ANDROID_UPDATE_URL",
+    "https://play.google.com/apps/internaltest/4700482823681688892")
+IOS_UPDATE_URL = os.environ.get(
+    "IOS_UPDATE_URL",
+    "itms-beta://beta.itunes.apple.com/v1/app/6852229426")
 FEATURE_PROFILE_PICTURE = env_bool("FEATURE_PROFILE_PICTURE", True)
 FEATURE_PUSH_NOTIFICATIONS = env_bool("FEATURE_PUSH_NOTIFICATIONS", True)
 FEATURE_AUTO_SCHEDULING = env_bool("FEATURE_AUTO_SCHEDULING", True)

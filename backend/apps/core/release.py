@@ -97,6 +97,25 @@ def app_config_payload():
             settings, "LATEST_APP_VERSION", "0.1.0"),
         "maintenance_message": getattr(
             settings, "MAINTENANCE_MESSAGE", ""),
+        "force_update_enabled": getattr(
+            settings, "FORCE_UPDATE_ENABLED", True),
+        "min_android_version_code": getattr(
+            settings, "MIN_ANDROID_VERSION_CODE", 5),
+        "min_ios_build_number": getattr(
+            settings, "MIN_IOS_BUILD_NUMBER", 9),
+        "latest_android_version_code": getattr(
+            settings, "LATEST_ANDROID_VERSION_CODE", 5),
+        "latest_ios_build_number": getattr(
+            settings, "LATEST_IOS_BUILD_NUMBER", 9),
+        "force_update_after": getattr(
+            settings, "FORCE_UPDATE_AFTER", "2027-01-04"),
+        "update_message": getattr(settings, "UPDATE_MESSAGE", ""),
+        "android_update_url": getattr(
+            settings, "ANDROID_UPDATE_URL",
+            "https://play.google.com/apps/internaltest/4700482823681688892"),
+        "ios_update_url": getattr(
+            settings, "IOS_UPDATE_URL",
+            "itms-beta://beta.itunes.apple.com/v1/app/6852229426"),
         "feature_flags": {
             "profile_picture": getattr(
                 settings, "FEATURE_PROFILE_PICTURE", True),
