@@ -29,7 +29,7 @@ from rest_framework.views import APIView
 
 from apps.communications.models import WhatsAppOptIn, WhatsAppSendBatchItem
 from apps.core.permissions import get_user_family
-from apps.core.utils import family_avatar_url, photo_public_url
+from apps.core.utils import family_avatar_url
 from apps.recognition.models import RecognitionPost
 from apps.recognition.services import award_rankings
 from apps.shelters.models import Shelter
@@ -187,21 +187,28 @@ def _signup_pending(program, shelter_ids=None, today=None):
             "items": items[:10]}
 
 
-def _lifecycle_items(program, shelter_ids=None):
-    """Ready-for-post + waiting-for-pics Signups (organizer queue)."""
+def _lifecycle_items(program, shelter_ids=None, user=None):
+    """Ready-for-post + waiting-for-pics Signups (organizer queue).
+    Items carry the thank-you editor contract: effective caption
+    (edited wins) + auto_caption/edited_by/at/details_changed, and
+    photo objects (photo_urls = selected + consented, post order)."""
     from apps.shifts.services import (
         _placeholder_family,
         last_nudge_at,
+        post_photo_payloads,
+        selected_photo_urls,
         slot_family,
-        sunday_post_caption,
+        thank_you_caption_state,
         waiting_for_pics_checklist,
     )
     qs = (Shift.objects.filter(
         shelter__program=program, primary_shift__isnull=True,
         status__in=[Shift.Status.READY_FOR_POST,
                     Shift.Status.WAITING_FOR_PICS])
-        .select_related("shelter")
-        .prefetch_related("offers__family", "menu_items", "photos")
+        .select_related("shelter", "shelter__program",
+                        "thank_you_caption_edited_by")
+        .prefetch_related("offers__family", "menu_items", "photos",
+                          "linked_shifts__shelter")
         .order_by("date"))
     if shelter_ids is not None:
         qs = qs.filter(Q(shelter_id__in=shelter_ids)
@@ -214,6 +221,8 @@ def _lifecycle_items(program, shelter_ids=None):
         cook = slot_family(shift, "cook")
         checklist = waiting_for_pics_checklist(shift)
         nudged = last_nudge_at(shift)
+        state = thank_you_caption_state(shift)
+        photos = post_photo_payloads(shift, user=user)
         item = {
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
@@ -237,12 +246,16 @@ def _lifecycle_items(program, shelter_ids=None):
                 for g in shift.linked_shifts.all()],
             "photo_count": shift.photos.count(),
             "consented_photo_count": shift.consented_photo_count,
-            "caption": (sunday_post_caption(shift)
-                        if shift.lifecycle_stage == "ready_for_post"
-                        else None),
-            "photos": [photo_public_url(ph)
-                       for ph in shift.photos.all()
-                       if ph.image or ph.image_url],
+            # Waiting drafts are editable too: caption/auto on
+            # both stages, same contract as the queue/detail.
+            "caption": state["caption"],
+            "auto_caption": state["auto_caption"],
+            "caption_is_edited": state["caption_is_edited"],
+            "caption_edited_by": state["caption_edited_by"],
+            "caption_edited_at": state["caption_edited_at"],
+            "details_changed": state["details_changed"],
+            "photos": photos,
+            "photo_urls": selected_photo_urls(photos),
         }
         (ready if shift.lifecycle_stage == "ready_for_post"
          else waiting).append(item)
@@ -251,8 +264,11 @@ def _lifecycle_items(program, shelter_ids=None):
         shelter__program=program, status=Shift.Status.ASSIGNED,
         primary_shift__isnull=True,
         date__lt=timezone.localdate())
-        .select_related("shelter")
-        .prefetch_related("offers__family", "photos").order_by("date"))
+        .select_related("shelter", "shelter__program",
+                        "thank_you_caption_edited_by")
+        .prefetch_related("offers__family", "menu_items", "photos",
+                          "linked_shifts__shelter")
+        .order_by("date"))
     if shelter_ids is not None:
         derived = derived.filter(
             Q(shelter_id__in=shelter_ids)
@@ -261,6 +277,8 @@ def _lifecycle_items(program, shelter_ids=None):
         cook = slot_family(shift, "cook")
         checklist = waiting_for_pics_checklist(shift)
         nudged = last_nudge_at(shift)
+        state = thank_you_caption_state(shift)
+        photos = post_photo_payloads(shift, user=user)
         waiting.append({
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
@@ -277,10 +295,14 @@ def _lifecycle_items(program, shelter_ids=None):
             "host_meals_count": shift.host_meals_count,
             "photo_count": shift.photos.count(),
             "consented_photo_count": shift.consented_photo_count,
-            "caption": None,
-            "photos": [photo_public_url(ph)
-                       for ph in shift.photos.all()
-                       if ph.image or ph.image_url]})
+            "caption": state["caption"],
+            "auto_caption": state["auto_caption"],
+            "caption_is_edited": state["caption_is_edited"],
+            "caption_edited_by": state["caption_edited_by"],
+            "caption_edited_at": state["caption_edited_at"],
+            "details_changed": state["details_changed"],
+            "photos": photos,
+            "photo_urls": selected_photo_urls(photos)})
     waiting.sort(key=lambda i: i["date"])
     return ready, waiting
 
@@ -453,7 +475,7 @@ def _shelter_queue(shelter, today, since):
     }
 
 
-def _coordinator_section(program, shelter_ids, today):
+def _coordinator_section(program, shelter_ids, today, user=None):
     since = today - timedelta(days=365)
     shelters = Shelter.objects.filter(
         id__in=shelter_ids, program=program, is_active=True).order_by("name")
@@ -461,7 +483,8 @@ def _coordinator_section(program, shelter_ids, today):
     rows, totals = [], {"recognition_pending": 0,
                         "unfilled_slots": 0, "ready_for_post": 0,
                         "waiting_for_pics": 0}
-    ready_items, waiting_items = _lifecycle_items(program, shelter_ids)
+    ready_items, waiting_items = _lifecycle_items(
+        program, shelter_ids, user=user)
     totals["ready_for_post"] = len(ready_items)
     totals["waiting_for_pics"] = len(waiting_items)
     for shelter in shelters:
@@ -495,7 +518,7 @@ def _coordinator_section(program, shelter_ids, today):
             "waiting_for_pics_items": waiting_items}
 
 
-def _supervisor_section(program, today):
+def _supervisor_section(program, today, user=None):
     since = today - timedelta(days=365)
     shelters = list(Shelter.objects.filter(program=program, is_active=True)
                     .order_by("name"))
@@ -588,7 +611,8 @@ def _supervisor_section(program, today):
         "shelters_needing_attention": sum(
             1 for r in shelter_rows if r["attention"]),
     }
-    ready_items, waiting_items = _lifecycle_items(program)
+    ready_items, waiting_items = _lifecycle_items(
+        program, user=user)
     pending["ready_for_post"] = len(ready_items)
     pending["waiting_for_pics"] = len(waiting_items)
     pending["pending_actions"] = (
@@ -662,9 +686,10 @@ class ProgramHomeSummaryView(APIView):
                 program=program, is_active=True).values_list("id", flat=True))
                 if is_admin else coordinator_shelter_ids(request.user, program))
             payload["coordinator"] = _coordinator_section(
-                program, shelter_ids, today)
+                program, shelter_ids, today, user=request.user)
         if roles["is_supervisor"] or is_admin:
-            payload["supervisor"] = _supervisor_section(program, today)
+            payload["supervisor"] = _supervisor_section(
+                program, today, user=request.user)
         if roles["is_organizer"] or is_admin:
             scoped = None if (roles["is_supervisor"] or is_admin) \
                 else coordinator_shelter_ids(request.user, program)

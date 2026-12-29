@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { displayName, isUnnamed } from '../utils/displayName';
-import { Image, Modal, Pressable, Share, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
@@ -17,6 +17,7 @@ import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { InviteHistory } from '../components/InviteHistory';
+import { ThankYouPostEditor } from '../components/ThankYouPostEditor';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -1754,27 +1755,7 @@ export function RecognitionQueueScreen(
   const readyItems = queueItems.filter((i) => i.stage === 'ready_for_post');
   const waitingItems = queueItems.filter(
     (i) => i.stage === 'waiting_for_pics');
-  const [readyBusy, setReadyBusy] = useState<string | undefined>();
   const [readyNotice, setReadyNotice] = useState<string | undefined>();
-  const [readyNames, setReadyNames] = useState<Record<string, string>>({});
-  const [readyError, setReadyError] = useState<string | undefined>();
-  const [captions, setCaptions] = useState<Record<string, string>>({});
-  const [zoomPhoto, setZoomPhoto] = useState<string | undefined>();
-  // Prefill the host name from the queue item when it is a real
-  // name; only placeholder names need typing.
-  React.useEffect(() => {
-    setReadyNames((current) => {
-      const next = { ...current };
-      for (const item of readyItems) {
-        if (next[item.shift_id] === undefined && item.family_name
-          && !item.needs_family_name) {
-          next[item.shift_id] = item.family_name;
-        }
-      }
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readyItems.map((i) => i.shift_id).join('|')]);
 
   const posts = queue.data ?? [];
   const draftPosts = posts.filter(
@@ -1807,6 +1788,11 @@ export function RecognitionQueueScreen(
   const loading = queue.loading || home.loading;
   const error = queue.error ?? home.error;
 
+  // Ready card = the one thank-you editor (same component as
+  // Signup detail > Thank-you post): select/order/delete pics,
+  // stored message, share caption + pics, mark completed. The
+  // editor fetches shifts/<id>/post/ itself, so consent and
+  // selection never ride on the queue payload.
   const readyCard = (item: HomeLifecycleItem) => (
     <Card key={item.shift_id}>
       <Text style={typography.heading}>
@@ -1823,64 +1809,11 @@ export function RecognitionQueueScreen(
         {picsSharedLine(item.consented_photo_count)
           ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
       </Text>
-      <Text style={typography.small}>
-        {item.photos.length} photo{item.photos.length === 1 ? '' : 's'}.
-        Tap a photo to see it bigger.
-      </Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {item.photos.map((uri) => (
-          <Pressable key={uri} onPress={() => setZoomPhoto(uri)}>
-            <Image source={{ uri }}
-              style={{ width: 96, height: 96, borderRadius: 12 }}
-              accessibilityLabel="Service photo, tap to zoom" />
-          </Pressable>
-        ))}
-      </View>
-      {item.needs_family_name ? (<>
-        <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
-        <TextField required label="Host family name"
-          value={readyNames[item.shift_id] ?? ''}
-          onChangeText={(v) => {
-            setReadyNames((m) => ({ ...m, [item.shift_id]: v }));
-            if (v.trim()) {
-              void api.sundayPost(item.shift_id, v.trim())
-                .then((r) => setCaptions(
-                  (m) => ({ ...m, [item.shift_id]: r.caption })))
-                .catch(() => undefined);
-            }
-          }}
-          placeholder="e.g. Sharma family" />
-      </>) : null}
-      <Text selectable style={typography.body}>
-        {captions[item.shift_id] ?? item.caption ?? ''}
-      </Text>
-      <TextLink title="Copy / share caption first"
-        onPress={() => void Share.share({
-          message: captions[item.shift_id] ?? item.caption ?? '' })} />
-      {item.needs_family_name && !(readyNames[item.shift_id] ?? '').trim()
-        ? <Text style={typography.small}>
-            Add the real host family name above before marking posted.
-          </Text> : null}
-      <Button title="Posted — mark completed"
-        loading={readyBusy === item.shift_id}
-        disabled={item.needs_family_name
-          && !(readyNames[item.shift_id] ?? '').trim()}
-        onPress={() => void (async () => {
-          const ok = await confirmAction(
-            'Mark this Signup as posted?',
-            'Only do this after the thank-you post is actually posted. It moves to completed.',
-            'Yes, posted');
-          if (!ok) return;
-          setReadyBusy(item.shift_id);
-          setReadyError(undefined); setReadyNotice(undefined);
-          try {
-            await api.confirmSignupPosted(item.shift_id, readyNames[item.shift_id]);
-            setReadyNotice('Marked completed. Thank you!');
-            await home.reload();
-          } catch (e) {
-            setReadyError(errText(e, 'Could not mark posted.'));
-          } finally { setReadyBusy(undefined); }
-        })()} />
+      <ThankYouPostEditor key={item.shift_id} shiftId={item.shift_id}
+        onCompleted={async () => {
+          setReadyNotice('Marked completed. Thank you!');
+          await home.reload();
+        }} />
     </Card>
   );
 
@@ -1912,25 +1845,6 @@ export function RecognitionQueueScreen(
         ['approve', `Approve (${counts.approve + counts.approved + counts.other})`],
       ]} />
       {readyNotice ? <Notice message={readyNotice} tone="success" /> : null}
-      {readyError ? <Notice message={readyError} tone="error" /> : null}
-      <Modal visible={Boolean(zoomPhoto)} transparent
-        onRequestClose={() => setZoomPhoto(undefined)}>
-        <Pressable accessibilityRole="button"
-          accessibilityLabel="Close enlarged photo"
-          accessibilityViewIsModal
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
-          alignItems: 'center', justifyContent: 'center', padding: 16 }}
-          onPress={() => setZoomPhoto(undefined)}>
-          {zoomPhoto ? (
-            <Image source={{ uri: zoomPhoto }}
-              style={{ width: '100%', height: '80%' }}
-              resizeMode="contain" accessibilityLabel="Service photo enlarged" />
-          ) : null}
-          <Text style={{ color: '#fff', marginTop: 12 }}>
-            Tap anywhere to close
-          </Text>
-        </Pressable>
-      </Modal>
       {loading ? <Loading />
         : error ? <ErrorState message={error}
             onRetry={() => { void queue.reload(); void home.reload(); }} />

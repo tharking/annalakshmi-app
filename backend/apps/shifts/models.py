@@ -115,6 +115,24 @@ class Shift(TimeStampedUUIDModel):
     posted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="sunday_posts_confirmed")
+    # Thank-you post editor (organizer): the edited caption wins over
+    # the auto caption everywhere (queue, post view, final record).
+    # Blank = never edited, auto caption is generated on read. On
+    # confirm-posted the effective caption is frozen here as the
+    # record of what was posted (edited_by/at stay null when the
+    # frozen text was the untouched auto caption).
+    # thank_you_caption_auto_snapshot is the auto caption at edit
+    # time; details_changed compares it with a fresh auto caption so
+    # host-detail changes after an edit surface instead of silently
+    # clobbering or going stale.
+    thank_you_caption = models.TextField(blank=True)
+    thank_you_caption_edited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="thank_you_caption_edits")
+    thank_you_caption_edited_at = models.DateTimeField(
+        null=True, blank=True)
+    thank_you_caption_auto_snapshot = models.TextField(blank=True)
     class MenuMode(models.TextChoices):
         UNSET = "unset", "Not decided yet"
         IN_APP = "in_app", "Menu and supplies in the app"
@@ -576,6 +594,18 @@ class Photo(TimeStampedUUIDModel):
     caption = models.CharField(max_length=255, blank=True)
     consent_confirmed = models.BooleanField(default=False,
                                             help_text="Everyone pictured consented to sharing.")
+    # Thank-you post selection (one post per primary Signup, so the
+    # selection lives on the photo). Default selected: a newly
+    # uploaded consented pic joins the post (upload order, after any
+    # organizer-ordered pics) until an organizer deselects it.
+    # Deselecting is reversible and post-local: the pic stays on the
+    # Signup/Feed/history. Effective selection also requires
+    # consent_confirmed, rechecked on every read/save/post, so a
+    # non-consented pic is never postable even if this flag is set.
+    # post_sort_order is the organizer's post order (0 = cover);
+    # null = not ordered yet (sorts after ordered pics by upload).
+    selected_for_post = models.BooleanField(default=True)
+    post_sort_order = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

@@ -29,6 +29,7 @@ from .models import (
     CookingParty,
     DeliveryRun,
     JoinRequest,
+    Photo,
     ReplacementRequest,
     ServiceRecord,
     Shift,
@@ -3599,9 +3600,19 @@ def cleanup_legacy_asks(apply=False, today=None):
 
 # --- Signup lifecycle: Pics/details needed -> Ready -> Completed ---
 
+def _join_names(names):
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
 def sunday_post_caption(shift, family_name=""):
-    """Copy-paste FB/IG caption from host-submitted details.
-    Grouped: one post on the primary, every shelter + its meals."""
+    """Auto copy-paste FB/IG caption from host-submitted details.
+    Thanks the host family, contributor families, and the delivery
+    family (each once; a cook+delivery host is thanked once).
+    Grouped: one post on the primary, every shelter + its meals.
+    An organizer-edited caption overrides this everywhere; see
+    thank_you_caption_state."""
     shift = primary_of(shift)
     grouped = grouped_shifts(shift)
     cook = slot_family(shift, "cook")
@@ -3622,6 +3633,23 @@ def sunday_post_caption(shift, family_name=""):
         f"{shift.host_meal or 'a fresh meal'} for {meals} people "
         f"at {places}.",
     ]
+    # Contributors + delivery get their own thanks. Placeholder
+    # family names never reach the public caption.
+    thanked_ids = {cook.id} if cook else set()
+    contributor_names = []
+    for fam in contributor_families(shift):
+        if fam.id in thanked_ids or _is_ph(fam.name):
+            continue
+        thanked_ids.add(fam.id)
+        contributor_names.append(display_name(fam.name))
+    if contributor_names:
+        lines += ["", f"Thank you to {_join_names(contributor_names)} "
+                      "for contributing to the meal."]
+    delivery = slot_family(shift, "delivery")
+    if (delivery is not None and delivery.id not in thanked_ids
+            and not _is_ph(delivery.name)):
+        lines += ["", f"Thank you to {display_name(delivery.name)} "
+                      "for delivering the meals."]
     menu = ", ".join(m.name for m in shift.menu_items.all())
     if menu and not shift.host_meal:
         lines += ["", f"Menu: {menu}"]
@@ -3630,6 +3658,103 @@ def sunday_post_caption(shift, family_name=""):
     lines += ["", "Together We Serve Better.",
               "#Annalakshmi #SewaSeattle #FoodService"]
     return "\n".join(lines)
+
+
+class ThankYouPostConflict(ValueError):
+    """Editor save refused because of the Signup's stage (409):
+    completed/cancelled posts are read-only, and a post cannot be
+    edited before the Signup reaches waiting-for-pics."""
+
+
+def thank_you_caption_state(shift, family_name=""):
+    """Effective caption + editor metadata for one Signup.
+
+    caption: the organizer-edited text when present, else the
+    frozen final text after posting, else the auto caption.
+    auto_caption: always freshly generated (family_name previews a
+    placeholder-name fix in the auto text only; it never clobbers
+    an edited caption). details_changed: host details moved since
+    the edit, so the organizer can choose reset-to-auto instead of
+    the edit silently going stale. Never true after completion:
+    the final text is the record of what was posted."""
+    primary = primary_of(shift)
+    auto = sunday_post_caption(primary, family_name=family_name)
+    stored = (primary.thank_you_caption or "").strip()
+    edited = bool(stored and primary.thank_you_caption_edited_at)
+    editor = primary.thank_you_caption_edited_by
+    return {
+        "caption": stored or auto,
+        "auto_caption": auto,
+        "caption_is_edited": edited,
+        "caption_edited_by": (
+            {"id": str(editor.id),
+             "name": (editor.name or "").strip() or "Organizer"}
+            if edited and editor is not None else None),
+        "caption_edited_at": (
+            primary.thank_you_caption_edited_at.isoformat()
+            if edited else None),
+        "details_changed": bool(
+            edited
+            and primary.lifecycle_stage != Shift.Stage.COMPLETED
+            and (primary.thank_you_caption_auto_snapshot or "") != auto),
+    }
+
+
+def post_photo_payloads(shift, user=None):
+    """Photo objects for the thank-you editor/queue, selected pics
+    first in post order (sort_order 0 = cover), then the rest in
+    upload order. A pic is effectively selected only when it is
+    marked selected AND consent is confirmed right now; a
+    non-consented pic always reads selected=False, sort_order=None.
+    can_delete mirrors DELETE photos/{id}/ (uploader, host family,
+    or organizer of the program)."""
+    from apps.core.permissions import get_user_family, is_coordinator
+    from apps.core.utils import photo_public_url
+
+    primary = primary_of(shift)
+    photos = [ph for ph in primary.photos.all()
+              if ph.image or ph.image_url]
+    selected = sorted(
+        (ph for ph in photos
+         if ph.selected_for_post and ph.consent_confirmed),
+        key=lambda ph: (ph.post_sort_order is None,
+                        ph.post_sort_order or 0,
+                        ph.created_at, str(ph.id)))
+    order = {ph.id: idx for idx, ph in enumerate(selected)}
+    rest = sorted((ph for ph in photos if ph.id not in order),
+                  key=lambda ph: (ph.created_at, str(ph.id)))
+    can_delete_all = False
+    host_family_id = None
+    if user is not None and getattr(user, "is_authenticated", False):
+        can_delete_all = is_coordinator(
+            user, program=primary.shelter.program)
+        fam = get_user_family(user)
+        cook = slot_family(primary, "cook")
+        if fam is not None and cook is not None and fam.id == cook.id:
+            host_family_id = fam.id
+    payloads = []
+    for ph in selected + rest:
+        payloads.append({
+            "id": str(ph.id),
+            "url": photo_public_url(ph),
+            "consent_confirmed": bool(ph.consent_confirmed),
+            "can_delete": bool(
+                can_delete_all or host_family_id is not None
+                or (user is not None
+                    and getattr(user, "is_authenticated", False)
+                    and ph.uploaded_by_id == user.id)),
+            "selected": ph.id in order,
+            "sort_order": order.get(ph.id),
+            "caption": ph.caption or "",
+            "created_at": ph.created_at.isoformat(),
+        })
+    return payloads
+
+
+def selected_photo_urls(payloads):
+    """Legacy URL list: only the postable pics (selected +
+    consented), in post order. Never a non-consented URL."""
+    return [p["url"] for p in payloads if p["selected"] and p["url"]]
 
 
 from apps.core.utils import (  # noqa: E402
@@ -3653,6 +3778,124 @@ def _apply_family_name(shift, family_name):
 def _placeholder_family(shift):
     cook = slot_family(primary_of(shift), "cook")
     return cook is None or is_placeholder_family_name(cook.name)
+
+
+@transaction.atomic
+def update_thank_you_post(shift, actor, caption=_UNSET,
+                          reset_caption=False,
+                          selected_photo_ids=_UNSET, family_name=""):
+    """Organizer editor save (PATCH shifts/<id>/post/): edited
+    caption and/or selected pics in post order, on the primary.
+
+    - caption: stored as the edited caption (edited_by/at stamped,
+      auto snapshot taken for details_changed). reset_caption (or
+      caption=None at the view) clears the edit back to auto.
+    - selected_photo_ids: the full selected set in post order
+      (first = cover; empty list = post with no pics). Every pic
+      must belong to the primary Signup and have consent confirmed
+      right now; anything else is refused whole, nothing saved.
+      Deselected pics stay on the Signup/Feed/history.
+    - family_name: placeholder-name fix, same as host-submit/post.
+      It regenerates the auto caption only; an edited caption is
+      never clobbered (details_changed flags the difference).
+    Completed/cancelled (and not-yet-waiting) Signups raise
+    ThankYouPostConflict; the view maps that to 409. Organizer
+    permission is the view's gate, same as GET post."""
+    import uuid as _uuid
+
+    primary = primary_of(shift)
+    primary = (Shift.objects.select_for_update()
+               .select_related("shelter__program")
+               .get(pk=primary.pk))
+    stage = primary.lifecycle_stage
+    if stage == Shift.Stage.COMPLETED:
+        raise ThankYouPostConflict(
+            "This thank-you post is already completed and cannot "
+            "be edited.")
+    if stage not in (Shift.Stage.WAITING_FOR_PICS,
+                     Shift.Stage.READY_FOR_POST):
+        raise ThankYouPostConflict(
+            "This Signup is not waiting for pics or ready for post, "
+            "so its thank-you post cannot be edited yet.")
+    if reset_caption and caption is not _UNSET:
+        raise ValueError(
+            "Send either caption or reset_caption, not both.")
+    # Placeholder fix first, so the auto snapshot/reset below use
+    # the real family name. Rollback on any later refusal.
+    _apply_family_name(primary, family_name)
+    update_fields = []
+    if reset_caption:
+        primary.thank_you_caption = ""
+        primary.thank_you_caption_edited_by = None
+        primary.thank_you_caption_edited_at = None
+        primary.thank_you_caption_auto_snapshot = ""
+        update_fields += ["thank_you_caption",
+                          "thank_you_caption_edited_by",
+                          "thank_you_caption_edited_at",
+                          "thank_you_caption_auto_snapshot"]
+    elif caption is not _UNSET:
+        if not isinstance(caption, str) or not caption.strip():
+            raise ValueError(
+                "Caption cannot be empty. Use reset_caption to go "
+                "back to the auto caption.")
+        if len(caption.strip()) > 5000:
+            raise ValueError("Caption is too long (5000 characters max).")
+        primary.thank_you_caption = caption.strip()
+        primary.thank_you_caption_edited_by = actor
+        primary.thank_you_caption_edited_at = timezone.now()
+        primary.thank_you_caption_auto_snapshot = sunday_post_caption(
+            primary)
+        update_fields += ["thank_you_caption",
+                          "thank_you_caption_edited_by",
+                          "thank_you_caption_edited_at",
+                          "thank_you_caption_auto_snapshot"]
+    if selected_photo_ids is not _UNSET:
+        if not isinstance(selected_photo_ids, (list, tuple)):
+            raise ValueError(
+                "selected_photo_ids must be a list of photo ids "
+                "in post order.")
+        wanted = []
+        for raw in selected_photo_ids:
+            try:
+                wanted.append(_uuid.UUID(str(raw)))
+            except (TypeError, ValueError, AttributeError):
+                raise ValueError(
+                    "selected_photo_ids must be photo ids.") from None
+        if len(set(wanted)) != len(wanted):
+            raise ValueError(
+                "selected_photo_ids contains a duplicate photo.")
+        photos = list(Photo.objects.select_for_update()
+                      .filter(shift=primary))
+        by_id = {ph.id: ph for ph in photos}
+        for photo_id in wanted:
+            photo = by_id.get(photo_id)
+            if photo is None:
+                raise ValueError(
+                    "Every selected pic must belong to this Signup.")
+            if not photo.consent_confirmed:
+                raise ValueError(
+                    "Only pics with confirmed consent can be "
+                    "selected for the thank-you post.")
+            if not photo.image and not photo.image_url:
+                raise ValueError(
+                    "A selected pic must have an image.")
+        wanted_order = {pid: idx for idx, pid in enumerate(wanted)}
+        for photo in photos:
+            if photo.id in wanted_order:
+                photo.selected_for_post = True
+                photo.post_sort_order = wanted_order[photo.id]
+            else:
+                photo.selected_for_post = False
+                photo.post_sort_order = None
+        if photos:
+            Photo.objects.bulk_update(
+                photos, ["selected_for_post", "post_sort_order"])
+    if update_fields:
+        primary.save(update_fields=update_fields + ["updated_at"])
+    # Fresh photos relation for the payload the view renders.
+    if hasattr(primary, "_prefetched_objects_cache"):
+        primary._prefetched_objects_cache.pop("photos", None)
+    return primary
 
 
 def host_submit_prefill(shift):
@@ -3811,11 +4054,29 @@ def confirm_sunday_posted(shift, actor, family_name=""):
             "'My family'.")
     if shift.lifecycle_stage != Shift.Stage.READY_FOR_POST:
         raise ValueError("This Signup is not ready for post.")
+    # Consent recheck at post time: a pic selected earlier whose
+    # consent was withdrawn must be deselected before completing,
+    # never silently posted.
+    if shift.photos.filter(
+            selected_for_post=True, consent_confirmed=False).filter(
+            Q(image_url__gt="") | (Q(image__isnull=False)
+                                   & ~Q(image=""))).exists():
+        raise ValueError(
+            "A selected pic no longer has confirmed consent. "
+            "Deselect it in the thank-you post editor first.")
+    # Freeze the final caption (edited text when present, else the
+    # auto caption) as the record of what was posted. A typed
+    # family_name only regenerates the auto text; it never
+    # clobbers an edited caption.
+    if not (shift.thank_you_caption or "").strip():
+        shift.thank_you_caption = sunday_post_caption(shift)
+        shift.thank_you_caption_auto_snapshot = shift.thank_you_caption
     shift.posted_at = timezone.now()
     shift.posted_by = actor
     shift.status = Shift.Status.COMPLETED
-    shift.save(update_fields=["posted_at", "posted_by", "status",
-                              "updated_at"])
+    shift.save(update_fields=[
+        "thank_you_caption", "thank_you_caption_auto_snapshot",
+        "posted_at", "posted_by", "status", "updated_at"])
     _propagate_status(shift)
     for fam in team_families(shift):
         if _actor_family_id(actor) == fam.id:

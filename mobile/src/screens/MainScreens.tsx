@@ -848,8 +848,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ) : null}
           {readyManage ? (
             <Text style={typography.small}>
-              Caption and pics are in Thank-you posts, one place to
-              copy, post and mark completed.
+              Select pics and edit the message in the thank-you
+              post, then share and mark completed.
             </Text>
           ) : null}
         </View>
