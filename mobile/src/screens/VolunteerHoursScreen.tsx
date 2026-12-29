@@ -6,6 +6,7 @@ import type { Id, VolunteerHoursEntry } from '../api/types';
 import {
   Button, Card, Chip, ErrorState, Loading, Notice, Screen, TextField,
 } from '../components/ui';
+import { DateField } from '../components/DateField';
 import { useAsync } from '../hooks/useAsync';
 import { typography } from '../theme';
 import { formatDate, localTodayISO } from '../utils/format';
@@ -90,7 +91,7 @@ export function VolunteerHoursScreen() {
                       onPress={() => setMember(m.id)} />
                   ))}
                 </View>
-                <TextField label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} />
+                <DateField label="Date" value={date} onChange={setDate} />
                 <TextField label="Hours" value={hours} onChangeText={setHours}
                   keyboardType="decimal-pad" />
                 <TextField label="What did you do?" value={description}
