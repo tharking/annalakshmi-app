@@ -402,14 +402,9 @@ export function SignupPeopleScreen({ route }: {
     && (organizerShelterIds.length === 0
       || organizerShelterIds.map(String).includes(String(s.shelter.id))));
   const linked = s.linked_shifts ?? s.group?.linked_shifts ?? [];
-  const offers = useAsync(() => api.myOffers().catch(() => []), []);
   const myOffer = (offers.data ?? []).find((o) =>
     String(o.primary_shift_id ?? o.shift?.id) === String(s.id)
     && o.status === 'accepted');
-  const [picked, setPicked] = useState<string[]>([]);
-  const [friendQ, setFriendQ] = useState('');
-  const [friends, setFriends] = useState<{id: Id; name: string}[]>([]);
-  const [notice, setNotice] = useState('');
   const contributorFamilies = Array.from(new Map(
     (s.contributors ?? []).filter((c) => c.family_id && c.role === 'contributor')
       .map((c) => [String(c.family_id), c])).values());
