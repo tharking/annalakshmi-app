@@ -300,9 +300,10 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         self.assertFalse(ShiftOffer.objects.filter(
             family=opted_family).exists())
 
-    def test_no_gap_after_cooking_party(self):
-        # Phase 2 deleted the one-week gap: last party yesterday,
-        # earliest open Signup is offered; eligible_from is null.
+    def test_recent_cooking_party_blocks_auto_offer(self):
+        # Anti-nagging: last party yesterday, so switching auto on
+        # does not immediately invite the family again.
+        # eligible_from stays null for old clients.
         last_party = self.today - timedelta(days=1)
         CookingParty.objects.create(
             host_family=self.family, program=self.program,
@@ -317,10 +318,10 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             last_party.isoformat())
         self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
         self.assertIsNone(resp.data["eligible_from"])
-        self.assertEqual(resp.data["offered_sunday"]["date"],
-                         self.sundays[0].isoformat())
+        self.assertEqual(resp.data["offer_reason"], "recent_service")
+        self.assertIsNone(resp.data["offered_sunday"])
 
-    def test_eligible_exactly_one_week_after_last_party(self):
+    def test_recent_service_one_week_ago_blocks_auto_offer(self):
         sunday = self.sundays[0]
         ServiceRecord.objects.create(
             family=self.family, shelter=self.main,
@@ -330,10 +331,10 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
         resp = self.set_mode(self.family, "auto", self.main.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertIsNone(resp.data["auto_scheduling_eligible_from"])
-        self.assertEqual(resp.data["offered_sunday"]["date"],
-                         sunday.isoformat())
+        self.assertEqual(resp.data["offer_reason"], "recent_service")
+        self.assertIsNone(resp.data["offered_sunday"])
 
-    def test_recent_party_still_offered_no_eligibility_wait(self):
+    def test_recent_party_blocks_auto_offer(self):
         sunday = self.sundays[0]
         ServiceRecord.objects.create(
             family=self.family, shelter=self.main,
@@ -341,8 +342,8 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
             kind=ServiceRecord.Kind.COOKING_PARTY_HOST, meals_served=30)
         Shift.objects.create(shelter=self.main, date=sunday)
         resp = self.set_mode(self.family, "auto", self.main.id)
-        self.assertEqual(resp.data["offer_reason"], "offered")
-        self.assertIsNotNone(resp.data["offered_sunday"])
+        self.assertEqual(resp.data["offer_reason"], "recent_service")
+        self.assertIsNone(resp.data["offered_sunday"])
 
     def test_general_auto_offer_skips_recent_cooking_family(self):
         sunday = self.sundays[0]
@@ -373,11 +374,12 @@ class AutoSchedulingTests(AnnalakshmiAPITestCase):
 
         offer, report = offer_shift_with_report(shift)
         self.assertIsNotNone(offer)
-        # Never-served other family sorts before the recent cook;
-        # no gap/cooldown skip reason exists any more.
+        # Never-served other family is invited; the recent cook
+        # is passed over by the recent-service guard (strict pool
+        # filled the slot, so no urgency relax).
         self.assertEqual(offer.family, other_family)
-        self.assertNotIn("recent_cooking_party",
-                         report["skipped_counts"])
+        self.assertEqual(
+            report["skipped_counts"].get("recent_service"), 1)
 
     def test_eligibility_sources_delivery_only_and_future_join(self):
         # Delivery-only service does not start the one-week wait.
