@@ -409,10 +409,18 @@ class FamilyDetailView(APIView):
                     "expires_at": invite.expires_at.isoformat(),
                     "expired": invite.expires_at < timezone.now(),
                 })
+            from apps.shifts.services import (
+                family_invite_history_rows,
+            )
+
             payload["invites"] = {
                 "signups": invite_rows,
                 "family_invites": family_invites,
                 "pending_count": len(pending),
+                # Organizer / own family only (privileged gate
+                # above); other volunteers get no invites key.
+                "history": family_invite_history_rows(
+                    family, program=program),
             }
         if viewer == "self":
             own_member = next(
@@ -483,8 +491,7 @@ class ShelterDetailView(APIView):
                            if s.date >= today
                            and s.status != Shift.Status.CANCELLED]
         past_shifts = [s for s in all_shifts.values()
-                       if s.date < today
-                       and s.status != Shift.Status.CANCELLED]
+                       if s.date < today]
         upcoming_shifts.sort(key=lambda s: s.date)
         past_shifts.sort(key=lambda s: s.date, reverse=True)
 
@@ -503,10 +510,11 @@ class ShelterDetailView(APIView):
                 if offer.role == "contributor":
                     contributors += 1
             needs = []
-            if not host:
-                needs.append("host")
-            if not delivery:
-                needs.append("delivery")
+            if shift.date >= today and shift.status != "cancelled":
+                if not host:
+                    needs.append("host")
+                if not delivery:
+                    needs.append("delivery")
             return {
                 "shift_id": str(primary_id),
                 "date": shift.date.isoformat(),
@@ -522,6 +530,10 @@ class ShelterDetailView(APIView):
                                     if delivery else None),
                 "contributor_count": contributors,
                 "needs": needs,
+                "cancel_reason": shift.cancel_reason or "",
+                "cancel_reason_label": (
+                    Shift.CancelReason(shift.cancel_reason).label
+                    if shift.cancel_reason else ""),
             }
 
         upcoming_rows = [signup_row(s) for s in upcoming_shifts]

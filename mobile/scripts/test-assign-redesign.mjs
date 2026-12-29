@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 // PR #188 behaviours kept by the unified page (Dec 28 2026):
-// pending/declined expand, remind-all, next-up auto candidates,
+// invite-history timeline (withdraw), remind-all, next-up auto,
 // lookup override for declined/expired, role-intent invites.
 const coord = readFileSync(new URL('../src/screens/CoordinatorScreens.tsx', import.meta.url), 'utf8');
 const page = coord.slice(coord.indexOf('export function ShiftManageScreen'));
 for (const t of ['Remind all pending', 'Next up',
-  'declined/expired earlier', 'Withdraw invite'])
+  'declined/expired earlier', 'InviteHistory'])
   assert.ok(page.includes(t), t);
+const history = readFileSync(new URL(
+  '../src/components/InviteHistory.tsx', import.meta.url), 'utf8');
+assert.ok(history.includes('Withdraw invite'));
 // No pending-asks expander on the assign page.
 assert.ok(!page.includes('asking to serve'));
 assert.ok(!page.includes('ApplicationCard'));

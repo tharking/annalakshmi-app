@@ -180,6 +180,8 @@ One Signup cook-and-delivery slot at one shelter.
 | `menu` | FK, nullable until chosen |
 | `notes` | Coordinator notes |
 
+Shift auto-cancel fields: `cancel_reason` (`no_host_found`/`no_delivery_found`, blank otherwise) + `cancelled_at`, set by the daily cron on the whole grouped Signup after the 7-day grace week; invite rows are retained (cancel, never delete).
+
 ### ShiftOffer
 
 Invite + assignment record. Roles: `cook` (host), `contributor`

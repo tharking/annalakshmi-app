@@ -7,6 +7,7 @@ import type {
   DetailPhoto, DetailSignupRow, FamilyDetail, Id, ShelterDetail,
 } from '../api/types';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
+import { InviteHistory } from '../components/InviteHistory';
 import {
   AutoSchedulingStatusCard, explicitSchedulingMode,
   mappedShelterNamesOf,
@@ -89,7 +90,10 @@ function SignupRowCard({ row, showFamilies = false }: {
         <Text style={typography.small}>
           {[
             row.role_label,
-            row.lifecycle_label ?? statusLabel(row.status),
+            row.lifecycle_stage === 'cancelled'
+              && row.cancel_reason_label
+              ? `Cancelled · ${row.cancel_reason_label}`
+              : row.lifecycle_label ?? statusLabel(row.status),
             row.needs?.length
               ? `Needs ${row.needs.join(' and ')}` : null,
             row.contributor_count
@@ -857,7 +861,9 @@ function FamilyInvitesSection({ data, reload }: {
           ))}
         </>
       ) : null}
-      {past.length ? (
+      {data.invites.history?.length ? (
+        <InviteHistory rows={data.invites.history} showSignup />
+      ) : past.length ? (
         <>
           <Text style={typography.heading}>Past invites</Text>
           {past.map((row) => (

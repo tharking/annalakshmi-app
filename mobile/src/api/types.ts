@@ -788,6 +788,19 @@ export interface Shift {
   /** Organizer-only on shift detail: waiting offers. */
   offers?: Offer[];
   invites?: InviteStatusRow[];
+  /** Organizer-only invite-history timeline (shift detail). */
+  invite_history?: InviteStatusRow[];
+  cancel_reason?: string;
+  cancelled_at?: string | null;
+  cancel_reason_label?: string;
+  /** Organizer-only grace-week state for a past unfilled Signup. */
+  past_unfilled?: {
+    missing_roles: string[]; open_role_intent?: string;
+    cancel_reason: string; auto_cancel_date: string | null;
+    recorded_service: boolean; needs_organizer_flag: boolean;
+    label: string;
+  } | null;
+  open_role_intent?: 'any' | 'host' | 'delivery' | null;
   delivery_details?: DeliveryDetails | null;
 }
 export interface DeliveryDetails {
@@ -1129,13 +1142,21 @@ export interface AppNotificationsResponse {
 
 /** Organizer invite dashboard (Phase 2). */
 export interface InviteStatusRow {
-  id: Id; family_id: Id; family_name: string;
-  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired';
+  id: Id; family_id?: Id; family_name?: string;
+  family_avatar_url?: string | null;
+  kind?: 'invite' | 'auto_cancel';
+  shift_id?: Id; date?: string; shelter_name?: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled'
+    | 'expired' | 'skipped' | 'withdrawn' | 'alternate'
+    | 'auto_cancelled';
+  raw_status?: string;
   role?: string; invited_role?: string;
   accepted_role?: string | null;
   source?: string; invited_by?: string | null;
   offered_at?: string; expires_at?: string | null;
   reminders_sent?: number; terminal_reason?: string | null;
+  responded_at?: string | null;
+  cancel_reason?: string; cancelled_at?: string;
 }
 export interface InviteSuggestion {
   family_id: Id; family_name: string;
@@ -1148,9 +1169,12 @@ export interface InviteSuggestion {
 export interface ShiftInvitesPayload {
   shift_id: Id; date?: string; shelter_name?: string;
   invites: InviteStatusRow[];
+  invite_history?: InviteStatusRow[];
+  open_role_intent?: 'any' | 'host' | 'delivery' | null;
+  auto_invite_role?: string | null;
   suggestions: InviteSuggestion[];
   /** Next 3 auto-eligible families auto-scheduling would invite
-   * while the host job is open, stale-first. */
+   * while host or delivery is open, stale-first. */
   next_auto_candidates?: InviteSuggestion[];
   pending_count: number; pending_target: number;
   over_pending_target: boolean;
@@ -1346,6 +1370,7 @@ export interface DetailSignupRow {
   contributor_count?: number; needs?: string[];
   source?: string; reminders_sent?: number;
   expires_at?: string | null; offered_at?: string | null;
+  cancel_reason?: string; cancel_reason_label?: string;
 }
 export interface DetailPhoto {
   id: string; url: string; caption?: string;
@@ -1397,6 +1422,8 @@ export interface FamilyDetail {
     family_invites: { id: string; invited_name: string;
       expires_at: string; expired: boolean }[];
     pending_count: number;
+    /** Organizer / own-family invite-history timeline. */
+    history?: InviteStatusRow[];
   };
   /** Own family only; absent for organizers and everyone else. */
   notifications_privacy?: {

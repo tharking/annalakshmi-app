@@ -148,6 +148,11 @@ change nothing.
   payment handle. Blocked numbers are refused on redeem, and
   every signed-in redemption attempt is audited for
   organizers.
+- Invite history (who was invited, source, reminders, outcome)
+  is organizer-only on Signup details and organizer/own-family
+  on family details; other volunteers never receive it, and a
+  family only ever sees its own invites. It is retained on
+  auto-cancelled Signups.
 - See [whatsapp-setup.md](whatsapp-setup.md) for platform setup.
 
 ## Photos and recognition
