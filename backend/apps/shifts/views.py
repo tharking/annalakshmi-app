@@ -1372,10 +1372,28 @@ class SignupSuppliesView(APIView):
         if shift.date < timezone.localdate():
             return Response(
                 {"detail": "That Signup has passed."}, status=409)
+        if "lines" in request.data:
+            raw = request.data.get("lines") or []
+            if isinstance(raw, str):
+                raw = raw.splitlines()
+            lines = []
+            for item in raw:
+                label = " ".join(str(item).split())[:160]
+                if label and label not in lines:
+                    lines.append(label)
+            shift.supply_list = lines[:100]
+            if lines and shift.menu_mode == "unset":
+                shift.menu_mode = "in_app"
+            shift.save(update_fields=["supply_list", "menu_mode", "updated_at"])
+            services.notify_supply_changed(
+                shift, request.user,
+                "the host updated the supplies list. Contributors "
+                "can claim items now.")
+            return Response(ShiftSerializer(
+                shift, context={"request": request}).data)
         if shift.menu_mode != "in_app" and not shift.supply_list:
             return Response(
-                {"detail": "The host has not set a supplies list "
-                           "for this Signup yet."},
+                {"detail": "The host has not set a supplies list yet."},
                 status=409)
         key = str(request.data.get("key") or "")
         valid = {line["key"] for line in services.supplies_checklist(shift)}

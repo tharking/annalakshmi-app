@@ -48,8 +48,10 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
         alt = Shift.objects.create(
             shelter=self.shelter, date=self.today + timedelta(days=21),
             meals_needed=30)
+        other = Shelter.objects.create(
+            name="Other Shelter", program=self.program, meals_needed=30)
         same_day = Shift.objects.create(
-            shelter=self.shelter, date=self.shift.date, meals_needed=30)
+            shelter=other, date=self.shift.date, meals_needed=30)
         alternates = services.alternate_shifts(offer)
         self.assertIn(alt, alternates)
         self.assertNotIn(same_day, alternates)
