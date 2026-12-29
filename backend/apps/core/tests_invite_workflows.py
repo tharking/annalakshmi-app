@@ -9,7 +9,6 @@ from apps.accounts.models import User
 from apps.programs.models import get_default_program
 from apps.shelters.models import Shelter
 from apps.shifts import services
-from apps.shifts.invite_links import get_or_create_shared_invite_link
 from apps.shifts.models import Shift, ShiftOffer
 
 from .tests import AnnalakshmiAPITestCase, join_program, make_family
