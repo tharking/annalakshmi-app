@@ -451,7 +451,17 @@ def _volunteer_section(program, family, today):
         },
         "future_signups": {
             "open_shifts": [_shift_ref(s) for s in open_shifts],
+            # Backward compat for pre-#202 cached OTA bundles:
+            # old Home reads these unguarded and crashes if the
+            # keys are absent. Asks are gone, so always empty.
+            "applications": [],
+            "applications_pending": [],
         },
+        # Backward compat (Radha crash Dec 28): cached pre-#203
+        # bundles read party_actions.join_requests_pending
+        # unguarded. Joining is instant now; always zero.
+        "party_actions": {"join_requests_pending": 0,
+                          "pending_join_requests": []},
         "whatsapp_messages_enabled": whatsapp_messages_enabled(
             program, family),
         "help_signups": [_shift_ref(s) for s in help_shifts],
@@ -468,7 +478,8 @@ def _shelter_queue(shelter, today, since):
         meals=Sum("meals_served"))
     return {
         "queue": {"mapped_volunteers": mapped,
-                  "queued_volunteers": mapped},
+                  "queued_volunteers": mapped,
+                  "applications_pending": []},
         "served": {"families_served_last_12m": served["families"] or 0,
                    "services_last_12m": served["services"] or 0,
                    "meals_last_12m": served["meals"] or 0},
@@ -482,7 +493,10 @@ def _coordinator_section(program, shelter_ids, today, user=None):
     upcoming = _upcoming_shifts(program, shelter_ids=shelter_ids, today=today)
     rows, totals = [], {"recognition_pending": 0,
                         "unfilled_slots": 0, "ready_for_post": 0,
-                        "waiting_for_pics": 0}
+                        "waiting_for_pics": 0,
+                        # Pre-#202 bundle compat: always zero.
+                        "applications_pending": 0,
+                        "party_join_pending": 0}
     ready_items, waiting_items = _lifecycle_items(
         program, shelter_ids, user=user)
     totals["ready_for_post"] = len(ready_items)
@@ -502,6 +516,8 @@ def _coordinator_section(program, shelter_ids, today, user=None):
             "upcoming_shifts": len(mine),
             "upcoming_unfilled_count": len(unfilled),
             "signup_pending": signup_pending,
+            "party_host_pending": {"join_requests_pending": 0,
+                                   "pending_join_requests": []},
             "recognition_pending_count": recognition.count(),
             "recognition_pending": [
                 {"id": str(p.id), "title": p.title,
@@ -610,6 +626,8 @@ def _supervisor_section(program, today, user=None):
             1 for s in upcoming if _open_roles(s)),
         "shelters_needing_attention": sum(
             1 for r in shelter_rows if r["attention"]),
+        "applications_pending": 0,
+        "party_join_pending": 0,
     }
     ready_items, waiting_items = _lifecycle_items(
         program, user=user)
@@ -732,6 +750,8 @@ def _attention_counts(program, shelter_ids, today):
         "inactive": 0,
         "claim_conflicts_open": 0,
         "welcome_waiting": 0,
+        "applications_pending": 0,
+        "party_join_pending": 0,
     }
     if shelter_ids is None:
         counts["auto_scheduling_requests"] = WhatsAppOptIn.objects.filter(

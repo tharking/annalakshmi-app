@@ -187,8 +187,9 @@ class AttentionTests(Dec23Base):
             f"/api/v1/programs/{self.program.slug}/home-summary/")
         self.assertEqual(resp.status_code, 200, resp.data)
         att = resp.data["attention"]
-        self.assertNotIn("applications_pending", att)
-        self.assertNotIn("party_join_pending", att)
+        # Compat zeros for cached pre-#202 bundles (Dec 28 crash).
+        self.assertEqual(att["applications_pending"], 0)
+        self.assertEqual(att["party_join_pending"], 0)
         self.assertNotIn("waitlist_waiting", att)
         self.assertEqual(att["approved_unpublished"], 1)
         self.assertEqual(att["auto_scheduling_requests"], 1)
