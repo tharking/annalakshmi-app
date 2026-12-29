@@ -106,6 +106,6 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
             {"line_key": "custom:Rice 10 kg", "quantity": "half"},
             format="json")
         self.assertEqual(claim.status_code, 201, claim.data)
-        lines = {l["key"]: l for l in claim.data["supplies_checklist"]}
+        lines = {line["key"]: line for line in claim.data["supplies_checklist"]}
         self.assertEqual(lines["custom:Rice 10 kg"]["claims"][0]["quantity"],
                          "half")
