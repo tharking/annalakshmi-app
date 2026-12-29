@@ -9,7 +9,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import get_user_family, is_coordinator
-from apps.core.utils import photo_public_url
 from apps.programs.models import Program, get_default_program
 from apps.programs.permissions import (
     can_access_program,
@@ -244,7 +243,8 @@ class ShiftQueueView(APIView):
         from django.db.models import Q
 
         qs = (Shift.objects.filter(primary_shift__isnull=True)
-              .select_related("shelter", "shelter__program")
+              .select_related("shelter", "shelter__program",
+                              "thank_you_caption_edited_by")
               .prefetch_related("offers__family__members", "menu_items",
                                 "parties", "photos",
                                 "linked_shifts__shelter")
@@ -327,11 +327,24 @@ class ShiftQueueView(APIView):
             data["needs_family_name"] = services._placeholder_family(shift)
             data["last_nudged_at"] = (
                 nudged.isoformat() if nudged else None)
-            data["caption"] = data.get("post_caption")
-            data["photos"] = [
-                photo_public_url(ph)
-                for ph in shift.photos.all()
-                if ph.image or ph.image_url]
+            # Caption editor state: caption is the effective text
+            # (edited wins), auto_caption the fresh generation.
+            state = services.thank_you_caption_state(shift)
+            # Waiting drafts are editable too, so caption/auto ride
+            # both stages (post_caption stays ready/completed only).
+            data["caption"] = state["caption"]
+            data["auto_caption"] = state["auto_caption"]
+            data["caption_is_edited"] = state["caption_is_edited"]
+            data["caption_edited_by"] = state["caption_edited_by"]
+            data["caption_edited_at"] = state["caption_edited_at"]
+            data["details_changed"] = state["details_changed"]
+            # Photo objects for the editor (id/url/consent/
+            # can_delete/selected/sort_order); photo_urls keeps the
+            # legacy URL list, now only postable pics in post order.
+            data["photos"] = services.post_photo_payloads(
+                shift, user=request.user)
+            data["photo_urls"] = services.selected_photo_urls(
+                data["photos"])
             items.append(data)
         return Response({"counts": counts, "items": items})
 
@@ -905,33 +918,96 @@ class SignupHostSubmitView(APIView):
 
 
 class SignupPostView(APIView):
-    """GET shifts/<id>/post/ caption+pics; POST confirms posted.
-    Ready for post -> Completed. Organizer only."""
+    """Thank-you post editor. Organizer only (program coordinator/
+    supervisor/admin); grouped Signups resolve to the primary.
+
+    GET shifts/<id>/post/?family_name= — effective caption (edited
+    wins; family_name previews the placeholder fix in auto_caption
+    only, never clobbering an edit), auto_caption,
+    caption_is_edited, caption_edited_by/at, details_changed,
+    needs_family_name, photo objects (id, url, consent_confirmed,
+    can_delete, selected, sort_order) and photo_urls (selected +
+    consented only, post order).
+    PATCH shifts/<id>/post/ {caption?, reset_caption?,
+    selected_photo_ids?, family_name?} — save edited caption
+    and/or the selected pics in post order. caption=null resets to
+    auto. Selected pics must belong to this Signup with consent
+    confirmed (400 otherwise, nothing saved). 409 once completed
+    (or cancelled / not yet waiting for pics).
+    POST confirms posted. Ready for post -> Completed."""
     serializer_class = ShiftSerializer
     permission_classes = [IsAuthenticated]
 
     def _shift(self, request, shift_id):
         shift = get_object_or_404(
-            Shift.objects.select_related("shelter__program")
-            .prefetch_related("offers__family", "photos"), pk=shift_id)
+            Shift.objects.select_related(
+                "shelter__program", "thank_you_caption_edited_by")
+            .prefetch_related("offers__family", "photos",
+                              "menu_items", "linked_shifts__shelter"),
+            pk=shift_id)
         shift = services.primary_of(shift)
         if not can_coordinate_program(request.user, shift.shelter.program):
             return None, Response({"detail": "Organizer access required."},
                                   status=403)
         return shift, None
 
+    def _payload(self, request, shift, family_name=""):
+        state = services.thank_you_caption_state(
+            shift, family_name=family_name)
+        photos = services.post_photo_payloads(shift, user=request.user)
+        return {
+            "shift": ShiftSerializer(
+                shift, context={"request": request}).data,
+            "caption": state["caption"],
+            "auto_caption": state["auto_caption"],
+            "caption_is_edited": state["caption_is_edited"],
+            "caption_edited_by": state["caption_edited_by"],
+            "caption_edited_at": state["caption_edited_at"],
+            "details_changed": state["details_changed"],
+            "needs_family_name": services._placeholder_family(shift),
+            "photos": photos,
+            "photo_urls": services.selected_photo_urls(photos),
+        }
+
     def get(self, request, shift_id):
         shift, err = self._shift(request, shift_id)
         if err:
             return err
-        return Response({
-            "shift": ShiftSerializer(shift, context={"request": request}).data,
-            "caption": services.sunday_post_caption(
-                shift,
-                family_name=request.query_params.get("family_name", "")),
-            "needs_family_name": services._placeholder_family(shift),
-            "photos": PhotoSerializer(shift.photos.all(), many=True).data,
-        })
+        return Response(self._payload(
+            request, shift,
+            family_name=request.query_params.get("family_name", "")))
+
+    def patch(self, request, shift_id):
+        shift, err = self._shift(request, shift_id)
+        if err:
+            return err
+        data = request.data
+        kwargs = {"family_name": data.get("family_name", "")}
+        if "caption" in data:
+            if data.get("caption") is None:
+                kwargs["reset_caption"] = True
+            else:
+                kwargs["caption"] = data.get("caption")
+        if data.get("reset_caption"):
+            kwargs["reset_caption"] = True
+        if "selected_photo_ids" in data:
+            kwargs["selected_photo_ids"] = data.get(
+                "selected_photo_ids")
+        if not any(k in kwargs for k in
+                   ("caption", "reset_caption", "selected_photo_ids")) \
+                and not str(kwargs["family_name"] or "").strip():
+            return Response(
+                {"detail": "Nothing to update. Send caption, "
+                           "reset_caption, or selected_photo_ids."},
+                status=400)
+        try:
+            shift = services.update_thank_you_post(
+                shift, request.user, **kwargs)
+        except services.ThankYouPostConflict as exc:
+            return Response({"detail": str(exc)}, status=409)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response(self._payload(request, shift))
 
     def post(self, request, shift_id):
         shift, err = self._shift(request, shift_id)

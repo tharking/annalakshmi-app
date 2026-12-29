@@ -275,7 +275,10 @@ Pickup-to-shelter tracking for a shift.
 | `party` / `delivery_run` | What it belongs to |
 | `image`, `caption`, `uploaded_by` | File in media storage |
 | `consent_confirmed` | Required before recognition use; minors need guardian consent |
+| `selected_for_post`, `post_sort_order` | Thank-you post selection/order (one post per primary Signup; deselect is post-local and reversible). Effective selection also requires `consent_confirmed`, rechecked on read/save/post |
 | `is_public` | Only public photos may appear in recognition posts |
+
+Shift thank-you caption: `thank_you_caption` (organizer-edited text; blank = auto caption generated on read; frozen final text after posting), `thank_you_caption_edited_by/at`, and `thank_you_caption_auto_snapshot` (auto caption at edit time, the `details_changed` basis).
 
 ### RecognitionPost
 

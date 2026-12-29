@@ -159,6 +159,7 @@ change nothing.
 
 - Upload requires a consent confirmation from the uploader covering the
   people pictured; minors require guardian consent.
+- Thank-you post editor is organizer-only. A pic is postable only when selected for the post and consent is confirmed at that moment: consent is rechecked when the editor saves, when the queue/post payloads render (`photo_urls` carries selected + consented pics only), and when the post is marked completed. Deselecting a pic removes it from the post only; deleting removes it everywhere. The edited caption is organizer-typed public text, kept on the completed Signup as the posted record.
 - Recognition drafts are coordinator-reviewed before posting.
   Tagging is allowed by default; honor a member's do-not-tag
   opt-out in future posts and remove tags where the platform

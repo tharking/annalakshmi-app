@@ -209,10 +209,10 @@ export function SignupDetailScreen({ route }: {
       });
     } else if (target === 'post') {
       if (canManage) {
-        navigation.navigate('RecognitionQueue', {
-          shiftId: id,
-          tab: stage === 'waiting_for_pics' ? 'waiting' : 'ready',
-        });
+        // The one editor, same as the queue Ready card. Waiting
+        // Signups can prepare the draft there; share / mark
+        // completed open once ready. Completed opens read-only.
+        navigation.navigate('ThankYouPostEditor', { shiftId: id });
       } else {
         navigation.navigate('PhotoUpload', {
           shiftId: id,
@@ -357,10 +357,11 @@ export function SignupDetailScreen({ route }: {
       {canManage ? (
         <ListRow icon="megaphone" title="Thank-you post"
           subtitle={stage === 'ready_for_post'
-            ? 'Ready to post'
+            ? 'Ready to post — select pics, edit message'
             : stage === 'waiting_for_pics'
-              ? 'Waiting for pics / details'
-              : stage === 'completed' ? 'Posted' : 'After service'}
+              ? 'Waiting for pics / details — prepare the draft'
+              : stage === 'completed'
+                ? 'Posted — view the final post' : 'After service'}
           onPress={() => openSection('post', s)} />
       ) : null}
       {canManage && (s.invite_history ?? s.invites) ? (

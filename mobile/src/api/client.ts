@@ -27,8 +27,9 @@ import type {
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, SharedInviteLink, HealthUsage,
   FeedComment, FeedEvent, FeedPage, FeedPerson,
-  FamilyDetail, ShelterDetail,
+  FamilyDetail, ShelterDetail, ThankYouPost, ThankYouPostPatch,
 } from './types';
+import { normalizeThankYouPost } from '../utils/thankYouPost';
 import type {
   CreateFamilyGroupBody, FamilyInvite, OnboardingContextBody,
   OnboardingInviteLanding, OnboardingProgram, OnboardingState,
@@ -719,11 +720,21 @@ export const api = {
     family_name?: string;
   }) => request<Shift>(`shifts/${id}/host-submit/`,
     { method: 'POST', body }),
-  sundayPost: (id: Id, familyName?: string) => request<{
-    shift: Shift; caption: string; photos: Photo[];
-    needs_family_name?: boolean;
-  }>(`shifts/${id}/post/${qs({
-    family_name: familyName?.trim() || undefined })}`),
+  /** The one thank-you post editor payload: stored caption draft,
+   * auto caption, edited-by/at, details-changed flag and photo
+   * objects with consent/selection/order. familyName regenerates
+   * the auto caption with the real host name (placeholder flow). */
+  thankYouPost: async (id: Id, familyName?: string):
+    Promise<ThankYouPost> => normalizeThankYouPost(
+      await request<unknown>(`shifts/${id}/post/${qs({
+        family_name: familyName?.trim() || undefined })}`), id),
+  /** Store the edited caption and/or selected pics in post order,
+   * or reset the caption to the auto caption. Organizer only;
+   * the server rechecks consent and 409s once completed. */
+  updateThankYouPost: async (id: Id, body: ThankYouPostPatch):
+    Promise<ThankYouPost> => normalizeThankYouPost(
+      await request<unknown>(`shifts/${id}/post/`,
+        { method: 'PATCH', body }), id),
   markReadyWithoutPics: (id: Id, reason: string, familyName?: string) =>
     request<Shift>(`shifts/${id}/post/`, {
       method: 'POST',

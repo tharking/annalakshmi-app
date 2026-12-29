@@ -86,7 +86,9 @@ export type MainStackParamList = {
   JoinProgram: undefined;
   // Volunteer
   MyShelters: undefined;
-  PhotoUpload: { shiftId?: Id };
+  PhotoUpload: { shiftId?: Id;
+    /** Add pics from the thank-you editor: back returns there. */
+    returnToPost?: boolean };
   // Supervisor / coordinator
   ShelterEdit: { shelterId?: Id } | undefined;
   Volunteers: { filter?: VolunteerFilter } | undefined;
@@ -98,6 +100,10 @@ export type MainStackParamList = {
     /** Deep link to the exact section the work lives in. */
     section?: 'Signups' | 'volunteers' | 'menus' | 'closure' };
   ShiftManage: { shiftId: Id };
+  /** One thank-you post editor (Signup detail > Thank-you post,
+   * section=post deep link); the queue Ready card embeds the
+   * same editor inline. */
+  ThankYouPostEditor: { shiftId: Id };
   RecognitionQueue: { shelterId?: Id; shelterName?: string;
     /** Deep link to the exact queue tab / Signup card. */
     tab?: 'ready' | 'waiting' | 'approve';

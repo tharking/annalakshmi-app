@@ -754,6 +754,11 @@ export interface Shift {
    * gates on (#77). photo_count counts every upload. */
   consented_photo_count?: number;
   post_caption?: string | null;
+  /** Not on the shift serializer today (editor payload carries
+   * caption_edited_by/at); kept optional for older payloads. */
+  thank_you_caption?: string | null;
+  thank_you_caption_edited_by?: ThankYouEditedBy;
+  thank_you_caption_edited_at?: string | null;
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
   menu_mode?: MenuMode;
   supplies_checklist?: SupplyLine[];
@@ -848,7 +853,14 @@ export interface ShiftQueueItem extends Shift {
   family_id?: string | null;
   family_name?: string | null; needs_family_name?: boolean;
   last_nudged_at?: string | null;
-  caption?: string | null; photos?: string[];
+  caption?: string | null; auto_caption?: string | null;
+  caption_is_edited?: boolean;
+  caption_edited_by?: ThankYouEditedBy;
+  caption_edited_at?: string | null; details_changed?: boolean;
+  /** Photo objects on the current contract; bare URLs on older
+   * payloads. The Ready editor fetches shifts/<id>/post/ itself. */
+  photos?: (string | ThankYouPostPhoto)[];
+  photo_urls?: string[];
 }
 export interface ShiftQueue {
   counts: { ready_for_post: number; waiting_for_pics: number; total: number };
@@ -920,6 +932,39 @@ export interface Photo {
   image?: string | null; image_url?: string; caption?: string;
   consent_confirmed?: boolean; created_at?: string;
   uploaded_by?: Id | null; can_delete?: boolean;
+}
+/** One pic on the per-Signup thank-you post editor
+ * (GET/PATCH shifts/<id>/post/). selected + sort_order are the
+ * organizer's post selection; a non-consented pic is locked and
+ * can never be selected, shared or posted. */
+export interface ThankYouPostPhoto {
+  id: Id; url: string;
+  consent_confirmed: boolean; can_delete: boolean;
+  selected: boolean; sort_order: number | null;
+}
+export type ThankYouEditedBy = string | {
+  id?: Id; name?: string; display_name?: string; family_name?: string;
+} | null;
+/** Normalized GET/PATCH shifts/<id>/post/ payload. caption is the
+ * stored draft (auto_caption until edited); details_changed means
+ * host details moved after the edit, so reset is offered instead of
+ * silently overwriting. read_only once completed/cancelled. */
+export interface ThankYouPost {
+  shift?: Shift; shift_id: Id;
+  caption: string; auto_caption: string;
+  edited_by: ThankYouEditedBy; edited_at: string | null;
+  details_changed: boolean; needs_family_name: boolean;
+  family_name?: string | null; shelter_name?: string | null;
+  date?: string | null; lifecycle_stage?: string;
+  completed: boolean; read_only: boolean;
+  photos: ThankYouPostPhoto[];
+}
+/** PATCH shifts/<id>/post/: store the edited caption and/or the
+ * selected pics in post order, or reset the caption to auto. */
+export interface ThankYouPostPatch {
+  caption?: string; selected_photo_ids?: Id[];
+  /** Canonical backend field (not `reset`). */
+  reset_caption?: boolean; family_name?: string;
 }
 export interface Recognition {
   id?: Id; title?: string; body?: string; family?: Id | null;
@@ -1032,7 +1077,11 @@ export interface HomeLifecycleItem {
   host_attendees?: string; host_meal?: string;
   host_meals_count?: number | null;
   photo_count: number; consented_photo_count?: number;
-  caption?: string | null; photos: string[];
+  caption?: string | null; auto_caption?: string | null;
+  caption_is_edited?: boolean;
+  caption_edited_by?: ThankYouEditedBy;
+  caption_edited_at?: string | null; details_changed?: boolean;
+  photos: (string | ThankYouPostPhoto)[]; photo_urls?: string[];
 }
 export interface NudgeResult {
   shift_id: string; missing: string[];
