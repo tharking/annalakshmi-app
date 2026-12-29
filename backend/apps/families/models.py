@@ -406,3 +406,17 @@ class OnboardingState(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"Onboarding for {self.user_id} ({self.family_mode or 'new'})"
+
+
+class VolunteerHoursChange(TimeStampedUUIDModel):
+    """Audit trail: who changed which hours, and why."""
+    entry = models.ForeignKey(VolunteerHours, on_delete=models.CASCADE,
+                              related_name="changes")
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
+    old_hours = models.DecimalField(max_digits=3, decimal_places=1)
+    new_hours = models.DecimalField(max_digits=3, decimal_places=1)
+    old_status = models.CharField(max_length=10)
+    new_status = models.CharField(max_length=10)
+    reason = models.CharField(max_length=200, blank=True)

@@ -665,9 +665,19 @@ export interface VolunteerHoursEntry {
   description: string; status: 'pending' | 'approved' | 'rejected';
   shift: Id | null;
 }
-export interface SignupForHours {
+export interface SignupAttendance {
   shift: Id; date: string; shelter: string;
-  people: { entry: Id; name: string; hours: string; attended: boolean }[];
+  people: {
+    entry: Id; name: string; hours: string; attended: boolean; can_change: boolean;
+  }[];
+}
+export interface HoursPage<T> { results: T[]; next_offset: number | null }
+export interface HoursReport {
+  year: number;
+  people: {
+    member: Id; name: string; total: number;
+    entries: { date: string; hours: number; description: string; source: string }[];
+  }[];
 }
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;

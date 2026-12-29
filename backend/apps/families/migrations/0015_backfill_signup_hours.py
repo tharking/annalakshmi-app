@@ -3,6 +3,7 @@ from django.utils import timezone
 
 
 def backfill(apps, schema_editor):
+    """Count past completed Signups for every member of each family."""
     ServiceRecord = apps.get_model("shifts", "ServiceRecord")
     FamilyMember = apps.get_model("families", "FamilyMember")
     VolunteerHours = apps.get_model("families", "VolunteerHours")
@@ -21,8 +22,5 @@ def backfill(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [
-        ("families", "0015_alter_volunteerhours_options_volunteerhours_shift_and_more"),
-        ("shifts", "0024_thank_you_post_editor"),
-    ]
+    dependencies = [("families", "0014_volunteer_hours")]
     operations = [migrations.RunPython(backfill, migrations.RunPython.noop)]

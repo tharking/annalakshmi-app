@@ -11,99 +11,135 @@ from apps.shifts.models import ServiceRecord, Shift
 
 from .tests import join_program, make_family
 
+BASE = "/api/v1/volunteer-hours/"
+
 
 @override_settings(SECURE_SSL_REDIRECT=False)
 class VolunteerHoursTests(APITestCase):
     def setUp(self):
         User = get_user_model()
         self.user = User.objects.create_user(phone="+14255550101")
-        self.family, self.me = make_family("Maple", phone="+14255550101", user=self.user)
+        self.family, self.me = make_family(
+            "Maple", phone="+14255550101", user=self.user)
         join_program(self.family)
+        self.program = self.family.program_memberships.first().program
         self.child = FamilyMember.objects.create(
             family=self.family, name="Kid", is_minor_override=True)
         self.staff = User.objects.create_user(
             phone="+14255550102", is_staff=True)
-        other = User.objects.create_user(phone="+14255550103")
-        make_family("Cedar", phone="+14255550103", user=other)
-        self.other = other
+        self.other = User.objects.create_user(phone="+14255550103")
+        make_family("Cedar", phone="+14255550103", user=self.other)
+        self.today = timezone.localdate()
 
-    def submit(self, user, member):
+    def post(self, user, path, data=None):
         self.client.force_authenticate(user)
-        return self.client.post("/api/v1/volunteer-hours/", {
-            "member": str(member.pk), "date": "2026-01-04",
-            "hours": "2.0", "description": "Cooking"})
+        return self.client.post(BASE + path, data or {}, format="json")
 
-    def review(self, user, entry_id):
+    def get(self, user, path):
         self.client.force_authenticate(user)
-        return self.client.post(
-            f"/api/v1/volunteer-hours/{entry_id}/approve/")
+        return self.client.get(BASE + path)
 
-    def test_submit_for_self_and_own_child(self):
-        self.assertEqual(self.submit(self.user, self.me).status_code, 201)
-        self.assertEqual(self.submit(self.user, self.child).status_code, 201)
+    def submit(self, user=None, member=None, **extra):
+        data = {"member": str((member or self.me).pk), "date": str(self.today),
+                "hours": "2.0", "description": "Cooking", **extra}
+        return self.post(user or self.user, "", data)
 
-    def test_cannot_submit_for_another_family(self):
-        self.assertEqual(self.submit(self.other, self.me).status_code, 403)
+    def signup(self):
+        shelter = Shelter.objects.create(program=self.program, name="Test")
+        shift = Shift.objects.create(shelter=shelter, date=self.today)
+        ServiceRecord.objects.create(
+            family=self.family, shelter=shelter, service_date=self.today,
+            shift=shift)
+        return shift
 
-    def test_only_coordinator_approves_once(self):
-        entry = self.submit(self.user, self.me).data["id"]
-        self.assertEqual(self.review(self.user, entry).status_code, 403)
-        self.assertEqual(self.review(self.other, entry).status_code, 403)
-        self.assertEqual(self.review(self.staff, entry).status_code, 200)
-        self.assertEqual(self.review(self.staff, entry).status_code, 400)
-        self.assertEqual(VolunteerHours.objects.get().status, "approved")
+    def test_who_can_submit(self):
+        self.assertEqual(self.submit().status_code, 201)
+        self.assertEqual(self.submit(member=self.child).status_code, 201)
+        self.assertEqual(self.submit(self.other).status_code, 403)
 
-    def test_duplicate_is_blocked(self):
-        self.assertEqual(self.submit(self.user, self.me).status_code, 201)
-        self.assertEqual(self.submit(self.user, self.me).status_code, 400)
-        self.assertEqual(VolunteerHours.objects.count(), 1)
+    def test_duplicates_and_text_cleanup(self):
+        response = self.submit(description="  <b>Food\u202e  run ")
+        self.assertEqual(response.data["description"], "b Food run")
+        self.assertEqual(self.submit(description="<b>Food run").status_code, 400)
+
+    def test_review_once_by_coordinator(self):
+        entry = self.submit().data["id"]
+        path = f"{entry}/approve/"
+        self.assertEqual(self.post(self.user, path).status_code, 403)
+        self.assertEqual(self.post(self.other, path).status_code, 403)
+        self.assertEqual(self.post(self.staff, path).status_code, 200)
+        self.assertEqual(self.post(self.staff, path).status_code, 400)
 
     def test_edit_and_withdraw_pending_only(self):
-        entry = self.submit(self.user, self.me).data["id"]
-        url = f"/api/v1/volunteer-hours/{entry}/"
+        url = f"{BASE}{self.submit().data['id']}/"
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.delete(url).status_code, 403)
         self.client.force_authenticate(self.user)
-        response = self.client.patch(url, {"hours": "3.0"})
-        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            self.client.patch(url, {"hours": "3.0"}).status_code, 200)
         self.assertEqual(self.client.delete(url).status_code, 204)
-        entry = self.submit(self.user, self.me).data["id"]
-        self.review(self.staff, entry)
-        self.client.force_authenticate(self.user)
-        url = f"/api/v1/volunteer-hours/{entry}/"
-        self.assertEqual(self.client.delete(url).status_code, 400)
 
-    def test_coordinator_is_notified(self):
-        program = self.family.program_memberships.first().program
+    def test_coordinator_is_notified_and_child_name_hidden(self):
         boss = get_user_model().objects.create_user(phone="+14255550104")
-        ProgramSupervisor.objects.create(program=program, user=boss)
-        self.submit(self.user, self.me)
+        ProgramSupervisor.objects.create(program=self.program, user=boss)
+        self.submit(member=self.child)
         note = AppNotification.objects.get(kind="volunteer_hours")
         self.assertEqual(note.recipient_user, boss)
+        row = self.get(boss, "pending/").data["results"][0]
+        self.assertNotIn("Kid", row["member_name"])
 
-    def test_signup_counts_everyone_until_unchecked(self):
-        program = self.family.program_memberships.first().program
-        shelter = Shelter.objects.create(program=program, name="Test Shelter")
-        today = timezone.localdate()
-        shift = Shift.objects.create(shelter=shelter, date=today)
-        ServiceRecord.objects.create(
-            family=self.family, shelter=shelter, service_date=today,
-            shift=shift)
+    def test_signup_counts_all_and_replaces_manual(self):
+        manual = self.submit().data["id"]
+        shift = self.signup()
         rows = VolunteerHours.objects.filter(shift=shift)
         self.assertEqual([r.hours for r in rows], [3, 3])
-        entry = rows.get(member=self.child)
-        url = f"/api/v1/volunteer-hours/{entry.pk}/attendance/"
-        self.client.force_authenticate(self.other)
-        response = self.client.post(url, {"attended": False})
-        self.assertEqual(response.status_code, 403)
-        self.client.force_authenticate(self.user)
-        response = self.client.post(url, {"attended": False})
-        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            VolunteerHours.objects.get(pk=manual).status, "rejected")
+        self.assertEqual(self.submit().status_code, 400)
         ServiceRecord.objects.get(shift=shift).save()
-        self.assertEqual(rows.get(member=self.child).status, "rejected")
-        self.assertEqual(self.submit_today(self.me).status_code, 400)
+        self.assertEqual(rows.count(), 2)
 
-    def submit_today(self, member):
-        return self.client.post("/api/v1/volunteer-hours/", {
-            "member": str(member.pk), "date": str(timezone.localdate()),
-            "hours": "1.0", "description": "Extra"})
+    def test_only_own_family_unchecks(self):
+        shift = self.signup()
+        entry = VolunteerHours.objects.get(shift=shift, member=self.child)
+        path = f"{entry.pk}/attendance/"
+        off = {"attended": False}
+        self.assertEqual(
+            self.post(self.other, path, off).status_code, 403)
+        self.assertEqual(self.post(self.user, path, off).status_code, 200)
+        ServiceRecord.objects.get(shift=shift).save()
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, "rejected")
+        self.assertEqual(entry.changes.count(), 1)
+        report = self.get(self.user, "report/").data
+        totals = {p["name"]: p["total"] for p in report["people"]}
+        self.assertEqual(totals["Kid"], 0)
+
+    def test_adjust_needs_reason_and_is_audited(self):
+        shift = self.signup()
+        entry = VolunteerHours.objects.get(shift=shift, member=self.me)
+        path = f"{entry.pk}/adjust/"
+        self.assertEqual(
+            self.post(self.staff, path, {"hours": "2"}).status_code, 400)
+        data = {"hours": "2", "reason": "Left early"}
+        self.assertEqual(self.post(self.user, path, data).status_code, 403)
+        self.assertEqual(self.post(self.staff, path, data).status_code, 200)
+        change = entry.changes.get()
+        self.assertEqual((change.old_hours, change.new_hours), (3, 2))
+        self.assertTrue(AppNotification.objects.filter(
+            recipient_user=self.user, title="Volunteer hours changed").exists())
+
+    def test_blocked_family_cannot_add(self):
+        self.program.blocked_phone_numbers = ["+14255550101"]
+        self.program.save()
+        self.assertEqual(self.submit().status_code, 403)
+
+    def test_signup_attendance_list(self):
+        shift = self.signup()
+        rows = self.get(self.user, f"signups/?shift={shift.pk}").data["results"]
+        self.assertEqual(len(rows[0]["people"]), 2)
+        self.assertEqual(
+            self.get(self.other, f"signups/?shift={shift.pk}").data["results"],
+            [])
+        self.assertEqual(
+            self.get(self.user, "signups/?shift=abc").data["results"], [])

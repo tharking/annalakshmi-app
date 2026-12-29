@@ -38,7 +38,9 @@ import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
   PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
-import { VolunteerHoursScreen } from '../screens/VolunteerHoursScreen';
+import {
+  HoursAddScreen, HoursAttendanceScreen, HoursReviewScreen, VolunteerHoursScreen,
+} from '../screens/VolunteerHoursScreen';
 import {
   NotificationSettingsScreen, NotificationsScreen, openDeepLinkTarget, PushEducationModal,
 } from '../screens/NotificationScreens';
@@ -605,6 +607,9 @@ export function RootNavigator() {
                 </Pressable>
               ),
             })} />
+          <MainStack.Screen name="HoursAttendance" component={HoursAttendanceScreen} options={{ title: 'Attendance' }} />
+          <MainStack.Screen name="HoursAdd" component={HoursAddScreen} options={{ title: 'Other service' }} />
+          <MainStack.Screen name="HoursReview" component={HoursReviewScreen} options={{ title: 'Review hours' }} />
           <MainStack.Screen name="VolunteerHours" component={VolunteerHoursScreen} options={{ title: 'Volunteer hours' }} />
           <MainStack.Screen name="MyHistory" component={MyHistoryScreen} options={{ title: 'My service history' }} />
           <MainStack.Screen name="PhoneChange" component={PhoneChangeScreen} options={{ title: 'Change phone number' }} />
