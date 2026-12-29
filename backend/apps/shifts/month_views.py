@@ -113,11 +113,12 @@ class ShiftMonthsView(APIView):
             shifts = shifts.filter(shelter__program_id__in=program_ids)
         if program_slug:
             shifts = shifts.filter(shelter__program__slug=program_slug)
-        shifts = shifts.exclude(
-            date__lt=today,
-            status__in=[Shift.Status.OPEN, Shift.Status.OFFERED,
-                        Shift.Status.CANCELLED])
-        shifts = list(shifts)
+        # Past cancelled counts for the Past filter; past
+        # unfilled (open/offered) only for its organizer.
+        shifts = [sh for sh in shifts if not (
+            sh.date < today and sh.status in (
+                Shift.Status.OPEN, Shift.Status.OFFERED)
+            and not can_coordinate_shelter(request.user, sh.shelter))]
         
         # Mine extras, keyed exactly like the mobile maps: pending
         # application / offered offer by their own shift id, live

@@ -16,6 +16,7 @@ import {
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
+import { InviteHistory } from '../components/InviteHistory';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -593,7 +594,6 @@ export function ShiftManageScreen(
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [lookup, setLookup] = useState('');
   const [showAllSuggestions, setShowAllSuggestions] = useState(false);
-  const [pendingOpen, setPendingOpen] = useState(false);
   const [contributorsOpen, setContributorsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [exceptionsOpen, setExceptionsOpen] = useState(false);
@@ -839,7 +839,12 @@ export function ShiftManageScreen(
       : selected.size !== 1
         ? `Pick 1 family to assign as ${roleLabel}`
         : undefined;
-  const canAssign = future && selected.size > 0 && !assignHint && !busy;
+  const graceAssign = Boolean(!future && s.past_unfilled
+    && !s.past_unfilled.recorded_service
+    && s.past_unfilled.auto_cancel_date
+    && s.past_unfilled.auto_cancel_date >= localTodayISO());
+  const canAssign = (future || graceAssign)
+    && selected.size > 0 && !assignHint && !busy;
 
   const assignSelected = async () => {
     if (!canAssign) return;
@@ -1018,7 +1023,14 @@ export function ShiftManageScreen(
       </Pressable>);
   };
 
-  const showNextAuto = role === 'cook' || role === 'any';
+  const openIntent = inviteData?.open_role_intent
+    ?? (hostOpen && deliveryOpen ? 'any'
+      : deliveryOpen ? 'delivery' : hostOpen ? 'host' : null);
+  const showNextAuto = openIntent === 'any'
+    ? role === 'cook' || role === 'any' || role === 'delivery'
+    : openIntent === 'host' ? role === 'cook' || role === 'any'
+      : openIntent === 'delivery' ? role === 'delivery'
+        : false;
   const nextAuto = showNextAuto
     ? (inviteData?.next_auto_candidates ?? []) : [];
   const nextAutoIds = new Set(nextAuto.map((r) => String(r.family_id)));
@@ -1077,13 +1089,14 @@ export function ShiftManageScreen(
   );
 
   return (
-    <Screen footer={future ? (
+    <Screen footer={future || graceAssign ? (
       <View style={{ gap: spacing.xs }}>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <View style={{ flex: 1 }}>
             <Button
               title={selected.size ? `Invite ${selected.size}` : 'Invite'}
-              disabled={!selected.size || busy} loading={busy}
+              disabled={!future || !selected.size || busy}
+              loading={busy}
               onPress={() => void sendInvites()} />
           </View>
           <View style={{ flex: 1 }}>
@@ -1095,8 +1108,11 @@ export function ShiftManageScreen(
         <Text style={typography.small}>
           {selected.size && assignHint
             ? assignHint
-            : 'Invite: family confirms. Assign: confirmed now, '
-              + 'family notified.'}
+            : graceAssign
+              ? 'Grace week: assign the family who served. '
+                + 'Invites are closed for a past Signup.'
+              : 'Invite: family confirms. Assign: confirmed now, '
+                + 'family notified.'}
         </Text>
       </View>
     ) : undefined}>
@@ -1236,79 +1252,41 @@ export function ShiftManageScreen(
       {invites.loading && !inviteData ? <Loading />
         : invites.error && !inviteData ? (
           <ErrorState message={invites.error} onRetry={invites.reload} />
-        ) : pending.length || declined.length ? (
-          <View style={{ gap: spacing.sm }}>
-            <Pressable onPress={() => setPendingOpen(!pendingOpen)}
-              accessibilityRole="button"
-              accessibilityLabel={[
-                pending.length ? `${pending.length} pending` : '',
-                declined.length
-                  ? `${declined.length} declined/expired` : '',
-              ].filter(Boolean).join(', ')
-                + '. Tap to see families.'}
-              accessibilityState={{ expanded: pendingOpen }}
-              style={{ paddingVertical: spacing.xs }}>
-              <Text style={typography.body}>
-                {[
-                  pending.length ? `${pending.length} pending` : '',
-                  declined.length
-                    ? `${declined.length} declined/expired` : '',
-                ].filter(Boolean).join(' · ')}
-                {pendingOpen ? ' ⌄' : ' ›'}
-              </Text>
-            </Pressable>
-            {pendingOpen ? (<>
-              {[...pending, ...declined].map((row) => (
-                <View key={String(row.id)}
-                  style={{ flexDirection: 'row',
-                    alignItems: 'center', gap: spacing.sm,
-                    paddingLeft: spacing.sm }}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <FamilyLink familyId={row.family_id}
-                      name={displayName(row.family_name, 'A family')}
-                      avatarUrl={poolById.get(String(row.family_id))
-                        ?.avatarUrl} size={32} />
-                    <Text style={typography.body}>
-                      {inviteStatusLabel(row)}
-                      {' · '}{inviteRoleLabel(
-                        row.invited_role ?? row.role)}
-                      {' · '}{inviteSourceLabel(row.source)}
-                    </Text>
-                    {row.status === 'pending' && row.expires_at ? (
-                      <Text style={typography.small}>
-                        Expires {formatDate(row.expires_at.slice(0, 10))}
-                        {row.reminders_sent
-                          ? ` · ${row.reminders_sent} reminder(s) sent`
-                          : ''}
-                      </Text>
-                    ) : null}
-                    {row.status === 'pending' && future ? (
-                      <TextLink title="Withdraw invite"
-                        disabled={busy}
-                        onPress={() => void withdraw(row)} />
-                    ) : null}
-                  </View>
-                </View>))}
-              {future && pending.length ? (
-                <Button
-                  title={`Remind all pending (${pending.length})`}
-                  variant="secondary" disabled={busy} loading={busy}
-                  onPress={() => void remindAll()} />
-              ) : null}
-            </>) : null}
-          </View>
-        ) : null}
-
-      {!future ? (
+        ) : rows.length ? (<>
+          <InviteHistory
+            rows={inviteData?.invite_history ?? rows}
+            busy={busy}
+            onWithdraw={future
+              ? (row) => void withdraw(row) : undefined} />
+          {future && pending.length ? (
+            <Button
+              title={`Remind all pending (${pending.length})`}
+              variant="secondary" disabled={busy} loading={busy}
+              onPress={() => void remindAll()} />
+          ) : null}
+        </>) : null}
+      {!future && !graceAssign ? (
         <Card><Text style={typography.body}>
-          This Signup has passed, so families can no longer be
-          invited or assigned. Waiting-for-pics and ready-for-post
-          steps still work from Signups / Thank-you posts.
+          {s.lifecycle_stage === 'cancelled'
+            ? `Cancelled${s.cancel_reason_label
+              ? ` · ${s.cancel_reason_label}` : ''}. `
+              + 'Invite history is kept above.'
+            : 'This Signup has passed, so families can no longer '
+              + 'be invited or assigned. Waiting-for-pics and '
+              + 'ready-for-post steps still work from Signups / '
+              + 'Thank-you posts.'}
         </Text></Card>
       ) : (<>
-        <Button title="Share invitation link" variant="secondary"
-          disabled={sharing} loading={sharing}
-          onPress={() => void shareLink()} />
+        {future ? (
+          <Button title="Share invitation link" variant="secondary"
+            disabled={sharing} loading={sharing}
+            onPress={() => void shareLink()} />
+        ) : (
+          <Card><Text style={typography.body}>
+            {s.past_unfilled?.label}. Assign the family who
+            served, or record service from the Signup page.
+          </Text></Card>
+        )}
 
         <View style={{ gap: spacing.sm }}>
           <Text style={typography.sectionLabel}>Role</Text>

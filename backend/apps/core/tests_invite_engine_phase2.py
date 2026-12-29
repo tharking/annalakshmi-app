@@ -292,7 +292,7 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
             shift=base, family=first,
             status=ShiftOffer.Status.OFFERED).exists())
 
-    def test_no_host_only_and_kill_switch(self):
+    def test_host_filled_delivery_invite_and_kill_switch(self):
         base = self.shifts["Base Shelter"]
         _u, fam = self.make("Kill Family", "+14255551001", auto=True)
         self.program.auto_scheduling_enabled = False
@@ -301,7 +301,7 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(report["offered"], 0, report)
         self.program.auto_scheduling_enabled = True
         self.program.save(update_fields=["auto_scheduling_enabled"])
-        # Host filled: no new auto invites for that Signup.
+        # Host filled, delivery open: Delivery-intent auto invite.
         ShiftOffer.objects.create(
             shift=base, family=self.host,
             status=ShiftOffer.Status.ACCEPTED, role="cook")
@@ -310,8 +310,9 @@ class InviteEnginePhase2Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
             shift.status = Shift.Status.CANCELLED
             shift.save(update_fields=["status"])
         report = run_daily_auto_scheduling()
-        self.assertEqual(report["offered"], 0, report)
-        self.assertFalse(ShiftOffer.objects.filter(family=fam).exists())
+        self.assertEqual(report["offered"], 1, report)
+        offer = ShiftOffer.objects.get(family=fam)
+        self.assertEqual(offer.role, ShiftOffer.Role.DELIVERY)
 
     @override_settings(WHATSAPP_SIGNUP_INVITE_TEMPLATE="signup_invite")
     def test_signup_invite_template_when_approved(self):

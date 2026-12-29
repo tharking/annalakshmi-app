@@ -87,6 +87,10 @@ class Shift(TimeStampedUUIDModel):
         COMPLETED = "completed", "Completed"
         CANCELLED = "cancelled", "Cancelled"
 
+    class CancelReason(models.TextChoices):
+        NO_HOST_FOUND = "no_host_found", "No host found"
+        NO_DELIVERY_FOUND = "no_delivery_found", "No delivery found"
+
     shelter = models.ForeignKey("shelters.Shelter", on_delete=models.CASCADE,
                                 related_name="shifts")
     date = models.DateField(db_index=True)
@@ -94,6 +98,11 @@ class Shift(TimeStampedUUIDModel):
     meals_needed = models.PositiveIntegerField(default=50)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
+    # Auto-cancel (grace week): why/when a past unfilled Signup was
+    # cancelled by the daily cron. Blank for every other cancel.
+    cancel_reason = models.CharField(
+        max_length=30, choices=CancelReason.choices, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
     # Host confirmation after the Signup (pics/details -> Ready).
     host_attendees = models.TextField(blank=True)
     host_meal = models.CharField(max_length=255, blank=True)
@@ -204,6 +213,24 @@ class Shift(TimeStampedUUIDModel):
             return self.Stage.WAITING_FOR_PICS
         if self.status == self.Status.ASSIGNED:
             if self.date < timezone.localdate():
+                # Past with host xor delivery still open and no
+                # recorded service is unfilled (grace week, then
+                # auto-cancel), not waiting for pics.
+                roles = [o.role for o in self.offers.all()
+                         if o.status in ("accepted", "completed")]
+                has_host = any(r in ("cook", "cook_delivery")
+                               for r in roles)
+                has_delivery = any(r in ("delivery", "cook_delivery")
+                                   for r in roles)
+                if (has_host != has_delivery
+                        and not self.host_submitted_at
+                        and not self.consented_photo_count
+                        and not DeliveryRun.objects.filter(
+                            shift=self, status__in=(
+                                "delivered", "confirmed")).exists()
+                        and not ServiceRecord.objects.filter(
+                            shift=self).exists()):
+                    return self.Stage.UNASSIGNED
                 return self.Stage.WAITING_FOR_PICS
             return self.Stage.CONFIRMED
         return self.Stage.UNASSIGNED

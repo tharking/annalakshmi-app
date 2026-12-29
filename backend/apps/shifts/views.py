@@ -202,11 +202,22 @@ class ShiftListView(APIView):
             return Response(ShiftSerializer(
                 rows[offset:offset + limit], many=True, context={"request": request}).data)
         if view != "all":
-            # Default: past unassigned/cancelled Signups are noise,
-            # not action items; waiting/ready/completed past stays.
-            qs = qs.exclude(date__lt=today, status__in=[
-                Shift.Status.OPEN, Shift.Status.OFFERED,
-                Shift.Status.CANCELLED])
+            # Past unfilled Signups in the grace week are
+            # organizer-only (Record service / Assign before
+            # auto-cancel); volunteers stop seeing needing-help.
+            # Past cancelled stays for the Past filter, with its
+            # reason; waiting/ready/completed past stays.
+            rows = []
+            for sh in qs:
+                if sh.date < today and sh.status in (
+                        Shift.Status.OPEN, Shift.Status.OFFERED):
+                    if not can_coordinate_shelter(
+                            request.user, sh.shelter):
+                        continue
+                rows.append(sh)
+            return Response(ShiftSerializer(
+                rows[offset:offset + limit], many=True,
+                context={"request": request}).data)
         return Response(ShiftSerializer(qs[offset:offset + limit], many=True,
                                         context={"request": request}).data)
 

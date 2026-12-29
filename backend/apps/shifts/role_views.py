@@ -167,6 +167,7 @@ class ShiftDetailView(APIView):
                 .select_related("family").order_by("offered_at"),
                 many=True, context={"request": request}).data
             data["invites"] = services.invite_status_rows(shift)
+            data["invite_history"] = data["invites"]
         return Response(data)
 
     def delete(self, request, shift_id):
@@ -249,18 +250,23 @@ class ShiftInvitesView(APIView):
 
         suggestions = [row(c) for c in
                        services.invite_candidates(primary, auto=False)]
-        # Next families auto-scheduling would invite (host still
-        # open) once pending invites expire/decline: auto-eligible,
-        # stale-first, same order the daily top-up uses.
-        host_open = services.slot_family(primary, "cook") is None
+        # Next families auto-scheduling would invite while host
+        # or delivery is open, once pending invites
+        # expire/decline: auto-eligible, stale-first, same order
+        # and open-role intent the daily top-up uses.
+        intent, invite_role = services.auto_invite_intent(primary)
         next_auto = ([row(c) for c in
                       services.invite_candidates(primary, auto=True)[:3]]
-                     if host_open else [])
+                     if intent is not None
+                     and primary.date >= timezone.localdate() else [])
         return {
             "shift_id": str(primary.id),
             "date": primary.date.isoformat(),
             "shelter_name": primary.shelter.name,
+            "open_role_intent": intent,
+            "auto_invite_role": invite_role,
             "invites": services.invite_status_rows(primary),
+            "invite_history": services.invite_status_rows(primary),
             "suggestions": suggestions,
             "next_auto_candidates": next_auto,
             "pending_count": pending,
@@ -368,9 +374,16 @@ class ShiftAssignView(APIView):
                 {"detail": f"role must be one of {ShiftOffer.Role.values}."},
                 status=400)
         if self.action == "assign" and shift.date < timezone.localdate():
-            return Response(
-                {"detail": "That Signup has passed, so it can no "
-                           "longer be assigned."}, status=409)
+            # Grace week: organizer may still assign a past
+            # unfilled Signup (late record beats auto-cancel).
+            info = services.past_unfilled_info(shift)
+            if info is None or info["recorded_service"] or (
+                    shift.date + services.timedelta(
+                        days=services.AUTO_CANCEL_GRACE_DAYS)
+                    < timezone.localdate()):
+                return Response(
+                    {"detail": "That Signup has passed, so it can no "
+                               "longer be assigned."}, status=409)
         try:
             if self.action == "assign":
                 family = _program_family(request.data.get("family_id"),

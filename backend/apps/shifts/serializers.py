@@ -102,6 +102,11 @@ class ShiftSerializer(serializers.ModelSerializer):
     contribute_cta = serializers.SerializerMethodField()
     is_team_member = serializers.SerializerMethodField()
     photo_thumbnails = serializers.SerializerMethodField()
+    cancel_reason = serializers.SerializerMethodField()
+    cancelled_at = serializers.SerializerMethodField()
+    cancel_reason_label = serializers.SerializerMethodField()
+    past_unfilled = serializers.SerializerMethodField()
+    open_role_intent = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -122,7 +127,9 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "delivery_details",
                   "contributors", "contributor_count",
                   "contributor_family_ids",
-                  "photo_thumbnails",
+                  "photo_thumbnails", "cancel_reason",
+                  "cancelled_at", "cancel_reason_label",
+                  "past_unfilled", "open_role_intent",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -212,6 +219,41 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_status(self, obj) -> str:
         return self._primary(obj).status
+
+    def get_cancel_reason(self, obj) -> str:
+        return self._primary(obj).cancel_reason or ""
+
+    def get_cancelled_at(self, obj) -> str | None:
+        primary = self._primary(obj)
+        return (primary.cancelled_at.isoformat()
+                if primary.cancelled_at else None)
+
+    def get_cancel_reason_label(self, obj) -> str:
+        primary = self._primary(obj)
+        if not primary.cancel_reason:
+            return ""
+        return Shift.CancelReason(primary.cancel_reason).label
+
+    def get_past_unfilled(self, obj) -> dict | None:
+        """Grace-week label/actions data, organizers of this
+        shelter only. Volunteers never see needing-help copy for
+        a past Signup."""
+        primary = self._primary(obj)
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return None
+        from apps.programs.permissions import can_coordinate_shelter
+
+        if not can_coordinate_shelter(user, primary.shelter):
+            return None
+        from .services import past_unfilled_info
+
+        return past_unfilled_info(primary)
+
+    def get_open_role_intent(self, obj) -> str | None:
+        from .services import open_role_intent
+
+        return open_role_intent(self._primary(obj))[0]
 
     def get_primary_shift_id(self, obj) -> str | None:
         return str(obj.primary_shift_id) if obj.is_linked else None
