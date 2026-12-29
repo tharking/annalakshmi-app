@@ -718,6 +718,7 @@ class ReplacementRequest(TimeStampedUUIDModel):
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
     note = models.TextField(blank=True)
+    candidate_family_ids = models.JSONField(default=list, blank=True)
     claimed_at = models.DateTimeField(null=True, blank=True)
     confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
                                      blank=True, on_delete=models.SET_NULL,

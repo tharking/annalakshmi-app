@@ -821,9 +821,9 @@ export const api = {
     tracked(['alternate_date_picked', 'signup_completed'], () =>
       request<Offer>(`offers/${id}/choose-alternate/`,
         { method: 'POST', body: { shift_id: shiftId } })),
-  requestReplacement: (offerId: Id, note?: string) =>
+  requestReplacement: (offerId: Id, note?: string, candidateFamilyIds?: Id[]) =>
     request<{ detail: string }>(`offers/${offerId}/request-replacement/`,
-      { method: 'POST', body: note ? { note } : {} }),
+      { method: 'POST', body: { ...(note ? { note } : {}), candidate_family_ids: candidateFamilyIds ?? [] } }),
   replacements: (programSlug?: string, status = 'open') =>
     list<Replacement>(`replacements/${qs({ program: programSlug, status })}`),
   claimReplacement: (id: Id) =>

@@ -478,7 +478,10 @@ class OfferActionView(APIView):
                 return Response(
                     {"detail": "You already declined that Signup, so "
                                "it cannot be offered again."}, status=409)
-            role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
+            # Alternate keeps the invited role unless the family
+            # explicitly picks another: a delivery invite must not
+            # silently become host+delivery on another date.
+            role = request.data.get("role") or offer.role
             if role not in ShiftOffer.Role.values:
                 return Response({"detail": "Unknown role."}, status=400)
             if not services.slot_open(shift, role):
@@ -509,8 +512,15 @@ class OfferActionView(APIView):
             if offer.status != ShiftOffer.Status.ACCEPTED:
                 return Response({"detail": "Only an accepted shift needs a replacement."},
                                 status=400)
+            from apps.families.models import Family
+            candidate_ids = request.data.get("candidate_family_ids") or []
+            candidates = list(Family.objects.filter(
+                id__in=candidate_ids,
+                program_memberships__program=offer.shift.shelter.program,
+                program_memberships__status="active").distinct())
             req = services.request_replacement(
-                offer, note=request.data.get("note", ""))
+                offer, note=request.data.get("note", ""),
+                candidate_families=candidates)
             from .serializers import ReplacementRequestSerializer
 
             return Response({
