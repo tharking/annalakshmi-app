@@ -91,10 +91,14 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         self.assertEqual(vol["history"]["award_tier"], "platinum")
         self.assertNotIn("waitlist", vol["future_signups"])
         self.assertTrue(vol["future_signups"]["open_shifts"])
-        # Cook-together folded: no host join-request queue.
-        self.assertNotIn("party_actions", vol)
-        self.assertNotIn("applications", vol["future_signups"])
-        self.assertNotIn("applications_pending", vol["future_signups"])
+        # Cook-together folded: no host join-request queue, but
+        # cached pre-#203 bundles read these unguarded (Radha
+        # crash Dec 28), so compat keys stay present and empty.
+        self.assertEqual(
+            vol["party_actions"]["join_requests_pending"], 0)
+        self.assertEqual(vol["future_signups"]["applications"], [])
+        self.assertEqual(
+            vol["future_signups"]["applications_pending"], [])
         self.assertTrue(vol["next_shift"]["contributor_open"])
         # Home cleanup: WhatsApp state + next-3 help list present.
         self.assertIn("whatsapp_messages_enabled", vol)
@@ -166,16 +170,17 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         coord = resp.data["coordinator"]
         self.assertEqual(len(coord["shelters"]), 1)
         row = coord["shelters"][0]
-        self.assertNotIn("applications_pending", row["queue"])
+        self.assertEqual(row["queue"]["applications_pending"], [])
         self.assertEqual(row["queue"]["mapped_volunteers"], 1)
         self.assertEqual(row["served"]["families_served_last_12m"], 1)
         self.assertEqual(row["next_available_slot"]["date"],
                          self.shift.date.isoformat())
         self.assertEqual(row["next_available_slot"]["open_roles"],
                          ["delivery", "contributor"])
-        self.assertNotIn("party_host_pending", row)
-        self.assertNotIn("party_join_pending", coord["totals"])
-        self.assertNotIn("applications_pending", coord["totals"])
+        self.assertEqual(
+            row["party_host_pending"]["join_requests_pending"], 0)
+        self.assertEqual(coord["totals"]["party_join_pending"], 0)
+        self.assertEqual(coord["totals"]["applications_pending"], 0)
         self.assertEqual(row["recognition_pending_count"], 1)
         self.assertGreaterEqual(coord["totals"]["pending_actions"], 1)
 
