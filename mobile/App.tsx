@@ -5,6 +5,7 @@ import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from './src/context/AuthContext';
+import { ForceUpdateGate } from './src/components/ForceUpdateGate';
 import { RootNavigator } from './src/navigation';
 import { configurePushPresentation } from './src/utils/push';
 import { reportClientError, trackAppOpen } from './src/utils/telemetry';
@@ -69,9 +70,13 @@ export default function App() {
     <CrashBoundary>
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <AuthProvider>
-        <RootNavigator />
-      </AuthProvider>
+      {/* Native force-update gate runs before sign-in/Home
+          mount; web passes straight through. */}
+      <ForceUpdateGate>
+        <AuthProvider>
+          <RootNavigator />
+        </AuthProvider>
+      </ForceUpdateGate>
     </SafeAreaProvider>
     </CrashBoundary>
   );
