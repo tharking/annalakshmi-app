@@ -83,8 +83,8 @@ const config: ExpoConfig = {
     ['expo-image-picker', {
       // iOS purpose strings, shown only when the person taps
       // Take photo / Pick pictures on the upload screen.
-      cameraPermission: 'Allow Annalakshmi to use your camera so you can take cook-together pictures for the thank-you post.',
-      photosPermission: 'Allow Annalakshmi to access your photos so you can pick cook-together pictures for the thank-you post.',
+      cameraPermission: 'Allow Annalakshmi to use your camera so you can take Signup pictures for the thank-you post.',
+      photosPermission: 'Allow Annalakshmi to access your photos so you can pick Signup pictures for the thank-you post.',
       // Photos only, never video: no microphone anywhere.
       microphonePermission: false,
     }],

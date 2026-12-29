@@ -19,7 +19,7 @@ from apps.programs.permissions import can_coordinate_shelter
 
 from . import services
 from .action_links import create_action_link, rate_limited, record_use, resolve_action_token
-from .models import CookingParty, JoinRequest, Photo, VolunteerActionToken
+from .models import CookingParty, Photo, VolunteerActionToken
 from .serializers import ShiftSerializer
 
 
@@ -57,29 +57,18 @@ def _invite_context(token):
              "recipe_notes": item.recipe_notes, "allergens": item.allergens,
              "batches_needed": math.ceil(meals / item.serves)
              if meals and item.serves else None} for item in items]
-    join_requests = []
-    if party is not None and token.allows(
-            VolunteerActionToken.Action.MANAGE_JOIN_REQUESTS):
-        for join in party.join_requests.select_related("family").order_by(
-                "created_at"):
-            primary = join.family.members.filter(is_primary=True).first()
-            first_name = (primary.name.split()[0] if primary and primary.name
-                          else join.family.name.split()[0])
-            join_requests.append({
-                "id": str(join.id), "first_name": first_name,
-                "guest_count": join.guest_count, "status": join.status})
+    join_requests = []  # cook-together folded into contributor
     return {
         "program": program, "party": party, "shift": shift,
         "family": token.family, "menu": menu, "meals_needed": meals,
         "join_requests": join_requests, "token": token,
         "can_upload": token.allows(VolunteerActionToken.Action.UPLOAD_PHOTOS),
-        "can_manage": token.allows(
-            VolunteerActionToken.Action.MANAGE_JOIN_REQUESTS),
+        "can_manage": False,
     }
 
 
 class PartyActionLinkView(View):
-    """GET /party/<token>/ invite card; POST photo upload / join actions."""
+    """GET /party/<token>/ invite card; POST photo upload."""
 
     def _token(self, request, raw_token, action):
         if rate_limited(request, raw_token):
@@ -156,27 +145,17 @@ class PartyActionLinkView(View):
         return redirect(f"/party/{raw_token}/?uploaded=1")
 
     def _join_action(self, request, raw_token, join_id, action):
-        token, err = self._token(
-            request, raw_token,
-            VolunteerActionToken.Action.MANAGE_JOIN_REQUESTS)
-        if err:
-            return err
-        if token.party_id is None:
-            return _not_found(request)
-        join = JoinRequest.objects.filter(
-            pk=join_id, party=token.party).first()
-        if join is None:  # wrong party: same generic 404, no enumeration
-            return _not_found(request)
-        try:
-            services.respond_to_join_request(join, accept=action == "accept")
-        except ValueError as exc:
-            if _wants_json(request):
-                return JsonResponse({"detail": str(exc)}, status=409)
-            return redirect(f"/party/{raw_token}/?error=join")
-        record_use(token)
+        # Cook-together folded into instant contributor join;
+        # there is no host approval to manage any more.
         if _wants_json(request):
-            return JsonResponse({"id": str(join.id), "status": join.status})
-        return redirect(f"/party/{raw_token}/?join={join.status}")
+            return JsonResponse(
+                {"detail": "Joining is now instant as a contributor "
+                           "on the Signup.",
+                 "code": "cook_together_removed"}, status=410)
+        return HttpResponse(
+            "<h1>Join as a contributor</h1><p>Joining this Signup "
+            "is instant in the app. No host approval is needed.</p>",
+            status=410, content_type="text/html")
 
 
 class PartyActionLinksView(APIView):

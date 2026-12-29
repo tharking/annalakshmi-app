@@ -17,7 +17,7 @@ import { useAuth } from '../context/AuthContext';
 import { OtpVerifyScreen, PublicSignupScreen, SignInScreen } from '../screens/AuthScreens';
 import { AddMembersScreen, FamilyRegistrationScreen } from '../screens/OnboardingScreens';
 import {
-  HomeScreen, MenuPartyCardScreen, ProfilePrivacyScreen, ShiftsScreen,
+  HomeScreen, MenuSuppliesScreen, ProfilePrivacyScreen, ShiftsScreen,
 } from '../screens/MainScreens';
 import { ChannelSettingsScreen, ProgramSettingsScreen } from '../screens/ProgramScreens';
 import {
@@ -36,7 +36,7 @@ import {
 import { HistoryImportScreen } from '../screens/OrganizerToolsScreens';
 import {
   FamilyProfileScreen, MyHistoryScreen, MySheltersScreen,
-  PartyDetailScreen, PhoneChangeScreen, PhotoUploadScreen,
+  PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import { VolunteerHoursScreen } from '../screens/VolunteerHoursScreen';
 import {
@@ -46,6 +46,10 @@ import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
 import { SewaFeedDetailScreen } from '../screens/SewaFeedScreens';
 import { ShelterIssuesScreen } from '../screens/ShelterIssuesScreen';
+import {
+  FamilyDetailScreen, FamilySectionScreen,
+  ShelterDetailScreen, ShelterSectionScreen,
+} from '../screens/FamilyShelterDetailScreens';
 import {
   SignupContributionsScreen, SignupDeliveryScreen,
   SignupDetailScreen, SignupPeopleScreen,
@@ -64,7 +68,13 @@ import {
 import {
   parseSignupDetailLink, signupDetailFromWebUrl,
 } from '../utils/signupDetailLink';
-import type { SignupSection } from './types';
+import type {
+  FamilySection, ShelterSection, SignupSection,
+} from './types';
+import {
+  familyDetailFromWebUrl, parseFamilyDetailLink,
+  parseShelterDetailLink, shelterDetailFromWebUrl,
+} from '../utils/detailLink';
 import {
   replaceWebUrl, stripSensitiveParams, stripSensitiveWebUrl,
 } from '../utils/safeUrl';
@@ -97,7 +107,7 @@ const headerOptions = {
  * the same screen with one segment; it resolves to the default program.
  * The program + shelter are carried through sign-in into joining.
  * Phone-only volunteers never need these links or an account: they use
- * the secure WhatsApp action link for their party.
+ * the secure WhatsApp action link for their Signup.
  */
 const webOrigin = Platform.OS === 'web'
   ? (globalThis as { location?: { origin: string } }).location?.origin
@@ -112,6 +122,10 @@ const linking: LinkingOptions<ParamListBase> = {
       InviteLanding: 'invite/:token',
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
       SignupDetail: 'signup-detail/:shiftId/:section?',
+      // Detail landings. Family invite above wins first, so
+      // invite/family/<token> never reads as family/<id>.
+      FamilyDetail: 'family/:familyId/:section?',
+      ShelterDetail: 'shelter/:shelterId/:section?',
       SignIn: 'signin', OtpVerify: 'verify',
     },
   },
@@ -123,7 +137,7 @@ const linking: LinkingOptions<ParamListBase> = {
 
 /**
  * Tabs follow the role(s) where the user serves: Manage is for
- * organizers. There is ONE Signups list — cook-together, open,
+ * organizers. There is ONE Signups list — open,
  * mine, substitutes and delivery are filters/detail inside it,
  * not separate tabs or lists. Tab labels: Home / Signups /
  * Manage / Profile.
@@ -212,6 +226,12 @@ export function RootNavigator() {
   const [pendingSignupDetail, setPendingSignupDetail] =
     React.useState<{ shiftId: string; section?: SignupSection }
       | undefined>();
+  const [pendingFamilyDetail, setPendingFamilyDetail] =
+    React.useState<{ familyId: string; section?: FamilySection }
+      | undefined>();
+  const [pendingShelterDetail, setPendingShelterDetail] =
+    React.useState<{ shelterId: string; section?: ShelterSection }
+      | undefined>();
   // A signed-in user opening a signup link keeps the pending join:
   // parse the web pathname once and surface it on Home to join or
   // clear, instead of dropping it because linking is auth-only.
@@ -237,6 +257,10 @@ export function RootNavigator() {
     }
     const detail = signupDetailFromWebUrl();
     if (detail) setPendingSignupDetail(detail);
+    const familyDetail = familyDetailFromWebUrl();
+    if (familyDetail) setPendingFamilyDetail(familyDetail);
+    const shelterDetail = shelterDetailFromWebUrl();
+    if (shelterDetail) setPendingShelterDetail(shelterDetail);
     // Once on mount only: the URL does not change under us.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -247,7 +271,7 @@ export function RootNavigator() {
     if (Platform.OS !== 'web' || !user) return;
     const path = (globalThis as { location?: { pathname: string } })
       .location?.pathname ?? '';
-    if (/^\/(verify|signin|signup|signup-detail|invite)(\/|$)/.test(path)) replaceWebUrl('/');
+    if (/^\/(verify|signin|signup|signup-detail|invite|family|shelter)(\/|$)/.test(path)) replaceWebUrl('/');
     else stripSensitiveWebUrl();
   }, [user]);
   // Linking rewrites the URL from state after mount; strip again
@@ -261,6 +285,19 @@ export function RootNavigator() {
       if (detail) {
         setPendingSignupDetail(detail);
         return;
+      }
+      const familyTokenFirst = parseFamilyInviteToken(url);
+      if (!familyTokenFirst) {
+        const familyDetail = parseFamilyDetailLink(url);
+        if (familyDetail) {
+          setPendingFamilyDetail(familyDetail);
+          return;
+        }
+        const shelterDetail = parseShelterDetailLink(url);
+        if (shelterDetail) {
+          setPendingShelterDetail(shelterDetail);
+          return;
+        }
       }
       const familyToken = parseFamilyInviteToken(url);
       if (familyToken) {
@@ -419,6 +456,24 @@ export function RootNavigator() {
     setPendingSignupDetail(undefined);
     navigationRef.navigate('SignupDetail', target);
   }, [pendingSignupDetail, user, hasAnyRole, showWizard]);
+  React.useEffect(() => {
+    if (!pendingFamilyDetail || !user || !hasAnyRole || showWizard) {
+      return;
+    }
+    if (!navigationRef.isReady()) return;
+    const target = pendingFamilyDetail;
+    setPendingFamilyDetail(undefined);
+    navigationRef.navigate('FamilyDetail', target);
+  }, [pendingFamilyDetail, user, hasAnyRole, showWizard]);
+  React.useEffect(() => {
+    if (!pendingShelterDetail || !user || !hasAnyRole || showWizard) {
+      return;
+    }
+    if (!navigationRef.isReady()) return;
+    const target = pendingShelterDetail;
+    setPendingShelterDetail(undefined);
+    navigationRef.navigate('ShelterDetail', target);
+  }, [pendingShelterDetail, user, hasAnyRole, showWizard]);
   if (restoring) {
     return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
       <ActivityIndicator color={colors.purple} size="large" />
@@ -504,14 +559,17 @@ export function RootNavigator() {
           <MainStack.Screen name="InviteLanding" component={InviteLandingScreen} options={{ title: 'Join this Signup' }} />
           <MainStack.Screen name="FamilyInviteLanding" component={FamilyInviteLandingScreen} options={{ title: 'Join this family group' }} />
           <MainStack.Screen name="ProgramSelect" component={ProgramSelectScreen} options={{ title: 'Switch where you serve' }} />
-          <MainStack.Screen name="PartyDetail" component={PartyDetailScreen} options={{ title: 'Cook together' }} />
           <MainStack.Screen name="SignupDetail" component={SignupDetailScreen} options={{ title: 'Signup' }} />
           <MainStack.Screen name="SignupPeople" component={SignupPeopleScreen} options={{ title: 'People & roles' }} />
           <MainStack.Screen name="SignupDelivery" component={SignupDeliveryScreen} options={{ title: 'Delivery' }} />
           <MainStack.Screen name="SignupContributions" component={SignupContributionsScreen} options={{ title: 'Contributions' }} />
+          <MainStack.Screen name="FamilyDetail" component={FamilyDetailScreen} options={{ title: 'Family' }} />
+          <MainStack.Screen name="FamilySection" component={FamilySectionScreen} options={{ title: 'Family' }} />
+          <MainStack.Screen name="ShelterDetail" component={ShelterDetailScreen} options={{ title: 'Shelter' }} />
+          <MainStack.Screen name="ShelterSection" component={ShelterSectionScreen} options={{ title: 'Shelter' }} />
           <MainStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
           <MainStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notifications' }} />
-          <MainStack.Screen name="MenuPartyCard" component={MenuPartyCardScreen} options={{ title: 'Menu & supplies' }} />
+          <MainStack.Screen name="MenuSupplies" component={MenuSuppliesScreen} options={{ title: 'Menu & supplies' }} />
           <MainStack.Screen name="AddMembers" options={{ title: 'Family members' }}>
             {({ navigation }) => <AddMembersScreen onDone={() => navigation.goBack()} />}
           </MainStack.Screen>

@@ -51,7 +51,7 @@ TITLES = {
     "family_invite": "You were added to a family",
     "family_join": "Family join request",
     "family_join_request": "Family join request",
-    "party_join": "Cooking party update",
+    "party_join": "Signup update",  # historical rows only
     "service_completed": "Thank you for serving",
     "volunteer_claimed": "Volunteer record claimed",
     "signup_confirmed": "New Signup confirmed",
@@ -133,6 +133,38 @@ def signup_deep_link(shift_id, section="overview"):
         section = "overview"
     return {"route": "signup_detail",
             "params": {"shift_id": str(shift_id), "section": section}}
+
+
+FAMILY_SECTIONS = {
+    "overview", "members", "details", "shelters", "auto",
+    "history", "invites", "notifications",
+}
+SHELTER_SECTIONS = {
+    "overview", "address", "signups", "history", "rotation",
+    "menus", "edit", "closure",
+}
+
+
+def family_deep_link(family_id, section="overview"):
+    """Exact Family details landing (section subpage on top)."""
+    if not family_id:
+        return None
+    if section not in FAMILY_SECTIONS:
+        section = "overview"
+    return {"route": "family_detail",
+            "params": {"family_id": str(family_id),
+                       "section": section}}
+
+
+def shelter_deep_link(shelter_id, section="overview"):
+    """Exact Shelter details landing (section subpage on top)."""
+    if not shelter_id:
+        return None
+    if section not in SHELTER_SECTIONS:
+        section = "overview"
+    return {"route": "shelter_detail",
+            "params": {"shelter_id": str(shelter_id),
+                       "section": section}}
 
 
 def _section_for(kind, reference_type):
@@ -234,6 +266,21 @@ def _deep_link(kind, reference_type, reference_id, shift_id=None,
         section or _section_for(kind, reference_type))
     if exact:
         return exact
+    if reference_type == "family" and reference_id:
+        return family_deep_link(reference_id, section or "overview")
+    if reference_type == "shelter" and reference_id:
+        return shelter_deep_link(reference_id, section or "overview")
+    if reference_type == "family_join_request" and reference_id:
+        try:
+            from apps.families.models import FamilyJoinRequest
+
+            join = FamilyJoinRequest.objects.filter(
+                pk=reference_id).first()
+            if join is not None:
+                return family_deep_link(
+                    join.target_family_id, "invites")
+        except Exception:
+            pass
     if kind in ("offer", "signup_invite", "invite_expired",
                 "reminder_1month", "reminder_1week",
                 "replacement"):
@@ -254,12 +301,14 @@ def resolved_deep_link(notification):
     """Stored link, upgraded for rows written before exact Signup
     landings existed (their reference still names the Signup)."""
     stored = notification.deep_link or {}
-    if stored.get("route") == "signup_detail":
+    if stored.get("route") in (
+            "signup_detail", "family_detail", "shelter_detail"):
         return stored
     upgraded = _deep_link(
         notification.kind, notification.reference_type,
         notification.reference_id)
-    return upgraded if upgraded.get("route") == "signup_detail" else stored
+    return upgraded if upgraded.get("route") in (
+        "signup_detail", "family_detail", "shelter_detail") else stored
 
 
 def _recipient(phone, user):

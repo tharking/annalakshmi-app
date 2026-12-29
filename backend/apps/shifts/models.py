@@ -414,7 +414,7 @@ class CookingParty(TimeStampedUUIDModel):
     title = models.CharField(max_length=200)
     date = models.DateField(db_index=True)
     start_time = models.TimeField(null=True, blank=True)
-    # Address is private: host / accepted guests / coordinator only (serializer).
+    # Address is private: host / joined team / coordinator only (serializer).
     address = models.CharField(max_length=255, blank=True)
     capacity_guests = models.PositiveIntegerField(default=8)
     status = models.CharField(max_length=20, choices=Status.choices,
@@ -592,10 +592,10 @@ class ShiftApplication(TimeStampedUUIDModel):
 
     Instant confirmation (issue #87, Kamal Dec 25 2026): signing
     up for an open slot confirms immediately and records an
-    approved application; other pending applications for the
-    filled slot are rejected with notice. Legacy pending rows can
-    still be approved/rejected by a coordinator. Blocked numbers
-    are refused before any confirmation.
+    approved application; there is no approval queue. Legacy
+    pending rows are closed/confirmed by the one-time
+    cleanup_legacy_asks command. Blocked numbers are refused
+    before any confirmation.
     """
 
     class Status(models.TextChoices):

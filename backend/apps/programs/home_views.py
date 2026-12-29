@@ -5,11 +5,11 @@ Sections are present only for roles the caller actually holds in this
 program (global admin gets supervisor + coordinator over all shelters):
 
 - volunteer: next/current assigned shift, pending offers, history
-  (services, last served, award tier), future signups (applications,
-  open signups), party-host actions.
-- coordinator: per coordinated shelter — queue status (asks,
-  pending applications, mapped volunteers), served/queued counts,
-  next available slot, party-host pending actions, recognition posts
+  (services, last served, award tier), future open signups.
+  Joining a hosted Signup is instant contributor.
+- coordinator: per coordinated shelter — queue status (mapped
+  volunteers), served/queued counts,
+  next available slot, Signup menu/photo actions, recognition posts
   pending approval.
 - supervisor: program totals first (engaged volunteers, meals served
   last 12 months + all time, services), per-shelter status cards,
@@ -34,12 +34,8 @@ from apps.recognition.models import RecognitionPost
 from apps.recognition.services import award_rankings
 from apps.shelters.models import Shelter
 from apps.shifts.models import (
-    CookingParty,
-    JoinRequest,
-    Photo,
     ServiceRecord,
     Shift,
-    ShiftApplication,
     ShiftOffer,
 )
 
@@ -74,7 +70,9 @@ def _shift_ref(shift, role=None, offer_id=None):
 
     shift = primary_of(shift)
     grouped = grouped_shifts(shift)
-    party = next(iter(shift.parties.all()), None)
+    from apps.shifts.services import slot_family
+
+    host = slot_family(shift, "cook")
     return {
         "shift_id": str(shift.id),
         "offer_id": str(offer_id) if offer_id else None,
@@ -90,25 +88,21 @@ def _shift_ref(shift, role=None, offer_id=None):
             for g in grouped[1:]],
         "status": shift.status,
         "menu": [m.name for m in shift.menu_items.all()],
-        "party_id": str(party.id) if party else None,
-        "party_title": party.title if party else None,
-        "open_roles": _open_roles(shift),
-        "contributor_open": sum(
-            1 for o in shift.offers.all()
-            if o.status == ShiftOffer.Status.ACCEPTED
-            and o.role == ShiftOffer.Role.CONTRIBUTOR) < 8,
+        "open_roles": [*_open_roles(shift), "contributor"],
+        "contributor_open": True,
         "contributor_count": sum(
             1 for o in shift.offers.all()
             if o.status == ShiftOffer.Status.ACCEPTED
             and o.role == ShiftOffer.Role.CONTRIBUTOR),
         # outside_app means the host handles the menu elsewhere;
         # it is never a missing-menu prompt.
-        "needs_menu": bool(shift.parties.all())
+        "needs_menu": bool(host)
         and shift.menu_mode != "outside_app"
         and not shift.menu_items.all(),
-        "host_family_name": (party.host_family.name if party else None),
+        "host_family_id": str(host.id) if host else None,
+                "host_family_name": host.name if host else None,
         "host_family_avatar_url": (
-            family_avatar_url(party.host_family) if party else None),
+            family_avatar_url(host) if host else None),
     }
 
 
@@ -120,7 +114,7 @@ def _upcoming_shifts(program, shelter_ids=None, today=None, days=HORIZON_DAYS):
                                primary_shift__isnull=True)
           .exclude(status=Shift.Status.CANCELLED)
           .select_related("shelter")
-          .prefetch_related("offers", "menu_items", "parties__host_family__members__user",
+          .prefetch_related("offers__family__members__user", "menu_items",
                             "linked_shifts__shelter")
           .order_by("date", "shelter__name"))
     if shelter_ids is not None:
@@ -143,51 +137,53 @@ def _next_available(shifts):
     return None
 
 
-def _party_pending(program, shelter_ids=None, host_family=None, today=None):
-    """Party-host actions: join requests awaiting host, missing menu/photos."""
+def _signup_pending(program, shelter_ids=None, today=None):
+    """Signup menu/photo actions for organizer shelter issues.
+
+    Cook-together folded into instant contributor joining
+    (Dec 28 2026): there is no host join-request queue. Menu and
+    pics are Signup actions, counted here for shelter issues.
+    """
     today = today or timezone.localdate()
-    qs = (CookingParty.objects.filter(program=program, date__gte=today)
-          .exclude(status=CookingParty.Status.CANCELLED)
-          .select_related("host_family", "shift__shelter")
-          .prefetch_related("join_requests", "menu_items")
-          .order_by("date"))
+    from apps.shifts.services import slot_family
+
+    qs = (Shift.objects.filter(
+        shelter__program=program, primary_shift__isnull=True)
+        .exclude(status=Shift.Status.CANCELLED)
+        .select_related("shelter")
+        .prefetch_related("offers__family", "menu_items", "photos",
+                          "linked_shifts__shelter")
+        .order_by("date"))
     if shelter_ids is not None:
-        qs = qs.filter(Q(shift__shelter_id__in=shelter_ids)
-                       | Q(shift__linked_shifts__shelter_id__in=
-                           shelter_ids)).distinct()
-    if host_family is not None:
-        qs = qs.filter(host_family=host_family)
-    items, join_pending, need_menu, need_photos = [], 0, 0, 0
-    party_ids = [p.id for p in qs]
-    photo_party_ids = set(Photo.objects.filter(party_id__in=party_ids)
-                          .values_list("party_id", flat=True))
-    for party in qs:
-        pending = sum(1 for r in party.join_requests.all()
-                      if r.status == JoinRequest.Status.PENDING)
-        needs_menu = not party.menu_items.all() and not (
-            party.shift_id and party.shift.menu_mode == "outside_app")
-        # Photos are due after service; flag only past parties here via
-        # the caller's window (upcoming parties cannot have photos yet).
-        needs_photos = party.date < today and party.id not in photo_party_ids
-        if pending or needs_menu or needs_photos:
-            join_pending += pending
+        qs = qs.filter(Q(shelter_id__in=shelter_ids)
+                       | Q(linked_shifts__shelter_id__in=shelter_ids)) \
+            .distinct()
+    items, need_menu, need_photos = [], 0, 0
+    for shift in qs:
+        host = slot_family(shift, "cook")
+        needs_menu = bool(
+            host and shift.date >= today
+            and shift.menu_mode != "outside_app"
+            and not shift.menu_items.all())
+        needs_photos = bool(
+            host and shift.date < today
+            and shift.lifecycle_stage == "waiting_for_pics"
+            and shift.consented_photo_count == 0)
+        if needs_menu or needs_photos:
             need_menu += int(needs_menu)
             need_photos += int(needs_photos)
             items.append({
-                "party_id": str(party.id),
-                "shift_id": (str(party.shift_id)
-                             if party.shift_id else None),
-                "title": party.title,
-                "date": party.date.isoformat(),
-                "host_family_name": party.host_family.name,
-                "shelter_name": (party.shift.shelter.name
-                                 if party.shift_id else None),
-                "pending_join_requests": pending,
-                "needs_menu": needs_menu, "needs_photos": needs_photos,
+                "shift_id": str(shift.id),
+                "title": f"{shift.shelter.name} Signup",
+                "date": shift.date.isoformat(),
+                "host_family_id": str(host.id) if host else None,
+                "host_family_name": host.name if host else None,
+                "shelter_name": shift.shelter.name,
+                "needs_menu": needs_menu,
+                "needs_photos": needs_photos,
             })
-    return {"join_requests_pending": join_pending,
-            "parties_needing_menu": need_menu,
-            "parties_needing_photos": need_photos,
+    return {"signups_needing_menu": need_menu,
+            "signups_needing_photos": need_photos,
             "items": items[:10]}
 
 
@@ -222,6 +218,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
             "shelter_id": str(shift.shelter_id),
+            "family_id": str(cook.id) if cook else None,
             "family_name": cook.name if cook else None,
             "needs_family_name": _placeholder_family(shift),
             "stage": shift.lifecycle_stage,
@@ -234,7 +231,8 @@ def _lifecycle_items(program, shelter_ids=None):
             "total_meals": shift.meals_needed + sum(
                 g.meals_needed for g in shift.linked_shifts.all()),
             "linked_shifts": [
-                {"shift_id": str(g.id), "name": g.shelter.name,
+                {"shift_id": str(g.id), "shelter_id": str(g.shelter_id),
+                 "name": g.shelter.name,
                  "meals_needed": g.meals_needed}
                 for g in shift.linked_shifts.all()],
             "photo_count": shift.photos.count(),
@@ -267,6 +265,7 @@ def _lifecycle_items(program, shelter_ids=None):
             "shift_id": str(shift.id), "date": shift.date.isoformat(),
             "shelter_name": shift.shelter.name,
             "shelter_id": str(shift.shelter_id),
+            "family_id": str(cook.id) if cook else None,
             "family_name": cook.name if cook else None,
             "needs_family_name": _placeholder_family(shift),
             "stage": "waiting_for_pics",
@@ -294,7 +293,7 @@ def _volunteer_section(program, family, today):
         .exclude(shift__primary_shift__isnull=False,
                  status=ShiftOffer.Status.ACCEPTED)
         .select_related("shift__shelter")
-        .prefetch_related("shift__offers", "shift__menu_items", "shift__parties")
+        .prefetch_related("shift__offers__family", "shift__menu_items")
         .order_by("shift__date"))
     accepted = [o for o in offers if o.status == ShiftOffer.Status.ACCEPTED]
     pending = [o for o in offers if o.status == ShiftOffer.Status.OFFERED]
@@ -346,18 +345,12 @@ def _volunteer_section(program, family, today):
             tier = row["tier"]
             break
 
-    applications = (ShiftApplication.objects.filter(
-        family=family, shift__shelter__program=program,
-        shift__date__gte=today, status=ShiftApplication.Status.PENDING)
-        .select_related("shift__shelter")
-        .prefetch_related("shift__offers", "shift__menu_items", "shift__parties")
-        .order_by("shift__date"))
     open_shifts = [s for s in _upcoming_shifts(program, today=today)
                    if _open_roles(s)][:5]
     # Issue #79 (Kamal, Dec 28): Home leads with the family's next
     # Signup and its history. Only when there is no next Signup and
     # no action left on the last one (pics/details, a pending offer
-    # or application, party join requests) does Home show the next
+    # or a pending offer) does Home show the next
     # 3 Signups needing a host or delivery. Menu is never a
     # needing-help reason here: it duplicates the host's own
     # Signup card actions.
@@ -386,11 +379,7 @@ def _volunteer_section(program, family, today):
                 g.meals_needed for g in shift.linked_shifts.all()),
         })
     waiting_items.sort(key=lambda i: i["date"])
-    party_actions = _party_pending(program, host_family=family,
-                                   today=today)
-    has_action = bool(
-        next_shift or waiting_items or pending or len(applications)
-        or party_actions["join_requests_pending"])
+    has_action = bool(next_shift or waiting_items or pending)
     help_shifts = [] if has_action else help_candidates
     # Last own Signup card (host/delivery on a primary Signup), so
     # the Home history link lands on a Mine month that has the card.
@@ -399,7 +388,8 @@ def _volunteer_section(program, family, today):
         family=family, shift__shelter__program=program,
         shift__primary_shift__isnull=True, shift__date__lt=today,
         role__in=[ShiftOffer.Role.COOK, ShiftOffer.Role.DELIVERY,
-                  ShiftOffer.Role.COOK_DELIVERY],
+                  ShiftOffer.Role.COOK_DELIVERY,
+                  ShiftOffer.Role.CONTRIBUTOR],
         status__in=[ShiftOffer.Status.ACCEPTED,
                     ShiftOffer.Status.COMPLETED],
     ).exclude(shift__status=Shift.Status.CANCELLED).order_by(
@@ -407,10 +397,10 @@ def _volunteer_section(program, family, today):
     last_signup_date = (last_signup["shift__date"]
                         if last_signup else None)
     return {
-        "family_name": family.name,
+        "family_id": str(family.id), "family_name": family.name,
         "waiting_for_pics_items": waiting_items,
         # Auto-scheduling mode + mapped shelters; no eligibility
-        # wait after the last successful cooking party.
+        # wait after the last successful hosted Signup.
         "auto_scheduling": auto_scheduling_payload(
             program, family, today=today),
         "next_shift": next_shift,
@@ -438,14 +428,8 @@ def _volunteer_section(program, family, today):
                                      if last_signup else None),
         },
         "future_signups": {
-            "applications_pending": len(applications),
-            "applications": [
-                {**_shift_ref(a.shift, role=a.role),
-                 "application_id": str(a.id), "status": a.status}
-                for a in applications[:5]],
             "open_shifts": [_shift_ref(s) for s in open_shifts],
         },
-        "party_actions": party_actions,
         "whatsapp_messages_enabled": whatsapp_messages_enabled(
             program, family),
         "help_signups": [_shift_ref(s) for s in help_shifts],
@@ -454,9 +438,6 @@ def _volunteer_section(program, family, today):
 
 
 def _shelter_queue(shelter, today, since):
-    applications = ShiftApplication.objects.filter(
-        shift__shelter=shelter, shift__date__gte=today,
-        status=ShiftApplication.Status.PENDING).count()
     mapped = shelter.volunteer_mappings.filter(
         is_active=True, eligible=True).count()
     served = ServiceRecord.objects.filter(
@@ -464,8 +445,7 @@ def _shelter_queue(shelter, today, since):
         families=Count("family", distinct=True), services=Count("id"),
         meals=Sum("meals_served"))
     return {
-        "queue": {"applications_pending": applications,
-                  "mapped_volunteers": mapped,
+        "queue": {"mapped_volunteers": mapped,
                   "queued_volunteers": mapped},
         "served": {"families_served_last_12m": served["families"] or 0,
                    "services_last_12m": served["services"] or 0,
@@ -478,8 +458,7 @@ def _coordinator_section(program, shelter_ids, today):
     shelters = Shelter.objects.filter(
         id__in=shelter_ids, program=program, is_active=True).order_by("name")
     upcoming = _upcoming_shifts(program, shelter_ids=shelter_ids, today=today)
-    rows, totals = [], {"applications_pending": 0,
-                        "recognition_pending": 0, "party_join_pending": 0,
+    rows, totals = [], {"recognition_pending": 0,
                         "unfilled_slots": 0, "ready_for_post": 0,
                         "waiting_for_pics": 0}
     ready_items, waiting_items = _lifecycle_items(program, shelter_ids)
@@ -488,7 +467,8 @@ def _coordinator_section(program, shelter_ids, today):
     for shelter in shelters:
         mine = _for_shelter(upcoming, shelter)
         unfilled = [s for s in mine if _open_roles(s)]
-        party = _party_pending(program, shelter_ids=[shelter.id], today=today)
+        signup_pending = _signup_pending(
+            program, shelter_ids=[shelter.id], today=today)
         recognition = RecognitionPost.objects.filter(
             shelter=shelter, status=RecognitionPost.Status.DRAFT)
         queue = _shelter_queue(shelter, today, since)
@@ -498,20 +478,17 @@ def _coordinator_section(program, shelter_ids, today):
             "next_available_slot": _next_available(mine),
             "upcoming_shifts": len(mine),
             "upcoming_unfilled_count": len(unfilled),
-            "party_host_pending": party,
+            "signup_pending": signup_pending,
             "recognition_pending_count": recognition.count(),
             "recognition_pending": [
                 {"id": str(p.id), "title": p.title,
                  "shelter_name": shelter.name}
                 for p in recognition.order_by("-created_at")[:5]],
         })
-        totals["applications_pending"] += queue["queue"]["applications_pending"]
         totals["recognition_pending"] += recognition.count()
-        totals["party_join_pending"] += party["join_requests_pending"]
         totals["unfilled_slots"] += len(unfilled)
     totals["pending_actions"] = (
-        totals["applications_pending"] + totals["recognition_pending"]
-        + totals["party_join_pending"] + totals["ready_for_post"]
+        totals["recognition_pending"] + totals["ready_for_post"]
         + totals["waiting_for_pics"])
     return {"shelters": rows, "totals": totals,
             "ready_for_post_items": ready_items,
@@ -532,7 +509,7 @@ def _supervisor_section(program, today):
         services=Count("id"), meals=Sum("meals_served"),
         families=Count("family", distinct=True))
     # Engaged = active member families who served in the last 12
-    # months OR hold a future accepted signup / pending ask.
+    # months OR hold a future accepted signup.
     active_family_ids = set(ProgramMembership.objects.filter(
         program=program, status=ProgramMembership.Status.ACTIVE)
         .values_list("family_id", flat=True))
@@ -541,10 +518,6 @@ def _supervisor_section(program, today):
     engaged_ids |= set(ShiftOffer.objects.filter(
         shift__shelter__program=program, shift__date__gte=today,
         status=ShiftOffer.Status.ACCEPTED).values_list("family_id", flat=True))
-    engaged_ids |= set(ShiftApplication.objects.filter(
-        shift__shelter__program=program, shift__date__gte=today,
-        status=ShiftApplication.Status.PENDING)
-        .values_list("family_id", flat=True))
     engaged = len(active_family_ids & engaged_ids)
 
     optins = WhatsAppOptIn.objects.filter(program=program)
@@ -606,16 +579,10 @@ def _supervisor_section(program, today):
     pending = {
         "recognition_drafts": RecognitionPost.objects.filter(
             program=program, status=RecognitionPost.Status.DRAFT).count(),
-        "applications_pending": ShiftApplication.objects.filter(
-            shift__shelter__program=program, shift__date__gte=today,
-            status=ShiftApplication.Status.PENDING).count(),
         "duplicate_reviews_open": DuplicatePhoneReview.objects.filter(
             program=program,
             status=DuplicatePhoneReview.Status.OPEN).count()
         if hasattr(DuplicatePhoneReview.Status, "OPEN") else 0,
-        "party_join_pending": JoinRequest.objects.filter(
-            party__program=program, party__date__gte=today,
-            status=JoinRequest.Status.PENDING).count(),
         "unfilled_slots_next_8_weeks": sum(
             1 for s in upcoming if _open_roles(s)),
         "shelters_needing_attention": sum(
@@ -625,8 +592,8 @@ def _supervisor_section(program, today):
     pending["ready_for_post"] = len(ready_items)
     pending["waiting_for_pics"] = len(waiting_items)
     pending["pending_actions"] = (
-        pending["recognition_drafts"] + pending["applications_pending"]
-        + pending["duplicate_reviews_open"] + pending["party_join_pending"]
+        pending["recognition_drafts"]
+        + pending["duplicate_reviews_open"]
         + pending["ready_for_post"] + pending["waiting_for_pics"])
     recent = records.select_related("family", "shelter").order_by(
         "-service_date")[:5]
@@ -635,7 +602,7 @@ def _supervisor_section(program, today):
             "engaged_volunteers": engaged,
             "engaged_definition": (
                 "Active volunteer families who served in the last "
-                "12 months or hold a future signup or pending ask."),
+                "12 months or hold a future signup."),
             "active_volunteers": len(active_family_ids),
             "meals_served_last_12m": last12["meals"] or 0,
             "meals_served_all_time": totals_agg["meals"] or 0,
@@ -652,7 +619,9 @@ def _supervisor_section(program, today):
         "channels": channels,
         "recent_service": [{
             "date": r.service_date.isoformat(),
+            "shelter_id": str(r.shelter_id) if r.shelter_id else None,
             "shelter_name": r.shelter.name if r.shelter else None,
+            "family_id": str(r.family_id),
             "family_name": r.family.name, "kind": r.kind,
             "meals_served": r.meals_served,
         } for r in recent],
@@ -718,29 +687,16 @@ def _attention_counts(program, shelter_ids, today):
         1 for sh in upcoming
         if sh.date <= today + timedelta(days=14) and _open_roles(sh))
     ready_items, waiting_items = _lifecycle_items(program, shelter_ids)
-    apps_qs = ShiftApplication.objects.filter(
-        shift__shelter__program=program, shift__date__gte=today,
-        status=ShiftApplication.Status.PENDING)
-    party_qs = JoinRequest.objects.filter(
-        party__program=program, party__date__gte=today,
-        status=JoinRequest.Status.PENDING)
     recog_qs = RecognitionPost.objects.filter(program=program)
     if shelter_ids is not None:
-        apps_qs = apps_qs.filter(shift__shelter_id__in=shelter_ids)
-        party_qs = party_qs.filter(
-            Q(party__shift__shelter_id__in=shelter_ids)
-            | Q(party__shift__linked_shifts__shelter_id__in=shelter_ids)
-            ).distinct()
         recog_qs = recog_qs.filter(shelter_id__in=shelter_ids)
     counts = {
-        "applications_pending": apps_qs.count(),
         "ready_for_post": len(ready_items),
         "waiting_for_pics": len(waiting_items),
         "recognition_drafts": recog_qs.filter(
             status=RecognitionPost.Status.DRAFT).count(),
         "approved_unpublished": recog_qs.filter(
             status=RecognitionPost.Status.APPROVED).count(),
-        "party_join_pending": party_qs.count(),
         "unfilled_14d": unfilled_14d,
         "duplicate_reviews_open": DuplicatePhoneReview.objects.filter(
             program=program,

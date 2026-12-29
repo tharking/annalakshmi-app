@@ -83,20 +83,18 @@ class Dec23Base(AnnalakshmiAPITestCase):
 
 
 class PrivacyDeliveryTests(Dec23Base):
-    def test_party_address_hidden_until_accepted(self):
-        party = CookingParty.objects.create(
-            host_family=self.host, program=self.program,
-            date=self.today + timedelta(days=7),
-            address="42 Secret Street", capacity_guests=10)
+    def test_host_address_hidden_until_contributor_joins(self):
+        shift = self.sunday()
+        assign_family(shift, self.host, "cook")
         auth(self.client, self.guest_user)
-        resp = self.client.get(f"/api/v1/parties/{party.id}/")
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertIsNone(resp.data["address"])
-        JoinRequest.objects.create(
-            party=party, family=self.guest,
-            status=JoinRequest.Status.ACCEPTED)
-        resp = self.client.get(f"/api/v1/parties/{party.id}/")
-        self.assertEqual(resp.data["address"], "42 Secret Street")
+        self.assertIsNone(resp.data["delivery_details"])
+        assign_family(shift, self.guest, "contributor", notify=False)
+        resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
+        self.assertEqual(
+            resp.data["delivery_details"]["pickup"]["address"],
+            "42 Secret Street")
 
     def test_delivery_details_host_contact_default_visible_hide_optout(self):
         shift = self.sunday()
@@ -189,7 +187,8 @@ class AttentionTests(Dec23Base):
             f"/api/v1/programs/{self.program.slug}/home-summary/")
         self.assertEqual(resp.status_code, 200, resp.data)
         att = resp.data["attention"]
-        self.assertEqual(att["applications_pending"], 1)
+        self.assertNotIn("applications_pending", att)
+        self.assertNotIn("party_join_pending", att)
         self.assertNotIn("waitlist_waiting", att)
         self.assertEqual(att["approved_unpublished"], 1)
         self.assertEqual(att["auto_scheduling_requests"], 1)
@@ -349,20 +348,18 @@ class PhotoJoinMenuTests(Dec23Base):
         resp = self.client.delete(f"/api/v1/photos/{photo.id}/")
         self.assertEqual(resp.status_code, 204)
 
-    def test_join_withdraw_notifies_and_cancels(self):
+    def test_join_withdraw_removed(self):
         party = CookingParty.objects.create(
             host_family=self.host, program=self.program,
-            date=self.today + timedelta(days=7), capacity_guests=10)
+            date=self.today + timedelta(days=7))
         join = JoinRequest.objects.create(
-            party=party, family=self.guest, guest_count=3,
-            message="We can bring dessert")
+            party=party, family=self.guest)
         auth(self.client, self.guest_user)
         resp = self.client.post(
             f"/api/v1/join-requests/{join.id}/withdraw/", {},
             format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        join.refresh_from_db()
-        self.assertEqual(join.status, JoinRequest.Status.CANCELLED)
+        self.assertEqual(resp.status_code, 410, resp.data)
+        self.assertEqual(resp.data["code"], "cook_together_removed")
 
     def test_menu_item_serves_required(self):
         auth(self.client, self.organizer)

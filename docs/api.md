@@ -80,8 +80,8 @@ Rules:
 > family create (`POST /families/`) + `families/me` + members + invite +
 > member consents, shelters list/detail/create, shifts list/generate,
 > offers/mine + accept/decline/choose-alternate/request-replacement,
-> parties list/create + join-requests +
-> `join-requests/{id}/accept|decline`, menus list/create, delivery-runs/mine +
+> parties list/create + instant join-requests (host accept/decline
+> removed, 410), menus list/create, delivery-runs/mine +
 > `PATCH delivery-runs/{id}/status`, photos create, recognition list/generate,
 > awards, imports create/preview/approve. The live OpenAPI schema at
 > `/api/schema/` (Swagger UI at `/api/docs/`) is the source of truth.
@@ -194,12 +194,12 @@ is connected to the new number instead of duplicated.
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
 | GET | `/shifts` | user | Shifts (filter `shelter`, `from`, `to`, `status`) |
-| GET | `/shifts/months/` | user | Months (`YYYY-MM`, ascending) with a Signup card matching `program`, `needs`, `mine`, `when=upcoming|past`, `shelter`, `cook_together`, `match=all\|any` filters; Signups pager arrows skip empty months (#79) |
+| GET | `/shifts/months/` | user | Months (`YYYY-MM`, ascending) with a Signup card matching `program`, `needs`, `mine`, `when=upcoming|past`, `shelter`, `has_host`, `match=all\|any` filters; Signups pager arrows skip empty months (#79) |
 | GET | `/shifts/{id}` | user | Shift detail |
 | POST | `/shifts/generate` | coordinator | Generate signups for a shelter/date range |
 | GET | `/offers/mine` | user | Offers for my family (pending first) |
 | GET | `/offers/{id}` | owner/coordinator | Offer detail incl. up to 3 alternates |
-| POST | `/offers/{id}/accept` | owner | Accept — assigns shift, creates party + delivery run |
+| POST | `/offers/{id}/accept` | owner | Accept — assigns shift, creates delivery run |
 | POST | `/offers/{id}/decline` | owner | Decline (optional reason) |
 | POST | `/offers/{id}/choose-alternate` | owner | Body `{"shift_id": <alternate_shift_id>}` — accept that date instead |
 
@@ -211,21 +211,34 @@ answered in the app)*. The API and WhatsApp must never diverge in state.
 
 Removed Dec 24, 2026. Historical rows are kept; the old waitlist
 endpoints return `410 waitlist_removed`. Pick an open signup or
-join a cooking party instead.
+join a hosted Signup as a contributor instead.
+
+### Asks to serve (removed)
+
+Removed Dec 28, 2026. Signing up for an open role and joining a
+cooking party as a contributor confirm instantly; application
+list/approve/reject/withdraw and host join accept/decline return
+`410`. Legacy pending rows are resolved by the one-time
+`cleanup_legacy_asks` management command (dry-run by default;
+`--apply` auto-accepts the earliest waiting family per future
+open role, closes others with a slot-filled notice, closes
+past/filled rows quietly, and auto-accepts future party joins
+within capacity/cap; idempotent).
 
 
-### Cooking parties & join requests
+### Cook-together (removed, folded into contributor)
 
-| Method | Path | Who | Purpose |
-| --- | --- | --- | --- |
-| GET | `/parties` | user | Upcoming parties open to join requests (no addresses) |
-| GET | `/parties/{id}` | user | Party card: date, shelter, menu, host first name, spots |
-| PATCH | `/parties/{id}` | host/coordinator | Menu, capacity, notes |
-| POST | `/parties/{id}/join-requests` | user | Request to join (counts as service on completion) |
-| GET | `/parties/{id}/join-requests` | host/coordinator | Requests for my party |
-| POST | `/join-requests/{id}/accept` | host | Accept — only now is the host address shared with the requester |
-| POST | `/join-requests/{id}/decline` | host | Decline — no address shared |
-| GET | `/join-requests/mine` | user | My family's requests and their states |
+Removed Dec 28, 2026. Joining a hosted Signup is instant
+`POST /shifts/<id>/apply/` with `role: contributor` — unlimited
+contributors, no host approval, no guest spots. Menu, supplies,
+PayPal/Venmo/Zelle, pics, and the host address (Signup team +
+organizers only) all live on the Signup. Legacy accepted guests
+were converted to contributors by migration; pending asks closed.
+Old endpoints: `GET /parties/` returns `[]` for older app builds;
+party detail/create/join/accept/decline/withdraw return
+`410 cook_together_removed`. The internal `CookingParty` mirror
+row remains for grouped-Signup address/menu history only and is
+not a user-facing entity.
 
 ### Menus
 
@@ -248,8 +261,8 @@ join a cooking party instead.
 
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
-| POST | `/photos` | user | Upload photo for a party/delivery run (multipart), with consent flag |
-| GET | `/photos?party={id}` | user | Photos for a party (visibility-filtered) |
+| POST | `/photos` | user | Upload photo for a Signup/delivery run (multipart), with consent flag |
+| GET | `/photos?party={id}` | user | Photos for a Signup (visibility-filtered) |
 | DELETE | `/photos/{id}` | uploader/coordinator | Remove photo |
 
 ### Recognition & awards
@@ -447,12 +460,13 @@ volunteer, capability matrix, documented behaviors).
 | `GET/POST /shelters/<id>/menus/` | member read; coordinator/supervisor add | Shelter menu selection from global library (`serves_override`, order, notes) |
 | `PATCH/DELETE /shelters/<id>/menus/<selection_id>/` | coordinator/supervisor | Edit/deactivate selection |
 | `POST /shifts/create/` | coordinator/supervisor | Single shift; no auto-default menu (host decides `menu_mode`); duplicate shelter/date `409` |
-| `GET /shifts/<id>/` | program member | Cook/delivery families, party id; coordinator sees pending counts. List + detail also carry `contributors` (adult host/delivery/accepted-joiner people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 uploaded photo URLs, empty when none uploaded) for the Signups card people/photo strip |
+| `GET /shifts/<id>/` | program member | Cook/delivery families; no pending-application count. List + detail also carry `contributors` (adult host/delivery/contributor people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 uploaded photo URLs, empty when none uploaded) for the Signups card people/photo strip |
 | `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
 | `POST /shifts/<id>/unassign/` `{role}` | coordinator/supervisor | Frees slot(s) |
 | `POST /shifts/<id>/unlink/` `{note?}` | host family or organizer (coordinator of removed/primary/promoted shelter, supervisor, admin) | Removes one shelter from a grouped Signup (host cannot cook that much): a linked shelter, or the primary itself — then the first linked Signup is promoted to primary and inherits party/delivery run/menu/pics/host details, remaining linked shelters unchanged. Removed Signup returns to Needs a family with host offer cancelled, organizers notified (host too when an organizer removed), party total + delivery/service records adjusted; returns `was_primary`, `promoted_shift_id`/`promoted_shelter_name`, `meals_removed`, `previous_total_meals`, `new_total_meals`, new primary `shift` + `unlinked_shift`. Solo or already-delivered Signups `409`, other families `403`, other program `404` |
-| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Instant confirmation for open role: `cook` (host), `contributor` (cap 8 families), `delivery`, `cook_delivery` (host+delivery). First team join clubs shelters within 10 miles. Blocked family 403, filled/full 409 |
+| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Instant confirmation for open role: `cook` (host), `contributor` (unlimited), `delivery`, `cook_delivery` (host+delivery). First team join clubs shelters within 10 miles. Blocked family 403, filled host/delivery 409 |
+| Home summary / attention / queues | organizer/volunteer | No `applications_pending`, `pending_applications`, or `party_join_pending` counts anywhere; `future_signups` carries open Signups only (no pending applications) |
 | `GET /shifts/<id>/invites/` | coordinator/supervisor | Invite dashboard: every invited family + status (pending/accepted+role/declined/cancelled/expired), stale-first suggestions excluding terminal/blocked/ineligible/same-date/team and test families (`is_demo` or only fictional 555 numbers), pending count vs target 3, `next_auto_candidates` (next 3 auto-eligible stale-first families auto-scheduling would invite while host is open) |
 | `POST /shifts/<id>/invites/` `{family_ids[], role?, override_terminal?}` | coordinator/supervisor | Invite multiple families at once (source=organizer, role = intended role); beyond 3 pending allowed with `warning`; ineligible families returned in `skipped` with reasons; `override_terminal:true` only for explicit organizer lookup/add re-inviting a declined/expired family (auto/suggestions never override) |
 | `POST /shifts/<id>/invites/remind/` | coordinator/supervisor | Reminder to every pending invite for the Signup; families invited/reminded today are skipped (`reminded_count`, `reminder_skipped_count`) |
@@ -465,8 +479,8 @@ volunteer, capability matrix, documented behaviors).
 | `POST /offers/<id>/accept/` `{role?}` | invited family | Accept invite picking host/contributor/delivery/host+delivery; first host wins (Signup row locked, slot re-checked), others may still take contributor/delivery. Past Signup refused (`signup_passed`), filled role refused (`role_filled`) on app and WhatsApp alike; WhatsApp replies say which |
 | `POST /offers/<id>/decline/` `{skip?}` | invited family | Skip/decline is terminal for that Signup (never re-invited), returns alternate dates |
 | `POST /offers/<id>/choose-alternate/` `{shift_id, role?}` | invited family | Instant signup on alternate date; original invite closes `alternate_taken` |
-| `GET /shifts/<id>/applications/` , `GET /applications/mine/` | coordinator / volunteer | Application lists |
-| `POST /applications/<id>/approve/` / `reject/` | coordinator/supervisor | Approve assigns + auto-rejects filled-slot others |
+| `GET /shifts/<id>/applications/` , `GET /applications/mine/` | signed in | Removed (410 `asks_removed`): no asks to serve; `POST /shifts/<id>/apply/` instant-confirms |
+| `POST /applications/<id>/approve/` / `reject/` / `withdraw/` | signed in | Removed (410 `asks_removed`): signing up confirms instantly, nobody approves an ask |
 | `POST /offers/<id>/request-replacement/` | assigned family | Opens replacement; original stays assigned until confirmed |
 | `GET /replacements/?program=&status=open` | program member | Open swap candidates in my programs |
 | `POST /replacements/<id>/claim/` | volunteer member | First claim wins |
@@ -475,9 +489,7 @@ volunteer, capability matrix, documented behaviors).
 | `POST /shifts/<id>/supplies/claims/` `{line_key, quantity}` | Signup team or organizer | Claim part/all of a supplies line, first-come, partial quantities allowed; non-team 403 + `contribute_cta` (no payment handles) |
 | `POST /shifts/<id>/supplies/claims/<claim_id>/` `{action: release\|brought\|claimed}` | claiming family, host, or organizer | Release frees the claim; brought marks it done |
 | Shift payload | program member | `menu_mode`, `supply_claims` (first-come), `is_team_member`; `payment_handles` (host Zelle/Venmo/PayPal) for Signup team + organizers only, else null + `contribute_cta` to join as contributor to claim supplies or pay. Handles never in share cards, WhatsApp, captions, or public payloads |
-| `GET /parties/<id>/` | program member | Invite card: date, shelter, menu+quantities (only when `menu_mode=in_app`), host, spots; address only host/accepted/coordinator; never payment handles |
-| `GET /parties/<id>/join-requests/list/` | host/coordinator | Join requests (POST join + accept/decline as before, host-only) |
-| `POST /photos/` (multipart) , `GET /photos/?party=&shift=&delivery_run=` | member/coordinator | Consent required; program-scoped list |
+| `POST /photos/` (multipart) , `GET /photos/?shift=&delivery_run=` | member/coordinator | Consent required; program-scoped list |
 | `GET /recognition/queue/?shelter=&status=` | coordinator (own shelter) / supervisor | Approval queue |
 | `PATCH /recognition/<id>/` | coordinator/supervisor | Edit draft (rejected → back to draft) |
 | `POST /recognition/<id>/approve/` / `reject/` `{reason?}` | coordinator/supervisor | Sets approved_by/at or rejection reason |
@@ -485,7 +497,7 @@ volunteer, capability matrix, documented behaviors).
 
 | `GET /party/<token>/` | public (bearer link) | Invite card page, program-branded; `?download=1` saves it; JSON with `Accept: application/json` |
 | `POST /party/<token>/photos/` | public (bearer link) | Multipart photo upload, consent checkbox required |
-| `POST /party/<token>/join-requests/<id>/accept/` / `decline/` | public (bearer link) | Host approves/declines; wrong-party/expired/revoked/tampered → generic `404` |
+| `POST /party/<token>/join-requests/<id>/accept/` / `decline/` | public (bearer link) | Removed (410): host approval no longer exists; wrong-party/expired/revoked/tampered → generic `404` |
 | `GET/POST /parties/<id>/action-links/` | host/coordinator/supervisor | List link metadata / mint fresh link (URL once) |
 | `POST /action-links/<id>/revoke/` | host/coordinator/supervisor | Revoke a link immediately |
 | `POST /simulation-links/` | coordinator (own shelter) / supervisor, **staging/local only** | Mint a WhatsApp simulation link `{kind, family_id?, shift_id?, offer_id?, replacement_id?, party_id?, member_id?, join_request_id?, program_slug?, expires_in_hours?}`; URL returned once, only its hash stored |
@@ -654,7 +666,7 @@ Comment: `{id, body, created_at, author: {name, family_name,
 avatar_url, is_organizer}, can_delete}`. Names are family display
 names only. Signup creation itself never creates a card, live or
 in backfill. Kinds: `host_joined`, `contributor_joined`,
-`delivery_joined`, `party_joined`, `slot_reopened` (neutral, never
+`delivery_joined`, `slot_reopened` (neutral, never
 names the family that left), `shelter_linked`, `shelter_unlinked`,
 `menu_set`, `menu_updated`, `supplies_opened`,
 `contributions_opened` (host + payment handles on file; handles

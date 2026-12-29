@@ -16,6 +16,10 @@ export type VolunteerFilter = 'needs_name' | 'inactive'
 export type SignupSection = 'overview' | 'people' | 'menu'
   | 'supplies' | 'contributions' | 'invites' | 'delivery'
   | 'photos' | 'post';
+export type FamilySection = 'overview' | 'members' | 'details'
+  | 'shelters' | 'auto' | 'history' | 'invites' | 'notifications';
+export type ShelterSection = 'overview' | 'address' | 'signups'
+  | 'history' | 'rotation' | 'menus' | 'edit' | 'closure';
 export type SignupParams = {
   programSlug?: string; shelterId?: string; shelterSlug?: string;
 };
@@ -49,18 +53,30 @@ export type MainStackParamList = {
   InviteLanding: { token: string };
   FamilyInviteLanding: { token: string };
   ProgramSelect: undefined;
-  PartyDetail: { partyId: Id };
   /** One Signup landing: summary + rows to its subpages. Every
    * View Signup link (Feed, alerts, push, shelter, history,
    * volunteer, Home) lands here for the exact Signup; a section
    * deep link opens that action subpage directly. */
   SignupDetail: { shiftId: Id; section?: SignupSection };
   SignupPeople: { shiftId: Id };
+  /** One Family details landing: summary rows to subpages.
+   * Every family bubble/name tap lands here; a section deep link
+   * (family/<id>?section=history) opens that subpage on top. */
+  FamilyDetail: { familyId: Id; section?: FamilySection;
+    programSlug?: string };
+  FamilySection: { familyId: Id; section: FamilySection;
+    programSlug?: string };
+  /** One Shelter details landing, same pattern
+   * (shelter/<id>?section=signups|menus|rotation...). */
+  ShelterDetail: { shelterId: Id; section?: ShelterSection;
+    shelterName?: string };
+  ShelterSection: { shelterId: Id; section: ShelterSection;
+    shelterName?: string };
   SignupDelivery: { shiftId: Id };
   SignupContributions: { shiftId: Id };
   Notifications: undefined;
   NotificationSettings: undefined;
-  MenuPartyCard: { shiftId?: Id;
+  MenuSupplies: { shiftId?: Id;
     section?: 'menu' | 'supplies' | 'contributions' } | undefined;
   AddMembers: undefined;
   FamilyProfile: { section?: 'privacy' | 'whatsapp' | 'family'
@@ -71,7 +87,7 @@ export type MainStackParamList = {
   JoinProgram: undefined;
   // Volunteer
   MyShelters: undefined;
-  PhotoUpload: { partyId?: Id; shiftId?: Id };
+  PhotoUpload: { shiftId?: Id };
   // Supervisor / coordinator
   ShelterEdit: { shelterId?: Id } | undefined;
   Volunteers: { filter?: VolunteerFilter } | undefined;
@@ -81,8 +97,7 @@ export type MainStackParamList = {
   // WhatsApp guardrails (supervisor)
   ShelterManage: { shelterId: Id; shelterName?: string;
     /** Deep link to the exact section the work lives in. */
-    section?: 'Signups' | 'asks to serve' | 'volunteers' | 'menus'
-      | 'closure' };
+    section?: 'Signups' | 'volunteers' | 'menus' | 'closure' };
   ShiftManage: { shiftId: Id };
   RecognitionQueue: { shelterId?: Id; shelterName?: string;
     /** Deep link to the exact queue tab / Signup card. */

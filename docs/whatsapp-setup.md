@@ -112,10 +112,9 @@ matter for pricing and approval: **authentication** (OTP), **utility**
 | --- | --- | --- | --- |
 | `otp_login` | Authentication | Sign-in code | Code, expiry minutes |
 | `shift_offer` | Utility | Offer a signup with Yes/No + alternates | First name, shelter, date, alternate dates |
-| `shift_reminder_1mo` | Utility | ~1 month reminder | Shelter, date, menu/party details |
+| `shift_reminder_1mo` | Utility | ~1 month reminder | Shelter, date, menu details |
 | `shift_reminder_1wk` | Utility | ~1 week reminder + confirm | Shelter, date, delivery notes |
 | `replacement_needed` | Utility | Ask a nearby family to cover a dropout | Shelter, date |
-| `party_join_decision` | Utility | Host accepted/declined a join request | Party date, host first name (address only after acceptance, in-app or 1:1 message) |
 | `delivery_thank_you` | Utility | Thanks + recognition link after delivery | Shelter, recognition link |
 | `recognition_post` | Marketing (if promotional) | Share recognition + signup link | Shelter, signup link |
 | `program_intro` | Utility | Welcome on being added to the approved volunteers list: signup messages ahead, YES stay / MANUAL manual-only / LEAVE program opt-out / STOP (quick-reply buttons) | Program name |

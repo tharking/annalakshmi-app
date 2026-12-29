@@ -33,7 +33,7 @@ assert.ok(nav.includes('pendingSignupDetail'), 'captured link routing');
 
 const detail = read('src/screens/SignupDetailScreens.tsx');
 for (const label of ['People & roles', 'Menu & supplies',
-  'Contributions', 'Cook together & invites', 'Delivery', 'Photos',
+  'Contributions', 'Invites', 'Delivery', 'Photos',
   'Thank-you post']) {
   assert.ok(detail.includes(label), `landing row ${label}`);
 }

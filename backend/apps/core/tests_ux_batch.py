@@ -10,7 +10,6 @@ from apps.accounts.models import User
 from apps.programs.models import ProgramSupervisor, get_default_program
 from apps.shelters.models import CoordinatorAssignment, Shelter, ShelterVolunteer
 from apps.shifts.models import (
-    JoinRequest,
     MenuItem,
     ServiceRecord,
     Shift,
@@ -107,12 +106,9 @@ class FairnessAtAssignTests(UxBatchBase):
         ShiftApplication.objects.create(shift=shift, family=self.fresh)
         # Host is mapped to the shelter (setUp).
         auth(self.client, self.organizer)
+        # Applications list was removed with asks to serve.
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/applications/")
-        self.assertEqual(resp.status_code, 200, resp.data)
-        fairness = resp.data[0]["fairness"]
-        self.assertTrue(fairness["never_served"])
-        self.assertNotIn("distance", fairness)
-        self.assertFalse(fairness["mapped_here"])
+        self.assertEqual(resp.status_code, 410, resp.data)
         resp = self.client.get(
             f"/api/v1/shelters/{self.shelter.id}/volunteers/")
         self.assertEqual(resp.status_code, 200, resp.data)
@@ -132,14 +128,10 @@ class HostSubmitPrefillTests(UxBatchBase):
         shift.menu_items.add(menu)
         assign_family(shift, self.host, "cook_delivery", notify=False)
         shift.refresh_from_db()
-        party = shift.parties.first()
-        self.assertIsNotNone(party)
-        JoinRequest.objects.create(
-            party=party, family=self.fresh, guest_count=2,
-            status=JoinRequest.Status.ACCEPTED)
+        assign_family(shift, self.fresh, "contributor", notify=False)
         return shift
 
-    def test_prefill_from_party_and_menu(self):
+    def test_prefill_from_contributors_and_menu(self):
         shift = self._waiting_shift()
         auth(self.client, self.host_user)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/host-submit/")
@@ -147,7 +139,7 @@ class HostSubmitPrefillTests(UxBatchBase):
         self.assertTrue(resp.data["can_submit"])
         self.assertEqual(resp.data["attendees"],
                          "Host Family, Fresh Family")
-        self.assertEqual(resp.data["sources"]["attendees"], "party")
+        self.assertEqual(resp.data["sources"]["attendees"], "contributors")
         self.assertEqual(resp.data["meal"], "Rajma and rice")
         self.assertEqual(resp.data["sources"]["meal"], "menu")
         self.assertEqual(resp.data["meals_count"], 40)

@@ -327,30 +327,6 @@ def emit_joined(shift, family, role, actor=None, occurred_at=None):
         occurred_at=occurred_at)
 
 
-def emit_party_joined(join, occurred_at=None):
-    party = join.party
-    shift = _primary(party.shift) if party.shift_id else None
-    program = party.program or _shift_program(shift)
-    if program is None:
-        return None
-    name = family_display(join.family)
-    host = family_display(party.host_family)
-    detail = _date_label(party.date)
-    if host:
-        detail += f" · hosted by {host}"
-    if shift is not None:
-        detail += f" · {shift.shelter.name}"
-    return emit_event(
-        program, FeedEvent.Kind.PARTY_JOINED,
-        f"{name} joined the cooking party", detail, shift=shift,
-        actor_family=join.family,
-        payload={"date": party.date.isoformat(),
-                 "shelter_name": shift.shelter.name if shift else "",
-                 "total_meals": _total_meals(shift) if shift else 0},
-        dedupe_key=f"party_joined:{join.id}",
-        occurred_at=occurred_at or join.responded_at)
-
-
 def emit_slot_reopened(shift, role, actor=None):
     """Neutral card: never names the family that left."""
     primary = _primary(shift)
@@ -543,7 +519,7 @@ def emit_photos(shift, photos, actor_family=None, actor_user=None,
             party.program if party else None)
     if program is None:
         return None
-    where = primary.shelter.name if primary else "the cooking party"
+    where = primary.shelter.name if primary else "your Signup"
     when = primary.date if primary else (party.date if party else None)
     actor_key = actor_family.id if actor_family else (
         actor_user.id if actor_user else "team")
@@ -751,6 +727,7 @@ def can_delete_event(event, ctx, host_family_id=_HOST_UNSET):
 def _person_payload(user, family, fallback=""):
     name = family_display(family) if family else fallback
     return {"name": name, "family_name": family_display(family),
+            "family_id": str(family.id) if family else None,
             "avatar_url": _avatar_url(user)}
 
 
@@ -796,7 +773,10 @@ def _signup_payload(event):
                       .order_by("shelter__name"))
     return {
         "shift_id": str(shift.id), "date": shift.date.isoformat(),
+        "shelter_id": str(shift.shelter_id),
         "shelter_name": shift.shelter.name,
+        "linked_shelters": [{"id": str(g.shelter_id),
+                             "name": g.shelter.name} for g in linked],
         "linked_shelter_names": [g.shelter.name for g in linked],
         "total_meals": shift.meals_needed
         + sum(g.meals_needed for g in linked),
@@ -869,6 +849,8 @@ def event_payload(event, ctx, heart_count=None, comment_count=None,
         "created_at": event.created_at.isoformat(),
         "last_activity_at": event.last_activity_at.isoformat(),
         "actor": {
+            "family_id": (str(event.actor_family_id)
+                          if event.actor_family_id else None),
             "family_name": actor_name,
             "avatar_url": _avatar_url(event.actor_user)
             or _family_avatar_url(event.actor_family),
@@ -1001,7 +983,6 @@ def backfill_feed(program):
         return 0
     from .models import (
         DeliveryRun,
-        JoinRequest,
         ShiftOffer,
         SupplyClaim,
     )
@@ -1039,18 +1020,6 @@ def backfill_feed(program):
             emit_joined(offer.shift, offer.family,
                         offer.accepted_role or offer.role,
                         occurred_at=occurred))
-
-    joins = (JoinRequest.objects.filter(
-        status=JoinRequest.Status.ACCEPTED,
-        party__date__gte=today - timedelta(days=90))
-        .filter(models_q_party_program(program))
-        .exclude(family__is_demo=True)
-        .select_related("party__program", "party__host_family",
-                        "party__shift__shelter__program", "family")
-        .order_by("-responded_at", "-created_at")[:40])
-    for join in joins:
-        add(join.responded_at or join.created_at,
-            lambda join=join: emit_party_joined(join))
 
     # Menu / supplies / contributions currently open.
     open_shifts = [s for s in shifts

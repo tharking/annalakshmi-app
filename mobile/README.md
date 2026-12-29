@@ -54,7 +54,7 @@ npx eas-cli build --profile production --platform all
   `annalakshmi://signup/:programSlug/:shelterSlug`, sign-in, OTP),
   program selection, join-program (family registration, members,
   shelter pick), and the role-driven main app (tabs Home, Shifts,
-  Parties for volunteers, Manage for supervisor/coordinator, Profile).
+  Signups for volunteers, Manage for supervisor/coordinator, Profile).
 - `src/screens/RoleScreens.tsx` program selection, join program,
   supervisor hub, roster, volunteers + CSV upload (preview/confirm),
   volunteer detail/history, supervisors, shelter add/edit, coordinators.
@@ -62,7 +62,7 @@ npx eas-cli build --profile production --platform all
   (add/delete with confirmed-assignment guard), assignments,
   applications, volunteer mapping, shelter menus, recognition queue.
 - `src/screens/VolunteerScreens.tsx` open shifts + apply, applications,
-  replacements, join/leave shelters, party invite card + join requests,
+  replacements, join/leave shelters, instant contributor joining,
   photo upload, claimed-volunteer self-service (cross-program history,
   family profile with FB/IG + consents, WhatsApp-verified phone change).
   Phone-only volunteers need no account: they host via the secure
@@ -82,14 +82,15 @@ npx eas-cli build --profile production --platform all
   WhatsApp IDs finish-later; adults verify their own phone; minors protected.
 - Privacy who-sees-what: address/phone only coordinator + that Sunday's
   delivery volunteer; DOB/social private unless consent toggles are on.
-- No shift in 3 months: waitlist or join a cooking party. Host accepts
-  before any address is shared; joining counts as a service.
+- No shift in 3 months: join a hosted Signup as a contributor instantly.
+  Contributor joining is unlimited; the host address is shared
+  with the Signup team after joining.
 - Awards per shelter by last-12-months services: top 5 Platinum,
   next 10 Gold, rest Silver.
 
 ## Dependencies added for role work
 
-`expo-image-picker` (party photo upload), `expo-document-picker` +
+`expo-image-picker` (Signup photo upload), `expo-document-picker` +
 `expo-file-system` (CSV volunteer upload), installed with
 `expo install` for SDK 54-compatible versions.
 

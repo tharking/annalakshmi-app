@@ -16,7 +16,6 @@ from apps.shelters.models import Shelter
 from apps.shifts.models import (
     CookingParty,
     DeliveryRun,
-    JoinRequest,
     ServiceRecord,
     Shift,
     ShiftApplication,
@@ -27,7 +26,6 @@ from apps.shifts.services import (
     accept_offer,
     assign_family,
     haversine_miles,
-    respond_to_join_request,
     shelter_group_basis,
 )
 
@@ -149,8 +147,8 @@ class ShelterGroupingTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(
             {s["name"] for s in data["group"]["shelters"]},
             {"Base Shelter", "Near Shelter"})
-        self.assertEqual(data["group"]["party_id"], str(party.id))
-        self.assertEqual(data["party_id"], str(party.id))
+        self.assertNotIn("party_id", data["group"])
+        self.assertNotIn("party_id", data)
         self.assertIsNone(
             data["group"]["delivery_pickup"]["address"])
         request = APIRequestFactory().get("/")
@@ -161,14 +159,18 @@ class ShelterGroupingTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
             host_data["group"]["delivery_pickup"]["address"],
             "9 Host Place (fictional)")
 
-    def test_guest_join_counts_service_for_group(self):
+    def test_contributor_join_counts_service_for_group(self):
         assign_family(self.shifts["Base Shelter"], self.host,
                       "cook_delivery", notify=False)
         party = CookingParty.objects.get(
             shift=self.shifts["Base Shelter"])
-        join = JoinRequest.objects.create(
-            party=party, family=self.other, guest_count=2)
-        respond_to_join_request(join, accept=True)
+        assign_family(party.shift, self.other, "contributor",
+                      notify=False, group_nearby=False)
+        ServiceRecord.objects.create(
+            family=self.other, party=party, shift=party.shift,
+            shelter=party.shift.shelter, service_date=self.date,
+            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN,
+            meals_served=party.total_meals or 75)
         record = ServiceRecord.objects.get(family=self.other, party=party)
         self.assertEqual(record.meals_served, 75)
 
@@ -192,18 +194,19 @@ class ShelterGroupingTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         near = Shift.objects.get(pk=self.shifts["Near Shelter"].pk)
         self.assertIsNotNone(near.primary_shift_id)
         self.assertEqual(
-            near.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            near.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.host)
 
-    def test_application_approve_groups_by_default(self):
+    def test_legacy_application_cleanup_groups_by_default(self):
         application = ShiftApplication.objects.create(
             shift=self.shifts["Base Shelter"], family=self.host,
             role="cook_delivery")
-        self.auth(self.organizer)
-        resp = self.client.post(
-            f"/api/v1/applications/{application.id}/approve/",
-            {}, format="json")
-        self.assertEqual(resp.status_code, 200, resp.data)
+        from apps.shifts.services import cleanup_legacy_asks
+
+        counts = cleanup_legacy_asks(apply=True)
+        self.assertEqual(counts["applications_confirmed"], 1)
+        application.refresh_from_db()
+        self.assertEqual(application.status, "approved")
         near = Shift.objects.get(pk=self.shifts["Near Shelter"].pk)
         self.assertIsNotNone(near.primary_shift_id)
 
@@ -215,7 +218,7 @@ class ShelterGroupingTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         near = Shift.objects.get(pk=self.shifts["Near Shelter"].pk)
         self.assertIsNone(near.primary_shift_id)
         self.assertEqual(
-            near.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            near.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.other)
         base = Shift.objects.get(pk=self.shifts["Base Shelter"].pk)
         self.assertFalse(base.linked_shifts.exists())  # nothing grouped
@@ -407,10 +410,10 @@ class PrimarySundayTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         near.refresh_from_db()
         self.assertIsNone(near.primary_shift_id)
         self.assertEqual(
-            near.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            near.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.other)
         self.assertEqual(
-            base.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            base.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.host)
         self.assertIsNone(
             CookingParty.objects.get(shift=base).total_meals)
@@ -550,9 +553,13 @@ class HostUnlinkTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(base.linked_shifts.count(), 2)
         party = CookingParty.objects.get(shift=base)
         self.assertEqual(party.total_meals, 85)
-        join = JoinRequest.objects.create(
-            party=party, family=self.other, guest_count=2)
-        respond_to_join_request(join, accept=True)
+        assign_family(party.shift, self.other, "contributor",
+                      notify=False, group_nearby=False)
+        ServiceRecord.objects.create(
+            family=self.other, party=party, shift=party.shift,
+            shelter=party.shift.shelter, service_date=self.date,
+            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN,
+            meals_served=party.total_meals or 75)
         # Stray records the unlink must adjust away.
         DeliveryRun.objects.create(shift=near, family=self.host)
         ServiceRecord.objects.create(
@@ -600,11 +607,15 @@ class HostUnlinkTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         # Primary + other linked + host unchanged.
         self.assertEqual(base.status, Shift.Status.ASSIGNED)
         self.assertEqual(
-            base.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            base.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.host)
+        # Joined guest is a contributor on the primary team.
+        self.assertTrue(base.offers.filter(
+            status=ShiftOffer.Status.ACCEPTED, family=self.other,
+            role="contributor").exists())
         self.assertEqual(near2.primary_shift_id, base.id)
         self.assertEqual(
-            near2.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            near2.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.host)
         party.refresh_from_db()
         self.assertEqual(party.total_meals, 50)
@@ -749,9 +760,13 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         base, near, near2 = self.group_three()
         party = CookingParty.objects.get(shift=base)
         self.assertEqual(party.total_meals, 85)
-        join = JoinRequest.objects.create(
-            party=party, family=self.other, guest_count=2)
-        respond_to_join_request(join, accept=True)
+        assign_family(party.shift, self.other, "contributor",
+                      notify=False, group_nearby=False)
+        ServiceRecord.objects.create(
+            family=self.other, party=party, shift=party.shift,
+            shelter=party.shift.shelter, service_date=self.date,
+            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN,
+            meals_served=party.total_meals or 75)
         # Primary-only state the promoted Sunday must inherit.
         item = MenuItem.objects.create(name="Rajma (fictional)")
         base.menu_items.add(item)
@@ -824,8 +839,12 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertTrue(near.is_primary)
         self.assertEqual(near.status, Shift.Status.ASSIGNED)
         self.assertEqual(
-            near.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            near.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.host)
+        # Contributor team moved to the promoted primary.
+        self.assertTrue(near.offers.filter(
+            status=ShiftOffer.Status.ACCEPTED, family=self.other,
+            role="contributor").exists())
         self.assertEqual(near.host_attendees,
                          "Host Family (fictional)")
         self.assertEqual(near.host_meal, "Rajma and rice")
@@ -846,7 +865,7 @@ class RemovePrimaryTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         # Remaining linked unchanged apart from the new primary.
         self.assertEqual(near2.primary_shift_id, near.id)
         self.assertEqual(
-            near2.offers.get(status=ShiftOffer.Status.ACCEPTED).family,
+            near2.offers.get(status=ShiftOffer.Status.ACCEPTED, role="cook_delivery").family,
             self.host)
         # Service records adjusted.
         self.assertFalse(ServiceRecord.objects.filter(

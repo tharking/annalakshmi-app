@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts, radius } from '../theme';
 import { feedPersonName, mergeFeedPage } from '../utils/feedLogic';
+import { FamilyLink } from '../components/EntityLinks';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 

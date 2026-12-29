@@ -30,8 +30,6 @@ PARAMS = {
     "replacement": ["Priya", "Porchlight", "Sunday, January 11"],
     "family_invite": ["Priya", "Kamal"],
     "family_join_request": ["Ananya", "Priya Sharma"],
-    "party_join": ["Priya", "your request was accepted",
-                   "Sunday, January 11", "Porchlight"],
     "service_completed": ["Priya", "Porchlight", "Sunday, January 11"],
     "signup_invite": ["Priya", "216", "Porchlight and nearby shelters",
                       "Sunday, January 11",
@@ -60,7 +58,7 @@ ACTIONS = {
 
 class TemplateComponentTests(AnnalakshmiAPITestCase):
     def test_all_templates_build(self):
-        # 11 approved templates plus signup_invite and the five
+        # 10 approved templates plus signup_invite and the five
         # config-gated generic templates (blank until Meta
         # approves each; specs still pin arity/buttons).
         self.assertEqual(set(TEMPLATE_SPECS), set(PARAMS))

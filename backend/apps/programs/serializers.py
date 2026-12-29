@@ -427,7 +427,7 @@ class ChannelConfigSerializer(serializers.ModelSerializer):
             "whatsapp_family_join_request_template",
             "whatsapp_intro_template",
             "whatsapp_service_completed_template",
-            "whatsapp_replacement_template", "whatsapp_party_join_template",
+            "whatsapp_replacement_template",
             "whatsapp_signup_update_template",
             "whatsapp_organizer_alert_template",
             "whatsapp_account_update_template",

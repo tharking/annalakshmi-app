@@ -250,7 +250,7 @@ class BoundaryTests(RoleFixture):
             {"family_id": str(self.fam1.id), "role": "cook"},
             format="json").status_code, 403)
         self.assertEqual(self.client.get(
-            f"/api/v1/shifts/{self.shift_a1.id}/applications/").status_code, 403)
+            f"/api/v1/shifts/{self.shift_a1.id}/applications/").status_code, 410)
         self.assertEqual(self.client.get(
             "/api/v1/recognition/queue/").status_code, 403)
         self.assertEqual(self.client.get(
@@ -648,58 +648,54 @@ class VolunteerFlowTests(RoleFixture):
         self.assertEqual(CookingParty.objects.get(shift=self.shift_a1).host_family,
                          self.fam2)
 
-    def test_party_invite_card_address_gating_and_photo(self):
+    def test_contributor_join_address_gating_and_photo(self):
         self.as_user(self.coord_a1)
         self.client.post(f"/api/v1/shifts/{self.shift_a1.id}/assign/",
-                         {"family_id": str(self.fam1.id), "role": "cook_delivery"},
+                         {"family_id": str(self.fam1.id),
+                          "role": "cook_delivery"},
                          format="json")
         party = CookingParty.objects.get(shift=self.shift_a1)
         party.address = "9 Host Home Ln"
-        party.menu_items.set([MenuItem.objects.create(name="Rice", serves=25)])
         party.save()
-        # Invite-card menu shows only when host chose in_app.
+        self.fam1.home_address = "9 Host Home Ln"
+        self.fam1.save(update_fields=["home_address"])
         self.shift_a1.menu_mode = "in_app"
         self.shift_a1.save(update_fields=["menu_mode"])
-        # Other volunteer: invite card without address.
+        self.shift_a1.menu_items.set(
+            [MenuItem.objects.create(name="Rice", serves=25)])
+        # Other volunteer: Signup without host address.
         self.as_user(self.vol2)
-        data = self.client.get(f"/api/v1/parties/{party.id}/").data
-        self.assertIsNone(data["invite_card"]["address"])
-        self.assertEqual(data["invite_card"]["shelter"]["name"], "A One")
-        self.assertEqual(data["invite_card"]["menu"][0]["batches_needed"], 2)
-        self.assertEqual(data["invite_card"]["meals_needed"], 50)
-        join_id = self.client.post(
-            f"/api/v1/parties/{party.id}/join-requests/",
-            {"guest_count": 1}, format="json").data["id"]
-        # Non-host cannot accept or list join requests.
-        self.assertEqual(self.client.post(
-            f"/api/v1/join-requests/{join_id}/accept/", {},
-            format="json").status_code, 404)
-        self.assertEqual(self.client.get(
-            f"/api/v1/parties/{party.id}/join-requests/list/").status_code, 403)
-        # Host accepts; address now visible to guest.
-        self.as_user(self.vol1)
-        listing = self.client.get(
-            f"/api/v1/parties/{party.id}/join-requests/list/").data
-        self.assertEqual(len(listing), 1)
-        self.client.post(f"/api/v1/join-requests/{join_id}/accept/", {},
-                         format="json")
-        self.as_user(self.vol2)
-        data = self.client.get(f"/api/v1/parties/{party.id}/").data
-        self.assertEqual(data["invite_card"]["address"], "9 Host Home Ln")
-        # Multipart photo upload linked to party + delivery run.
+        data = self.client.get(
+            f"/api/v1/shifts/{self.shift_a1.id}/").data
+        self.assertNotIn("party_id", data)
+        self.assertIsNone(data["delivery_details"])
+        self.assertEqual(data["menu_names"], ["Rice"])
+        # Instant contributor join, no host approval.
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift_a1.id}/apply/",
+            {"role": "contributor"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        data = self.client.get(
+            f"/api/v1/shifts/{self.shift_a1.id}/").data
+        self.assertTrue(data["is_team_member"])
+        self.assertEqual(
+            data["delivery_details"]["pickup"]["address"],
+            "9 Host Home Ln")
+        # Multipart photo upload linked to Signup + delivery run.
         run = DeliveryRun.objects.get(shift=self.shift_a1)
         with override_settings(MEDIA_ROOT="/tmp/annalakshmi-test-media"):
             resp = self.client.post("/api/v1/photos/", {
                 "image": SimpleUploadedFile("cook.png", PNG_1PX,
                                             content_type="image/png"),
-                "party": str(party.id), "delivery_run": str(run.id),
+                "shift": str(self.shift_a1.id),
+                "delivery_run": str(run.id),
                 "caption": "Cooking", "consent_confirmed": "true"},
                 format="multipart")
-            self.assertEqual(resp.status_code, 201)
+            self.assertEqual(resp.status_code, 201, resp.data)
             self.assertEqual(str(resp.data["delivery_run"]), str(run.id))
-            listing = self.client.get(f"/api/v1/photos/?party={party.id}").data
+            listing = self.client.get(
+                f"/api/v1/photos/?shift={self.shift_a1.id}").data
             self.assertEqual(len(listing), 1)
-
 
 class RecognitionApprovalTests(RoleFixture):
     def test_queue_approve_reject_publish_gate(self):

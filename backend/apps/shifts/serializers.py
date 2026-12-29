@@ -6,9 +6,7 @@ from apps.shelters.serializers import PublicShelterSerializer
 
 from .fairness import fairness_from_context
 from .models import (
-    CookingParty,
     DeliveryRun,
-    JoinRequest,
     MenuItem,
     Photo,
     ReplacementRequest,
@@ -74,7 +72,6 @@ class ShiftSerializer(serializers.ModelSerializer):
     assigned_family = serializers.SerializerMethodField()
     cook_family = serializers.SerializerMethodField()
     delivery_family = serializers.SerializerMethodField()
-    party_id = serializers.SerializerMethodField()
     primary_shift_id = serializers.SerializerMethodField()
     is_primary = serializers.SerializerMethodField()
     is_linked = serializers.SerializerMethodField()
@@ -95,7 +92,6 @@ class ShiftSerializer(serializers.ModelSerializer):
     menu_items_detail = serializers.SerializerMethodField()
     menu_names = serializers.SerializerMethodField()
     supplies_checklist = serializers.SerializerMethodField()
-    pending_applications = serializers.SerializerMethodField()
     delivery_details = serializers.SerializerMethodField()
     contributors = serializers.SerializerMethodField()
     contributor_count = serializers.SerializerMethodField()
@@ -121,9 +117,9 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "payment_handles", "contribute_cta", "is_team_member",
                   "notes",
                   "assigned_family", "cook_family", "delivery_family",
-                  "party_id", "primary_shift_id", "is_primary",
+                  "primary_shift_id", "is_primary",
                   "is_linked", "linked_shifts", "group_basis", "group",
-                  "pending_applications", "delivery_details",
+                  "delivery_details",
                   "contributors", "contributor_count",
                   "contributor_family_ids",
                   "photo_thumbnails",
@@ -256,16 +252,6 @@ class ShiftSerializer(serializers.ModelSerializer):
     def get_total_meals(self, obj) -> int:
         return sum(g.meals_needed for g in self._grouped(obj))
 
-    def get_pending_applications(self, obj) -> int:
-        # Organizers only: families asked count is queue detail.
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        if not user or not user.is_authenticated:
-            return 0
-        if not is_coordinator(user, program=obj.shelter.program):
-            return 0
-        primary = self._primary(obj)
-        return primary.applications.filter(status="pending").count()
 
     def get_delivery_details(self, obj) -> dict | None:
         """Pickup + drop-off for the delivery family (and host /
@@ -308,6 +294,7 @@ class ShiftSerializer(serializers.ModelSerializer):
             "pickup": {
                 "label": "Host family's place",
                 "host_family": cook.name if cook else None,
+                "host_family_id": str(cook.id) if cook else None,
                 "address": pickup_address or None,
                 "time": (primary.start_time.isoformat()
                          if primary.start_time else None),
@@ -383,8 +370,8 @@ class ShiftSerializer(serializers.ModelSerializer):
         return urls
 
     def _contributors(self, obj) -> list:
-        """Adult people contributing: host family, delivery family
-        and accepted cook-together joiner families. Minors are
+        """Adult people contributing: host, delivery and
+        contributor families. Minors are
         never included; names pass the safe display-name filter;
         avatar is the person's uploaded profile picture or None
         (app renders the character placeholder)."""
@@ -406,11 +393,6 @@ class ShiftSerializer(serializers.ModelSerializer):
         from .services import contributor_families
         for fam in contributor_families(primary):
             families.append((fam, "contributor"))
-        party = self._group_party(obj)
-        if party is not None:
-            for join in party.join_requests.all():
-                if join.status == "accepted":
-                    families.append((join.family, "joiner"))
         people = []
         seen_members = set()
         seen_families = set()
@@ -427,7 +409,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                 avatar = adult_avatar_url(
                     getattr(member, "user", None))
                 adults.append({"name": name, "avatar_url": avatar,
-                               "role": role,
+                               "role": role, "family_id": str(fam.id),
                                "family_name": display_name(fam.name)})
             if adults:
                 people.extend(adults)
@@ -438,7 +420,8 @@ class ShiftSerializer(serializers.ModelSerializer):
                 people.append({
                     "name": display_name(fam.name),
                     "avatar_url": family_avatar_url(fam),
-                    "role": role, "family_name": display_name(fam.name)})
+                    "role": role, "family_id": str(fam.id),
+                    "family_name": display_name(fam.name)})
         cache[primary.pk] = people
         return people
 
@@ -462,11 +445,8 @@ class ShiftSerializer(serializers.ModelSerializer):
         from .services import sunday_post_caption
         return sunday_post_caption(obj)
 
-    def get_party_id(self, obj) -> str | None:
-        party = self._group_party(obj)
-        return str(party.id) if party else None
-
     def _group_party(self, obj):
+        # Internal mirror row (host address fallback); not exposed.
         primary = self._primary(obj)
         cache = getattr(self, "_group_party_cache", None)
         if cache is None:
@@ -479,33 +459,36 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_group(self, obj) -> dict | None:
         """Grouped Signup summary (null when solo): primary, linked
-        shelters with per-shelter meals, combined total, the one
-        party and the one delivery pickup (host family's place;
-        street address only for host / accepted guests / coordinator,
-        same rule as the party address)."""
+        shelters with per-shelter meals, combined total, and the
+        one delivery pickup (host family's place; street address
+        only for the Signup team / coordinator)."""
         grouped = self._grouped(obj)
         if len(grouped) < 2:
             return None
         primary = grouped[0]
         party = self._group_party(obj)
+        from .services import slot_family as _host_slot
+        host = _host_slot(primary, "cook")
         pickup = None
-        if party is not None:
+        if host is not None:
             request = self.context.get("request")
             user = getattr(request, "user", None)
             fam = get_user_family(user)
+            from .services import contributor_families
             from .services import slot_family as _slot_family
             _delivery = _slot_family(primary, "delivery")
             allowed = bool(user and user.is_authenticated and (
                 is_coordinator(user, program=primary.shelter.program)
                 or (fam and _delivery and fam.id == _delivery.id)
-                or (fam and fam.id == party.host_family_id)
-                or (fam and party.join_requests.filter(
-                    family=fam,
-                    status=JoinRequest.Status.ACCEPTED).exists())))
+                or (fam and fam.id == host.id)
+                or (fam and fam.id in {
+                    f.id for f in contributor_families(primary)})))
             pickup = {
                 "label": "Host family's place",
-                "host_family": party.host_family.name,
-                "address": party.address if allowed else None,
+                "host_family": host.name,
+                "address": ((party.address if party and party.address
+                             else host.home_address)
+                            if allowed else None),
             }
         linked = [self._shelter_entry(primary, g) for g in grouped[1:]]
         return {
@@ -517,7 +500,6 @@ class ShiftSerializer(serializers.ModelSerializer):
             "shelters": [self._shelter_entry(primary, primary)] + linked,
             "linked_shifts": linked,
             "total_meals": sum(g.meals_needed for g in grouped),
-            "party_id": str(party.id) if party else None,
             "delivery_pickup": pickup,
         }
 
@@ -542,120 +524,6 @@ class ShiftOfferSerializer(serializers.ModelSerializer):
         from .services import offer_expires_at
         return offer_expires_at(obj).isoformat()
 
-
-
-class CookingPartySerializer(serializers.ModelSerializer):
-    """Address only for host family, accepted guests, or a coordinator."""
-
-    host_family = PublicFamilySerializer(read_only=True)
-    menu_items = MenuItemSerializer(many=True, read_only=True)
-    accepted_guest_count = serializers.ReadOnlyField()
-    my_join_status = serializers.SerializerMethodField()
-    my_join_request_id = serializers.SerializerMethodField()
-    group_shelters = serializers.SerializerMethodField()
-    primary_shift_id = serializers.SerializerMethodField()
-    linked_shifts = serializers.SerializerMethodField()
-    supplies_checklist = serializers.SerializerMethodField()
-
-    class Meta:
-        model = CookingParty
-        fields = ["id", "host_family", "program", "shift",
-                  "primary_shift_id", "total_meals", "group_shelters",
-                  "linked_shifts", "title", "date",
-                  "start_time",
-                  "address", "capacity_guests", "accepted_guest_count",
-                  "status", "menu_items", "supplies_checklist", "notes", "my_join_status",
-                  "my_join_request_id",
-                  "created_at", "updated_at"]
-        read_only_fields = ["id", "host_family", "program", "status",
-                            "primary_shift_id", "total_meals",
-                            "group_shelters", "linked_shifts",
-                            "created_at", "updated_at"]
-        extra_kwargs = {"shift": {"required": False, "allow_null": True}}
-
-    def _grouped(self, obj):
-        if not obj.shift_id:
-            return []
-        from .services import grouped_shifts
-
-        return grouped_shifts(obj.shift)
-
-    def get_primary_shift_id(self, obj) -> str | None:
-        grouped = self._grouped(obj)
-        return str(grouped[0].id) if len(grouped) > 1 else None
-
-    def get_group_shelters(self, obj) -> list:
-        grouped = self._grouped(obj)
-        if len(grouped) < 2:
-            return []
-        return [{"shift_id": str(g.id), "shelter_id": str(g.shelter_id),
-                 "name": g.shelter.name,
-                 "meals_needed": g.meals_needed,
-                 "is_primary": g.pk == grouped[0].pk}
-                for g in grouped]
-
-    def get_linked_shifts(self, obj) -> list:
-        return [g for g in self.get_group_shelters(obj)
-                if not g["is_primary"]]
-
-    def get_supplies_checklist(self, obj) -> list:
-        if not obj.shift_id:
-            return []
-        from .services import primary_of, supplies_checklist
-
-        return supplies_checklist(primary_of(obj.shift))
-
-    def get_my_join_status(self, obj) -> str | None:
-        request = self.context.get("request")
-        fam = get_user_family(getattr(request, "user", None))
-        if not fam:
-            return None
-        jr = obj.join_requests.filter(family=fam).order_by("-created_at").first()
-        return jr.status if jr else None
-
-    def get_my_join_request_id(self, obj) -> str | None:
-        request = self.context.get("request")
-        fam = get_user_family(getattr(request, "user", None))
-        if not fam:
-            return None
-        jr = obj.join_requests.filter(
-            family=fam, status__in=["pending", "accepted"]
-        ).order_by("-created_at").first()
-        return str(jr.id) if jr else None
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        fam = get_user_family(user)
-        program = instance.program or (
-            instance.shift.shelter.program if instance.shift_id else None)
-        allowed = bool(user and user.is_authenticated and (
-            is_coordinator(user, program=program)
-            or (fam and fam.id == instance.host_family_id)
-            or (fam and instance.join_requests.filter(
-                family=fam, status=JoinRequest.Status.ACCEPTED).exists())))
-        if not allowed:
-            data["address"] = None  # shared only after the host accepts
-        # Invite card menu shows only for menu_mode=in_app; payment
-        # handles are never on the party/share payload (Phase 3).
-        if instance.shift_id:
-            from .services import primary_of
-
-            if primary_of(instance.shift).menu_mode != "in_app":
-                data["menu_items"] = []
-        return data
-
-
-class JoinRequestSerializer(serializers.ModelSerializer):
-    family = PublicFamilySerializer(read_only=True)
-
-    class Meta:
-        model = JoinRequest
-        fields = ["id", "party", "family", "status", "guest_count", "message",
-                  "responded_at", "created_at", "updated_at"]
-        read_only_fields = ["id", "family", "status", "responded_at",
-                            "created_at", "updated_at"]
 
 
 class DeliveryRunSerializer(serializers.ModelSerializer):

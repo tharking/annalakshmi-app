@@ -6,13 +6,14 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 import { api } from '../api/client';
 import type {
-  HostSubmitPrefill, Id, InviteMenuItem, Offer, Shift, ShiftRole,
+  HostSubmitPrefill, Id, Offer, Shift, ShiftRole,
 } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Loading,
-  Notice, RecipeDetails, Screen, SuppliesChecklist, TextField, TextLink, ToggleRow,
+  Notice, Screen, TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import { FamilyAvatar } from '../components/ProfilePicture';
+import { ShelterLink } from '../components/EntityLinks';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
   mappedShelterNamesOf,
@@ -30,7 +31,6 @@ import { useAsync } from '../hooks/useAsync';
 import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate, formatTime, localTodayISO, looksLikePhone } from '../utils/format';
-import { shareOrCopy } from '../utils/share';
 import {
   joinedViaLabel, statusLabel as plainStatusLabel, tierLabel,
 } from '../utils/labels';
@@ -41,13 +41,12 @@ import {
   groupOffers, HOW_SERVICE_IS_COUNTED, mergePastHistory,
 } from '../utils/historyGroups';
 import { absoluteSignupUrl } from '../utils/signupLink';
-import { partyMenuLine } from '../utils/menuDisplay';
+import { openSignup } from '../utils/openSignup';
 import {
   ensureCameraPermission, ensurePhotoPermission, isPermissionError,
   openAppSettings, PERMISSION_DENIED, PERMISSION_RATIONALE,
   type PermissionKind,
 } from '../utils/permissions';
-import { GuestAskForm } from './MainScreens';
 import { setDiagnosticsOptedOut } from '../utils/telemetry';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -59,23 +58,9 @@ const ROLE_LABEL: Record<ShiftRole, string> = {
 };
 const roleLabel = (role?: string | null) => (
   role && role in ROLE_LABEL ? ROLE_LABEL[role as ShiftRole] : '');
-const STATUS_LABELS: Record<string, string> = {
-  open: 'Needs a family', pending: 'Waiting', approved: 'Confirmed',
-  rejected: 'Not this time', accepted: 'Confirmed', declined: 'Declined',
-  claimed: 'Substitute found', confirmed: 'Confirmed', cancelled: 'Cancelled',
-  completed: 'Done', active: 'Active member', waiting: 'Waiting',
-  offered: 'Waiting for your reply', expired: 'Expired', none: 'No level yet',
-  withdrawn: 'Withdrawn',
-};
-const statusLabel = (status?: string | null) => (
-  status ? (STATUS_LABELS[status]
-    ?? status.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())) : '');
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-/** Same rule as Home: past Signups, and today once the service start
- * time has passed, are no longer open to ask for. */
-/** Volunteer: open Signups in the selected group, grouped by Signup
- * with shelter + month filters and one action per Signup. Asking
- * creates a waiting ask; the organizer confirms. */
+/** Volunteer shelters: join or leave shelters; selecting a
+ * nearby shelter also maps shelters within 10 miles. */
 export function MySheltersScreen() {
   const navigation = useNav();
   const { currentProgram, isVolunteer, hasFamily } = useAuth();
@@ -270,11 +255,11 @@ export function MySheltersScreen() {
             const isJoined = Boolean(mapping?.joined ?? mapping?.is_active);
             return (
               <Card key={String(s.id)}>
-                <Text style={typography.heading}>{s.name}</Text>
-                <Text style={typography.small}>
-                  {[s.city, s.area].filter(Boolean).join(' · ')}
-                  {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
-                </Text>
+                <ShelterLink shelterId={s.id} name={s.name}
+                  textStyle={typography.heading}
+                  subtitle={[s.city, s.area].filter(Boolean).join(' · ')
+                    + (s.meals_needed
+                      ? ` · ${s.meals_needed} meals` : '')} />
                 {isJoined ? <Chip label="Joined" selected /> : null}
                 {isJoined ? (
                   <Button title={`See Signups at ${s.name}`} variant="ghost"
@@ -313,257 +298,16 @@ export function MySheltersScreen() {
   );
 }
 
-/** Host invite card + families who asked to join + photo entry.
- * Host families see the asks first and never guest UI on their own
- * cook-together; organizers can create the no-app host link here. */
-export function PartyDetailScreen(
-  { route }: { route: { params: { partyId: Id } } },
-) {
-  const navigation = useNav();
-  const { isVolunteer, isSupervisor, isCoordinator, currentProgram } = useAuth();
-  const partyId = route.params.partyId;
-  const party = useAsync(() => api.party(partyId), [partyId]);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-
-  const act = async (fn: () => Promise<string>) => {
-    setBusy(true); setError(undefined); setNotice(undefined);
-    try { setNotice(await fn()); await party.reload(); }
-    catch (e) { setError(errText(e, 'That did not go through.')); }
-    finally { setBusy(false); }
-  };
-
-  if (party.loading) return <Screen><Loading /></Screen>;
-  if (party.error || !party.data) {
-    return <Screen><ErrorState message={party.error ?? 'Cook-together not found.'}
-      onRetry={party.reload} /></Screen>;
-  }
-  const p = party.data;
-  const card = p.invite_card;
-  const isHost = Boolean(card?.is_host);
-  const menu: InviteMenuItem[] = card?.menu ?? (p.menu_items ?? []);
-  const joinRequests = p.join_requests ?? [];
-  const spotsLeft = card?.spots_left
-    ?? (p.capacity_guests !== undefined
-      ? Math.max(0, p.capacity_guests - (p.accepted_guest_count ?? 0))
-      : undefined);
-
-  const inviteText = () => [
-    `Cook together with us — ${p.title ?? 'Annalakshmi'}`,
-    `${formatDate(card?.date ?? p.date)}${(card?.start_time ?? p.start_time) ? ` · ${formatTime(card?.start_time ?? p.start_time)}` : ''}`,
-    card?.shelter ? `Serving ${card.shelter.name}${card.shelter.city ? `, ${card.shelter.city}` : ''}` : '',
-    `Host family: ${displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}`,
-    menu.length
-      ? `Menu: ${menu.map((m) => `${m.name ?? 'item'}${m.batches_needed ? ` (make it ${m.batches_needed} ${plural(m.batches_needed, 'time', 'times')})` : ''}`).join(', ')}`
-      : '',
-    card?.meals_needed ? `${card.meals_needed} meals` : '',
-    spotsLeft !== undefined
-      ? `${spotsLeft} ${plural(spotsLeft, 'guest spot', 'guest spots')} open` : '',
-    // Privacy: share text never carries the street address, even
-    // when this viewer can see it; the address is shared after
-    // the host accepts a family.
-    'Exact address is shared after the host family accepts you.',
-    'New here? Join Annalakshmi, then ask to cook together: '
-      + absoluteSignupUrl(currentProgram?.signup_url,
-          currentProgram?.slug),
-  ].filter(Boolean).join('\n');
-
-  const shareInvite = async () => {
-    setError(undefined); setNotice(undefined);
-    const result = await shareOrCopy(inviteText());
-    if (result === 'copied') setNotice('Invite copied — paste it anywhere to share.');
-    else if (result === 'failed') {
-      setError('Sharing is not available here and copying failed. Long-press the invite text to copy it manually.');
-    }
-  };
-
-  const joinAsks = (isHost || isSupervisor || isCoordinator) ? (
-    <>
-      <Text style={typography.heading}>Families who asked to join</Text>
-      {joinRequests.length === 0
-        ? <EmptyState title="No family has asked to join yet"
-            message="Share the invite card below so families can ask to cook together."
-            actionTitle="Share invite"
-            onAction={() => void shareInvite()} />
-        : joinRequests.map((j) => (
-          <Card key={String(j.id)}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <FamilyAvatar name={displayName(j.family?.name, 'Guest family')}
-                avatarUrl={j.family?.avatar_url} size={36} />
-              <Text style={typography.body}>{displayName(j.family?.name, 'Guest family')}</Text>
-            </View>
-            <Text style={typography.small}>
-              {j.guest_count
-                ? `${j.guest_count} ${plural(j.guest_count, 'guest', 'guests')} · ` : ''}
-              {statusLabel(j.status)}
-            </Text>
-            {j.message ? <Text style={typography.small}>“{j.message}”</Text> : null}
-            {j.status === 'pending' && isHost ? (
-              <>
-                <Button title="Accept (shares your address)" loading={busy}
-                  onPress={async () => {
-                    const ok = await confirmAction('Accept this family?',
-                      `Your home address will be shared with ${displayName(j.family?.name, 'this family')}.`,
-                      'Accept and share address');
-                    if (ok) void act(async () => {
-                      const r = await api.acceptJoinRequest(j.id);
-                      return r.detail ?? 'Accepted. Your address is now shared with them.';
-                    });
-                  }} />
-                <Button title="Decline" variant="danger" disabled={busy}
-                  onPress={async () => {
-                    const ok = await confirmAction('Decline this family?',
-                      'They will not be able to join this cook-together.',
-                      'Decline');
-                    if (ok) void act(async () => {
-                      const r = await api.declineJoinRequest(j.id);
-                      return r.detail ?? 'Declined.';
-                    });
-                  }} />
-              </>
-            ) : null}
-          </Card>))}
-      {!isHost ? (
-        <Card>
-          <Text style={typography.heading}>Link for a host family without the app</Text>
-          <Text style={typography.small}>
-            A host family without an account can manage this cook-together
-            from a secure WhatsApp link — no app or signup needed. Create a
-            fresh link to share with them.
-          </Text>
-          <Button title="Create host family link" variant="secondary"
-            loading={busy}
-            onPress={() => void act(async () => {
-              const link = await api.createPartyActionLink(partyId);
-              if (link.url) {
-                const result = await shareOrCopy(
-                  `Your cook-together link (no account needed): ${link.url}`);
-                return result === 'copied'
-                  ? 'Link created and copied — paste it to the host family. It expires after the service date.'
-                  : 'Link created and shared. It expires after the service date and can be revoked.';
-              }
-              return 'Link created, but the server did not return a link.';
-            })} />
-        </Card>
-      ) : null}
-    </>
-  ) : null;
-
-  const partyDate = String(card?.date ?? p.date ?? '');
-  const isPastParty = Boolean(partyDate) && partyDate < localTodayISO();
-  const isFullParty = spotsLeft !== undefined && spotsLeft <= 0;
-  // Pics only once the Signup has arrived, never before it.
-  const canUpload = Boolean(partyDate) && partyDate <= localTodayISO()
-    && (isHost || isSupervisor || isCoordinator
-      || p.my_join_status === 'accepted');
-  return (
-    <Screen>
-      <Text style={typography.title}>{p.title ?? 'Cook together'}</Text>
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      {isHost ? joinAsks : null}
-      <Card>
-        <Text style={typography.heading}>Invite card</Text>
-        <Text style={typography.body}>
-          {formatDate(card?.date ?? p.date)}
-          {(card?.start_time ?? p.start_time)
-            ? ` · ${formatTime(card?.start_time ?? p.start_time)}` : ''}
-        </Text>
-        {card?.shelter
-          ? <Text style={typography.body}>Serving {card.shelter.name}
-              {card.shelter.city ? `, ${card.shelter.city}` : ''}</Text> : null}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <FamilyAvatar
-            name={displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
-            avatarUrl={p.host_family?.avatar_url ?? card?.host_family?.avatar_url}
-            size={40} />
-          <Text style={typography.body}>
-            Host family: {displayName(p.host_family?.name ?? card?.host_family?.name, 'host family')}
-            {isHost ? ' (you)' : ''}
-          </Text>
-        </View>
-        {card?.meals_needed
-          ? <Text style={typography.body}>{card.meals_needed} meals needed</Text> : null}
-        {spotsLeft !== undefined
-          ? <Text style={typography.small}>
-              {spotsLeft} {plural(spotsLeft, 'guest spot', 'guest spots')} open
-            </Text> : null}
-        <Text style={typography.body}>{partyMenuLine(menu)}</Text>
-        {p.address
-          ? <Text style={typography.body}>Address: {p.address}</Text>
-          : <Text style={typography.small}>
-              Address is shared only after the host family accepts you.
-            </Text>}
-        {p.notes ? <Text style={typography.small}>{p.notes}</Text> : null}
-        <Button title="Share invite (includes signup link)" variant="secondary"
-          onPress={() => void shareInvite()} />
-      </Card>
-      {!isHost && isVolunteer ? (
-        p.my_join_status
-          ? <GuestAskForm party={p} onDone={party.reload} />
-          : isPastParty
-            ? <Notice message="This cook-together Signup has passed, so asking to join is closed. See Signups for the next one." />
-            : isFullParty
-              ? <Notice message="This cook-together is full — no guest spots are open. See Signups for another family to cook with." />
-              : <GuestAskForm party={p} onDone={party.reload} />
-      ) : null}
-      {p.supplies_checklist?.length ? (
-        <SuppliesChecklist lines={p.supplies_checklist}
-          readOnly={!isHost && !isSupervisor && !isCoordinator}
-          onToggle={(key, checked) => {
-            const shiftId = p.primary_shift_id ?? p.shift;
-            if (!shiftId) return;
-            void api.setSupplyCheck(shiftId, key, checked)
-              .then(() => party.reload())
-              .catch(() => undefined);
-          }} />
-      ) : null}
-      <Text style={typography.heading}>Menu and quantities</Text>
-      {menu.length === 0
-        ? <EmptyState title="Menu not chosen yet"
-            message={isHost
-              ? 'Choose the menu for this Signup; it will appear here and on the invite.'
-              : 'The host family will choose the menu before the Signup. Check back, or ask to join above.'}
-            actionTitle={isHost && p.shift ? 'Choose menu' : undefined}
-            onAction={isHost && p.shift ? () => navigation.navigate(
-              'MenuPartyCard', { shiftId: p.shift! }) : undefined} />
-        : menu.map((m) => (
-          <Card key={String(m.id)}>
-            <Text style={typography.body}>{m.name ?? 'Menu item'}</Text>
-            <RecipeDetails item={m} meals={m.quantity_for_meals} />
-          </Card>))}
-      {isHost && p.shift ? (
-        <Button title={menu.length ? 'Change menu' : 'Choose menu'}
-          variant="secondary"
-          onPress={() => navigation.navigate('MenuPartyCard',
-            { shiftId: p.shift! })} />
-      ) : null}
-      {!isHost ? joinAsks : null}
-      {canUpload ? (
-        <Button title="Upload cook-together photos" variant="secondary"
-          onPress={() => navigation.navigate('PhotoUpload',
-            { partyId, shiftId: p.shift ?? undefined })} />
-      ) : (
-        <Text style={typography.small}>
-          Photos are uploaded by the host family and families the host
-          accepted, so pictures only come from people who were there.
-        </Text>
-      )}
-    </Screen>
-  );
-}
-
 /** Photo upload from device (consent required, server-enforced).
  * For one Signup it also shows that Signup's thank-you checklist
  * (pics, who attended, meal, meals, family name) from the Signup
  * and its host-submit prefill, so the host can see what is still
  * missing before heading back to Signups to confirm. */
 export function PhotoUploadScreen(
-  { route }: { route: { params?: { partyId?: Id; shiftId?: Id } } },
+  { route }: { route: { params?: { shiftId?: Id } } },
 ) {
   const navigation = useNav();
-  const { partyId, shiftId } = route.params ?? {};
+  const { shiftId } = route.params ?? {};
   const [assets, setAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
   const [caption, setCaption] = useState('');
   const [consent, setConsent] = useState(false);
@@ -572,21 +316,11 @@ export function PhotoUploadScreen(
   const [error, setError] = useState<string | undefined>();
   const [justUploaded, setJustUploaded] = useState(false);
   const [deniedKind, setDeniedKind] = useState<PermissionKind | undefined>();
-  const photos = useAsync(async () => {
-    const [partyPhotos, shiftPhotos] = await Promise.all([
-      partyId ? api.photos({ party: partyId }) : Promise.resolve([]),
-      shiftId ? api.photos({ shift: shiftId }) : Promise.resolve([]),
-    ]);
-    const seen = new Set<string>();
-    return [...shiftPhotos, ...partyPhotos].filter((photo) => {
-      const key = String(photo.id);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [partyId, shiftId]);
+  const photos = useAsync(
+    () => (shiftId ? api.photos({ shift: shiftId })
+      : Promise.resolve([])), [shiftId]);
   // Checklist sources: the Signup itself plus the host-submit
-  // prefill (who attended incl. cook-together guests, meal, meals,
+  // prefill (who attended incl. contributors, meal, meals,
   // family name). Either may fail on its own; the other still
   // fills what it can, and uploading never waits on them.
   const sunday = useAsync(async (): Promise<{
@@ -738,7 +472,6 @@ export function PhotoUploadScreen(
             uri: asset.uri, name, type: asset.mimeType ?? 'image/jpeg',
           } as unknown as Blob);
         }
-        if (partyId) form.append('party', String(partyId));
         if (shiftId) form.append('shift', String(shiftId));
         if (caption.trim()) form.append('caption', caption.trim());
         form.append('consent_confirmed', 'true');
@@ -766,7 +499,7 @@ export function PhotoUploadScreen(
         {shift
           ? `${[shift.shelter?.name, ...(shift.linked_shifts ?? []).map((g) => g.name)].filter(Boolean).join(' + ')} · ${formatDate(shift.date)}. `
           : ''}
-        Cook-together and delivery photos help thank-you posts. 2 to
+        Signup team and delivery photos help thank-you posts. 2 to
         4 good pics is plenty. Pick them all at once; one consent
         covers the set. Only upload pictures where everyone
         pictured agreed to sharing.
@@ -853,10 +586,10 @@ export function PhotoUploadScreen(
       <Button title={assets.length > 1
           ? `Upload ${assets.length} photos` : 'Upload photo'}
         onPress={upload} loading={busy} />
-      {partyId || shiftId ? (
+      {shiftId ? (
         <>
           <Text style={typography.heading}>
-            {shiftId ? 'Photos for this Signup' : 'Cook-together photos'}
+            Photos for this Signup
           </Text>
           {photos.loading ? <Loading />
             : photos.error ? <ErrorState message={photos.error} onRetry={photos.reload} />
@@ -1062,7 +795,7 @@ export function MyHistoryScreen() {
 
 /**
  * Phone-number change verified by a WhatsApp code to the new number.
- * Old cook-together links stop working when the number changes.
+ * Old Signup action links stop working when the number changes.
  * POST /me/phone-change/request|verify/ (code to the new number).
  */
 export function PhoneChangeScreen() {
@@ -1104,7 +837,7 @@ export function PhoneChangeScreen() {
       return;
     }
     const ok = await confirmAction('Change your phone number?',
-      'Your login and volunteer record move to the new number. Old cook-together links stop working, and future codes go to the new number.',
+      'Your login and volunteer record move to the new number. Old Signup action links stop working, and future codes go to the new number.',
       'Change number');
     if (!ok) return;
     setBusy(true); setError(undefined); setNotice(undefined);
@@ -1113,7 +846,7 @@ export function PhoneChangeScreen() {
       await refreshSession();
       setNotice((result.detail ?? 'Phone number changed.')
         + (result.revoked_action_links
-          ? ` ${result.revoked_action_links} old cook-together ${plural(result.revoked_action_links, 'link', 'links')} stopped working.` : '')
+          ? ` ${result.revoked_action_links} old Signup action ${plural(result.revoked_action_links, 'link', 'links')} stopped working.` : '')
         + ' Sign in with the new number next time.');
       setCodeSent(false); setCode(''); setNewPhone('');
     } catch (e) { setError(errText(e, 'That code did not work. Number unchanged.')); }
@@ -1126,7 +859,7 @@ export function PhoneChangeScreen() {
       <Text style={typography.body}>
         Current number: {user?.phone ?? '—'}. We verify the new number
         with a WhatsApp code before moving your account and volunteer
-        record. Old cook-together links stop working when the number changes.
+        record. Old Signup action links stop working when the number changes.
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -1363,7 +1096,7 @@ export function FamilyProfileScreen() {
         <TextField required label="Your name" value={yourName}
           placeholder="e.g. Priya Sharma"
           onChangeText={setYourName} />
-        <TextField label="Home address (for hosting; shared only after you accept a family who asked to join)"
+        <TextField label="Home address (for hosting; shared with contributors after they join)"
           value={form.home_address}
           onChangeText={(v) => setForm((f) => ({ ...f, home_address: v }))} />
         <Text style={typography.small}>
@@ -1525,8 +1258,8 @@ export function FamilyProfileScreen() {
             here. No photo setting: when pics are uploaded, the
             uploader confirms everyone pictured consented to
             sharing. Pickup address is shared only for that Signup
-            with the delivery family, accepted cooking guests, and
-            organizers.
+            with the Signup team (host, contributors and delivery)
+            and organizers.
           </Text>
           {([
             ['hide_phone', 'Hide my number from other volunteers in my Signups',

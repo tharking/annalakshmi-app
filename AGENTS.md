@@ -9,7 +9,8 @@ Read it before changing code. Human workflow detail is in
 
 Annalakshmi by Sewa Seattle coordinates Sunday home cooking, pickup,
 and delivery to homeless shelters. Families sign in with a WhatsApp
-code, host or join a cooking party, deliver meals, upload photos, and
+code, host a Signup or join one as a contributor, deliver meals,
+upload photos, and
 get a thank-you post. Organizers manage shelters, Signups, volunteers,
 and the thank-you queue.
 
@@ -52,10 +53,12 @@ Monorepo:
    No passwords, no email login, no SMS fallback. Do not add them.
 5. **Privacy is a feature.** Minors are never contacted or displayed
    directly, never carry a phone, and never appear in posts without
-   guardian consent. A host's home address is shared only after the
-   host accepts a join request (or with the assigned delivery family
-   for that Signup). Other volunteers see name/family/shelter/date
-   only. Do not widen any of this without maintainer approval.
+   guardian consent. A host's home address is shared only with that
+   Signup's team (host, contributors, delivery) and organizers.
+   Joining as a contributor is instant and unlimited (Dec 28 2026);
+   there is no host approval or guest/contributor cap. Other
+   volunteers see name/family/shelter/date only. Do not widen any
+   of this without maintainer approval.
 6. **One number, one family.** A phone number belongs to exactly one
    family; any adult number in the family signs into the same family
    account. Every family has at least one number. Members without
@@ -85,7 +88,7 @@ Monorepo:
 - **No Facebook/Instagram ID collection.** Thank-you posts are
   copy-pasted by an organizer; do not re-add social ID fields.
 - **Grouped Signups:** confirming a host bundles nearby shelters
-  (within 10 miles) into one cooking party / one pickup. One Signup
+  (within 10 miles) into one grouped Signup / one pickup. One Signup
   is primary, others link to it. Host/organizer can unlink a shelter;
   removing the primary promotes a linked shelter. No meal cap.
 - **Auto-scheduling is OFF by default** for every volunteer. The
@@ -126,6 +129,21 @@ Monorepo:
   waitlist endpoints return 410, do not re-add waitlist UI.
 - **Signup lifecycle:** Needs a family → Confirmed → Waiting for
   pics → Ready for post → Completed.
+- **No asks to serve / no host approval** (Kamal, Dec 28 2026):
+  signing up for an open role confirms instantly; joining a
+  hosted Signup as a contributor is instant and unlimited
+  (cook-together folded into contributor; no guest/contributor
+  cap, blocked/past/filled host-delivery guards stay). Old
+  application list/approve/reject/withdraw, party, and host join
+  accept/decline/withdraw endpoints return 410 (parties list
+  returns []). Legacy accepted guests converted to contributors
+  by migration 0022; pending asks close. Legacy pending
+  applications are resolved only by the one-time
+  `cleanup_legacy_asks` command (dry-run default, `--apply`
+  confirms earliest waiting family per future open role and
+  closes pending party joins). Family-join approval, substitute
+  confirmation, and invite accept/skip are separate flows and
+  stay.
 - **Five starting shelters**, add-a-shelter flow in-app. Do not
   hard-code a sixth.
 - **WhatsApp consent is not organizer UX.** Sign-in with a WhatsApp
@@ -188,7 +206,7 @@ cd mobile && npm run typecheck
   PR. Never edit a migration already merged to `main`.
 - **Tests:** new backend logic needs tests, especially permissions
   (who sees whose family/address), OTP, scheduling/offers,
-  accept/decline, party-join, awards, imports. Bug fixes need a
+  accept/decline, contributor join, awards, imports. Bug fixes need a
   regression test that fails before the fix. Fictional data only.
 - **API changes** update `docs/api.md`; data changes update
   `docs/data-model.md`; privacy-affecting changes update

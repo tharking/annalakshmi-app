@@ -41,7 +41,7 @@ interface Issue {
  * on Home and at the bottom of Manage — the Home shelters tile,
  * the Manage shelters tile, and the Manage Shelters row all land
  * here. Every issue line goes to the exact screen/section where
- * that job is done; the card itself opens Manage shelter. */
+ * that job is done; the card itself opens Shelter details. */
 export function ShelterIssuesScreen() {
   const navigation = useNavigation<Nav>();
   const layout = useFeedLayout();
@@ -106,9 +106,9 @@ export function ShelterIssuesScreen() {
 
   const issuesFor = (row: ShelterRow): Issue[] => {
     const { shelter, sup, coord } = row;
-    const manage = (section?: 'Signups' | 'asks to serve'
-      | 'volunteers' | 'menus' | 'closure') => () =>
-      navigation.navigate('ShelterManage', {
+    const manage = (section?: 'signups' | 'rotation'
+      | 'menus' | 'closure' | 'edit' | 'history') => () =>
+      navigation.navigate('ShelterDetail', {
         shelterId: shelter.id, shelterName: shelter.name,
         ...(section ? { section } : {}),
       });
@@ -123,15 +123,13 @@ export function ShelterIssuesScreen() {
       issues.push({
         key: 'coordinates',
         label: 'Add coordinates to auto-map nearby families',
-        onPress: () => navigation.navigate('ShelterEdit',
-          { shelterId: shelter.id }),
+onPress: manage('edit'),
       });
     }
     if (shelter.address_missing ?? !shelter.address?.trim()) {
       issues.push({
         key: 'address', label: 'Address missing — Add address',
-        onPress: () => navigation.navigate('ShelterEdit',
-          { shelterId: shelter.id }),
+onPress: manage('edit'),
       });
     }
     for (const attention of sup?.attention ?? []) {
@@ -145,7 +143,7 @@ export function ShelterIssuesScreen() {
         issues.push({
           key: 'no-signups',
           label: 'No upcoming Signups published — Add or generate Signups',
-          onPress: manage('Signups'),
+          onPress: manage('signups'),
         });
       } else {
         issues.push({
@@ -159,7 +157,7 @@ export function ShelterIssuesScreen() {
       issues.push({
         key: 'no-signups',
         label: 'No upcoming Signups published — Add or generate Signups',
-        onPress: manage('Signups'),
+        onPress: manage('signups'),
       });
     }
     const unfilled = Math.max(
@@ -185,18 +183,6 @@ export function ShelterIssuesScreen() {
           }),
       });
     }
-    const asks = Math.max(
-      sup?.queue.applications_pending ?? 0,
-      coord?.queue.applications_pending ?? 0);
-    if (asks > 0) {
-      issues.push({
-        key: 'asks',
-        label: `${asks} ${plural(asks, 'family', 'families')} asked `
-          + `to serve at ${shelter.name} and `
-          + `${plural(asks, 'is', 'are')} waiting for your reply`,
-        onPress: manage('asks to serve'),
-      });
-    }
     if (coord?.recognition_pending_count) {
       const n = coord.recognition_pending_count;
       issues.push({
@@ -209,26 +195,13 @@ export function ShelterIssuesScreen() {
         }),
       });
     }
-    for (const item of coord?.party_host_pending.items ?? []) {
-      if (item.pending_join_requests > 0) {
-        issues.push({
-          key: `party-${item.party_id}`,
-          label: `${item.pending_join_requests} `
-            + `${plural(item.pending_join_requests, 'family', 'families')} `
-            + `waiting for ${item.host_family_name} to reply — `
-            + `${item.title}, ${formatDate(item.date)}`,
-          onPress: () => navigation.navigate('PartyDetail',
-            { partyId: item.party_id }),
-        });
-      }
-    }
-    const needingMenu = coord?.party_host_pending.parties_needing_menu ?? 0;
+    const needingMenu = coord?.signup_pending.signups_needing_menu ?? 0;
     if (needingMenu > 0) {
-      const firstMenu = (coord?.party_host_pending.items ?? [])
+      const firstMenu = (coord?.signup_pending.items ?? [])
         .find((item) => item.needs_menu && item.shift_id);
       issues.push({
         key: 'menu',
-        label: `${needingMenu} cook-together `
+        label: `${needingMenu} hosted `
           + `${plural(needingMenu, 'Signup', 'Signups')} at `
           + `${shelter.name} without a menu`
           + (firstMenu ? ` · first ${formatDate(firstMenu.date)}` : ''),
@@ -239,17 +212,17 @@ export function ShelterIssuesScreen() {
           : () => navigation.navigate('Tabs', {
             screen: 'Shifts',
             params: {
-              filter: 'cook', role: 'together',
+              needs: 'needs_menu', when: 'upcoming',
               shelterId: String(shelter.id), resetAt: Date.now(),
             },
           }),
       });
     }
-    const needingPics = coord?.party_host_pending.parties_needing_photos ?? 0;
+    const needingPics = coord?.signup_pending.signups_needing_photos ?? 0;
     if (needingPics > 0) {
       issues.push({
         key: 'pics',
-        label: `${needingPics} cook-together `
+        label: `${needingPics} hosted `
           + `${plural(needingPics, 'Signup', 'Signups')} at `
           + `${shelter.name} waiting for pics`,
         onPress: () => navigation.navigate('RecognitionQueue', {
@@ -302,8 +275,8 @@ export function ShelterIssuesScreen() {
           accessibilityLabel={`${shelter.name}. ${
             group === 'attention' ? 'Needs attention. '
               : group === 'closed' ? 'Closed. ' : 'On track. '
-          }Manage ${shelter.name}`}
-          onPress={() => navigation.navigate('ShelterManage', {
+          }Open ${shelter.name} shelter details`}
+          onPress={() => navigation.navigate('ShelterDetail', {
             shelterId: shelter.id, shelterName: shelter.name,
             ...(group === 'closed'
               ? { section: 'closure' as const } : {}),
@@ -345,8 +318,8 @@ export function ShelterIssuesScreen() {
               color={colors.purple} />
           </Pressable>
         ))}
-        <Button title={`Manage ${shelter.name}`} variant="secondary"
-          onPress={() => navigation.navigate('ShelterManage', {
+        <Button title={`Open ${shelter.name}`} variant="secondary"
+          onPress={() => navigation.navigate('ShelterDetail', {
             shelterId: shelter.id, shelterName: shelter.name,
             ...(group === 'closed'
               ? { section: 'closure' as const } : {}),

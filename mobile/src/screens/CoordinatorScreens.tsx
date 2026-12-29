@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
 import type {
-  HomeLifecycleItem, Id, Recognition, ShiftApplication, ShiftQueueItem,
+  HomeLifecycleItem, Id, Recognition, ShiftQueueItem,
   ShiftRole,
   SignupExceptionKind,
 } from '../api/types';
@@ -15,6 +15,7 @@ import {
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { FamilyAvatar } from '../components/ProfilePicture';
+import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -75,7 +76,7 @@ const fairnessLabelFor = (services?: number, lastServed?: string | null,
 /**
  * Families an organizer can assign or map from, with fairness shown
  * at assign time. Fairness fields come from the API when present
- * (member rows / application rows); otherwise they are computed
+ * (member rows); otherwise they are computed
  * from what is available: awards (services in 12 mo, last served)
  * plus the Signups list (past assignments, upcoming assignments).
  * Within each mapping rank, families due a turn sort first:
@@ -196,7 +197,7 @@ export function useVolunteerPool(shelterId: Id) {
  * means confirmed families exist; force only after explicit confirm. */
 export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
   const ok = await confirmAction('Delete this Signup?',
-    'The Signup, its asks to serve and Signup invitations will be removed.', 'Delete Signup');
+    'The Signup and its Signup invitations will be removed.', 'Delete Signup');
   if (!ok) return false;
   try {
     await api.deleteShift(shiftId);
@@ -205,7 +206,7 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
     if (e instanceof ApiError && e.status === 409
       && /confirmed/i.test(e.message)) {
       const force = await confirmAction('Confirmed assignments exist',
-        `${e.message}\n\nForce-delete cancels assignments, party, delivery and asks to serve, and notifies the families.`,
+        `${e.message}\n\nForce-delete cancels assignments and delivery, and notifies the families.`,
         'Force delete');
       if (!force) return false;
       await api.deleteShift(shiftId, true);
@@ -215,7 +216,7 @@ export async function deleteShiftWithGuard(shiftId: Id): Promise<boolean> {
   }
 }
 
-type Section = 'Signups' | 'asks to serve' | 'volunteers' | 'menus' | 'closure';
+type Section = 'Signups' | 'volunteers' | 'menus' | 'closure';
 
 /** Organizer (own shelter) / organizer shelter management. */
 export function ShelterManageScreen(
@@ -232,7 +233,7 @@ export function ShelterManageScreen(
     if (route.params.section) setSection(route.params.section);
   }, [route.params.section]);
   const sections: [Section, string][] = [
-    ['Signups', 'Signups'], ['asks to serve', 'Asks to serve'],
+    ['Signups', 'Signups'],
     ['volunteers', 'Volunteers'], ['menus', 'Menus'],
     ['closure', 'Closure'],
   ];
@@ -250,8 +251,6 @@ export function ShelterManageScreen(
           'ShelterEdit', { shelterId })} />
       </View>
       {section === 'Signups' ? <ShiftsSection shelterId={shelterId} /> : null}
-      {section === 'asks to serve'
-        ? <ApplicationsSection shelterId={shelterId} /> : null}
       {section === 'volunteers'
         ? <VolunteersSection shelterId={shelterId} /> : null}
       {section === 'menus' ? <MenusSection shelterId={shelterId} /> : null}
@@ -367,7 +366,7 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
       <Text style={typography.small}>
         This shelter&apos;s Signups live in the one Signups list,
         filtered to this shelter. Tap a Signup there to assign,
-        reassign, review asks, or delete it.
+        reassign, or delete it.
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -385,112 +384,6 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
           onChangeText={setMeals} keyboardType="number-pad" />
         <Button title="Add Signup" variant="secondary" onPress={add} loading={busy} />
       </Card>
-    </View>
-  );
-}
-
-function ApplicationCard({ application, fairnessLabel, onDone }: {
-  application: ShiftApplication; fairnessLabel?: string;
-  onDone: () => Promise<void>;
-}) {
-  const navigation = useNav();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
-  const act = async (approve: boolean) => {
-    const ok = await confirmAction(
-      approve ? 'Approve and assign?' : 'Say no to this family?',
-      approve
-        ? `${application.family?.name ?? 'This family'} will be assigned and messaged on WhatsApp. Other waiting asks for a filled job will close.`
-        : `${application.family?.name ?? 'This family'} will not be assigned this Signup.`,
-      approve ? 'Approve and assign' : 'Say no');
-    if (!ok) return;
-    setBusy(true); setError(undefined);
-    try {
-      if (approve) await api.approveApplication(application.id);
-      else await api.rejectApplication(application.id);
-      await onDone();
-    } catch (e) { setError(errText(e, 'That did not go through.')); }
-    finally { setBusy(false); }
-  };
-  return (
-    <Card>
-      <Text style={typography.body}>{application.family?.name ?? 'Family'}</Text>
-      <Text style={typography.small}>
-        {formatDate(application.shift_date)}
-        {application.shelter_name ? ` · ${application.shelter_name}` : ''}
-        {' · '}{application.role === 'cook_delivery' ? 'Cook + delivery' : application.role === 'cook' ? 'Cook' : 'Delivery'} · {application.status === 'pending' ? 'Waiting' : application.status}
-      </Text>
-      <Text style={typography.small}>
-        Fair turn: {application.fairness_note ?? fairnessLabel
-          ?? (application.fairness || application.services_last_12m !== undefined
-            ? fairnessLabelFor(
-              application.fairness?.services_last_12m
-                ?? application.fairness?.services_12m
-                ?? application.services_last_12m,
-              application.fairness?.last_served ?? application.last_served,
-              application.fairness?.has_upcoming_accepted_shift ? 1 : 0,
-              { target: application.fairness?.target_services_per_year,
-                mappedHere: application.fairness?.mapped_here })
-            : 'service count not available yet')}
-      </Text>
-      {application.message
-        ? <Text style={typography.small}>“{application.message}”</Text> : null}
-      {application.rejection_reason
-        ? <Text style={typography.small}>{application.rejection_reason}</Text> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
-      <Button title="View Signup" variant="ghost"
-        onPress={() => openSignup(navigation, application.shift,
-          'invites')} />
-      {application.status === 'pending' ? (
-        <>
-          <Button title="Approve and assign" loading={busy}
-            onPress={() => void act(true)} />
-          <Button title="Say no" variant="danger" disabled={busy}
-            onPress={() => void act(false)} />
-        </>
-      ) : null}
-    </Card>
-  );
-}
-
-function ApplicationsSection({ shelterId }: { shelterId: Id }) {
-  const navigation = useNav();
-  const pool = useVolunteerPool(shelterId);
-  const { currentProgram } = useAuth();
-  const slug = currentProgram?.slug;
-  const applications = useAsync(async () => {
-    const shifts = await api.shifts(slug, { shelter: shelterId });
-    const upcoming = shifts
-      .filter(s => s.status !== 'completed' && s.status !== 'cancelled')
-      .slice(0, 30);
-    const lists = await Promise.all(
-      upcoming.map(s => api.shiftApplications(s.id, 'pending')
-        .catch(() => [] as ShiftApplication[])));
-    return lists.flat();
-  }, [slug, shelterId]);
-  return (
-    <View style={{ gap: 12 }}>
-      <Text style={typography.heading}>Pending asks to serve</Text>
-      <Text style={typography.small}>
-        Applying never auto-assigns. Approving assigns the job and
-        closes other pending asks to serve for a now-filled job.
-      </Text>
-      {applications.loading ? <Loading />
-        : applications.error
-          ? <ErrorState message={applications.error} onRetry={applications.reload} />
-          : (applications.data ?? []).length === 0
-            ? <EmptyState title="No pending asks to serve"
-                message="Volunteer asks to serve for this shelter's open Signups will appear here. Assign a family from Signups instead."
-                actionTitle="See open Signups"
-                onAction={() => navigation.navigate('Tabs', {
-                  screen: 'Shifts',
-                  params: { filter: 'open', shelterId: String(shelterId) },
-                })} />
-            : (applications.data ?? []).map((a) => (
-              <ApplicationCard key={String(a.id)} application={a}
-                fairnessLabel={(pool.data ?? []).find(
-                  (f) => String(f.id) === String(a.family?.id))?.fairnessLabel}
-                onDone={applications.reload} />))}
     </View>
   );
 }
@@ -528,9 +421,8 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
           : (<>
             {visible.slice(0, cap).map((m) => (
               <Card key={String(m.id)}>
-                <Text style={typography.body}>
-                  {displayName(m.family_name)}
-                </Text>
+                <FamilyLink familyId={m.family}
+                  name={displayName(m.family_name)} size={36} />
                 <Text style={typography.small}>
                   Joined this shelter
                 </Text>
@@ -547,7 +439,7 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
                 ) : null}
                 <Button title={`Open ${displayName(m.family_name)}`}
                   variant="secondary"
-                  onPress={() => navigation.navigate('VolunteerDetail',
+                  onPress={() => navigation.navigate('FamilyDetail',
                     { familyId: m.family })} />
               </Card>
             ))}
@@ -693,8 +585,6 @@ export function ShiftManageScreen(
   const shift = useAsync(() => api.shift(shiftId), [shiftId]);
   const shelterId = shift.data?.shelter?.id;
   const pool = useVolunteerPool(shelterId ?? '');
-  const applications = useAsync(
-    () => api.shiftApplications(shiftId), [shiftId]);
   const invites = useAsync(() => api.shiftInvites(shiftId), [shiftId]);
   const [role, setRole] = useState<InviteRoleKey>('cook');
   const [roleTouched, setRoleTouched] = useState(false);
@@ -704,7 +594,6 @@ export function ShiftManageScreen(
   const [lookup, setLookup] = useState('');
   const [showAllSuggestions, setShowAllSuggestions] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
-  const [asksOpen, setAsksOpen] = useState(false);
   const [contributorsOpen, setContributorsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [exceptionsOpen, setExceptionsOpen] = useState(false);
@@ -725,14 +614,13 @@ export function ShiftManageScreen(
     if (roleTouched || !shift.data) return;
     setRole(!loadedCook ? 'cook'
       : !loadedDelivery ? 'delivery'
-      : loadedContributors < 8 ? 'contributor' : 'any');
+      : 'contributor');
   }, [roleTouched, shift.data, loadedCook, loadedDelivery,
     loadedContributors]);
 
   const reloadAll = async () => {
     await shift.reload();
     await invites.reload();
-    await applications.reload();
     await pool.reload();
   };
 
@@ -750,7 +638,6 @@ export function ShiftManageScreen(
   const contributorNames = (s.contributors ?? [])
     .filter((c) => c.role === 'contributor')
     .map((c) => displayName(c.family_name ?? c.name));
-  const seatsLeft = Math.max(0, 8 - contributorCount);
   const hostOpen = !s.cook_family;
   const deliveryOpen = !s.delivery_family;
   const sameFamilyBothJobs = Boolean(s.cook_family && s.delivery_family
@@ -803,8 +690,6 @@ export function ShiftManageScreen(
   const pendingIds = new Set(pending.map((r) => String(r.family_id)));
   const acceptedIds = new Set(rows.filter((r) => r.status === 'accepted')
     .map((r) => String(r.family_id)));
-  const pendingAsks = (applications.data ?? [])
-    .filter((a) => a.status === 'pending');
   const poolById = new Map((pool.data ?? [])
     .map((f) => [String(f.id), f]));
   const selectedFamilies = [...selected].map((id) => ({
@@ -865,7 +750,7 @@ export function ShiftManageScreen(
       setSharedLinkId(link.id);
       const blurb = inviteShareBlurb({
         shelterName, date: s.date, meals: soloMeals,
-        hostOpen, deliveryOpen, contributorOpen: seatsLeft > 0,
+        hostOpen, deliveryOpen,
         url: link.url,
       });
       const result = await shareOrCopy(blurb);
@@ -950,13 +835,7 @@ export function ShiftManageScreen(
   const assignHint = role === 'any'
     ? 'Pick a role to assign'
     : role === 'contributor'
-      ? seatsLeft === 0
-        ? 'Contributor seats are full (8 of 8)'
-        : selected.size > seatsLeft
-          ? `Pick up to ${seatsLeft} `
-            + `${seatsLeft === 1 ? 'family' : 'families'} to assign `
-            + 'as contributors'
-          : undefined
+      ? undefined
       : selected.size !== 1
         ? `Pick 1 family to assign as ${roleLabel}`
         : undefined;
@@ -1125,6 +1004,16 @@ export function ShiftManageScreen(
             {opts?.nextUp ? ' · Next up' : ''}
           </Text>
           <Text style={typography.small}>{detail}</Text>
+          <Pressable accessibilityRole="button"
+            accessibilityLabel={`Open ${displayName(name, 'A family')} family details`}
+            onPress={() => navigation.navigate('FamilyDetail', {
+              familyId })}
+            style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text style={{ ...typography.small,
+              color: colors.purple, fontFamily: fonts.semibold }}>
+              Family details ›
+            </Text>
+          </Pressable>
         </View>
       </Pressable>);
   };
@@ -1214,7 +1103,8 @@ export function ShiftManageScreen(
       <View style={{ flexDirection: 'row', alignItems: 'flex-start',
         gap: spacing.sm }}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={typography.title}>{shelterName}</Text>
+          <ShelterLink shelterId={s.shelter?.id} name={shelterName}
+            textStyle={typography.title} />
           <Text style={typography.body}>
             {formatDate(s.date)}
             {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
@@ -1231,14 +1121,10 @@ export function ShiftManageScreen(
             s.menu_names?.length
               ? `Menu: ${s.menu_names.join(', ')} — change`
               : 'Choose menu',
-            () => navigation.navigate('MenuPartyCard', { shiftId }))
+            () => navigation.navigate('MenuSupplies', { shiftId }))
             : overflowItem(s.menu_names?.length
               ? `Menu: ${s.menu_names.join(', ')}`
               : 'Menu: assign a host first, then choose together')}
-          {s.party_id ? overflowItem(
-            'View cook-together Signup / invite card',
-            () => navigation.navigate('PartyDetail',
-              { partyId: s.party_id! })) : null}
           {future && s.cook_family && s.delivery_family
             ? overflowItem('Unassign host + delivery', () => void act(
               () => api.unassignShift(shiftId, 'cook_delivery'),
@@ -1298,7 +1184,7 @@ export function ShiftManageScreen(
             ? () => unassign('delivery') : undefined,
           future && s.delivery_family
             ? 'Tap to unassign delivery' : undefined)}
-        {statusChip(`Contributors ${contributorCount} of 8`,
+        {statusChip(`Contributors ${contributorCount}`,
           contributorCount ? contributorNames[0] : null,
           (s.contributors ?? []).find(
             (c) => c.role === 'contributor')?.avatar_url,
@@ -1309,9 +1195,18 @@ export function ShiftManageScreen(
             ? 'Tap to see contributor families' : undefined)}
       </View>
       {contributorsOpen && contributorNames.length ? (
-        <Text style={typography.small}>
-          Contributors: {contributorNames.join(', ')}
-        </Text>
+        <View style={{ gap: 4 }}>
+          <Text style={typography.small}>Contributors</Text>
+          {(s.contributors ?? [])
+            .filter((c) => c.role === 'contributor')
+            .map((c, i) => (
+              <FamilyLink key={`${c.name}-${i}`}
+                familyId={c.family_id}
+                name={c.family_name ?? c.name}
+                avatarUrl={c.avatar_url} size={32}
+                subtitle={c.name} />
+            ))}
+        </View>
       ) : null}
       {alreadyGrouped ? (
         <Pressable onPress={() => setGroupOpen(!groupOpen)}
@@ -1368,15 +1263,13 @@ export function ShiftManageScreen(
                   style={{ flexDirection: 'row',
                     alignItems: 'center', gap: spacing.sm,
                     paddingLeft: spacing.sm }}>
-                  <FamilyAvatar
-                    name={displayName(row.family_name, 'A family')}
-                    avatarUrl={poolById.get(String(row.family_id))
-                      ?.avatarUrl}
-                    size={32} />
                   <View style={{ flex: 1, gap: 2 }}>
+                    <FamilyLink familyId={row.family_id}
+                      name={displayName(row.family_name, 'A family')}
+                      avatarUrl={poolById.get(String(row.family_id))
+                        ?.avatarUrl} size={32} />
                     <Text style={typography.body}>
-                      {displayName(row.family_name, 'A family')}
-                      {' · '}{inviteStatusLabel(row)}
+                      {inviteStatusLabel(row)}
                       {' · '}{inviteRoleLabel(
                         row.invited_role ?? row.role)}
                       {' · '}{inviteSourceLabel(row.source)}
@@ -1405,29 +1298,6 @@ export function ShiftManageScreen(
             </>) : null}
           </View>
         ) : null}
-
-      {pendingAsks.length ? (
-        <View style={{ gap: spacing.sm }}>
-          <Pressable onPress={() => setAsksOpen(!asksOpen)}
-            accessibilityRole="button"
-            accessibilityLabel={`${pendingAsks.length} `
-              + `${pendingAsks.length === 1 ? 'family' : 'families'} `
-              + 'asking to serve. Tap to review.'}
-            accessibilityState={{ expanded: asksOpen }}
-            style={{ paddingVertical: spacing.xs }}>
-            <Text style={typography.body}>
-              {`${pendingAsks.length} `
-                + `${pendingAsks.length === 1 ? 'family' : 'families'} `
-                + `asking to serve ${asksOpen ? '⌄' : '›'}`}
-            </Text>
-          </Pressable>
-          {asksOpen ? pendingAsks.map((a) => (
-            <ApplicationCard key={String(a.id)} application={a}
-              fairnessLabel={poolById.get(String(a.family?.id))
-                ?.fairnessLabel}
-              onDone={reloadAll} />)) : null}
-        </View>
-      ) : null}
 
       {!future ? (
         <Card><Text style={typography.body}>
@@ -1614,7 +1484,7 @@ function SignupExceptionsCard({ shiftId, date, stage, hasCook, busy,
           onPress={() => void run('host_cancel',
             'Host family cancelled?',
             'The cook job frees up and this Signup goes back to '
-            + 'Needs a family, so asks and alternates can fill it. '
+            + 'Needs a family, so another family can sign up or take an alternate date. '
             + 'The family is notified.',
             'Record cancel',
             'Recorded. This Signup needs a family again.')} />
@@ -1664,11 +1534,20 @@ function RecognitionCard({ post, onDone }: {
   return (
     <Card>
       <Text style={typography.body}>{post.title ?? displayName(post.family_name, 'Thank-you post')}</Text>
-      <Text style={typography.small}>
-        {[post.shelter_name, post.family_name ? displayName(post.family_name, 'host family') : null,
-          post.award_tier ? statusLabel(post.award_tier) : null]
-          .filter(Boolean).join(' · ')}
-      </Text>
+      {post.family_name ? (
+        <FamilyLink familyId={post.family}
+          name={displayName(post.family_name, 'host family')}
+          size={32} />
+      ) : null}
+      {post.shelter_name ? (
+        <ShelterLink shelterId={post.shelter}
+          name={post.shelter_name} />
+      ) : null}
+      {post.award_tier ? (
+        <Text style={typography.small}>
+          {statusLabel(post.award_tier)}
+        </Text>
+      ) : null}
       {post.status ? <Chip label={statusLabel(post.status)} selected={post.status === 'approved'} /> : null}
       {post.body ? <Text style={typography.body}>{post.body}</Text> : null}
       {post.rejection_reason
@@ -1769,8 +1648,14 @@ function WaitingForPicsCard({ item, onDone }: {
         {waitingStageLabel(item.consented_photo_count)} ·{' '}
         {item.shelter_name} · {formatDate(item.date)}
       </Text>
+      <ShelterLink shelterId={item.shelter_id || undefined}
+        name={item.shelter_name} />
+      {item.family_name ? (
+        <FamilyLink familyId={item.family_id}
+          name={displayName(item.family_name, 'host family')}
+          size={32} subtitle="Host" />
+      ) : null}
       <Text style={typography.small}>
-        Host: {displayName(item.family_name, 'host family')} ·{' '}
         {picsSharedLine(item.consented_photo_count) ?? 'no pics yet'}
         {item.last_nudged_at
           ? ` · last nudged ${formatDate(item.last_nudged_at.slice(0, 10))}`
@@ -1869,6 +1754,8 @@ export function RecognitionQueueScreen(
     shelter_name: i.shelter?.name ?? i.shelter_name ?? 'Shelter',
     shelter_id: String(i.shelter?.id ?? ''),
     family_name: i.family_name ?? i.cook_family?.name ?? null,
+    family_id: i.family_id ?? (i.cook_family?.id
+      ? String(i.cook_family.id) : null),
     needs_family_name: i.needs_family_name,
     stage: i.queue_stage, checklist: i.checklist, missing: i.missing,
     last_nudged_at: i.last_nudged_at,
@@ -1947,8 +1834,14 @@ export function RecognitionQueueScreen(
       <Text style={typography.heading}>
         Ready · {item.shelter_name} · {formatDate(item.date)}
       </Text>
+      <ShelterLink shelterId={item.shelter_id || undefined}
+        name={item.shelter_name} />
+      {item.family_name ? (
+        <FamilyLink familyId={item.family_id}
+          name={displayName(item.family_name, 'host family')}
+          size={32} subtitle="Host" />
+      ) : null}
       <Text style={typography.small}>
-        Host: {displayName(item.family_name, 'host family')} ·{' '}
         {picsSharedLine(item.consented_photo_count)
           ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
       </Text>

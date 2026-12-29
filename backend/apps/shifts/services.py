@@ -695,11 +695,6 @@ def accept_offer(offer, group_nearby=True, role=None):
             "That Signup has passed, so it can no longer be "
             "confirmed.", code="signup_passed")
     if not slot_open(primary, chosen):
-        if chosen == ShiftOffer.Role.CONTRIBUTOR:
-            raise AcceptOfferError(
-                "Contributor spots are already filled for this "
-                "Signup. Another date may still be open.",
-                code="role_filled")
         raise AcceptOfferError(
             "That role is already filled. Contributor or another "
             "date may still be open.", code="role_filled")
@@ -840,11 +835,15 @@ def complete_delivery(run, meals=None, organizer_override=False,
     primary.status = Shift.Status.WAITING_FOR_PICS
     primary.save(update_fields=["status", "updated_at"])
     _propagate_status(primary)
-    # Cook and delivery may be different families; both served.
+    # Host, contributors and delivery all served; each family
+    # gets its own credit (cook-together guests became
+    # contributors, so their credit lands here on completion).
     served = {run.family_id: run.family}
     cook = slot_family(primary, "cook")
     if cook is not None:
         served[cook.id] = cook
+    for fam in contributor_families(primary):
+        served[fam.id] = fam
     ShiftOffer.objects.filter(
         shift__in=grouped, status=ShiftOffer.Status.ACCEPTED).update(
         status=ShiftOffer.Status.COMPLETED)
@@ -1131,8 +1130,7 @@ def _notify_family(family, template, body, reference_id="", program=None,
             _, _, url = create_action_link(
                 family, party=link_party, shift=shift, program=program)
             body = (f"{body}\n\nNo app needed — your secure link to "
-                    f"view the invite card, upload pictures, and "
-                    f"approve join requests: {url}")
+                    f"view the invite card and upload pictures: {url}")
     payload = {}
     places = (", ".join(g.shelter.name for g in grouped_shifts(shift))
               if shift is not None else "your Signup")
@@ -1160,14 +1158,6 @@ def _notify_family(family, template, body, reference_id="", program=None,
                            "service_completed") and shift is not None:
         payload["template_params"] = [
             first_name(member.name), places, date_text]
-    elif template_kind == "party_join" and party is not None:
-        payload["template_params"] = [
-            first_name(member.name),
-            "your request was not accepted" if "not accepted" in body
-            else "your request was accepted",
-            f"Sunday, {party.date:%B %d}",
-            party.shift.shelter.name if party.shift
-            else "the cooking group"]
     wa_actions = {
         "offer": ("accept", "decline"),
         "reminder_1month": ("confirm", "substitute"),
@@ -1412,7 +1402,6 @@ def slot_family(shift, slot):
     return None
 
 
-CONTRIBUTOR_CAP = 8
 TERMINAL_INVITE_REASONS = (
     ShiftOffer.TerminalReason.DECLINED,
     ShiftOffer.TerminalReason.SKIPPED,
@@ -1521,10 +1510,10 @@ def supply_claim_rows(primary):
 
 
 def slot_open(shift, role):
-    """True if `role` can still be taken. Contributor is capped
-    at 8 families; host/delivery are single slots."""
+    """True if `role` can still be taken. Contributors are
+    unlimited (Kamal, Dec 28 2026); host/delivery are single slots."""
     if role == ShiftOffer.Role.CONTRIBUTOR:
-        return contributor_count(shift) < CONTRIBUTOR_CAP
+        return True
     return all(slot_family(shift, slot) is None
                for slot in SLOTS if role_covers(role, slot))
 
@@ -2142,6 +2131,17 @@ def detach_shift(shift):
     promoted.supply_checks = shift.supply_checks
     promoted.save()
     shift.supply_claims.update(shift=promoted)
+    # Contributors belong to the whole grouped Signup team (their
+    # offer lives only on the primary), so they move with the
+    # party to the promoted primary instead of being stranded on
+    # the removed shelter.
+    shift.offers.filter(
+        role=ShiftOffer.Role.CONTRIBUTOR,
+        status__in=[ShiftOffer.Status.OFFERED,
+                    ShiftOffer.Status.ACCEPTED]).update(shift=promoted)
+    shift.applications.filter(
+        role=ShiftOffer.Role.CONTRIBUTOR,
+        status=ShiftApplication.Status.APPROVED).update(shift=promoted)
     for other in rest:
         other.primary_shift = promoted
         other.save(update_fields=["primary_shift", "updated_at"])
@@ -2280,6 +2280,8 @@ def unlink_linked_shift(shift, actor=None, note=""):
     # when someone else unlinked.
     for offer in shift.offers.filter(status__in=[
             ShiftOffer.Status.OFFERED, ShiftOffer.Status.ACCEPTED]):
+        if was_primary and offer.role == ShiftOffer.Role.CONTRIBUTOR:
+            continue  # team contributor moves to promoted primary
         offer.status = ShiftOffer.Status.CANCELLED
         offer.responded_at = timezone.now()
         offer.replacement_requested_at = None
@@ -2432,7 +2434,7 @@ def group_summary_text(shift):
     names = ", ".join(g.shelter.name for g in grouped)
     return (f" Nearby shelters are grouped with this Signup ({names}): "
             f"cook {sum(g.meals_needed for g in grouped)} meals in one "
-            f"go, one cooking party, delivery pickup from your place.")
+            f"go, one grouped Signup, delivery pickup from your place.")
 
 
 def parse_group_nearby(data, default=True):
@@ -2835,8 +2837,6 @@ def _assign_family(shift, family, role, actor=None, notify=True,
                          if o.family_id == family.id]
         if existing_team:
             return existing_team[0]
-        if contributor_count(shift) >= CONTRIBUTOR_CAP:
-            raise ValueError("Contributor spots are full for this Signup.")
     displaced = []
     for offer in accepted_offers(shift):
         if offer.status == ShiftOffer.Status.COMPLETED:
@@ -3046,7 +3046,8 @@ def confirm_self_signup(shift, family, role, actor=None, message="",
     application.status = ShiftApplication.Status.APPROVED
     application.reviewed_at = timezone.now()
     application.save(update_fields=["status", "reviewed_at", "updated_at"])
-    # Other pending asks for a now-filled slot close out, told why.
+    # Other legacy pending asks for a now-filled slot close
+    # out, told why (no new pending ask can be created).
     for other in locked.applications.filter(
             status=ShiftApplication.Status.PENDING).exclude(
             pk=application.pk):
@@ -3058,8 +3059,10 @@ def confirm_self_signup(shift, family, role, actor=None, message="",
                 "status", "rejection_reason", "reviewed_at", "updated_at"])
             notify_family(
                 other.family,
-                f"Thank you for applying for {locked.shelter.name} "
-                f"on {locked.date:%b %d}; that slot is now filled.",
+                f"Thank you for asking to serve at "
+                f"{locked.shelter.name} on {locked.date:%b %d}; "
+                "that slot is now filled. Please see other "
+                "Signups in the app.",
                 program=locked.shelter.program, reference_id=other.id,
                 shift=locked)
     _alert_organizers_signup(locked, family, role, actor=actor)
@@ -3218,58 +3221,199 @@ def confirm_replacement(req, actor=None):
     return req
 
 
-def respond_to_join_request(join, accept):
-    """Host accepts/declines a party join request (app or action link).
-    Accepting shares the address and records the join as service."""
-    if join.status != JoinRequest.Status.PENDING:
-        raise ValueError("This request was already answered.")
-    if accept:
-        party = join.party
-        program = party.program or (
-            party.shift.shelter.program if party.shift_id else None)
-        if program is not None:
-            from apps.programs.access import ensure_family_not_blocked
 
-            ensure_family_not_blocked(program, join.family)
-        if party.date < timezone.localdate():
-            raise ValueError(
-                "That cooking party has already happened.")
-        if party.capacity_guests and (
-                party.accepted_guest_count + join.guest_count
-                > party.capacity_guests):
-            raise ValueError("This cooking party is full.")
-    join.responded_at = timezone.now()
-    join.status = (JoinRequest.Status.ACCEPTED if accept
-                   else JoinRequest.Status.DECLINED)
-    join.save(update_fields=["status", "responded_at", "updated_at"])
-    if accept:
-        record_service_credit(
-            join.family,
-            join.party.shift.shelter if join.party.shift else None,
-            join.party.date,
-            ServiceRecord.Kind.COOKING_PARTY_JOIN,
-            # One party cooks for the whole group: the guest's
-            # service covers its total meals.
-            join.party.total_meals or (
-                group_total_meals(join.party.shift)
-                if join.party.shift else 0),
-            party=join.party, source="cooking_party")
-        from . import feed
 
-        feed.emit_party_joined(join)
-    try:
-        _notify_family(
-            join.family, settings.WHATSAPP_PARTY_JOIN_TEMPLATE,
-            f"Update: your request to join the cooking group on "
-            f"Signup {join.party.date:%b %d} was "
-            f"{'accepted' if accept else 'not accepted'}.",
-            reference_id=join.id, program=join.party.program,
-            template_kind="party_join", party=join.party,
-            reference_type="party_join_request")
-    except Exception:
-        pass  # notification failure never undoes the host decision
-    return join
+def cleanup_legacy_asks(apply=False, today=None):
+    """One-time legacy pending-ask cleanup (Kamal, Dec 28 2026).
 
+    Dry-run by default: simulates the whole pass (including slot
+    fills caused by earlier confirmations) and changes/sends
+    nothing. With apply=True:
+
+    - ShiftApplications, earliest first: a future Signup with the
+      role still open confirms that family instantly (contributors
+      unlimited; cook/delivery slots singly). Later asks
+      for a slot filled by this cleanup close with a "slot is now
+      filled, see other Signups" notice. Past/cancelled Signups,
+      slots already filled before the cleanup, blocked families,
+      and families already on the team close quietly.
+    - JoinRequests: pending cook-together asks close quietly
+      (cook-together folded into instant contributor join;
+      accepted legacy guests were converted by migration 0022).
+
+    Idempotent: no pending rows left means a second run is all
+    zeroes and sends nothing. Counts only; no names in the report.
+    """
+    from apps.programs.access import family_blocked
+
+    today = today or timezone.localdate()
+    counts = {
+        "dry_run": not apply,
+        "applications_pending": 0,
+        "applications_confirmed": 0,
+        "applications_closed_notified": 0,
+        "applications_closed_quietly": 0,
+        "join_requests_pending": 0,
+        "join_requests_accepted": 0,
+        "join_requests_closed": 0,
+    }
+    applications = list(
+        ShiftApplication.objects.filter(
+            status=ShiftApplication.Status.PENDING)
+        .select_related("shift__shelter__program", "family")
+        .order_by("created_at", "id"))
+    counts["applications_pending"] = len(applications)
+    processed = set()
+    shift_state = {}
+
+    def state_for(shift):
+        primary = primary_of(shift)
+        state = shift_state.get(primary.id)
+        if state is None:
+            cook = slot_family(primary, "cook")
+            delivery = slot_family(primary, "delivery")
+            contributors = {f.id for f in contributor_families(primary)}
+            state = {
+                "primary": primary,
+                "cook": cook.id if cook else None,
+                "delivery": delivery.id if delivery else None,
+                "contributors": set(contributors),
+                "team": {f.id for f in team_families(primary)},
+                "initial_cook": cook.id if cook else None,
+                "initial_delivery": delivery.id if delivery else None,
+                "initial_contributors": len(contributors),
+            }
+            shift_state[primary.id] = state
+        return state
+
+    def role_open(state, role, initial=False):
+        if role == ShiftOffer.Role.CONTRIBUTOR:
+            return True  # unlimited contributors (Dec 28 2026)
+        return all(
+            state[("initial_" if initial else "") + slot] is None
+            for slot in SLOTS if role_covers(role, slot))
+
+    def close_application(app, notified, reason):
+        processed.add(app.id)
+        key = ("applications_closed_notified" if notified
+               else "applications_closed_quietly")
+        counts[key] += 1
+        if not apply:
+            return
+        app.status = ShiftApplication.Status.REJECTED
+        app.rejection_reason = reason
+        app.reviewed_at = timezone.now()
+        app.save(update_fields=["status", "rejection_reason",
+                                "reviewed_at", "updated_at"])
+        if notified:
+            try:
+                notify_family(
+                    app.family,
+                    f"Thank you for asking to serve at "
+                    f"{app.shift.shelter.name} on "
+                    f"{app.shift.date:%b %d}; that slot is now "
+                    "filled. Please see other Signups in the app.",
+                    program=app.shift.shelter.program,
+                    reference_id=app.id, shift=app.shift,
+                    reference_type="shift_application",
+                    dedupe_key=f"legacy_ask_slot_filled:{app.id}")
+            except Exception:
+                logger.exception("legacy ask closure notice failed")
+
+    for app in applications:
+        if app.id in processed:
+            continue
+        shift, primary = app.shift, primary_of(app.shift)
+        state = state_for(shift)
+        if shift.date < today or primary.date < today or \
+                shift.status in (Shift.Status.COMPLETED,
+                                 Shift.Status.CANCELLED) or \
+                primary.status in (Shift.Status.COMPLETED,
+                                   Shift.Status.CANCELLED):
+            close_application(
+                app, notified=False,
+                reason="Legacy ask closed: Signup passed or cancelled.")
+            continue
+        if app.family_id in state["team"]:
+            close_application(
+                app, notified=False,
+                reason="Legacy ask closed: family already on the team.")
+            continue
+        if family_blocked(shift.shelter.program, app.family):
+            close_application(
+                app, notified=False,
+                reason="Legacy ask closed: family cannot sign up.")
+            continue
+        if not role_open(state, app.role):
+            # Filled before this cleanup closes quietly; filled by
+            # an earlier confirmation in this pass is told why.
+            close_application(
+                app, notified=role_open(state, app.role, initial=True),
+                reason="Slot filled by another family.")
+            continue
+        # Same family's other asks for this Signup are duplicates
+        # once this one confirms; close them quietly first so the
+        # confirmation does not tell the family its own slot filled.
+        for other in applications:
+            if other.id == app.id or other.id in processed:
+                continue
+            if other.family_id == app.family_id and \
+                    primary_of(other.shift).id == primary.id:
+                close_application(
+                    other, notified=False,
+                    reason="Legacy ask closed: family confirmed.")
+        if apply:
+            pending_before = set(shift.applications.filter(
+                status=ShiftApplication.Status.PENDING)
+                .values_list("id", flat=True))
+            try:
+                confirm_self_signup(shift, app.family, app.role,
+                                    message=app.message)
+            except ValueError:
+                close_application(
+                    app, notified=False,
+                    reason="Legacy ask closed: slot no longer open.")
+                continue
+            # confirm_self_signup already closed + notified other
+            # pending asks on this exact Signup whose role filled.
+            for other in applications:
+                if other.id in pending_before and \
+                        other.id not in processed and other.id != app.id:
+                    other.refresh_from_db(fields=["status"])
+                    if other.status != ShiftApplication.Status.PENDING:
+                        processed.add(other.id)
+                        counts["applications_closed_notified"] += 1
+        processed.add(app.id)
+        counts["applications_confirmed"] += 1
+        state["team"].add(app.family_id)
+        if app.role == ShiftOffer.Role.CONTRIBUTOR:
+            state["contributors"].add(app.family_id)
+        for slot in SLOTS:
+            if role_covers(app.role, slot):
+                state[slot] = app.family_id
+        if not apply:
+            # Simulate confirm_self_signup closing other pending
+            # asks on this exact Signup whose role just filled.
+            for other in applications:
+                if other.id in processed or other.shift_id != shift.id:
+                    continue
+                if not role_open(state, other.role):
+                    close_application(
+                        other, notified=True,
+                        reason="Slot filled by another family.")
+
+    joins = list(
+        JoinRequest.objects.filter(status=JoinRequest.Status.PENDING)
+        .order_by("created_at", "id"))
+    counts["join_requests_pending"] = len(joins)
+    counts["join_requests_closed"] = len(joins)
+    if apply:
+        for join in joins:
+            join.status = JoinRequest.Status.CANCELLED
+            join.responded_at = timezone.now()
+            join.save(update_fields=["status", "responded_at",
+                                     "updated_at"])
+    return counts
 
 # --- Signup lifecycle: Pics/details needed -> Ready -> Completed ---
 
@@ -3333,11 +3477,10 @@ def host_submit_prefill(shift):
     """Prefill for the host-submit form (attendees / meal / meals).
 
     Already-submitted values win. Otherwise:
-    - attendees: host family + accepted cook-together party guest
-      families (family names only — this text lands in the public
-      thank-you caption, so no member/minor names are prefilled);
-      without a party, just the host family.
-    - meal: the Signup menu, else the party menu.
+    - attendees: host family + contributor families (family
+      names only — this text lands in the public thank-you
+      caption, so no member/minor names are prefilled).
+    - meal: the Signup menu.
     - meals_count: delivery run's meals_delivered when recorded,
       else the Signup's meals_needed target.
     `sources` says where each value came from so the client can
@@ -3349,7 +3492,6 @@ def host_submit_prefill(shift):
     shift = primary_of(shift)
     grouped = grouped_shifts(shift)
     cook = slot_family(shift, "cook")
-    party = _primary_party(shift)
 
     attendee_names, attendees_source = [], "none"
     if (shift.host_attendees or "").strip():
@@ -3359,23 +3501,16 @@ def host_submit_prefill(shift):
     else:
         if cook is not None and not is_placeholder_family_name(cook.name):
             attendee_names.append(display_name(cook.name))
-        if party is not None:
-            accepted = (party.join_requests
-                        .filter(status=JoinRequest.Status.ACCEPTED)
-                        .select_related("family").order_by("created_at"))
-            for join in accepted:
-                name = display_name(join.family.name)
-                if name and name not in attendee_names:
-                    attendee_names.append(name)
+        for fam in contributor_families(shift):
+            name = display_name(fam.name)
+            if name and name not in attendee_names:
+                attendee_names.append(name)
         attendees = ", ".join(attendee_names)
-        attendees_source = "party" if len(attendee_names) > 1 else (
+        attendees_source = "contributors" if len(attendee_names) > 1 else (
             "host_family" if attendee_names else "none")
 
     menu_names = [m.name for m in shift.menu_items.all()]
     meal_source = "menu" if menu_names else "none"
-    if not menu_names and party is not None:
-        menu_names = [m.name for m in party.menu_items.all()]
-        meal_source = "party_menu" if menu_names else "none"
     if (shift.host_meal or "").strip():
         meal, meal_source = shift.host_meal, "submitted"
     else:
@@ -3412,7 +3547,6 @@ def host_submit_prefill(shift):
                         else ""),
         "needs_family_name": _placeholder_family(shift),
         "menu_names": menu_names,
-        "party_id": str(party.id) if party is not None else None,
         "primary_shift_id": str(shift.id),
         "linked_shifts": [
             {"shift_id": str(g.id), "shelter_id": str(g.shelter_id),
@@ -3891,33 +4025,6 @@ def nudge_offer(offer):
     return send_invite_notification(offer, reminder=True)
 
 
-def withdraw_join_request(join):
-    """Guest family withdraws/cancels its own ask; host is notified.
-    An accepted guest cancelling also drops the service record made
-    at accept time, so history/awards never count a no-show."""
-    if join.status not in (JoinRequest.Status.PENDING,
-                           JoinRequest.Status.ACCEPTED):
-        raise ValueError("This ask is already closed.")
-    was_accepted = join.status == JoinRequest.Status.ACCEPTED
-    join.status = JoinRequest.Status.CANCELLED
-    join.responded_at = timezone.now()
-    join.save(update_fields=["status", "responded_at", "updated_at"])
-    if was_accepted:
-        ServiceRecord.objects.filter(
-            family=join.family, party=join.party,
-            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN).delete()
-    try:
-        notify_family(
-            join.party.host_family,
-            f"Update: {join.family.name} withdrew their ask to join "
-            f"the cooking group on Sunday {join.party.date:%b %d}.",
-            reference_id=join.id, program=join.party.program,
-            party=join.party,
-            reference_type="party_join_request",
-            dedupe_key=f"party_join_withdrawn:{join.id}")
-    except Exception:
-        pass
-    return join
 
 
 @transaction.atomic

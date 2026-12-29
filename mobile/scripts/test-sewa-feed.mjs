@@ -117,11 +117,15 @@ const issues = read('src/screens/ShelterIssuesScreen.tsx');
 for (const needle of [
   'api.shelters(slug, true)', 'api.homeSummary(slug)',
   'Needs attention', 'On track', 'Closed',
-  'Address missing — Add address', "manage('asks to serve')",
-  "'SignupDetail'", "section: 'invites'", "'RecognitionQueue'", "'PartyDetail'",
-  'Add a shelter', 'isSupervisor', "'ShelterManage'",
+  'Address missing — Add address',
+  "'SignupDetail'", "section: 'invites'", "'RecognitionQueue'",
+  'Add a shelter', 'isSupervisor', "'ShelterDetail'",
   'No organizer yet — Add organizer',
 ]) assert.ok(issues.includes(needle), `issues missing ${needle}`);
+
+assert.ok(!issues.includes('asks to serve'));
+assert.ok(!issues.includes('applications_pending'));
+assert.ok(!issues.includes('pending_join_requests'));
 
 // Navigation + Screen infinite-scroll hook.
 const navTypes = read('src/navigation/types.ts');
@@ -131,4 +135,5 @@ assert.ok(navTypes.includes('shiftId?: string'));
 const ui = read('src/components/ui.tsx');
 assert.ok(ui.includes('onEndReached'));
 assert.ok(ui.includes('scrollToOffset'));
+assert.ok(!issues.includes('PartyDetail'), 'no party detail');
 console.log('sewa feed tests passed');

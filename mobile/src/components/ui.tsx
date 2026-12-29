@@ -233,23 +233,41 @@ export function ScreenHeader({ eyebrow, title, subtitle }: {
  * as an amber tile, so the open role is visible at a glance. */
 export function RoleTiles({ cook, delivery }: {
   cook: { label: string; name?: string; avatar?: React.ReactNode;
-    emptyLabel?: string };
+    emptyLabel?: string; familyId?: string | number | null };
   delivery: { label: string; name?: string; avatar?: React.ReactNode;
-    emptyLabel?: string };
+    emptyLabel?: string; familyId?: string | number | null };
 }) {
-  const tile = (r: typeof cook) => (
-    <View style={[styles.roleTile,
-      r.name ? styles.roleTileFilled : styles.roleTileOpen]}>
+  const navigation = React.useContext(NavigationContext) as {
+    navigate: (route: string, params: object) => void;
+  } | null;
+  const tile = (r: typeof cook) => {
+    const inner = (<>
       <Text style={styles.roleTileLabel}>{r.label}</Text>
       <View style={styles.roleTileRow}>
         {r.avatar}
         <Text style={[styles.roleTileName,
           !r.name && styles.roleTileNameOpen]} numberOfLines={2}>
           {r.name ?? r.emptyLabel ?? 'Needs a family'}
+          {r.familyId && r.name ? ' ›' : ''}
         </Text>
       </View>
-    </View>
-  );
+    </>);
+    const style = [styles.roleTile,
+      r.name ? styles.roleTileFilled : styles.roleTileOpen];
+    // Bubble + name tap opens the one Family details landing.
+    return r.familyId && r.name && navigation ? (
+      <Pressable key={r.label} accessibilityRole="button"
+        accessibilityLabel={`Open ${r.name} family details`}
+        onPress={() => navigation.navigate('FamilyDetail', {
+          familyId: r.familyId })}
+        style={({ pressed }) => [...style,
+          pressed && styles.pressed]}>
+        {inner}
+      </Pressable>
+    ) : (
+      <View key={r.label} style={style}>{inner}</View>
+    );
+  };
   return (
     <View style={styles.roleTiles}>
       {tile(cook)}

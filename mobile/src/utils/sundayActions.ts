@@ -1,6 +1,6 @@
 /**
  * Signup actions are a strict function of lifecycle stage + date.
- * A future Signup can only offer future actions (ask, assign, menu,
+ * A future Signup can only offer future actions (sign up, assign, menu,
  * invite, join, substitute, unlink). Past actions (upload pics,
  * host confirm / ready for post, thank-you post, delivered) exist
  * only once the Signup date has arrived and the stage matches —
@@ -26,8 +26,8 @@ export function effectiveStage(
 export interface SignupActions {
   isFuture: boolean; isPast: boolean; stage: SignupStage;
   /** Future-only */
-  ask: boolean; assign: boolean; menu: boolean; invite: boolean;
-  joinParty: boolean; substitute: boolean; unlink: boolean;
+  signUp: boolean; assign: boolean; menu: boolean; invite: boolean;
+  joinContributor: boolean; substitute: boolean; unlink: boolean;
   /** Day-of / past-only */
   delivery: boolean; uploadPics: boolean; hostSubmit: boolean;
   readyForPost: boolean;
@@ -42,11 +42,11 @@ export function sundayActions(
   const open = stage === 'unassigned' || stage === 'confirmed';
   return {
     isFuture, isPast, stage,
-    ask: !isPast && open,
+    signUp: !isPast && open,
     assign: !isPast && open,
     menu: !isPast && stage === 'confirmed',
     invite: !isPast && stage === 'confirmed',
-    joinParty: !isPast && open,
+    joinContributor: !isPast && open,
     substitute: !isPast && stage === 'confirmed',
     unlink: !isPast && stage === 'confirmed',
     delivery: !isFuture && stage === 'confirmed',

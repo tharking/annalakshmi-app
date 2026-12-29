@@ -80,10 +80,6 @@ never included. Button taps route as `family_join:approve|decline`
 and re-check that the sender is an adult member of that family. The
 requester is told either way via `family_join_decision` below.
 
-## party_join_decision (Utility) - request status update
-"Namaste {{1}}, update on your Annalakshmi request: {{2}} for the cooking group on {{3}} at {{4}}. Details are available in the app. Reply here if you need help."
-Variables: {{1}} first name, {{2}} accepted/declined wording, {{3}} date, {{4}} shelter
-
 ## service_completed (Utility) - service record update, no promotion
 "Namaste {{1}}, your Annalakshmi Sunday service for {{2}} on {{3}} has been recorded as completed. Thank you. Reply here if any detail needs correction."
 Variables: {{1}} first name, {{2}} shelter, {{3}} date
@@ -107,7 +103,7 @@ Variables: {{1}} first name, {{2}} shelter(s), {{3}} date, {{4}} update summary 
 Used for: assignment removed/unassigned, grouped/unlinked changes,
 host cancel, shelter closure, offer withdrawn, application not
 placed / slot filled, replacement claimed/declined/cancelled,
-party-join withdrawn, menu/supply/delivery/photo updates to the
+menu/supply/delivery/photo updates to the
 team, invite expired, accept-failed replies.
 
 ### organizer_alert (Utility appeal pending) - organizer account update

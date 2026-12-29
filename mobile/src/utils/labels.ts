@@ -2,7 +2,7 @@
  * Plain-language glossary for Annalakshmi (UX audit §5).
  *
  * One term per concept, in the words volunteers use: Signup, serving,
- * cook together, ask, swap. Internal scheduling words (shift, slot,
+ * contributor, join, swap. Internal scheduling words (shift, slot,
  * offer, application, claim, replacement, queue, roster, channel,
  * opt-in, attestation, trial batch, program) must not reach the UI.
  * Exception: organizer-only "Program settings" (Kamal-approved).
@@ -22,7 +22,6 @@ export const terms = {
   sundayService: 'Signup',
   yourNextService: 'Your next service',
   openSignups: 'Open Signups',
-  sundaysWeAskedFor: 'Signups we asked for',
   aSignupForYourFamily: 'A Signup for your family',
   allSignups: 'All Signups',
   manageSignup: 'Manage Signup',
@@ -32,13 +31,10 @@ export const terms = {
   weCanCook: 'We can cook',
   weCanDeliver: 'We can deliver',
   weCanCookAndDeliver: 'We can cook and deliver',
-  // Cooking together, never a cooking party.
-  cookTogether: 'Cook together',
   hostFamily: 'Host family',
-  guestFamily: 'Guest family',
-  askToJoin: 'Ask to join',
-  familiesWhoAskedToJoin: 'Families who asked to join',
-  menuAndInviteCard: 'Menu and invite card',
+  contributorFamily: 'Contributor family',
+  joinAsContributor: 'Join as contributor',
+  menuAndSupplies: 'Menu & supplies',
   delivery: 'Delivery',
   deliveringTheFood: 'Delivering the food',
   // People and places.
@@ -103,9 +99,9 @@ const STATUS_LABELS: Record<string, string> = {
   en_route: 'On our way',
   delivered: 'Delivered',
   waiting: 'Waiting',
-  // Asking / being asked
+  // Invites
   pending: 'Waiting',
-  offered: 'Asked, waiting for reply',
+  offered: 'Invited, waiting for reply',
   accepted: 'Accepted',
   declined: 'Declined',
   approved: 'Approved',
@@ -204,7 +200,7 @@ const ROLE_LABELS: Record<string, string> = {
   admin: terms.organizer,
   global_admin: terms.organizer,
   host: terms.hostFamily,
-  guest: terms.guestFamily,
+  guest: terms.contributorFamily,
   cook: 'Host',
   contributor: 'Contributor',
   delivery: 'Delivery',

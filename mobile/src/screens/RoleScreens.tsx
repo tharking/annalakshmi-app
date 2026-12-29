@@ -734,7 +734,7 @@ export function VolunteersScreen({ route }: {
     needs_name: `Needs name (${needsNameCount})`,
     inactive: `No Signup in 3 months (${inactiveCount})`,
     auto_on: 'Auto-scheduling on',
-    auto_requested: `Asked for auto-scheduling (${countFor('auto_requested')})`,
+    auto_requested: `Requested auto-scheduling (${countFor('auto_requested')})`,
     organizers: 'Organizers',
     same_phone: `Same phone twice (${openDup.length})`,
     matched_check: `Matched record check (${matchedEvents.length})`,
@@ -767,7 +767,7 @@ export function VolunteersScreen({ route }: {
         ...(email.trim() ? { email: email.trim() } : {}),
       });
       setNotice(name.trim()
-        ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Signups and party links reach them on WhatsApp, no app needed.`
+        ? `${name.trim()} added. They get a WhatsApp welcome; if they have no account, Signup links reach them on WhatsApp, no app needed.`
         : 'Family added.');
       setName(''); setPhone(''); setEmail('');
       await members.reload();
@@ -1274,16 +1274,16 @@ export function VolunteersScreen({ route }: {
               <Card key={String(m.id)}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Edit ${displayName(memberName(m))} profile`}
+                  accessibilityLabel={`Open ${displayName(memberName(m))} family details`}
                   onPress={() => fid && navigation.navigate(
-                    'VolunteerDetail', { familyId: fid })}>
+                    'FamilyDetail', { familyId: fid })}>
                   <View style={{ flexDirection: 'row',
                     alignItems: 'center', gap: 8 }}>
                     <FamilyAvatar
                       name={displayName(memberName(m))}
                       avatarUrl={m.family?.avatar_url} size={36} />
                     <Text style={typography.body}>
-                      {displayName(memberName(m))} — Edit ›
+                      {displayName(memberName(m))} ›
                     </Text>
                   </View>
                   {(m.member_names ?? []).length ? (
@@ -1320,7 +1320,7 @@ export function VolunteersScreen({ route }: {
                   <Button title="Review & turn on auto-scheduling"
                     variant="secondary"
                     onPress={() => navigation.navigate(
-                      'VolunteerDetail', { familyId: fid })} />
+                      'FamilyDetail', { familyId: fid, section: 'auto' })} />
                 ) : null}
                 {isSupervisor && fid
                   && (showFilters.includes('possible_duplicates')
@@ -1550,7 +1550,7 @@ export function VolunteerDetailScreen(
           + 'may be offered automatically on WhatsApp, starting '
           + 'with the next open Signup. Nearby shelters that '
           + 'still need a family that Signup are grouped into '
-          + 'the same cooking party when they accept.\n'
+          + 'the same Signup when they accept.\n'
           + 'Families who have not served in the longest time '
           + 'are invited first. Invites expire in 3 days.\n'
           + 'Nothing is booked without their reply. You can turn '

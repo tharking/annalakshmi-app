@@ -91,8 +91,11 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         self.assertEqual(vol["history"]["award_tier"], "platinum")
         self.assertNotIn("waitlist", vol["future_signups"])
         self.assertTrue(vol["future_signups"]["open_shifts"])
-        self.assertEqual(
-            vol["party_actions"]["join_requests_pending"], 1)
+        # Cook-together folded: no host join-request queue.
+        self.assertNotIn("party_actions", vol)
+        self.assertNotIn("applications", vol["future_signups"])
+        self.assertNotIn("applications_pending", vol["future_signups"])
+        self.assertTrue(vol["next_shift"]["contributor_open"])
         # Home cleanup: WhatsApp state + next-3 help list present.
         self.assertIn("whatsapp_messages_enabled", vol)
         self.assertLessEqual(len(vol["help_signups"]), 3)
@@ -146,13 +149,13 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         vol = self.client.get(self.url()).data["volunteer"]
         self.assertEqual(vol["help_signups"], [])
         self.assertEqual(vol["joinable_signups"], [])
-        # Organizer party pending likewise ignores outside_app:
-        # only the setup party + unset party count, not outside.
+        # Organizer Signup pending likewise ignores outside_app:
+        # only the setup hosted Signup + unset count, not outside.
         auth(self.client, self.coord_user)
         coord = self.client.get(self.url()).data["coordinator"]
         row = coord["shelters"][0]
         self.assertEqual(
-            row["party_host_pending"]["parties_needing_menu"], 2)
+            row["signup_pending"]["signups_needing_menu"], 2)
 
     def test_coordinator_section_queue_and_pending(self):
         auth(self.client, self.coord_user)
@@ -163,16 +166,18 @@ class HomeSummaryTests(AnnalakshmiAPITestCase):
         coord = resp.data["coordinator"]
         self.assertEqual(len(coord["shelters"]), 1)
         row = coord["shelters"][0]
-        self.assertEqual(row["queue"]["applications_pending"], 1)
+        self.assertNotIn("applications_pending", row["queue"])
         self.assertEqual(row["queue"]["mapped_volunteers"], 1)
         self.assertEqual(row["served"]["families_served_last_12m"], 1)
         self.assertEqual(row["next_available_slot"]["date"],
                          self.shift.date.isoformat())
         self.assertEqual(row["next_available_slot"]["open_roles"],
-                         ["delivery"])
-        self.assertEqual(row["party_host_pending"]["join_requests_pending"], 1)
+                         ["delivery", "contributor"])
+        self.assertNotIn("party_host_pending", row)
+        self.assertNotIn("party_join_pending", coord["totals"])
+        self.assertNotIn("applications_pending", coord["totals"])
         self.assertEqual(row["recognition_pending_count"], 1)
-        self.assertGreaterEqual(coord["totals"]["pending_actions"], 3)
+        self.assertGreaterEqual(coord["totals"]["pending_actions"], 1)
 
     def test_supervisor_totals_and_shelter_cards(self):
         auth(self.client, self.sup_user)

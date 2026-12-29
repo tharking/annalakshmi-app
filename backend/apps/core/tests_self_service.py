@@ -25,7 +25,6 @@ from apps.shifts.action_links import create_action_link
 from apps.shifts.models import (
     CookingParty,
     DeliveryRun,
-    JoinRequest,
     Photo,
     ServiceRecord,
     Shift,
@@ -131,21 +130,19 @@ class NonUserJourneyTests(SelfServiceFixture):
                                       user=guest_user)
         join_program(guest_family, self.prog_a)
         auth(self.client, guest_user)
-        resp = self.client.post(f"/api/v1/parties/{party.id}/join-requests/",
-                                {"guest_count": 2}, format="json")
+        # Cook-together folded: joining is instant as contributor,
+        # no host approval.
+        resp = self.client.post(f"/api/v1/shifts/{shift.id}/apply/",
+                                {"role": "contributor"}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
-        join = JoinRequest.objects.get(party=party, family=guest_family)
-        # Host acts with no login at all: invite card, join approval,
-        # photo upload.
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=shift, family=guest_family, role="contributor",
+            status="accepted").exists())
+        # Host acts with no login at all: invite card, photo upload.
         self.client.credentials()
         resp = self.client.get(f"/party/{raw}/?download=1")
         self.assertEqual(resp.status_code, 200)
         self.assertIn("attachment", resp["Content-Disposition"])
-        resp = self.client.post(
-            f"/party/{raw}/join-requests/{join.id}/accept/", {})
-        self.assertEqual(resp.status_code, 302)
-        join.refresh_from_db()
-        self.assertEqual(join.status, "accepted")
         with override_settings(MEDIA_ROOT="/tmp/annalakshmi-test-media"):
             resp = self.client.post(f"/party/{raw}/photos/", {
                 "image": SimpleUploadedFile("cook.png", PNG_1PX,
@@ -164,8 +161,7 @@ class NonUserJourneyTests(SelfServiceFixture):
         self.assertTrue(ServiceRecord.objects.filter(
             family=family, kind=ServiceRecord.Kind.COOK_DELIVERY).exists())
         self.assertTrue(ServiceRecord.objects.filter(
-            family=guest_family,
-            kind=ServiceRecord.Kind.COOKING_PARTY_JOIN).exists())
+            family=guest_family, shift=shift).exists())
         self.client.credentials()
         awards = self.client.get(
             f"/api/v1/awards/?program={self.prog_a.slug}").data["awards"]
