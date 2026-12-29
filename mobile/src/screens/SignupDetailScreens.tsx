@@ -386,6 +386,11 @@ export function SignupPeopleScreen({ route }: {
   const navigation = useNavigation<Nav>();
   const { isOrganizer, organizerShelterIds } = useAuth();
   const shift = useShift(route.params.shiftId);
+  const offers = useAsync(() => api.myOffers().catch(() => []), []);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [friendQ, setFriendQ] = useState('');
+  const [friends, setFriends] = useState<{id: Id; name: string}[]>([]);
+  const [notice, setNotice] = useState('');
   const s = shift.data;
   if (shift.loading && !s) return <Screen><Loading /></Screen>;
   if (!s) {
