@@ -20,6 +20,7 @@ import {
   AppIcon, Avatar, Button, Card, EmptyState, ErrorState, Loading,
   Notice, confirmAction,
 } from './ui';
+import { FamilyLink, ShelterLink } from './EntityLinks';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -71,16 +72,14 @@ export function FeedCommentRow({ comment, layout, onDelete }: {
   return (
     <View style={{ flexDirection: 'row', gap: layout.gap,
       alignItems: 'flex-start' }}>
-      <PlainAvatar person={comment.author} size={layout.smallAvatar} />
       <View style={{ flex: 1, minWidth: 0, gap: layout.gap / 3 }}>
-        <Text style={{ fontFamily: fonts.semibold, color: colors.text,
-          fontSize: layout.small }}>
-          {name}
-          {comment.author.is_organizer ? ' · Organizer' : ''}
-          <Text style={{ fontFamily: fonts.regular, color: colors.muted }}>
-            {'  '}{relativeTime(comment.created_at)}
-          </Text>
-        </Text>
+        <FamilyLink familyId={comment.author.family_id}
+          name={name} avatarUrl={comment.author.avatar_url}
+          size={layout.smallAvatar}
+          subtitle={`${comment.author.is_organizer
+            ? 'Organizer · ' : ''}${relativeTime(comment.created_at)}`}
+          textStyle={{ fontFamily: fonts.semibold,
+            color: colors.text, fontSize: layout.small }} />
         <Text style={{ fontFamily: fonts.regular, color: colors.text,
           fontSize: layout.body, lineHeight: layout.body * 1.4 }}>
           {comment.body}
@@ -204,18 +203,13 @@ export const FeedCard = React.memo(function FeedCard({
     <Card>
       <View style={{ flexDirection: 'row', gap: layout.gap,
         alignItems: 'center' }}>
-        <PlainAvatar person={{
-          family_name: actorName, avatar_url: event.actor?.avatar_url,
-        }} size={layout.avatar} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ fontFamily: fonts.bold, color: colors.text,
-            fontSize: layout.body }}>{actorName}</Text>
-          <Text style={{ fontFamily: fonts.regular, color: colors.muted,
-            fontSize: layout.small }}
-            accessibilityLabel={new Date(event.created_at)
-              .toLocaleString()}>
-            {relativeTime(event.created_at)}
-          </Text>
+          <FamilyLink familyId={event.actor?.family_id}
+            name={actorName} avatarUrl={event.actor?.avatar_url}
+            size={layout.avatar}
+            subtitle={relativeTime(event.created_at)}
+            textStyle={{ fontFamily: fonts.bold, color: colors.text,
+              fontSize: layout.body }} />
         </View>
         {event.can_delete ? (
           <Pressable accessibilityRole="button" disabled={busy}
@@ -298,6 +292,15 @@ export const FeedCard = React.memo(function FeedCard({
             fontSize: layout.body }}>View Signup</Text>
         </Pressable>
       ) : null}
+      {signup?.shelter_id ? (
+        <ShelterLink shelterId={signup.shelter_id}
+          name={signup.shelter_name}
+          subtitle={(signup.linked_shelters ?? [])
+            .map((s) => s.name).join(' + ') || undefined} />
+      ) : null}
+      {(signup?.linked_shelters ?? []).map((s) => (
+        <ShelterLink key={s.id} shelterId={s.id} name={s.name} />
+      ))}
       {error ? <Notice message={error} tone="error" /> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap',
         gap: layout.gap }}>

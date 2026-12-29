@@ -15,6 +15,7 @@ import {
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { FamilyAvatar } from '../components/ProfilePicture';
+import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -420,9 +421,8 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
           : (<>
             {visible.slice(0, cap).map((m) => (
               <Card key={String(m.id)}>
-                <Text style={typography.body}>
-                  {displayName(m.family_name)}
-                </Text>
+                <FamilyLink familyId={m.family}
+                  name={displayName(m.family_name)} size={36} />
                 <Text style={typography.small}>
                   Joined this shelter
                 </Text>
@@ -439,7 +439,7 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
                 ) : null}
                 <Button title={`Open ${displayName(m.family_name)}`}
                   variant="secondary"
-                  onPress={() => navigation.navigate('VolunteerDetail',
+                  onPress={() => navigation.navigate('FamilyDetail',
                     { familyId: m.family })} />
               </Card>
             ))}
@@ -1004,6 +1004,16 @@ export function ShiftManageScreen(
             {opts?.nextUp ? ' · Next up' : ''}
           </Text>
           <Text style={typography.small}>{detail}</Text>
+          <Pressable accessibilityRole="button"
+            accessibilityLabel={`Open ${displayName(name, 'A family')} family details`}
+            onPress={() => navigation.navigate('FamilyDetail', {
+              familyId })}
+            style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text style={{ ...typography.small,
+              color: colors.purple, fontFamily: fonts.semibold }}>
+              Family details ›
+            </Text>
+          </Pressable>
         </View>
       </Pressable>);
   };
@@ -1093,7 +1103,8 @@ export function ShiftManageScreen(
       <View style={{ flexDirection: 'row', alignItems: 'flex-start',
         gap: spacing.sm }}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={typography.title}>{shelterName}</Text>
+          <ShelterLink shelterId={s.shelter?.id} name={shelterName}
+            textStyle={typography.title} />
           <Text style={typography.body}>
             {formatDate(s.date)}
             {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
@@ -1184,9 +1195,18 @@ export function ShiftManageScreen(
             ? 'Tap to see contributor families' : undefined)}
       </View>
       {contributorsOpen && contributorNames.length ? (
-        <Text style={typography.small}>
-          Contributors: {contributorNames.join(', ')}
-        </Text>
+        <View style={{ gap: 4 }}>
+          <Text style={typography.small}>Contributors</Text>
+          {(s.contributors ?? [])
+            .filter((c) => c.role === 'contributor')
+            .map((c, i) => (
+              <FamilyLink key={`${c.name}-${i}`}
+                familyId={c.family_id}
+                name={c.family_name ?? c.name}
+                avatarUrl={c.avatar_url} size={32}
+                subtitle={c.name} />
+            ))}
+        </View>
       ) : null}
       {alreadyGrouped ? (
         <Pressable onPress={() => setGroupOpen(!groupOpen)}
@@ -1243,15 +1263,13 @@ export function ShiftManageScreen(
                   style={{ flexDirection: 'row',
                     alignItems: 'center', gap: spacing.sm,
                     paddingLeft: spacing.sm }}>
-                  <FamilyAvatar
-                    name={displayName(row.family_name, 'A family')}
-                    avatarUrl={poolById.get(String(row.family_id))
-                      ?.avatarUrl}
-                    size={32} />
                   <View style={{ flex: 1, gap: 2 }}>
+                    <FamilyLink familyId={row.family_id}
+                      name={displayName(row.family_name, 'A family')}
+                      avatarUrl={poolById.get(String(row.family_id))
+                        ?.avatarUrl} size={32} />
                     <Text style={typography.body}>
-                      {displayName(row.family_name, 'A family')}
-                      {' · '}{inviteStatusLabel(row)}
+                      {inviteStatusLabel(row)}
                       {' · '}{inviteRoleLabel(
                         row.invited_role ?? row.role)}
                       {' · '}{inviteSourceLabel(row.source)}
@@ -1516,11 +1534,20 @@ function RecognitionCard({ post, onDone }: {
   return (
     <Card>
       <Text style={typography.body}>{post.title ?? displayName(post.family_name, 'Thank-you post')}</Text>
-      <Text style={typography.small}>
-        {[post.shelter_name, post.family_name ? displayName(post.family_name, 'host family') : null,
-          post.award_tier ? statusLabel(post.award_tier) : null]
-          .filter(Boolean).join(' · ')}
-      </Text>
+      {post.family_name ? (
+        <FamilyLink familyId={post.family}
+          name={displayName(post.family_name, 'host family')}
+          size={32} />
+      ) : null}
+      {post.shelter_name ? (
+        <ShelterLink shelterId={post.shelter}
+          name={post.shelter_name} />
+      ) : null}
+      {post.award_tier ? (
+        <Text style={typography.small}>
+          {statusLabel(post.award_tier)}
+        </Text>
+      ) : null}
       {post.status ? <Chip label={statusLabel(post.status)} selected={post.status === 'approved'} /> : null}
       {post.body ? <Text style={typography.body}>{post.body}</Text> : null}
       {post.rejection_reason
@@ -1621,8 +1648,14 @@ function WaitingForPicsCard({ item, onDone }: {
         {waitingStageLabel(item.consented_photo_count)} ·{' '}
         {item.shelter_name} · {formatDate(item.date)}
       </Text>
+      <ShelterLink shelterId={item.shelter_id || undefined}
+        name={item.shelter_name} />
+      {item.family_name ? (
+        <FamilyLink familyId={item.family_id}
+          name={displayName(item.family_name, 'host family')}
+          size={32} subtitle="Host" />
+      ) : null}
       <Text style={typography.small}>
-        Host: {displayName(item.family_name, 'host family')} ·{' '}
         {picsSharedLine(item.consented_photo_count) ?? 'no pics yet'}
         {item.last_nudged_at
           ? ` · last nudged ${formatDate(item.last_nudged_at.slice(0, 10))}`
@@ -1721,6 +1754,8 @@ export function RecognitionQueueScreen(
     shelter_name: i.shelter?.name ?? i.shelter_name ?? 'Shelter',
     shelter_id: String(i.shelter?.id ?? ''),
     family_name: i.family_name ?? i.cook_family?.name ?? null,
+    family_id: i.family_id ?? (i.cook_family?.id
+      ? String(i.cook_family.id) : null),
     needs_family_name: i.needs_family_name,
     stage: i.queue_stage, checklist: i.checklist, missing: i.missing,
     last_nudged_at: i.last_nudged_at,
@@ -1799,8 +1834,14 @@ export function RecognitionQueueScreen(
       <Text style={typography.heading}>
         Ready · {item.shelter_name} · {formatDate(item.date)}
       </Text>
+      <ShelterLink shelterId={item.shelter_id || undefined}
+        name={item.shelter_name} />
+      {item.family_name ? (
+        <FamilyLink familyId={item.family_id}
+          name={displayName(item.family_name, 'host family')}
+          size={32} subtitle="Host" />
+      ) : null}
       <Text style={typography.small}>
-        Host: {displayName(item.family_name, 'host family')} ·{' '}
         {picsSharedLine(item.consented_photo_count)
           ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
       </Text>

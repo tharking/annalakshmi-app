@@ -17,6 +17,9 @@ import type {
   MainStackParamList, VolunteerFilter,
 } from '../navigation/types';
 import { asSignupSection } from '../utils/signupDetailLink';
+import {
+  asFamilySection, asShelterSection,
+} from '../utils/detailLink';
 import { colors, radius, shadow, spacing, typography } from '../theme';
 import {
   isPushRegistrationError, pushPermissionStep,
@@ -71,6 +74,18 @@ export function openDeepLinkTarget(
   } else if (route === 'volunteers') {
     navigation.navigate('Volunteers', {
       filter: params.filter as VolunteerFilter | undefined,
+    });
+  } else if (route === 'family_detail' && params.family_id) {
+    navigation.navigate('FamilyDetail', {
+      familyId: String(params.family_id),
+      section: asFamilySection(
+        typeof params.section === 'string' ? params.section : undefined),
+    });
+  } else if (route === 'shelter_detail' && params.shelter_id) {
+    navigation.navigate('ShelterDetail', {
+      shelterId: String(params.shelter_id),
+      section: asShelterSection(
+        typeof params.section === 'string' ? params.section : undefined),
     });
   } else if (route === 'family_profile') {
     navigation.navigate('FamilyProfile');

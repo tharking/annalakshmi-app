@@ -158,7 +158,7 @@ class FeedHeartsCommentsTests(FeedBase):
         self.assertTrue(resp.data["next_cursor"])
         self.assertEqual(
             set(resp.data["results"][0]),
-            {"name", "family_name", "avatar_url"})
+            {"name", "family_name", "family_id", "avatar_url"})
         resp2 = self.client.get(
             f"{self.feed_url}{event.id}/hearts/"
             f"?page_size=1&cursor={resp.data['next_cursor']}")

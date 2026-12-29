@@ -17,6 +17,7 @@ import {
   ResultCount, ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
@@ -431,22 +432,19 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             {s.start_time ? ` · ${formatTime(s.start_time)}` : ''}
             {mealsText ? ` · ${mealsText}` : ''} {'›'}
           </Text>
-          <Text style={{ fontFamily: fonts.bold, color: colors.text,
-            fontSize: layout.title,
-            lineHeight: layout.title * 1.25 }}>
-            {grouped
+          <ShelterLink shelterId={s.shelter?.id}
+            name={grouped
               ? linked.length === 1
                 ? `${s.shelter?.name ?? 'Signup'} + ${linked[0].name}`
                 : `${s.shelter?.name ?? 'Signup'} + ${linked.length} more`
               : s.shelter?.name ?? 'Signup'}
-          </Text>
-          {grouped ? (
-            <Text style={{ fontFamily: fonts.regular,
-              color: colors.muted, fontSize: layout.small }}>
-              {[`${s.shelter?.name ?? 'Primary'} ${s.meals_needed ?? 0}`,
-                ...linked.map((g) => `${g.name} ${g.meals_needed}`)]
-                .join(' · ')}
-            </Text>) : null}
+            textStyle={{ fontFamily: fonts.bold, color: colors.text,
+              fontSize: layout.title,
+              lineHeight: layout.title * 1.25 }} />
+          {grouped ? linked.map((g) => (
+            <ShelterLink key={g.shelter_id} shelterId={g.shelter_id}
+              name={g.name} subtitle={`${g.meals_needed} meals`} />
+          )) : null}
           {/* Pill below the title (approved mock): never overlaps a
               long shelter name, status stays one short phrase. */}
           {!['Needs a family', 'Driver needed', 'Cook needed',
@@ -466,7 +464,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       </View>
       <RoleTiles
         cook={{
-          label: 'Host',
+          label: 'Host', familyId: s.cook_family?.id,
           emptyLabel: 'Needs host',
           name: s.cook_family
             ? displayName(s.cook_family.name, 'host family') : undefined,
@@ -481,7 +479,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               avatarUrl={s.cook_family.avatar_url} size={32} />) : undefined,
         }}
         delivery={{
-          label: 'Delivery',
+          label: 'Delivery', familyId: s.delivery_family?.id,
           emptyLabel: 'Needs delivery',
           name: s.delivery_family
             ? displayName(s.delivery_family.name, 'delivery family')
@@ -765,14 +763,17 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 {sh.notes?.trim() ? `\n${sh.notes.trim()}` : ''}
               </Text>
             ))}
-          {s.cook_family && !isHost ? (
+          {s.cook_family && !isHost ? (<>
+            <FamilyLink familyId={s.cook_family.id}
+              name={displayName(s.cook_family.name, 'the host family')}
+              avatarUrl={s.cook_family.avatar_url} size={32}
+              subtitle="Host family" />
             <Text style={typography.small}>
-              Hosted by {displayName(s.cook_family.name, 'the host family')}.
               Join as a contributor to claim supplies, contribute
               via PayPal/Venmo/Zelle, upload pics, and see the
               host address.
             </Text>
-          ) : null}
+          </>) : null}
           {(isHost || canManage) && s.cook_family && actions.menu ? (
             <TextLink title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
               onPress={() => navigation.navigate('SignupDetail',
@@ -2191,12 +2192,18 @@ export function ProfilePrivacyScreen() {
               ? `${members.length} ${plural(members.length, 'member', 'members')} · `
                 + members.map((m) => m.name).join(', ')
               : 'Add members, children under 18'}
-          onPress={() => navigation.navigate('FamilyProfile',
-            { section: 'members' })} />
+          onPress={() => (user?.family_id
+            ? navigation.navigate('FamilyDetail', {
+              familyId: user.family_id, section: 'members' })
+            : navigation.navigate('FamilyProfile',
+              { section: 'members' }))} />
         <ListRow icon="home" title="Family details"
           subtitle="Family name, home address, payment handles"
-          onPress={() => navigation.navigate('FamilyProfile',
-            { section: 'family' })} />
+          onPress={() => (user?.family_id
+            ? navigation.navigate('FamilyDetail', {
+              familyId: user.family_id, section: 'details' })
+            : navigation.navigate('FamilyProfile',
+              { section: 'family' }))} />
         {canInvite ? (
           <ListRow icon="person-add" title="Invite a family member"
             subtitle="Share a link so they join your family group"
@@ -2237,7 +2244,10 @@ export function ProfilePrivacyScreen() {
                 + 'needs a family.'}
           badgeCount={autoOn ? 1 : 0}
           badgeLabel="Auto-scheduling on"
-          onPress={() => navigation.navigate('MyShelters')} />
+          onPress={() => (user?.family_id
+            ? navigation.navigate('FamilyDetail', {
+              familyId: user.family_id, section: 'auto' })
+            : navigation.navigate('MyShelters'))} />
       ) : null}
       <ListRow icon="ribbon" title="Service history"
         subtitle={!hasFamily
@@ -2250,7 +2260,10 @@ export function ProfilePrivacyScreen() {
               + `${totals.meals_served} meals · `
               + `${totals.services_last_12m} in the last 12 months`
             : 'No history yet'}
-        onPress={() => navigation.navigate('MyHistory')} />
+        onPress={() => (user?.family_id
+          ? navigation.navigate('FamilyDetail', {
+            familyId: user.family_id, section: 'history' })
+          : navigation.navigate('MyHistory'))} />
 
       <Eyebrow>My settings</Eyebrow>
       <ListRow icon="notifications" title="Notifications"
@@ -2263,8 +2276,11 @@ export function ProfilePrivacyScreen() {
       {hasFamily ? (
         <ListRow icon="lock-closed" title="My privacy choices"
           subtitle="Hide my number, do not tag me. Only you can change these."
-          onPress={() => navigation.navigate('FamilyProfile',
-            { section: 'privacy' })} />
+          onPress={() => (user?.family_id
+            ? navigation.navigate('FamilyDetail', {
+              familyId: user.family_id, section: 'notifications' })
+            : navigation.navigate('FamilyProfile',
+              { section: 'privacy' }))} />
       ) : null}
       <ListRow icon="call" title="Change phone number"
         subtitle="Verified with a WhatsApp code to the new number"
