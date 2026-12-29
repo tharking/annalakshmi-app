@@ -46,6 +46,9 @@ export function VolunteerHoursScreen() {
   const family = useAsync(() => api.myFamily());
   const mine = useAsync(() => api.volunteerHours());
   const pending = useAsync(() => api.pendingVolunteerHours());
+  const signups = useAsync(() => api.signupHours());
+  const adjustable = useAsync(() => api.adjustableHours());
+  const [newHours, setNewHours] = useState<Record<string, string>>({});
   const [member, setMember] = useState<Id>();
   const [date, setDate] = useState(localTodayISO());
   const [hours, setHours] = useState('');
@@ -58,7 +61,7 @@ export function VolunteerHoursScreen() {
     setBusy(true); setError(undefined);
     try {
       await action();
-      mine.reload(); pending.reload();
+      mine.reload(); pending.reload(); signups.reload(); adjustable.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.');
     } finally { setBusy(false); }
@@ -77,8 +80,28 @@ export function VolunteerHoursScreen() {
     <Screen>
       <Text style={typography.title}>Volunteer hours</Text>
       {error ? <Notice tone="error" message={error} /> : null}
+      {signups.error ? <ErrorState message={signups.error} onRetry={signups.reload} /> : null}
+      {signups.data?.map((s) => (
+        <Card key={s.shift}>
+          <Text style={typography.heading}>{s.shelter} · {formatDate(s.date)}</Text>
+          <Text style={typography.small}>
+            Tap everyone who helped. Each person gets 3 hours.
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {family.data?.members?.map((m) => (
+              <Chip key={m.id} label={m.name} selected={s.members.includes(m.id!)}
+                onPress={() => run(async () => {
+                  const entry = mine.data?.find(
+                    (r) => r.shift === s.shift && r.member === m.id);
+                  if (entry) await api.withdrawVolunteerHours(entry.id);
+                  else await api.markSignupHelper(s.shift, m.id!);
+                })} />
+            ))}
+          </View>
+        </Card>
+      ))}
       <Card>
-        <Text style={typography.heading}>{editing ? 'Edit hours' : 'Add hours'}</Text>
+        <Text style={typography.heading}>{editing ? 'Edit hours' : 'Add other service (not a Signup)'}</Text>
         {family.loading ? <Loading />
           : !family.data?.members?.length
             ? <Text style={typography.small}>Set up your family first.</Text>
@@ -123,6 +146,26 @@ export function VolunteerHoursScreen() {
                 onPress={() => run(() => api.reviewVolunteerHours(r.id, 'approve'))} />
               <Button title="Reject" variant="secondary" disabled={busy}
                 onPress={() => run(() => api.reviewVolunteerHours(r.id, 'reject'))} />
+            </Card>
+          ))}
+        </>
+      ) : null}
+      {adjustable.data?.length ? (
+        <>
+          <Text style={typography.heading}>Adjust Signup hours</Text>
+          {adjustable.data.map((r) => (
+            <Card key={r.id}>
+              <Text style={typography.body}>{r.member_name} · {r.hours} hours</Text>
+              <Text style={typography.small}>{formatDate(r.date)} · {r.description}</Text>
+              <TextField label="New hours" value={newHours[r.id] ?? ''}
+                keyboardType="decimal-pad"
+                onChangeText={(t: string) => setNewHours({ ...newHours, [r.id]: t })} />
+              <Button title="Save hours" variant="secondary"
+                disabled={busy || !newHours[r.id]}
+                onPress={() => run(async () => {
+                  await api.adjustHours(r.id, newHours[r.id]);
+                  setNewHours({ ...newHours, [r.id]: '' });
+                })} />
             </Card>
           ))}
         </>

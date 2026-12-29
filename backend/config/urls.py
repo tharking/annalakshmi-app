@@ -41,8 +41,11 @@ from apps.core.telemetry_views import (
     TelemetryEventIngestView,
 )
 from apps.families.hours import (
+    AdjustableHoursView,
+    AdjustHoursView,
     PendingVolunteerHoursView,
     ReviewVolunteerHoursView,
+    SignupHoursView,
     VolunteerHoursEntryView,
     VolunteerHoursView,
 )
@@ -455,6 +458,12 @@ api = [
     path("families/me/invites/", FamilyInviteCreateView.as_view(),
          name="family-invite-create"),
     path("volunteer-hours/", VolunteerHoursView.as_view()),
+    path("volunteer-hours/signups/", SignupHoursView.as_view()),
+    path("volunteer-hours/signups/<uuid:shift_id>/",
+         SignupHoursView.as_view()),
+    path("volunteer-hours/adjustable/", AdjustableHoursView.as_view()),
+    path("volunteer-hours/<uuid:entry_id>/adjust/",
+         AdjustHoursView.as_view()),
     path("volunteer-hours/pending/", PendingVolunteerHoursView.as_view()),
     path("volunteer-hours/<uuid:entry_id>/",
          VolunteerHoursEntryView.as_view()),

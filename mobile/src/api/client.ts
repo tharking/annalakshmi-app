@@ -27,7 +27,7 @@ import type {
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, SharedInviteLink, HealthUsage,
   FeedComment, FeedEvent, FeedPage, FeedPerson,
-  VolunteerHoursEntry,
+  VolunteerHoursEntry, SignupForHours,
   FamilyDetail, ShelterDetail,
 } from './types';
 import type {
@@ -300,6 +300,15 @@ export const api = {
     `families/join-requests/${enc(String(requestId))}/`
     + `${approve ? 'approve' : 'decline'}/`,
     { method: 'POST', body: { mark_minor: markMinor } }),
+  signupHours: () => request<SignupForHours[]>('volunteer-hours/signups/'),
+  markSignupHelper: (shiftId: Id, member: Id) =>
+    request<VolunteerHoursEntry>(`volunteer-hours/signups/${shiftId}/`,
+      { method: 'POST', body: { member } }),
+  adjustableHours: () =>
+    request<VolunteerHoursEntry[]>('volunteer-hours/adjustable/'),
+  adjustHours: (id: Id, hours: string) =>
+    request<VolunteerHoursEntry>(`volunteer-hours/${id}/adjust/`,
+      { method: 'POST', body: { hours } }),
   volunteerHours: () => request<VolunteerHoursEntry[]>('volunteer-hours/'),
   pendingVolunteerHours: () =>
     request<VolunteerHoursEntry[]>('volunteer-hours/pending/'),

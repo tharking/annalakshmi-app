@@ -240,6 +240,17 @@ class VolunteerHours(TimeStampedUUIDModel):
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="+")
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    # Set when the hours come from a completed Signup.
+    shift = models.ForeignKey(
+        "shifts.Shift", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        ordering = ["-date", "-created_at"]
+        constraints = [models.UniqueConstraint(
+            fields=["member", "shift"],
+            condition=models.Q(shift__isnull=False),
+            name="uniq_volunteer_hours_per_member_signup")]
 
 
 class FamilyInvite(TimeStampedUUIDModel):

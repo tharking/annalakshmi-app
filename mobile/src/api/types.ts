@@ -663,6 +663,10 @@ export interface IncomingFamilyJoinRequest {
 export interface VolunteerHoursEntry {
   id: Id; member: Id; member_name: string; date: string; hours: string;
   description: string; status: 'pending' | 'approved' | 'rejected';
+  shift: Id | null;
+}
+export interface SignupForHours {
+  shift: Id; date: string; shelter: string; members: Id[];
 }
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;

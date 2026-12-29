@@ -1,10 +1,13 @@
 from django.contrib.auth import get_user_model
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.communications.models import AppNotification
 from apps.families.models import FamilyMember, VolunteerHours
 from apps.programs.models import ProgramSupervisor
+from apps.shelters.models import Shelter
+from apps.shifts.models import ServiceRecord, Shift
 
 from .tests import join_program, make_family
 
@@ -77,4 +80,31 @@ class VolunteerHoursTests(APITestCase):
         self.submit(self.user, self.me)
         note = AppNotification.objects.get(kind="volunteer_hours")
         self.assertEqual(note.recipient_user, boss)
+
+    def test_signup_hours_per_person(self):
+        program = self.family.program_memberships.first().program
+        shelter = Shelter.objects.create(program=program, name="Test Shelter")
+        today = timezone.localdate()
+        shift = Shift.objects.create(shelter=shelter, date=today)
+        ServiceRecord.objects.create(
+            family=self.family, shelter=shelter, service_date=today, shift=shift)
+        url = f"/api/v1/volunteer-hours/signups/{shift.pk}/"
+        self.client.force_authenticate(self.other)
+        response = self.client.post(url, {"member": str(self.me.pk)})
+        self.assertEqual(response.status_code, 403)
+        self.client.force_authenticate(self.user)
+        for member in [self.me, self.child, self.me]:
+            self.client.post(url, {"member": str(member.pk)})
+        rows = VolunteerHours.objects.filter(shift=shift, status="approved")
+        self.assertEqual([r.hours for r in rows], [3, 3])
+        entry = rows.get(member=self.me)
+        adjust = f"/api/v1/volunteer-hours/{entry.pk}/adjust/"
+        self.assertEqual(
+            self.client.post(adjust, {"hours": "5"}).status_code, 403)
+        self.client.force_authenticate(self.staff)
+        self.assertEqual(
+            self.client.post(adjust, {"hours": "2"}).status_code, 200)
+        self.client.force_authenticate(self.user)
+        response = self.client.delete(f"/api/v1/volunteer-hours/{entry.pk}/")
+        self.assertEqual(response.status_code, 400)
 
