@@ -243,11 +243,8 @@ def get_or_create_shared_invite_link(shift, created_by=None):
             role_intent=SignupInviteLink.RoleIntent.ANY,
             label=SignupInviteLink.SHARED_LABEL,
             is_shared=True,
-            expires_at=min(
-                timezone.now() + timedelta(
-                    days=SignupInviteLink.SHARED_EXPIRY_DAYS),
-                timezone.make_aware(datetime.combine(
-                    primary.date, time(23, 59, 59)))),
+            expires_at=timezone.now() + timedelta(
+                days=SignupInviteLink.SHARED_EXPIRY_DAYS),
             max_uses=None,
             created_by=created_by)
         return link, raw, False

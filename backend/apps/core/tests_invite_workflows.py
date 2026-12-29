@@ -73,10 +73,6 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
             shift=self.shift, family=self.family,
             status="accepted").exists())
 
-    def test_shared_link_expires_by_signup_date(self):
-        link, _raw, _reused = get_or_create_shared_invite_link(
-            self.shift, created_by=self.user)
-        self.assertLessEqual(link.expires_at.date(), self.shift.date)
 
     def test_alternates_show_next_three(self):
         offer = services.create_invite(self.shift, self.family, role="delivery")

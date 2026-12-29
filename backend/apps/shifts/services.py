@@ -768,14 +768,14 @@ def accept_offer(offer, group_nearby=True, role=None):
     if locked_offer.status != ShiftOffer.Status.OFFERED:
         raise AcceptOfferError(
             "This offer is no longer open.", code="offer_not_open")
-    if offer_expires_at(locked_offer) <= timezone.now():
-        raise AcceptOfferError(
-            "This invite has expired. Other Signups are open "
-            "in the app.", code="offer_expired")
     if primary.date < timezone.localdate():
         raise AcceptOfferError(
             "That Signup has passed, so it can no longer be "
             "confirmed.", code="signup_passed")
+    if offer_expires_at(locked_offer) <= timezone.now():
+        raise AcceptOfferError(
+            "This invite has expired. Other Signups are open "
+            "in the app.", code="offer_expired")
     if not slot_open(primary, chosen):
         raise AcceptOfferError(
             "That role is already filled. Contributor or another "
