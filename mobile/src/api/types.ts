@@ -761,6 +761,7 @@ export interface Shift {
   thank_you_caption_edited_at?: string | null;
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
   menu_mode?: MenuMode;
+  supply_list?: string[];
   supplies_checklist?: SupplyLine[];
   supply_claims?: SupplyClaim[];
   /** Team + organizers only; null for everyone else. */
