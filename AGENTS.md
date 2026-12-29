@@ -98,10 +98,20 @@ Monorepo:
   (Dec 25 2026). New shelters auto-attach families serving
   nearby shelters; per-shelter leaves stick. An organizer
   can also set it; blocked families get no invites and cannot
-  sign up. Invite engine Phase 2: daily auto tops future no-host
-  Signups up to 3 pending invites, stale-first, one pending auto
+  sign up. Invite engine Phase 2: daily auto tops future Signups with
+  host or delivery open up to 3 pending invites (Any /
+  Host-intent / Delivery-intent), stale-first, one pending auto
   per family, reminders day 1/day 2, expiry day 3 + organizer
-  notify, never re-invite terminal family+Signup. No
+  notify, never re-invite terminal family+Signup. Past unfilled
+  Signups get a 7-day grace week (organizer Record service /
+  Assign; volunteers no longer see needing help), then the daily
+  cron auto-cancels the group (`no_host_found` /
+  `no_delivery_found`, pending expires silently, no credit, one
+  batched organizer summary); recorded service/pics/delivery/
+  credit/waiting/ready/completed never auto-cancels. Invite
+  history is an organizer-only chronological timeline on Signup
+  details + family details (own family sees its own), retained
+  on cancelled Signups. No
   gap/cap/cooldown/ranking boosts; only the program kill switch.
   Signup, login, and joining a shelter never enable it.
 - **Menu/supplies/payment (Phase 3):** host sets `menu_mode`

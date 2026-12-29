@@ -29,6 +29,7 @@ from .models import (
     CookingParty,
     DeliveryRun,
     JoinRequest,
+    Photo,
     ReplacementRequest,
     ServiceRecord,
     Shift,
@@ -40,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 # Invite engine constants (fixed by spec, not organizer knobs).
 AUTO_PENDING_TARGET = 3
+AUTO_CANCEL_GRACE_DAYS = 7
 INVITE_EXPIRY_DAYS = 3
 INVITE_REMINDER_DAYS = (1, 2)
 
@@ -458,9 +460,11 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
         "skipped": [],
         "skipped_counts": {},
     }
-    if slot_family(primary, "cook") is not None:
-        report["skipped_counts"]["host_filled"] = 1
+    intent, invite_role = auto_invite_intent(primary)
+    if intent is None:
+        report["skipped_counts"]["host_and_delivery_filled"] = 1
         return None, report
+    report["open_role_intent"] = intent
     if pending_invite_count(primary) >= AUTO_PENDING_TARGET:
         report["skipped_counts"]["pending_cap_reached"] = 1
         return None, report
@@ -500,7 +504,7 @@ def offer_shift_with_report(shift, exclude_family_ids=()):
         return None, report
     created, _skipped = invite_families(
         primary, [candidates[0]["family"]],
-        source=ShiftOffer.Source.AUTO)
+        source=ShiftOffer.Source.AUTO, role=invite_role)
     if not created:
         return None, report
     from apps.shelters.models import ShelterVolunteer
@@ -578,11 +582,13 @@ def offer_next_open_sunday_to_family(program, family,
     # generate action); the daily cron tops up offered ones too.
     candidates = (Shift.objects.filter(
         shelter__in=mapped, primary_shift__isnull=True,
-        date__gte=today, status=Shift.Status.OPEN)
+        date__gte=today,
+        status__in=[Shift.Status.OPEN, Shift.Status.ASSIGNED])
         .select_related("shelter", "shelter__program")
         .order_by("date", "shelter__name"))
     for shift in candidates:
-        if slot_family(shift, "cook") is not None:
+        intent, invite_role = auto_invite_intent(shift)
+        if intent is None:
             continue
         if pending_invite_count(shift) >= AUTO_PENDING_TARGET:
             continue
@@ -599,7 +605,7 @@ def offer_next_open_sunday_to_family(program, family,
             continue
         created, _skipped = invite_families(
             shift, [family], source=ShiftOffer.Source.AUTO,
-            invited_by=actor, today=today)
+            invited_by=actor, today=today, role=invite_role)
         if created:
             return done("offered", offer=created[0], created=True)
     return done("no_open_sunday")
@@ -1402,6 +1408,101 @@ def slot_family(shift, slot):
     return None
 
 
+def open_role_intent(shift):
+    """(intent, invite role) for the job(s) still open.
+
+    Both open = Any (cook_delivery invite, family picks on
+    accept); host filled = Delivery-intent; delivery filled =
+    Host-intent; both filled = (None, None). Contributor-only
+    Signups count as both open."""
+    primary = primary_of(shift)
+    host_open = slot_family(primary, "cook") is None
+    delivery_open = slot_family(primary, "delivery") is None
+    if host_open and delivery_open:
+        return "any", ShiftOffer.Role.COOK_DELIVERY
+    if delivery_open:
+        return "delivery", ShiftOffer.Role.DELIVERY
+    if host_open:
+        return "host", ShiftOffer.Role.COOK
+    return None, None
+
+
+def auto_invite_intent(shift):
+    """open_role_intent for auto invites. An ASSIGNED Signup with
+    neither job filled is inconsistent data, not an Any invite."""
+    primary = primary_of(shift)
+    intent, role = open_role_intent(primary)
+    if primary.status == Shift.Status.ASSIGNED and intent == "any":
+        return None, None
+    return intent, role
+
+
+def has_recorded_service(shift):
+    """Service evidence that beats auto-cancel: host details,
+    consented pics, delivered/confirmed delivery, service
+    credit, or a completed offer on the grouped Signup."""
+    primary = primary_of(shift)
+    grouped = grouped_shifts(primary)
+    if primary.host_submitted_at or primary.posted_at:
+        return True
+    if primary.photos.filter(consent_confirmed=True).exists():
+        return True
+    if DeliveryRun.objects.filter(
+            shift__in=grouped,
+            status__in=[DeliveryRun.Status.DELIVERED,
+                        DeliveryRun.Status.CONFIRMED]).exists():
+        return True
+    if ServiceRecord.objects.filter(shift__in=grouped).exists():
+        return True
+    return ShiftOffer.objects.filter(
+        shift__in=grouped,
+        status=ShiftOffer.Status.COMPLETED).exists()
+
+
+def past_unfilled_info(shift, today=None):
+    """Grace-week state for a past Signup with host/delivery open.
+
+    None when not past, cancelled/completed, or both jobs filled.
+    Recorded service (or waiting/ready stored status) returns
+    flagged info with no auto-cancel date: a recording gap for
+    the organizer, never an auto-cancel."""
+    today = today or timezone.localdate()
+    primary = primary_of(shift)
+    if primary.date >= today or primary.status in (
+            Shift.Status.CANCELLED, Shift.Status.COMPLETED):
+        return None
+    intent, _role = open_role_intent(primary)
+    if intent is None:
+        return None
+    missing = []
+    if slot_family(primary, "cook") is None:
+        missing.append("host")
+    if slot_family(primary, "delivery") is None:
+        missing.append("delivery")
+    reason = (Shift.CancelReason.NO_HOST_FOUND if "host" in missing
+              else Shift.CancelReason.NO_DELIVERY_FOUND)
+    recorded = has_recorded_service(primary) or primary.status in (
+        Shift.Status.WAITING_FOR_PICS, Shift.Status.READY_FOR_POST)
+    auto_cancel_date = (None if recorded else
+                        primary.date + timedelta(
+                            days=AUTO_CANCEL_GRACE_DAYS))
+    missing_label = ("host/delivery" if len(missing) == 2
+                     else missing[0])
+    label = f"Past · no {missing_label} found"
+    if auto_cancel_date is not None:
+        label += f" · auto-cancels {auto_cancel_date:%b %d}"
+    return {
+        "missing_roles": missing,
+        "open_role_intent": intent,
+        "cancel_reason": reason,
+        "auto_cancel_date": (auto_cancel_date.isoformat()
+                             if auto_cancel_date else None),
+        "recorded_service": recorded,
+        "needs_organizer_flag": recorded,
+        "label": label,
+    }
+
+
 TERMINAL_INVITE_REASONS = (
     ShiftOffer.TerminalReason.DECLINED,
     ShiftOffer.TerminalReason.SKIPPED,
@@ -1737,11 +1838,24 @@ def send_invite_notification(offer, reminder=False):
     places = ", ".join(g.shelter.name for g in grouped_shifts(shift))
     meals = group_total_meals(shift)
     lead = "A gentle reminder: would" if reminder else "Would"
+    ask = {
+        ShiftOffer.Role.DELIVERY: "deliver for",
+        ShiftOffer.Role.COOK: "host for",
+    }.get(offer.role, "serve for")
+    pick = {
+        ShiftOffer.Role.DELIVERY:
+            "Open the app to accept delivery, choose another "
+            "date, or skip. ",
+        ShiftOffer.Role.COOK:
+            "Open the app to accept hosting, choose another "
+            "date, or skip. ",
+    }.get(offer.role,
+          "Open the app to pick host, contributor or delivery, "
+          "choose another date, or skip. ")
     body = (
         f"Namaste {offer.family.name}! {lead} your family like to "
-        f"serve for {places} on Sunday {shift.date:%b %d} "
-        f"({meals} meals)? Open the app to pick host, contributor "
-        f"or delivery, choose another date, or skip. "
+        f"{ask} {places} on Sunday {shift.date:%b %d} "
+        f"({meals} meals)? {pick}"
         f"This invite expires in 3 days.")
     template = resolve_template(program, "signup_invite", fallback="")
     block = ""
@@ -1836,12 +1950,18 @@ def remind_pending_invites(shift, now=None):
 
 def top_up_auto_invites(shift, today=None, dry_run=False):
     """Shelter-driven auto: top pending invites up to 3 on a future
-    no-host Signup from auto-ON stale-first families. Returns
-    (created_offers, skipped_reasons_counter_dict)."""
+    Signup while host OR delivery is open, from auto-ON
+    stale-first families. Both open = Any-role invites; host
+    filled = Delivery-intent; delivery filled = Host-intent.
+    Returns (created_offers, skipped_reasons_counter_dict)."""
     primary = primary_of(shift)
     today = today or timezone.localdate()
     skipped = {}
-    if primary.date < today or slot_family(primary, "cook") is not None:
+    intent, invite_role = auto_invite_intent(primary)
+    if primary.date < today or intent is None or primary.status in (
+            Shift.Status.CANCELLED, Shift.Status.COMPLETED,
+            Shift.Status.WAITING_FOR_PICS,
+            Shift.Status.READY_FOR_POST):
         return [], skipped
     if not primary.shelter.program.auto_scheduling_enabled:
         return [], {"program_auto_scheduling_off": 1}
@@ -1853,53 +1973,116 @@ def top_up_auto_invites(shift, today=None, dry_run=False):
         return [], {"would_offer": min(need, len(candidates))}
     created, skipped_rows = invite_families(
         primary, [c["family"] for c in candidates[:need]],
-        source=ShiftOffer.Source.AUTO, today=today)
+        source=ShiftOffer.Source.AUTO, today=today, role=invite_role)
     for row in skipped_rows:
         skipped[row["reason"]] = skipped.get(row["reason"], 0) + 1
     return created, skipped
 
 
+def _invite_row(offer):
+    """One invite-history row. Outcome words: pending | accepted |
+    declined | skipped | expired | withdrawn | alternate."""
+    from apps.core.utils import family_avatar_url
+
+    if offer.status == ShiftOffer.Status.OFFERED:
+        display = "pending"
+    elif offer.status in (ShiftOffer.Status.ACCEPTED,
+                          ShiftOffer.Status.COMPLETED):
+        display = "accepted"
+    elif offer.terminal_reason == ShiftOffer.TerminalReason.SKIPPED:
+        display = "skipped"
+    elif (offer.terminal_reason
+            == ShiftOffer.TerminalReason.ALTERNATE_TAKEN):
+        display = "alternate"
+    elif offer.status == ShiftOffer.Status.DECLINED:
+        display = "declined"
+    elif offer.status == ShiftOffer.Status.EXPIRED:
+        display = "expired"
+    else:
+        display = "withdrawn"
+    shift = offer.shift
+    primary_id = shift.primary_shift_id or shift.id
+    return {
+        "id": str(offer.id),
+        "kind": "invite",
+        "family_id": str(offer.family_id),
+        "family_name": offer.family.name,
+        "family_avatar_url": family_avatar_url(offer.family),
+        "shift_id": str(primary_id),
+        "date": shift.date.isoformat(),
+        "shelter_name": shift.shelter.name,
+        "status": display,
+        "raw_status": offer.status,
+        "role": offer.accepted_role or offer.role,
+        "invited_role": offer.role,
+        "accepted_role": offer.accepted_role or None,
+        "source": offer.source,
+        "invited_by": (offer.invited_by.name
+                       if offer.invited_by_id else None),
+        "offered_at": offer.offered_at.isoformat(),
+        "expires_at": (offer.expires_at.isoformat()
+                       if offer.expires_at else None),
+        "reminders_sent": offer.reminders_sent,
+        "terminal_reason": offer.terminal_reason or None,
+        "responded_at": (offer.responded_at.isoformat()
+                         if offer.responded_at else None),
+    }
+
+
+def _auto_cancel_event(shift):
+    primary = primary_of(shift)
+    if not primary.cancel_reason or not primary.cancelled_at:
+        return None
+    return {
+        "id": f"auto-cancel-{primary.id}",
+        "kind": "auto_cancel",
+        "status": "auto_cancelled",
+        "cancel_reason": primary.cancel_reason,
+        "cancelled_at": primary.cancelled_at.isoformat(),
+        "offered_at": primary.cancelled_at.isoformat(),
+        "shift_id": str(primary.id),
+        "date": primary.date.isoformat(),
+        "shelter_name": primary.shelter.name,
+    }
+
+
 def invite_status_rows(shift):
-    """Per-Signup invite dashboard rows (organizer): every invite
-    for the grouped Signup, newest first, with display status:
-    pending | accepted (+role) | declined | cancelled | expired."""
+    """Invite history for the grouped Signup, chronological
+    (oldest first), ending with the auto-cancel event when the
+    Signup was auto-cancelled. Retained on cancelled Signups."""
     primary = primary_of(shift)
     offers = (ShiftOffer.objects.filter(shift__in=grouped_shifts(primary))
-              .select_related("family", "invited_by")
-              .order_by("-offered_at"))
+              .select_related("family", "invited_by", "shift",
+                              "shift__shelter")
+              .order_by("offered_at", "created_at"))
+    rows = [_invite_row(offer) for offer in offers]
+    event = _auto_cancel_event(primary)
+    if event is not None:
+        rows.append(event)
+    return rows
+
+
+def family_invite_history_rows(family, program=None):
+    """Every invite this family received (organizer view / own
+    family), chronological, with each Signup's auto-cancel event
+    folded in at its date. Same row shape as invite_status_rows."""
+    offers = (ShiftOffer.objects.filter(family=family)
+              .select_related("family", "invited_by", "shift",
+                              "shift__shelter")
+              .order_by("offered_at", "created_at"))
+    if program is not None:
+        offers = offers.filter(shift__shelter__program=program)
     rows = []
+    seen_events = set()
     for offer in offers:
-        if offer.status == ShiftOffer.Status.OFFERED:
-            display = "pending"
-        elif offer.status in (ShiftOffer.Status.ACCEPTED,
-                              ShiftOffer.Status.COMPLETED):
-            display = "accepted"
-        elif offer.status == ShiftOffer.Status.DECLINED:
-            display = "declined"
-        elif offer.status == ShiftOffer.Status.EXPIRED:
-            display = "expired"
-        else:
-            display = "cancelled"
-        rows.append({
-            "id": str(offer.id),
-            "family_id": str(offer.family_id),
-            "family_name": offer.family.name,
-            "status": display,
-            "raw_status": offer.status,
-            "role": offer.accepted_role or offer.role,
-            "invited_role": offer.role,
-            "accepted_role": offer.accepted_role or None,
-            "source": offer.source,
-            "invited_by": (offer.invited_by.name
-                           if offer.invited_by_id else None),
-            "offered_at": offer.offered_at.isoformat(),
-            "expires_at": (offer.expires_at.isoformat()
-                           if offer.expires_at else None),
-            "reminders_sent": offer.reminders_sent,
-            "terminal_reason": offer.terminal_reason or None,
-            "responded_at": (offer.responded_at.isoformat()
-                             if offer.responded_at else None),
-        })
+        rows.append(_invite_row(offer))
+        primary = primary_of(offer.shift)
+        if primary.id not in seen_events:
+            event = _auto_cancel_event(primary)
+            if event is not None:
+                seen_events.add(primary.id)
+                rows.append(event)
+    rows.sort(key=lambda r: r["offered_at"])
     return rows
 
 
@@ -3417,9 +3600,19 @@ def cleanup_legacy_asks(apply=False, today=None):
 
 # --- Signup lifecycle: Pics/details needed -> Ready -> Completed ---
 
+def _join_names(names):
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
 def sunday_post_caption(shift, family_name=""):
-    """Copy-paste FB/IG caption from host-submitted details.
-    Grouped: one post on the primary, every shelter + its meals."""
+    """Auto copy-paste FB/IG caption from host-submitted details.
+    Thanks the host family, contributor families, and the delivery
+    family (each once; a cook+delivery host is thanked once).
+    Grouped: one post on the primary, every shelter + its meals.
+    An organizer-edited caption overrides this everywhere; see
+    thank_you_caption_state."""
     shift = primary_of(shift)
     grouped = grouped_shifts(shift)
     cook = slot_family(shift, "cook")
@@ -3440,6 +3633,23 @@ def sunday_post_caption(shift, family_name=""):
         f"{shift.host_meal or 'a fresh meal'} for {meals} people "
         f"at {places}.",
     ]
+    # Contributors + delivery get their own thanks. Placeholder
+    # family names never reach the public caption.
+    thanked_ids = {cook.id} if cook else set()
+    contributor_names = []
+    for fam in contributor_families(shift):
+        if fam.id in thanked_ids or _is_ph(fam.name):
+            continue
+        thanked_ids.add(fam.id)
+        contributor_names.append(display_name(fam.name))
+    if contributor_names:
+        lines += ["", f"Thank you to {_join_names(contributor_names)} "
+                      "for contributing to the meal."]
+    delivery = slot_family(shift, "delivery")
+    if (delivery is not None and delivery.id not in thanked_ids
+            and not _is_ph(delivery.name)):
+        lines += ["", f"Thank you to {display_name(delivery.name)} "
+                      "for delivering the meals."]
     menu = ", ".join(m.name for m in shift.menu_items.all())
     if menu and not shift.host_meal:
         lines += ["", f"Menu: {menu}"]
@@ -3448,6 +3658,103 @@ def sunday_post_caption(shift, family_name=""):
     lines += ["", "Together We Serve Better.",
               "#Annalakshmi #SewaSeattle #FoodService"]
     return "\n".join(lines)
+
+
+class ThankYouPostConflict(ValueError):
+    """Editor save refused because of the Signup's stage (409):
+    completed/cancelled posts are read-only, and a post cannot be
+    edited before the Signup reaches waiting-for-pics."""
+
+
+def thank_you_caption_state(shift, family_name=""):
+    """Effective caption + editor metadata for one Signup.
+
+    caption: the organizer-edited text when present, else the
+    frozen final text after posting, else the auto caption.
+    auto_caption: always freshly generated (family_name previews a
+    placeholder-name fix in the auto text only; it never clobbers
+    an edited caption). details_changed: host details moved since
+    the edit, so the organizer can choose reset-to-auto instead of
+    the edit silently going stale. Never true after completion:
+    the final text is the record of what was posted."""
+    primary = primary_of(shift)
+    auto = sunday_post_caption(primary, family_name=family_name)
+    stored = (primary.thank_you_caption or "").strip()
+    edited = bool(stored and primary.thank_you_caption_edited_at)
+    editor = primary.thank_you_caption_edited_by
+    return {
+        "caption": stored or auto,
+        "auto_caption": auto,
+        "caption_is_edited": edited,
+        "caption_edited_by": (
+            {"id": str(editor.id),
+             "name": (editor.name or "").strip() or "Organizer"}
+            if edited and editor is not None else None),
+        "caption_edited_at": (
+            primary.thank_you_caption_edited_at.isoformat()
+            if edited else None),
+        "details_changed": bool(
+            edited
+            and primary.lifecycle_stage != Shift.Stage.COMPLETED
+            and (primary.thank_you_caption_auto_snapshot or "") != auto),
+    }
+
+
+def post_photo_payloads(shift, user=None):
+    """Photo objects for the thank-you editor/queue, selected pics
+    first in post order (sort_order 0 = cover), then the rest in
+    upload order. A pic is effectively selected only when it is
+    marked selected AND consent is confirmed right now; a
+    non-consented pic always reads selected=False, sort_order=None.
+    can_delete mirrors DELETE photos/{id}/ (uploader, host family,
+    or organizer of the program)."""
+    from apps.core.permissions import get_user_family, is_coordinator
+    from apps.core.utils import photo_public_url
+
+    primary = primary_of(shift)
+    photos = [ph for ph in primary.photos.all()
+              if ph.image or ph.image_url]
+    selected = sorted(
+        (ph for ph in photos
+         if ph.selected_for_post and ph.consent_confirmed),
+        key=lambda ph: (ph.post_sort_order is None,
+                        ph.post_sort_order or 0,
+                        ph.created_at, str(ph.id)))
+    order = {ph.id: idx for idx, ph in enumerate(selected)}
+    rest = sorted((ph for ph in photos if ph.id not in order),
+                  key=lambda ph: (ph.created_at, str(ph.id)))
+    can_delete_all = False
+    host_family_id = None
+    if user is not None and getattr(user, "is_authenticated", False):
+        can_delete_all = is_coordinator(
+            user, program=primary.shelter.program)
+        fam = get_user_family(user)
+        cook = slot_family(primary, "cook")
+        if fam is not None and cook is not None and fam.id == cook.id:
+            host_family_id = fam.id
+    payloads = []
+    for ph in selected + rest:
+        payloads.append({
+            "id": str(ph.id),
+            "url": photo_public_url(ph),
+            "consent_confirmed": bool(ph.consent_confirmed),
+            "can_delete": bool(
+                can_delete_all or host_family_id is not None
+                or (user is not None
+                    and getattr(user, "is_authenticated", False)
+                    and ph.uploaded_by_id == user.id)),
+            "selected": ph.id in order,
+            "sort_order": order.get(ph.id),
+            "caption": ph.caption or "",
+            "created_at": ph.created_at.isoformat(),
+        })
+    return payloads
+
+
+def selected_photo_urls(payloads):
+    """Legacy URL list: only the postable pics (selected +
+    consented), in post order. Never a non-consented URL."""
+    return [p["url"] for p in payloads if p["selected"] and p["url"]]
 
 
 from apps.core.utils import (  # noqa: E402
@@ -3471,6 +3778,124 @@ def _apply_family_name(shift, family_name):
 def _placeholder_family(shift):
     cook = slot_family(primary_of(shift), "cook")
     return cook is None or is_placeholder_family_name(cook.name)
+
+
+@transaction.atomic
+def update_thank_you_post(shift, actor, caption=_UNSET,
+                          reset_caption=False,
+                          selected_photo_ids=_UNSET, family_name=""):
+    """Organizer editor save (PATCH shifts/<id>/post/): edited
+    caption and/or selected pics in post order, on the primary.
+
+    - caption: stored as the edited caption (edited_by/at stamped,
+      auto snapshot taken for details_changed). reset_caption (or
+      caption=None at the view) clears the edit back to auto.
+    - selected_photo_ids: the full selected set in post order
+      (first = cover; empty list = post with no pics). Every pic
+      must belong to the primary Signup and have consent confirmed
+      right now; anything else is refused whole, nothing saved.
+      Deselected pics stay on the Signup/Feed/history.
+    - family_name: placeholder-name fix, same as host-submit/post.
+      It regenerates the auto caption only; an edited caption is
+      never clobbered (details_changed flags the difference).
+    Completed/cancelled (and not-yet-waiting) Signups raise
+    ThankYouPostConflict; the view maps that to 409. Organizer
+    permission is the view's gate, same as GET post."""
+    import uuid as _uuid
+
+    primary = primary_of(shift)
+    primary = (Shift.objects.select_for_update()
+               .select_related("shelter__program")
+               .get(pk=primary.pk))
+    stage = primary.lifecycle_stage
+    if stage == Shift.Stage.COMPLETED:
+        raise ThankYouPostConflict(
+            "This thank-you post is already completed and cannot "
+            "be edited.")
+    if stage not in (Shift.Stage.WAITING_FOR_PICS,
+                     Shift.Stage.READY_FOR_POST):
+        raise ThankYouPostConflict(
+            "This Signup is not waiting for pics or ready for post, "
+            "so its thank-you post cannot be edited yet.")
+    if reset_caption and caption is not _UNSET:
+        raise ValueError(
+            "Send either caption or reset_caption, not both.")
+    # Placeholder fix first, so the auto snapshot/reset below use
+    # the real family name. Rollback on any later refusal.
+    _apply_family_name(primary, family_name)
+    update_fields = []
+    if reset_caption:
+        primary.thank_you_caption = ""
+        primary.thank_you_caption_edited_by = None
+        primary.thank_you_caption_edited_at = None
+        primary.thank_you_caption_auto_snapshot = ""
+        update_fields += ["thank_you_caption",
+                          "thank_you_caption_edited_by",
+                          "thank_you_caption_edited_at",
+                          "thank_you_caption_auto_snapshot"]
+    elif caption is not _UNSET:
+        if not isinstance(caption, str) or not caption.strip():
+            raise ValueError(
+                "Caption cannot be empty. Use reset_caption to go "
+                "back to the auto caption.")
+        if len(caption.strip()) > 5000:
+            raise ValueError("Caption is too long (5000 characters max).")
+        primary.thank_you_caption = caption.strip()
+        primary.thank_you_caption_edited_by = actor
+        primary.thank_you_caption_edited_at = timezone.now()
+        primary.thank_you_caption_auto_snapshot = sunday_post_caption(
+            primary)
+        update_fields += ["thank_you_caption",
+                          "thank_you_caption_edited_by",
+                          "thank_you_caption_edited_at",
+                          "thank_you_caption_auto_snapshot"]
+    if selected_photo_ids is not _UNSET:
+        if not isinstance(selected_photo_ids, (list, tuple)):
+            raise ValueError(
+                "selected_photo_ids must be a list of photo ids "
+                "in post order.")
+        wanted = []
+        for raw in selected_photo_ids:
+            try:
+                wanted.append(_uuid.UUID(str(raw)))
+            except (TypeError, ValueError, AttributeError):
+                raise ValueError(
+                    "selected_photo_ids must be photo ids.") from None
+        if len(set(wanted)) != len(wanted):
+            raise ValueError(
+                "selected_photo_ids contains a duplicate photo.")
+        photos = list(Photo.objects.select_for_update()
+                      .filter(shift=primary))
+        by_id = {ph.id: ph for ph in photos}
+        for photo_id in wanted:
+            photo = by_id.get(photo_id)
+            if photo is None:
+                raise ValueError(
+                    "Every selected pic must belong to this Signup.")
+            if not photo.consent_confirmed:
+                raise ValueError(
+                    "Only pics with confirmed consent can be "
+                    "selected for the thank-you post.")
+            if not photo.image and not photo.image_url:
+                raise ValueError(
+                    "A selected pic must have an image.")
+        wanted_order = {pid: idx for idx, pid in enumerate(wanted)}
+        for photo in photos:
+            if photo.id in wanted_order:
+                photo.selected_for_post = True
+                photo.post_sort_order = wanted_order[photo.id]
+            else:
+                photo.selected_for_post = False
+                photo.post_sort_order = None
+        if photos:
+            Photo.objects.bulk_update(
+                photos, ["selected_for_post", "post_sort_order"])
+    if update_fields:
+        primary.save(update_fields=update_fields + ["updated_at"])
+    # Fresh photos relation for the payload the view renders.
+    if hasattr(primary, "_prefetched_objects_cache"):
+        primary._prefetched_objects_cache.pop("photos", None)
+    return primary
 
 
 def host_submit_prefill(shift):
@@ -3629,11 +4054,29 @@ def confirm_sunday_posted(shift, actor, family_name=""):
             "'My family'.")
     if shift.lifecycle_stage != Shift.Stage.READY_FOR_POST:
         raise ValueError("This Signup is not ready for post.")
+    # Consent recheck at post time: a pic selected earlier whose
+    # consent was withdrawn must be deselected before completing,
+    # never silently posted.
+    if shift.photos.filter(
+            selected_for_post=True, consent_confirmed=False).filter(
+            Q(image_url__gt="") | (Q(image__isnull=False)
+                                   & ~Q(image=""))).exists():
+        raise ValueError(
+            "A selected pic no longer has confirmed consent. "
+            "Deselect it in the thank-you post editor first.")
+    # Freeze the final caption (edited text when present, else the
+    # auto caption) as the record of what was posted. A typed
+    # family_name only regenerates the auto text; it never
+    # clobbers an edited caption.
+    if not (shift.thank_you_caption or "").strip():
+        shift.thank_you_caption = sunday_post_caption(shift)
+        shift.thank_you_caption_auto_snapshot = shift.thank_you_caption
     shift.posted_at = timezone.now()
     shift.posted_by = actor
     shift.status = Shift.Status.COMPLETED
-    shift.save(update_fields=["posted_at", "posted_by", "status",
-                              "updated_at"])
+    shift.save(update_fields=[
+        "thank_you_caption", "thank_you_caption_auto_snapshot",
+        "posted_at", "posted_by", "status", "updated_at"])
     _propagate_status(shift)
     for fam in team_families(shift):
         if _actor_family_id(actor) == fam.id:
@@ -4176,13 +4619,145 @@ def remind_waiting_offers(today=None, now=None):
     return sent
 
 
+
+def auto_cancel_past_unfilled(today=None, dry_run=False):
+    """Grace week, then cancel: past Signups (date+7 reached) with
+    host or delivery still open are cancelled as a group with
+    reason no_host_found / no_delivery_found. Pending invites
+    expire silently (no family spam), accepted offers / party /
+    delivery run / replacements cancel, no service credit, and
+    organizers get ONE batched inbox summary per program.
+    Recorded service / waiting / ready / completed never
+    auto-cancels: those are flagged to organizers instead.
+    Returns {cancelled: [ids], flagged: [ids]}."""
+    today = today or timezone.localdate()
+    cutoff = today - timedelta(days=AUTO_CANCEL_GRACE_DAYS)
+    candidates = (Shift.objects.filter(
+        primary_shift__isnull=True, date__lte=cutoff,
+        status__in=[Shift.Status.OPEN, Shift.Status.OFFERED,
+                    Shift.Status.ASSIGNED])
+        .select_related("shelter", "shelter__program")
+        .order_by("date", "shelter__name"))
+    cancelled, flagged = [], []
+    by_program = {}
+    flagged_by_program = {}
+    for shift in candidates:
+        info = past_unfilled_info(shift, today=today)
+        if info is None:
+            continue
+        if info["recorded_service"]:
+            flagged.append(str(shift.id))
+            flagged_by_program.setdefault(
+                shift.shelter.program_id, []).append(shift)
+            continue
+        if dry_run:
+            cancelled.append(str(shift.id))
+            continue
+        with transaction.atomic():
+            primary = Shift.objects.select_for_update().get(pk=shift.pk)
+            # Re-check under lock: a late record/assign beats cancel.
+            info = past_unfilled_info(primary, today=today)
+            if info is None or info["recorded_service"]:
+                if info is not None:
+                    flagged.append(str(primary.id))
+                continue
+            grouped = grouped_shifts(primary)
+            now = timezone.now()
+            ShiftOffer.objects.filter(
+                shift__in=grouped,
+                status=ShiftOffer.Status.OFFERED).update(
+                status=ShiftOffer.Status.EXPIRED,
+                terminal_reason=ShiftOffer.TerminalReason.EXPIRED,
+                responded_at=now, updated_at=now)
+            ShiftOffer.objects.filter(
+                shift__in=grouped,
+                status=ShiftOffer.Status.ACCEPTED).update(
+                status=ShiftOffer.Status.CANCELLED,
+                terminal_reason=ShiftOffer.TerminalReason.CANCELLED,
+                responded_at=now, updated_at=now)
+            ReplacementRequest.objects.filter(
+                shift__in=grouped,
+                status__in=[ReplacementRequest.Status.OPEN,
+                            ReplacementRequest.Status.CLAIMED]).update(
+                status=ReplacementRequest.Status.CANCELLED,
+                updated_at=now)
+            for grouped_shift in grouped:
+                grouped_shift.applications.filter(
+                    status="pending").update(
+                    status="rejected",
+                    rejection_reason="Signup auto-cancelled: "
+                    "no host/delivery found.")
+            _cancel_party_and_run(primary)
+            for grouped_shift in grouped:
+                grouped_shift.status = Shift.Status.CANCELLED
+                grouped_shift.cancel_reason = info["cancel_reason"]
+                grouped_shift.cancelled_at = now
+                _append_note(
+                    grouped_shift, "auto_cancel",
+                    f"No {info['missing_roles'][0]} found within "
+                    f"{AUTO_CANCEL_GRACE_DAYS} days; auto-cancelled.",
+                    None)
+                grouped_shift.save(update_fields=[
+                    "status", "cancel_reason", "cancelled_at",
+                    "notes", "updated_at"])
+            cancelled.append(str(primary.id))
+            by_program.setdefault(
+                primary.shelter.program_id, []).append(primary)
+    if not dry_run:
+        for shifts in by_program.values():
+            program = shifts[0].shelter.program
+            lines = ", ".join(
+                f"{s.shelter.name} {s.date:%b %d} "
+                f"({s.cancel_reason.replace('_', ' ')})"
+                for s in shifts)
+            try:
+                notify_organizers(
+                    program,
+                    f"Auto-cancelled {len(shifts)} past "
+                    f"{'Signup' if len(shifts) == 1 else 'Signups'} "
+                    f"with no host/delivery found after "
+                    f"{AUTO_CANCEL_GRACE_DAYS} days: {lines}. "
+                    "Invite history is kept on each Signup.",
+                    shelters=[s.shelter for s in shifts],
+                    reference_type="shift",
+                    reference_id=shifts[0].id,
+                    dedupe_prefix=(
+                        "auto_cancel_summary:"
+                        + ",".join(sorted(str(s.id) for s in shifts))),
+                    shift=shifts[0])
+            except Exception:
+                logger.exception("auto-cancel summary failed")
+        for shifts in flagged_by_program.values():
+            program = shifts[0].shelter.program
+            lines = ", ".join(
+                f"{s.shelter.name} {s.date:%b %d}" for s in shifts)
+            try:
+                notify_organizers(
+                    program,
+                    "Past Signups with service recorded but a job "
+                    f"still open need organizer review (not "
+                    f"auto-cancelled): {lines}.",
+                    shelters=[s.shelter for s in shifts],
+                    reference_type="shift",
+                    reference_id=shifts[0].id,
+                    dedupe_prefix=(
+                        "auto_cancel_flagged:"
+                        + ",".join(sorted(str(s.id) for s in shifts))),
+                    shift=shifts[0])
+            except Exception:
+                logger.exception("auto-cancel flag failed")
+    return {"cancelled": cancelled, "flagged": flagged}
+
 def run_daily_auto_scheduling(today=None, dry_run=False):
     """One daily cron pass, shelter-driven (Phase 2).
 
-    1. Expire day-3 invites (+ organizer notify).
-    2. Send day-1/day-2 reminders.
-    3. For every future no-host Signup in a program whose kill
-       switch is on, top pending invites up to 3 from auto-ON
+    1. Auto-cancel past unfilled Signups at date+7 (grace week;
+       recorded service is flagged, never cancelled).
+    2. Expire day-3 invites (+ organizer notify).
+    3. Send day-1/day-2 reminders.
+    4. For every future Signup with host or delivery open in a
+       program whose kill switch is on, top pending invites up
+       to 3 (Any / Host-intent / Delivery-intent) from auto-ON
        families sorted by days since last Signup (never first),
        one pending auto invite per family, never re-inviting a
        family to a Signup it declined/skipped/expired on.
@@ -4190,12 +4765,16 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
     """
     today = today or timezone.localdate()
     report = {"expired": 0, "reminded": 0, "scanned": 0,
-              "offered": 0, "skipped": {}, "dry_run": dry_run}
+              "offered": 0, "skipped": {}, "dry_run": dry_run,
+              "auto_cancelled": 0, "auto_cancel_flagged": 0}
 
     def skip(reason, count=1):
         report["skipped"][reason] = \
             report["skipped"].get(reason, 0) + count
 
+    auto = auto_cancel_past_unfilled(today=today, dry_run=dry_run)
+    report["auto_cancelled"] = len(auto["cancelled"])
+    report["auto_cancel_flagged"] = len(auto["flagged"])
     if not dry_run:
         report["expired"] = expire_stale_offers(today=today)
         report["reminded"] = remind_waiting_offers(today=today)
@@ -4204,14 +4783,15 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
 
     signups = (Shift.objects.filter(
         primary_shift__isnull=True, date__gte=today,
-        status__in=[Shift.Status.OPEN, Shift.Status.OFFERED],
+        status__in=[Shift.Status.OPEN, Shift.Status.OFFERED,
+                    Shift.Status.ASSIGNED],
         shelter__is_active=True,
         shelter__program__auto_scheduling_enabled=True,
         shelter__program__is_active=True)
         .select_related("shelter", "shelter__program")
         .order_by("date", "shelter__name"))
     for shift in signups:
-        if slot_family(shift, "cook") is not None:
+        if auto_invite_intent(shift)[0] is None:
             continue
         if pending_invite_count(shift) >= AUTO_PENDING_TARGET:
             continue

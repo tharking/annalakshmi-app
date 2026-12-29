@@ -46,6 +46,7 @@ import { api } from '../api/client';
 import { HealthUsageScreen } from '../screens/HealthUsageScreen';
 import { SewaFeedDetailScreen } from '../screens/SewaFeedScreens';
 import { ShelterIssuesScreen } from '../screens/ShelterIssuesScreen';
+import { ThankYouPostEditorScreen } from '../screens/ThankYouPostScreens';
 import {
   FamilyDetailScreen, FamilySectionScreen,
   ShelterDetailScreen, ShelterSectionScreen,
@@ -122,6 +123,7 @@ const linking: LinkingOptions<ParamListBase> = {
       InviteLanding: 'invite/:token',
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
       SignupDetail: 'signup-detail/:shiftId/:section?',
+      ThankYouPostEditor: 'thank-you-post/:shiftId',
       // Detail landings. Family invite above wins first, so
       // invite/family/<token> never reads as family/<id>.
       FamilyDetail: 'family/:familyId/:section?',
@@ -616,6 +618,7 @@ export function RootNavigator() {
           <MainStack.Screen name="HistoryImport" component={HistoryImportScreen} options={{ title: 'Import past meals' }} />
           <MainStack.Screen name="ShelterManage" component={ShelterManageScreen} options={{ title: 'Manage shelter' }} />
           <MainStack.Screen name="ShiftManage" component={ShiftManageScreen} options={{ title: 'Invite / assign' }} />
+          <MainStack.Screen name="ThankYouPostEditor" component={ThankYouPostEditorScreen} options={{ title: 'Edit thank-you post' }} />
           <MainStack.Screen name="RecognitionQueue" component={RecognitionQueueScreen} options={{ title: 'Thank-you posts' }} />
           <MainStack.Screen name="ProgramSettings" component={ProgramSettingsScreen} options={{ title: 'Program settings' }} />
           <MainStack.Screen name="ChannelSettings" component={ChannelSettingsScreen} options={{ title: 'WhatsApp / Facebook / Instagram' }} />

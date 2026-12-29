@@ -75,3 +75,21 @@ class ReleaseTrackTests(TestCase):
         self.assertTrue(data["beta_invite_only"])
         self.assertEqual(data["min_supported_app_version"], "0.2.0")
         self.assertFalse(data["feature_flags"]["profile_picture"])
+        self.assertTrue(data["force_update_enabled"])
+        self.assertEqual(data["min_android_version_code"], 5)
+        self.assertEqual(data["min_ios_build_number"], 9)
+        self.assertEqual(data["latest_android_version_code"], 5)
+        self.assertEqual(data["latest_ios_build_number"], 9)
+        self.assertEqual(data["force_update_after"], "2027-01-04")
+        self.assertIn("play.google.com", data["android_update_url"])
+        self.assertIn("itms-beta://", data["ios_update_url"])
+
+    @override_settings(FORCE_UPDATE_ENABLED=False,
+                       MIN_ANDROID_VERSION_CODE=7,
+                       FORCE_UPDATE_AFTER="2027-02-01")
+    def test_app_config_force_update_kill_switch(self):
+        resp = self.client.get("/api/v1/app-config/", secure=True)
+        data = resp.json()
+        self.assertFalse(data["force_update_enabled"])
+        self.assertEqual(data["min_android_version_code"], 7)
+        self.assertEqual(data["force_update_after"], "2027-02-01")

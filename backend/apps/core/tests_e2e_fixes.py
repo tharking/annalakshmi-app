@@ -48,13 +48,14 @@ class E2EFixesTests(AnnalakshmiAPITestCase):
             f"/api/v1/shifts/{self.past.id}/applications/",
             {"role": "cook_delivery"}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
-        # Organizer cannot assign/confirm a past Sunday either.
+        # Grace week: organizer can still assign a past unfilled
+        # Signup (late record beats auto-cancel at date+7).
         auth(self.client, self.organizer)
         resp = self.client.post(
             f"/api/v1/shifts/{self.past.id}/assign/",
             {"family_id": str(self.host.id), "role": "cook_delivery"},
             format="json")
-        self.assertEqual(resp.status_code, 409, resp.data)
+        self.assertEqual(resp.status_code, 200, resp.data)
         # Hostless future Sunday: no choose-menu before a host exists.
         dal = MenuItem.objects.create(name="Fix Dal")
         resp = self.client.post(
@@ -87,7 +88,11 @@ class E2EFixesTests(AnnalakshmiAPITestCase):
         self.assertNotIn(str(self.past.id), ids)  # past unassigned
         self.assertEqual(ids[0], str(ready.id))  # ready first
         self.assertIn(str(self.future.id), ids)
-        # Default list also drops past unassigned noise.
+        # Default list: past unfilled in grace is organizer-only.
+        resp = self.client.get("/api/v1/shifts/")
+        self.assertIn(str(self.past.id),
+                      [str(r["id"]) for r in resp.data])
+        auth(self.client, self.host_user)
         resp = self.client.get("/api/v1/shifts/")
         self.assertNotIn(str(self.past.id),
                          [str(r["id"]) for r in resp.data])

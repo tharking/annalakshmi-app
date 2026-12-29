@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { displayName, isUnnamed } from '../utils/displayName';
-import { Image, Modal, Pressable, Share, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api, ApiError } from '../api/client';
@@ -16,6 +16,8 @@ import {
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
+import { InviteHistory } from '../components/InviteHistory';
+import { ThankYouPostEditor } from '../components/ThankYouPostEditor';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -593,7 +595,6 @@ export function ShiftManageScreen(
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [lookup, setLookup] = useState('');
   const [showAllSuggestions, setShowAllSuggestions] = useState(false);
-  const [pendingOpen, setPendingOpen] = useState(false);
   const [contributorsOpen, setContributorsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [exceptionsOpen, setExceptionsOpen] = useState(false);
@@ -839,7 +840,12 @@ export function ShiftManageScreen(
       : selected.size !== 1
         ? `Pick 1 family to assign as ${roleLabel}`
         : undefined;
-  const canAssign = future && selected.size > 0 && !assignHint && !busy;
+  const graceAssign = Boolean(!future && s.past_unfilled
+    && !s.past_unfilled.recorded_service
+    && s.past_unfilled.auto_cancel_date
+    && s.past_unfilled.auto_cancel_date >= localTodayISO());
+  const canAssign = (future || graceAssign)
+    && selected.size > 0 && !assignHint && !busy;
 
   const assignSelected = async () => {
     if (!canAssign) return;
@@ -1018,7 +1024,14 @@ export function ShiftManageScreen(
       </Pressable>);
   };
 
-  const showNextAuto = role === 'cook' || role === 'any';
+  const openIntent = inviteData?.open_role_intent
+    ?? (hostOpen && deliveryOpen ? 'any'
+      : deliveryOpen ? 'delivery' : hostOpen ? 'host' : null);
+  const showNextAuto = openIntent === 'any'
+    ? role === 'cook' || role === 'any' || role === 'delivery'
+    : openIntent === 'host' ? role === 'cook' || role === 'any'
+      : openIntent === 'delivery' ? role === 'delivery'
+        : false;
   const nextAuto = showNextAuto
     ? (inviteData?.next_auto_candidates ?? []) : [];
   const nextAutoIds = new Set(nextAuto.map((r) => String(r.family_id)));
@@ -1077,13 +1090,14 @@ export function ShiftManageScreen(
   );
 
   return (
-    <Screen footer={future ? (
+    <Screen footer={future || graceAssign ? (
       <View style={{ gap: spacing.xs }}>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <View style={{ flex: 1 }}>
             <Button
               title={selected.size ? `Invite ${selected.size}` : 'Invite'}
-              disabled={!selected.size || busy} loading={busy}
+              disabled={!future || !selected.size || busy}
+              loading={busy}
               onPress={() => void sendInvites()} />
           </View>
           <View style={{ flex: 1 }}>
@@ -1095,8 +1109,11 @@ export function ShiftManageScreen(
         <Text style={typography.small}>
           {selected.size && assignHint
             ? assignHint
-            : 'Invite: family confirms. Assign: confirmed now, '
-              + 'family notified.'}
+            : graceAssign
+              ? 'Grace week: assign the family who served. '
+                + 'Invites are closed for a past Signup.'
+              : 'Invite: family confirms. Assign: confirmed now, '
+                + 'family notified.'}
         </Text>
       </View>
     ) : undefined}>
@@ -1236,79 +1253,41 @@ export function ShiftManageScreen(
       {invites.loading && !inviteData ? <Loading />
         : invites.error && !inviteData ? (
           <ErrorState message={invites.error} onRetry={invites.reload} />
-        ) : pending.length || declined.length ? (
-          <View style={{ gap: spacing.sm }}>
-            <Pressable onPress={() => setPendingOpen(!pendingOpen)}
-              accessibilityRole="button"
-              accessibilityLabel={[
-                pending.length ? `${pending.length} pending` : '',
-                declined.length
-                  ? `${declined.length} declined/expired` : '',
-              ].filter(Boolean).join(', ')
-                + '. Tap to see families.'}
-              accessibilityState={{ expanded: pendingOpen }}
-              style={{ paddingVertical: spacing.xs }}>
-              <Text style={typography.body}>
-                {[
-                  pending.length ? `${pending.length} pending` : '',
-                  declined.length
-                    ? `${declined.length} declined/expired` : '',
-                ].filter(Boolean).join(' · ')}
-                {pendingOpen ? ' ⌄' : ' ›'}
-              </Text>
-            </Pressable>
-            {pendingOpen ? (<>
-              {[...pending, ...declined].map((row) => (
-                <View key={String(row.id)}
-                  style={{ flexDirection: 'row',
-                    alignItems: 'center', gap: spacing.sm,
-                    paddingLeft: spacing.sm }}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <FamilyLink familyId={row.family_id}
-                      name={displayName(row.family_name, 'A family')}
-                      avatarUrl={poolById.get(String(row.family_id))
-                        ?.avatarUrl} size={32} />
-                    <Text style={typography.body}>
-                      {inviteStatusLabel(row)}
-                      {' · '}{inviteRoleLabel(
-                        row.invited_role ?? row.role)}
-                      {' · '}{inviteSourceLabel(row.source)}
-                    </Text>
-                    {row.status === 'pending' && row.expires_at ? (
-                      <Text style={typography.small}>
-                        Expires {formatDate(row.expires_at.slice(0, 10))}
-                        {row.reminders_sent
-                          ? ` · ${row.reminders_sent} reminder(s) sent`
-                          : ''}
-                      </Text>
-                    ) : null}
-                    {row.status === 'pending' && future ? (
-                      <TextLink title="Withdraw invite"
-                        disabled={busy}
-                        onPress={() => void withdraw(row)} />
-                    ) : null}
-                  </View>
-                </View>))}
-              {future && pending.length ? (
-                <Button
-                  title={`Remind all pending (${pending.length})`}
-                  variant="secondary" disabled={busy} loading={busy}
-                  onPress={() => void remindAll()} />
-              ) : null}
-            </>) : null}
-          </View>
-        ) : null}
-
-      {!future ? (
+        ) : rows.length ? (<>
+          <InviteHistory
+            rows={inviteData?.invite_history ?? rows}
+            busy={busy}
+            onWithdraw={future
+              ? (row) => void withdraw(row) : undefined} />
+          {future && pending.length ? (
+            <Button
+              title={`Remind all pending (${pending.length})`}
+              variant="secondary" disabled={busy} loading={busy}
+              onPress={() => void remindAll()} />
+          ) : null}
+        </>) : null}
+      {!future && !graceAssign ? (
         <Card><Text style={typography.body}>
-          This Signup has passed, so families can no longer be
-          invited or assigned. Waiting-for-pics and ready-for-post
-          steps still work from Signups / Thank-you posts.
+          {s.lifecycle_stage === 'cancelled'
+            ? `Cancelled${s.cancel_reason_label
+              ? ` · ${s.cancel_reason_label}` : ''}. `
+              + 'Invite history is kept above.'
+            : 'This Signup has passed, so families can no longer '
+              + 'be invited or assigned. Waiting-for-pics and '
+              + 'ready-for-post steps still work from Signups / '
+              + 'Thank-you posts.'}
         </Text></Card>
       ) : (<>
-        <Button title="Share invitation link" variant="secondary"
-          disabled={sharing} loading={sharing}
-          onPress={() => void shareLink()} />
+        {future ? (
+          <Button title="Share invitation link" variant="secondary"
+            disabled={sharing} loading={sharing}
+            onPress={() => void shareLink()} />
+        ) : (
+          <Card><Text style={typography.body}>
+            {s.past_unfilled?.label}. Assign the family who
+            served, or record service from the Signup page.
+          </Text></Card>
+        )}
 
         <View style={{ gap: spacing.sm }}>
           <Text style={typography.sectionLabel}>Role</Text>
@@ -1776,27 +1755,7 @@ export function RecognitionQueueScreen(
   const readyItems = queueItems.filter((i) => i.stage === 'ready_for_post');
   const waitingItems = queueItems.filter(
     (i) => i.stage === 'waiting_for_pics');
-  const [readyBusy, setReadyBusy] = useState<string | undefined>();
   const [readyNotice, setReadyNotice] = useState<string | undefined>();
-  const [readyNames, setReadyNames] = useState<Record<string, string>>({});
-  const [readyError, setReadyError] = useState<string | undefined>();
-  const [captions, setCaptions] = useState<Record<string, string>>({});
-  const [zoomPhoto, setZoomPhoto] = useState<string | undefined>();
-  // Prefill the host name from the queue item when it is a real
-  // name; only placeholder names need typing.
-  React.useEffect(() => {
-    setReadyNames((current) => {
-      const next = { ...current };
-      for (const item of readyItems) {
-        if (next[item.shift_id] === undefined && item.family_name
-          && !item.needs_family_name) {
-          next[item.shift_id] = item.family_name;
-        }
-      }
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readyItems.map((i) => i.shift_id).join('|')]);
 
   const posts = queue.data ?? [];
   const draftPosts = posts.filter(
@@ -1829,6 +1788,11 @@ export function RecognitionQueueScreen(
   const loading = queue.loading || home.loading;
   const error = queue.error ?? home.error;
 
+  // Ready card = the one thank-you editor (same component as
+  // Signup detail > Thank-you post): select/order/delete pics,
+  // stored message, share caption + pics, mark completed. The
+  // editor fetches shifts/<id>/post/ itself, so consent and
+  // selection never ride on the queue payload.
   const readyCard = (item: HomeLifecycleItem) => (
     <Card key={item.shift_id}>
       <Text style={typography.heading}>
@@ -1845,64 +1809,11 @@ export function RecognitionQueueScreen(
         {picsSharedLine(item.consented_photo_count)
           ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
       </Text>
-      <Text style={typography.small}>
-        {item.photos.length} photo{item.photos.length === 1 ? '' : 's'}.
-        Tap a photo to see it bigger.
-      </Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {item.photos.map((uri) => (
-          <Pressable key={uri} onPress={() => setZoomPhoto(uri)}>
-            <Image source={{ uri }}
-              style={{ width: 96, height: 96, borderRadius: 12 }}
-              accessibilityLabel="Service photo, tap to zoom" />
-          </Pressable>
-        ))}
-      </View>
-      {item.needs_family_name ? (<>
-        <Notice message="Host family name is still a placeholder. Add the real name before posting." tone="error" />
-        <TextField required label="Host family name"
-          value={readyNames[item.shift_id] ?? ''}
-          onChangeText={(v) => {
-            setReadyNames((m) => ({ ...m, [item.shift_id]: v }));
-            if (v.trim()) {
-              void api.sundayPost(item.shift_id, v.trim())
-                .then((r) => setCaptions(
-                  (m) => ({ ...m, [item.shift_id]: r.caption })))
-                .catch(() => undefined);
-            }
-          }}
-          placeholder="e.g. Sharma family" />
-      </>) : null}
-      <Text selectable style={typography.body}>
-        {captions[item.shift_id] ?? item.caption ?? ''}
-      </Text>
-      <TextLink title="Copy / share caption first"
-        onPress={() => void Share.share({
-          message: captions[item.shift_id] ?? item.caption ?? '' })} />
-      {item.needs_family_name && !(readyNames[item.shift_id] ?? '').trim()
-        ? <Text style={typography.small}>
-            Add the real host family name above before marking posted.
-          </Text> : null}
-      <Button title="Posted — mark completed"
-        loading={readyBusy === item.shift_id}
-        disabled={item.needs_family_name
-          && !(readyNames[item.shift_id] ?? '').trim()}
-        onPress={() => void (async () => {
-          const ok = await confirmAction(
-            'Mark this Signup as posted?',
-            'Only do this after the thank-you post is actually posted. It moves to completed.',
-            'Yes, posted');
-          if (!ok) return;
-          setReadyBusy(item.shift_id);
-          setReadyError(undefined); setReadyNotice(undefined);
-          try {
-            await api.confirmSignupPosted(item.shift_id, readyNames[item.shift_id]);
-            setReadyNotice('Marked completed. Thank you!');
-            await home.reload();
-          } catch (e) {
-            setReadyError(errText(e, 'Could not mark posted.'));
-          } finally { setReadyBusy(undefined); }
-        })()} />
+      <ThankYouPostEditor key={item.shift_id} shiftId={item.shift_id}
+        onCompleted={async () => {
+          setReadyNotice('Marked completed. Thank you!');
+          await home.reload();
+        }} />
     </Card>
   );
 
@@ -1934,25 +1845,6 @@ export function RecognitionQueueScreen(
         ['approve', `Approve (${counts.approve + counts.approved + counts.other})`],
       ]} />
       {readyNotice ? <Notice message={readyNotice} tone="success" /> : null}
-      {readyError ? <Notice message={readyError} tone="error" /> : null}
-      <Modal visible={Boolean(zoomPhoto)} transparent
-        onRequestClose={() => setZoomPhoto(undefined)}>
-        <Pressable accessibilityRole="button"
-          accessibilityLabel="Close enlarged photo"
-          accessibilityViewIsModal
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
-          alignItems: 'center', justifyContent: 'center', padding: 16 }}
-          onPress={() => setZoomPhoto(undefined)}>
-          {zoomPhoto ? (
-            <Image source={{ uri: zoomPhoto }}
-              style={{ width: '100%', height: '80%' }}
-              resizeMode="contain" accessibilityLabel="Service photo enlarged" />
-          ) : null}
-          <Text style={{ color: '#fff', marginTop: 12 }}>
-            Tap anywhere to close
-          </Text>
-        </Pressable>
-      </Modal>
       {loading ? <Loading />
         : error ? <ErrorState message={error}
             onRetry={() => { void queue.reload(); void home.reload(); }} />

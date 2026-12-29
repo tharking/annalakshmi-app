@@ -42,7 +42,8 @@ import {
 } from './OnboardingWizardScreens';
 import { FamilyAvatar, ProfilePictureCard } from '../components/ProfilePicture';
 import {
-  APP_VERSION, RELEASE_TRACK, checkForOtaUpdate, restartForUpdate,
+  APP_VERSION, NATIVE_BUILD, RELEASE_TRACK, checkForOtaUpdate,
+  restartForUpdate,
 } from '../utils/release';
 import { TRACK_LABEL } from '../utils/releaseLogic';
 
@@ -376,6 +377,12 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
               'Marked delivered. Thank you for serving.')} />
         </View>
       </View>);
+  } else if (canManage && s.past_unfilled
+    && !s.past_unfilled.recorded_service) {
+    primary = <Button loading={busy}
+      title="Record service / assign"
+      onPress={() => navigation.navigate('SignupDetail',
+        { shiftId: s.id })} />;
   } else if (canManage && !isPast && stage !== 'completed'
     && stage !== 'cancelled'
     && (!s.cook_family || !s.delivery_family)) {
@@ -398,7 +405,17 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
 
   // Designer-mock ranking: status pill and accent bar lead the card,
   // date is the eyebrow, cooking/delivering are tinted role tiles.
-  const statusText = !isPast
+  const statusText = canManage && s.past_unfilled
+    ? s.past_unfilled.label
+    : stage === 'cancelled' && s.cancel_reason_label
+      ? `Cancelled · ${s.cancel_reason_label}`
+      : isPast && (!s.cook_family || !s.delivery_family)
+        && stage !== 'completed' && stage !== 'cancelled'
+        && stage !== 'ready_for_post'
+        ? `Past · no ${!s.cook_family && !s.delivery_family
+          ? 'host/delivery' : !s.cook_family ? 'host'
+          : 'delivery'} found`
+        : !isPast
     && ['open', 'unassigned', 'assigned', 'confirmed'].includes(stage)
     ? s.cook_family && !s.delivery_family
       ? 'Driver needed'
@@ -466,7 +483,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       <RoleTiles
         cook={{
           label: 'Host', familyId: s.cook_family?.id,
-          emptyLabel: 'Needs host',
+          emptyLabel: isPast ? 'No host found' : 'Needs host',
           name: s.cook_family
             ? displayName(s.cook_family.name, 'host family') : undefined,
           avatar: !s.cook_family ? (
@@ -481,7 +498,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         }}
         delivery={{
           label: 'Delivery', familyId: s.delivery_family?.id,
-          emptyLabel: 'Needs delivery',
+          emptyLabel: isPast ? 'No delivery found' : 'Needs delivery',
           name: s.delivery_family
             ? displayName(s.delivery_family.name, 'delivery family')
             : undefined,
@@ -833,8 +850,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ) : null}
           {readyManage ? (
             <Text style={typography.small}>
-              Caption and pics are in Thank-you posts, one place to
-              copy, post and mark completed.
+              Select pics and edit the message in the thank-you
+              post, then share and mark completed.
             </Text>
           ) : null}
         </View>
@@ -1296,6 +1313,16 @@ export function ShiftsScreen({ route }: {
     || (s.linked_shifts ?? []).some((g) => String(g.shelter_id) === id)
     || String(extrasFor(s).replacement?.shelter?.id ?? '') === id);
   const matches = (s: Shift) => {
+    // Past unfilled: organizer-only grace week; volunteers stop
+    // seeing needing-help. Past cancelled: Past filter (or the
+    // exact target) only, shown as Cancelled with its reason.
+    const past = String(s.date) < today;
+    if (past && stage(s) === 'cancelled'
+      && !whenSel.includes('past') && !isTarget(s)) return false;
+    if (past && (!s.cook_family || !s.delivery_family)
+      && stage(s) !== 'completed' && stage(s) !== 'cancelled'
+      && stage(s) !== 'ready_for_post'
+      && !canManage(s.shelter?.id) && !isTarget(s)) return false;
     const sections: boolean[] = [];
     if (needsSel.length) {
       sections.push(needsSel.some((k) => needsPred(s, k)));
@@ -2068,8 +2095,9 @@ function ReleaseCard() {
   return (
     <Card>
       <ListRow icon="information-circle" title="App version"
-        subtitle={`Version ${APP_VERSION} · `
-          + `${TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK}. `
+        subtitle={`Version ${APP_VERSION}`
+          + (NATIVE_BUILD !== null ? ` (build ${NATIVE_BUILD})` : '')
+          + ` · ${TRACK_LABEL[RELEASE_TRACK] ?? RELEASE_TRACK}. `
           + 'Most updates arrive automatically.'}
         onPress={() => void (async () => {
           setBusy(true); setMessage(undefined);

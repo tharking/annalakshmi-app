@@ -10,6 +10,7 @@ import {
 } from '../components/ui';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
+import { InviteHistory } from '../components/InviteHistory';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -58,7 +59,7 @@ function useShift(shiftId: Id) {
   return shift;
 }
 
-function Header({ s }: { s: Shift }) {
+function Header({ s, canManage = false }: { s: Shift; canManage?: boolean }) {
   const linked = s.linked_shifts ?? s.group?.linked_shifts ?? [];
   const names = [s.shelter?.name ?? s.shelter_name ?? 'Signup',
     ...linked.map((g) => g.name)];
@@ -79,13 +80,25 @@ function Header({ s }: { s: Shift }) {
           subtitle={`${g.meals_needed} meals`} />
       )) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label={stageLabel(s)} />
+        <Chip label={canManage && s.past_unfilled
+          ? s.past_unfilled.label
+          : s.lifecycle_stage === 'cancelled' && s.cancel_reason_label
+            ? `Cancelled · ${s.cancel_reason_label}`
+            : String(s.date) < localTodayISO()
+              && (!s.cook_family || !s.delivery_family)
+              && s.lifecycle_stage !== 'completed'
+              && s.lifecycle_stage !== 'cancelled'
+              && s.lifecycle_stage !== 'ready_for_post'
+              ? `Past · no ${!s.cook_family && !s.delivery_family
+                ? 'host/delivery' : !s.cook_family ? 'host'
+                : 'delivery'} found`
+              : stageLabel(s)} />
         {s.is_team_member ? <Chip label="Your family is on this Signup" /> : null}
       </View>
       <RoleTiles
         cook={{
           label: 'Host', familyId: s.cook_family?.id,
-          emptyLabel: 'Needs host',
+          emptyLabel: String(s.date) < localTodayISO() ? 'No host found' : 'Needs host',
           name: s.cook_family
             ? displayName(s.cook_family.name, 'host family') : undefined,
           avatar: s.cook_family ? (
@@ -96,7 +109,7 @@ function Header({ s }: { s: Shift }) {
         }}
         delivery={{
           label: 'Delivery', familyId: s.delivery_family?.id,
-          emptyLabel: 'Needs delivery',
+          emptyLabel: String(s.date) < localTodayISO() ? 'No delivery found' : 'Needs delivery',
           name: s.delivery_family
             ? displayName(s.delivery_family.name, 'delivery family')
             : undefined,
@@ -196,10 +209,10 @@ export function SignupDetailScreen({ route }: {
       });
     } else if (target === 'post') {
       if (canManage) {
-        navigation.navigate('RecognitionQueue', {
-          shiftId: id,
-          tab: stage === 'waiting_for_pics' ? 'waiting' : 'ready',
-        });
+        // The one editor, same as the queue Ready card. Waiting
+        // Signups can prepare the draft there; share / mark
+        // completed open once ready. Completed opens read-only.
+        navigation.navigate('ThankYouPostEditor', { shiftId: id });
       } else {
         navigation.navigate('PhotoUpload', {
           shiftId: id,
@@ -272,20 +285,40 @@ export function SignupDetailScreen({ route }: {
   return (
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
-      <Header s={s} />
+      <Header s={s} canManage={canManage} />
       {shareNote ? <Notice message={shareNote} /> : null}
       {next ? (
         <Button title={next.title}
           onPress={() => openSection(next!.section, s)} />
       ) : null}
+      {canManage && s.past_unfilled ? (
+        <Card>
+          <Text style={typography.heading}>
+            {s.past_unfilled.label}
+          </Text>
+          <Text style={typography.small}>
+            {s.past_unfilled.recorded_service
+              ? 'Service is recorded, so this will not auto-cancel. '
+                + 'Please review and finish recording it.'
+              : 'Record the service or assign the family who '
+                + 'served before it auto-cancels.'}
+          </Text>
+          <Button title="Record service"
+            onPress={() => openSection('photos', s)} />
+          {!s.past_unfilled.recorded_service ? (
+            <Button title="Assign" variant="secondary"
+              onPress={() => openSection('invites', s)} />
+          ) : null}
+        </Card>
+      ) : null}
       <ListRow icon="people" title="People & roles"
         subtitle={[
           s.cook_family
             ? `Host ${displayName(s.cook_family.name, 'host family')}`
-            : 'Needs host',
+            : isPast ? 'No host found' : 'Needs host',
           s.delivery_family
             ? `Delivery ${displayName(s.delivery_family.name, 'delivery family')}`
-            : 'Needs delivery',
+            : isPast ? 'No delivery found' : 'Needs delivery',
           peopleCount ? `${peopleCount} contributing` : null,
         ].filter(Boolean).join(' · ')}
         onPress={() => openSection('people', s)} />
@@ -314,7 +347,7 @@ export function SignupDetailScreen({ route }: {
       <ListRow icon="car" title="Delivery"
         subtitle={s.delivery_family
           ? `${displayName(s.delivery_family.name, 'delivery family')} delivers`
-          : 'Needs delivery'}
+          : isPast ? 'No delivery found' : 'Needs delivery'}
         onPress={() => openSection('delivery', s)} />
       <ListRow icon="camera" title="Photos"
         subtitle={(s.consented_photo_count ?? s.photo_count)
@@ -324,11 +357,15 @@ export function SignupDetailScreen({ route }: {
       {canManage ? (
         <ListRow icon="megaphone" title="Thank-you post"
           subtitle={stage === 'ready_for_post'
-            ? 'Ready to post'
+            ? 'Ready to post — select pics, edit message'
             : stage === 'waiting_for_pics'
-              ? 'Waiting for pics / details'
-              : stage === 'completed' ? 'Posted' : 'After service'}
+              ? 'Waiting for pics / details — prepare the draft'
+              : stage === 'completed'
+                ? 'Posted — view the final post' : 'After service'}
           onPress={() => openSection('post', s)} />
+      ) : null}
+      {canManage && (s.invite_history ?? s.invites) ? (
+        <InviteHistory rows={s.invite_history ?? s.invites ?? []} />
       ) : null}
       {s.photo_thumbnails?.length ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

@@ -103,6 +103,25 @@ all from environment variables. The app sends
   (OTA cannot fix a native/runtime mismatch).
 - Flip a feature flag off to disable a broken feature without a
   release; flags default on.
+- Force update gate (Dec 28 2026): app-config also returns
+  `force_update_enabled`, `min_android_version_code`,
+  `min_ios_build_number`, latest build numbers,
+  `force_update_after` (grace end date, inclusive),
+  `update_message`, and per-platform update URLs, all env-driven
+  (`FORCE_UPDATE_ENABLED`, `MIN_ANDROID_VERSION_CODE`,
+  `MIN_IOS_BUILD_NUMBER`, `LATEST_ANDROID_VERSION_CODE`,
+  `LATEST_IOS_BUILD_NUMBER`, `FORCE_UPDATE_AFTER`,
+  `UPDATE_MESSAGE`, `ANDROID_UPDATE_URL`, `IOS_UPDATE_URL`).
+  Defaults: Android vc5 / iOS build 9 minimum and latest, grace
+  through 2027-01-04. The app checks OTA first on launch and
+  reloads before use, soft-prompts daily below latest within
+  grace, and hard-blocks below-minimum native builds after grace
+  before sign-in. Offline with no cached config fails open; a
+  cached blocked config stays blocked. Emergency rollback is
+  `FORCE_UPDATE_ENABLED=false`. Organizer editing is phase 2;
+  env/Railway config is the control for now. Production must
+  point update URLs at the public stores, never TestFlight or
+  internal opt-in links.
 
 ## Versioning
 

@@ -87,6 +87,10 @@ class Shift(TimeStampedUUIDModel):
         COMPLETED = "completed", "Completed"
         CANCELLED = "cancelled", "Cancelled"
 
+    class CancelReason(models.TextChoices):
+        NO_HOST_FOUND = "no_host_found", "No host found"
+        NO_DELIVERY_FOUND = "no_delivery_found", "No delivery found"
+
     shelter = models.ForeignKey("shelters.Shelter", on_delete=models.CASCADE,
                                 related_name="shifts")
     date = models.DateField(db_index=True)
@@ -94,6 +98,11 @@ class Shift(TimeStampedUUIDModel):
     meals_needed = models.PositiveIntegerField(default=50)
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
+    # Auto-cancel (grace week): why/when a past unfilled Signup was
+    # cancelled by the daily cron. Blank for every other cancel.
+    cancel_reason = models.CharField(
+        max_length=30, choices=CancelReason.choices, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
     # Host confirmation after the Signup (pics/details -> Ready).
     host_attendees = models.TextField(blank=True)
     host_meal = models.CharField(max_length=255, blank=True)
@@ -106,6 +115,24 @@ class Shift(TimeStampedUUIDModel):
     posted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="sunday_posts_confirmed")
+    # Thank-you post editor (organizer): the edited caption wins over
+    # the auto caption everywhere (queue, post view, final record).
+    # Blank = never edited, auto caption is generated on read. On
+    # confirm-posted the effective caption is frozen here as the
+    # record of what was posted (edited_by/at stay null when the
+    # frozen text was the untouched auto caption).
+    # thank_you_caption_auto_snapshot is the auto caption at edit
+    # time; details_changed compares it with a fresh auto caption so
+    # host-detail changes after an edit surface instead of silently
+    # clobbering or going stale.
+    thank_you_caption = models.TextField(blank=True)
+    thank_you_caption_edited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="thank_you_caption_edits")
+    thank_you_caption_edited_at = models.DateTimeField(
+        null=True, blank=True)
+    thank_you_caption_auto_snapshot = models.TextField(blank=True)
     class MenuMode(models.TextChoices):
         UNSET = "unset", "Not decided yet"
         IN_APP = "in_app", "Menu and supplies in the app"
@@ -204,6 +231,24 @@ class Shift(TimeStampedUUIDModel):
             return self.Stage.WAITING_FOR_PICS
         if self.status == self.Status.ASSIGNED:
             if self.date < timezone.localdate():
+                # Past with host xor delivery still open and no
+                # recorded service is unfilled (grace week, then
+                # auto-cancel), not waiting for pics.
+                roles = [o.role for o in self.offers.all()
+                         if o.status in ("accepted", "completed")]
+                has_host = any(r in ("cook", "cook_delivery")
+                               for r in roles)
+                has_delivery = any(r in ("delivery", "cook_delivery")
+                                   for r in roles)
+                if (has_host != has_delivery
+                        and not self.host_submitted_at
+                        and not self.consented_photo_count
+                        and not DeliveryRun.objects.filter(
+                            shift=self, status__in=(
+                                "delivered", "confirmed")).exists()
+                        and not ServiceRecord.objects.filter(
+                            shift=self).exists()):
+                    return self.Stage.UNASSIGNED
                 return self.Stage.WAITING_FOR_PICS
             return self.Stage.CONFIRMED
         return self.Stage.UNASSIGNED
@@ -549,6 +594,18 @@ class Photo(TimeStampedUUIDModel):
     caption = models.CharField(max_length=255, blank=True)
     consent_confirmed = models.BooleanField(default=False,
                                             help_text="Everyone pictured consented to sharing.")
+    # Thank-you post selection (one post per primary Signup, so the
+    # selection lives on the photo). Default selected: a newly
+    # uploaded consented pic joins the post (upload order, after any
+    # organizer-ordered pics) until an organizer deselects it.
+    # Deselecting is reversible and post-local: the pic stays on the
+    # Signup/Feed/history. Effective selection also requires
+    # consent_confirmed, rechecked on every read/save/post, so a
+    # non-consented pic is never postable even if this flag is set.
+    # post_sort_order is the organizer's post order (0 = cover);
+    # null = not ordered yet (sorts after ordered pics by upload).
+    selected_for_post = models.BooleanField(default=True)
+    post_sort_order = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

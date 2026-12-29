@@ -304,10 +304,11 @@ export function MySheltersScreen() {
  * and its host-submit prefill, so the host can see what is still
  * missing before heading back to Signups to confirm. */
 export function PhotoUploadScreen(
-  { route }: { route: { params?: { shiftId?: Id } } },
+  { route }: { route: { params?: { shiftId?: Id;
+    returnToPost?: boolean } } },
 ) {
   const navigation = useNav();
-  const { shiftId } = route.params ?? {};
+  const { shiftId, returnToPost } = route.params ?? {};
   const [assets, setAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
   const [caption, setCaption] = useState('');
   const [consent, setConsent] = useState(false);
@@ -389,7 +390,11 @@ export function PhotoUploadScreen(
     },
   ] : [];
   const missing = checklist.filter((item) => !item.done);
-  const goToMine = () => shiftId
+  // Add pics from the thank-you editor returns to that editor,
+  // where the new consented pics join the post selection.
+  const goToMine = () => returnToPost && navigation.canGoBack()
+    ? navigation.goBack()
+    : shiftId
     ? navigation.navigate('SignupDetail', { shiftId })
     : navigation.navigate('Tabs',
       { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
@@ -527,13 +532,20 @@ export function PhotoUploadScreen(
         <Card>
           <Text style={typography.heading}>Next step</Text>
           <Text style={typography.body}>
-            {shiftId
+            {returnToPost
+              ? 'Back in the thank-you editor, the new pics join '
+                + 'the post selection. Deselect any you do not '
+                + 'want to post.'
+              : shiftId
               ? missing.length === 0
                 ? 'Pics and details are complete. Go back to this Signup and confirm it is ready for its thank-you post.'
                 : `Still needed: ${missing.map((item) => item.label.replace(/ —.*$/, '').toLowerCase()).join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} on this Signup, then confirm ready for post.`
               : 'Your photo is saved.'}
           </Text>
-          <Button title={shiftId ? "Back to this Signup" : "Go to Signups — Mine"} onPress={goToMine} />
+          <Button title={returnToPost
+              ? 'Back to thank-you post'
+              : shiftId ? "Back to this Signup" : "Go to Signups — Mine"}
+            onPress={goToMine} />
           <TextLink title="Upload another photo"
             onPress={() => setJustUploaded(false)} />
         </Card>

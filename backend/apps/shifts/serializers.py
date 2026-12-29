@@ -102,6 +102,11 @@ class ShiftSerializer(serializers.ModelSerializer):
     contribute_cta = serializers.SerializerMethodField()
     is_team_member = serializers.SerializerMethodField()
     photo_thumbnails = serializers.SerializerMethodField()
+    cancel_reason = serializers.SerializerMethodField()
+    cancelled_at = serializers.SerializerMethodField()
+    cancel_reason_label = serializers.SerializerMethodField()
+    past_unfilled = serializers.SerializerMethodField()
+    open_role_intent = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -122,7 +127,9 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "delivery_details",
                   "contributors", "contributor_count",
                   "contributor_family_ids",
-                  "photo_thumbnails",
+                  "photo_thumbnails", "cancel_reason",
+                  "cancelled_at", "cancel_reason_label",
+                  "past_unfilled", "open_role_intent",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -212,6 +219,41 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_status(self, obj) -> str:
         return self._primary(obj).status
+
+    def get_cancel_reason(self, obj) -> str:
+        return self._primary(obj).cancel_reason or ""
+
+    def get_cancelled_at(self, obj) -> str | None:
+        primary = self._primary(obj)
+        return (primary.cancelled_at.isoformat()
+                if primary.cancelled_at else None)
+
+    def get_cancel_reason_label(self, obj) -> str:
+        primary = self._primary(obj)
+        if not primary.cancel_reason:
+            return ""
+        return Shift.CancelReason(primary.cancel_reason).label
+
+    def get_past_unfilled(self, obj) -> dict | None:
+        """Grace-week label/actions data, organizers of this
+        shelter only. Volunteers never see needing-help copy for
+        a past Signup."""
+        primary = self._primary(obj)
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return None
+        from apps.programs.permissions import can_coordinate_shelter
+
+        if not can_coordinate_shelter(user, primary.shelter):
+            return None
+        from .services import past_unfilled_info
+
+        return past_unfilled_info(primary)
+
+    def get_open_role_intent(self, obj) -> str | None:
+        from .services import open_role_intent
+
+        return open_role_intent(self._primary(obj))[0]
 
     def get_primary_shift_id(self, obj) -> str | None:
         return str(obj.primary_shift_id) if obj.is_linked else None
@@ -442,8 +484,10 @@ class ShiftSerializer(serializers.ModelSerializer):
     def get_post_caption(self, obj) -> str | None:
         if obj.lifecycle_stage not in ("ready_for_post", "completed"):
             return None
-        from .services import sunday_post_caption
-        return sunday_post_caption(obj)
+        # Edited caption wins; after posting this is the frozen
+        # final text. Auto caption only when never edited.
+        from .services import thank_you_caption_state
+        return thank_you_caption_state(obj)["caption"]
 
     def _group_party(self, obj):
         # Internal mirror row (host address fallback); not exposed.
@@ -540,14 +584,35 @@ class DeliveryRunSerializer(serializers.ModelSerializer):
 
 class PhotoSerializer(serializers.ModelSerializer):
     can_delete = serializers.SerializerMethodField()
+    url = serializers.SerializerMethodField()
+    selected = serializers.SerializerMethodField()
+    sort_order = serializers.SerializerMethodField()
 
     class Meta:
         model = Photo
         fields = ["id", "uploaded_by", "shift", "party", "delivery_run",
-                  "image", "image_url", "can_delete",
-                  "caption", "consent_confirmed", "created_at", "updated_at"]
-        read_only_fields = ["id", "uploaded_by", "can_delete",
+                  "image", "image_url", "url", "can_delete",
+                  "caption", "consent_confirmed",
+                  "selected", "sort_order",
+                  "selected_for_post", "post_sort_order",
+                  "created_at", "updated_at"]
+        # Selection/order change only through the organizer editor
+        # (PATCH shifts/<id>/post/), never on upload.
+        read_only_fields = ["id", "uploaded_by", "can_delete", "url",
+                            "selected", "sort_order",
+                            "selected_for_post", "post_sort_order",
                             "created_at", "updated_at"]
+
+    def get_url(self, obj) -> str:
+        from apps.core.utils import photo_public_url
+        return photo_public_url(obj)
+
+    def get_selected(self, obj) -> bool:
+        # Effective selection: consent is rechecked on read.
+        return bool(obj.selected_for_post and obj.consent_confirmed)
+
+    def get_sort_order(self, obj) -> int | None:
+        return obj.post_sort_order if self.get_selected(obj) else None
 
     def get_can_delete(self, obj) -> bool:
         request = self.context.get("request")
