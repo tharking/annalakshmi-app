@@ -1796,6 +1796,7 @@ export function MenuSuppliesScreen(
   const [newPrepSteps, setNewPrepSteps] = useState('');
   const [adding, setAdding] = useState(false);
   const [claimQty, setClaimQty] = useState<Record<string, string>>({});
+  const [supplyText, setSupplyText] = useState<string | undefined>();
   const { isOrganizer } = useAuth();
   const myFamily = useAsync(
     () => api.myFamily().catch(() => undefined), []);
@@ -1953,8 +1954,22 @@ export function MenuSuppliesScreen(
           ) : null}
         </Card>
       ) : null}
-      {shift.data?.menu_mode === 'in_app'
-        && shift.data.supplies_checklist?.length && shiftId ? (
+      {canEditMenu && shiftId ? (
+        <Card>
+          <Text style={typography.heading}>Supplies list</Text>
+          <Text style={typography.small}>One item per line. Contributors claim part or all.</Text>
+          <TextField label="Supplies needed" multiline
+            value={supplyText ?? (shift.data?.supply_list ?? []).join('\n')}
+            onChangeText={setSupplyText}
+            placeholder={'Rice 10 kg\nPaneer 5 kg\nFoil trays 10'} />
+          <Button title="Save supplies list" variant="secondary"
+            onPress={() => void api.setSupplyList(shiftId,
+              (supplyText ?? '').split('\n').map((x) => x.trim()).filter(Boolean))
+              .then(() => { setNotice('Supplies list saved. Contributors can claim items.'); return shift.reload(); })
+              .catch((e) => setError(e instanceof Error ? e.message : 'Could not save supplies.'))} />
+        </Card>
+      ) : null}
+      {shift.data?.supplies_checklist?.length && shiftId ? (
         <Card>
           <Text style={typography.heading}>Claim supplies</Text>
           <Text style={typography.small}>
@@ -1971,6 +1986,11 @@ export function MenuSuppliesScreen(
                       + (c.status === 'brought' ? ' · brought' : '')}
                   </Text>
                   {String(c.family_id) === String(myFamily.data?.id) ? (<>
+                    {c.status === 'brought' ? (
+                      <TextLink title="Undo brought" onPress={() => void api
+                        .supplyClaimAction(shiftId, c.id, 'claimed')
+                        .then(() => shift.reload())} />
+                    ) : null}
                     {c.status !== 'brought' ? (
                       <TextLink title="Brought" onPress={() => void api
                         .supplyClaimAction(shiftId, c.id, 'brought')
@@ -1997,7 +2017,7 @@ export function MenuSuppliesScreen(
                   </View>
                   <Button title="Claim" variant="secondary"
                     onPress={() => void api.claimSupply(
-                      shiftId, line.key, claimQty[line.key] ?? '')
+                      shiftId, line.key, claimQty[line.key]?.trim() || 'All')
                       .then(() => shift.reload())
                       .catch((e) => setError(e instanceof Error
                         ? e.message : 'Could not claim supplies.'))} />

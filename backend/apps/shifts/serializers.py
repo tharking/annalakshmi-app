@@ -118,7 +118,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "consented_photo_count",
                   "post_caption",
                   "menu_mode", "menu_items", "menu_items_detail", "menu_names",
-                  "supplies_checklist", "supply_claims",
+                  "supplies_checklist", "supply_claims", "supply_list",
                   "payment_handles", "contribute_cta", "is_team_member",
                   "notes",
                   "assigned_family", "cook_family", "delivery_family",

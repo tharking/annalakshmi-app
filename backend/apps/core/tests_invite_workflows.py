@@ -89,3 +89,21 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
             f"/api/v1/offers/{offer.id}/alternates/?offset=3")
         self.assertEqual(len(second.data["alternates"]), 1)
         self.assertFalse(second.data["has_more"])
+
+    def test_host_supplies_list_and_contributor_claim(self):
+        services.assign_family(self.shift, self.family, "cook",
+                               notify=False, group_nearby=False)
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/supplies/",
+            {"lines": ["Rice 10 kg", "Paneer 5 kg"]}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["supply_list"],
+                         ["Rice 10 kg", "Paneer 5 kg"])
+        claim = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/supplies/claims/",
+            {"line_key": "custom:Rice 10 kg", "quantity": "half"},
+            format="json")
+        self.assertEqual(claim.status_code, 201, claim.data)
+        lines = {l["key"]: l for l in claim.data["supplies_checklist"]}
+        self.assertEqual(lines["custom:Rice 10 kg"]["claims"][0]["quantity"],
+                         "half")

@@ -1233,10 +1233,10 @@ class SignupSupplyClaimsView(APIView):
                  "contribute_cta": services.contribute_cta_payload(
                      request.user, shift)},
                 status=403)
-        if shift.menu_mode != "in_app":
+        if shift.menu_mode != "in_app" and not shift.supply_list:
             return Response(
-                {"detail": "The host has not set a menu and supplies "
-                           "list in the app for this Signup."},
+                {"detail": "The host has not set a supplies list "
+                           "for this Signup yet."},
                 status=409)
         if shift.date < timezone.localdate():
             return Response({"detail": "That Signup has passed."},
@@ -1348,7 +1348,8 @@ class SignupSupplyClaimActionView(APIView):
 
 
 class SignupSuppliesView(APIView):
-    """POST shifts/<id>/supplies/ {key, checked}
+    """POST shifts/<id>/supplies/ {key, checked} or {lines:[...]}
+    Host simply populates supplies list, one item per line.
     Host family or organizer ticks a supplies-checklist line; the
     checkoff persists on the primary Signup."""
     serializer_class = ShiftSerializer
@@ -1371,10 +1372,10 @@ class SignupSuppliesView(APIView):
         if shift.date < timezone.localdate():
             return Response(
                 {"detail": "That Signup has passed."}, status=409)
-        if shift.menu_mode != "in_app":
+        if shift.menu_mode != "in_app" and not shift.supply_list:
             return Response(
-                {"detail": "The host has not set a menu and supplies "
-                           "list in the app for this Signup."},
+                {"detail": "The host has not set a supplies list "
+                           "for this Signup yet."},
                 status=409)
         key = str(request.data.get("key") or "")
         valid = {line["key"] for line in services.supplies_checklist(shift)}

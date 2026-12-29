@@ -867,6 +867,8 @@ export const api = {
     action: 'release' | 'brought' | 'claimed') =>
     request<Shift>(`shifts/${id}/supplies/claims/${claimId}/`,
       { method: 'POST', body: { action } }),
+  setSupplyList: (id: Id, lines: string[]) =>
+    request<Shift>(`shifts/${id}/supplies/`, { method: 'POST', body: { lines } }),
   setSupplyCheck: (id: Id, key: string, checked: boolean) =>
     request<Shift>(`shifts/${id}/supplies/`,
       { method: 'POST', body: { key, checked } }),

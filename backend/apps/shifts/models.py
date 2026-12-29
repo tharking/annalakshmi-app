@@ -148,6 +148,7 @@ class Shift(TimeStampedUUIDModel):
     # Host/organizer ticks persist across devices; menu changes keep
     # ticks for lines that still exist.
     supply_checks = models.JSONField(default=dict, blank=True)
+    supply_list = models.JSONField(default=list, blank=True)
     notes = models.TextField(blank=True)
     # Nearby-shelter grouping: same-date shelters within 10 miles
     # share ONE primary Signup (the host-assigned shift). The primary

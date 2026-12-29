@@ -3142,16 +3142,24 @@ def supplies_checklist(primary):
     line carries its live supply claims, first-come order."""
     import math
 
-    if primary.menu_mode != "in_app":
+    if primary.menu_mode != "in_app" and not primary.supply_list:
         return []
     claims_by_key = {}
     for row in supply_claim_rows(primary):
         claims_by_key.setdefault(row["line_key"], []).append(row)
-
+    lines = []
+    for raw in primary.supply_list or []:
+        label = str(raw).strip()
+        if label:
+            key = f"custom:{label}"
+            lines.append({"key": key, "menu_item": "Host supplies",
+                          "kind": "custom", "label": label,
+                          "batches": 1, "total_meals": 0,
+                          "checked": bool((primary.supply_checks or {}).get(key)),
+                          "claims": claims_by_key.get(key, [])})
     grouped = grouped_shifts(primary)
     total_meals = sum(g.meals_needed for g in grouped)
     checks = primary.supply_checks or {}
-    lines = []
     for item in primary.menu_items.all():
         batches = max(1, math.ceil(total_meals / (item.serves or 50)))
         for kind, text in (("ingredient", item.ingredients),
