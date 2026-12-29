@@ -173,6 +173,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const [hostFormOpen, setHostFormOpen] = useState(false);
   const [signupRole, setSignupRole] = useState<ShiftRole | undefined>();
   const [alternates, setAlternates] = useState<Shift[]>(offer?.alternates ?? []);
+  const [altOffset, setAltOffset] = useState(0);
+  const [altHasMore, setAltHasMore] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -220,6 +222,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       const result = await fn() as { alternates?: Shift[] } | undefined;
       if (result?.alternates?.length) {
         setAlternates(result.alternates);
+        setAltOffset(result.alternates.length);
+        setAltHasMore(true);
         setNotice('No problem. Choose another Signup below, or leave it with us.');
       } else {
         if (done) setNotice(done);
@@ -736,6 +740,16 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 () => api.chooseAlternate(offer.id, alt.id),
                 'Signup chosen. Thank you for serving.')} />
           ))}
+          {altHasMore ? (
+            <TextLink title="Show next 3" disabled={busy}
+              onPress={() => {
+                void api.alternates(offer.id, altOffset).then((r) => {
+                  if (r.alternates.length) setAlternates(r.alternates);
+                  setAltOffset(r.next_offset);
+                  setAltHasMore(r.has_more);
+                }).catch(() => setAltHasMore(false));
+              }} />
+          ) : null}
         </View>
       ) : null}
       {/* Upload pics is a main job after serving, not a detail:

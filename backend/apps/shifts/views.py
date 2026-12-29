@@ -426,6 +426,23 @@ class OfferActionView(APIView):
     permission_classes = [IsAuthenticated]
     action = None  # accept | decline | choose-alternate | replacement
 
+    def get(self, request, offer_id):
+        fam, err = _require_family(request)
+        if err:
+            return err
+        offer = get_object_or_404(ShiftOffer, pk=offer_id, family=fam)
+        try:
+            offset = max(0, int(request.query_params.get("offset", 0)))
+        except ValueError:
+            offset = 0
+        alternates = services.alternate_shifts(offer, limit=3, offset=offset)
+        total = len(services.alternate_shifts(offer, limit=1000))
+        return Response({
+            "alternates": ShiftSerializer(
+                alternates, many=True, context={"request": request}).data,
+            "next_offset": offset + len(alternates),
+            "has_more": offset + len(alternates) < total})
+
     def post(self, request, offer_id):
         fam, err = _require_family(request)
         if err:
@@ -457,8 +474,11 @@ class OfferActionView(APIView):
                 "offer": ShiftOfferSerializer(offer, context={"request": request}).data,
                 "alternates": ShiftSerializer(alternates, many=True,
                                               context={"request": request}).data,
-                "detail": "No problem. Here are 3 other Signups — pick one with "
-                          "choose another Signup, or join one as a contributor.",
+                "next_offset": len(alternates),
+                "has_more": len(services.alternate_shifts(
+                    offer, limit=1000)) > len(alternates),
+                "detail": "No problem. Here are 3 other Signups — pick one, "
+                          "or show the next 3.",
             })
         if self.action == "choose-alternate":
             shift_id = request.data.get("shift_id")

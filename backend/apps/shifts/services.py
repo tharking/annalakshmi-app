@@ -667,7 +667,7 @@ def offer_next_open_sunday_to_family(program, family,
     return done(last_guard_reason or "no_open_sunday")
 
 
-def alternate_shifts(offer, limit=3):
+def alternate_shifts(offer, limit=3, offset=0):
     """Three other open Signups to offer after a decline (same shelter first)."""
     # Alternates stay inside the same program.
     # Assigned Signups can still need the invited role (host
@@ -687,10 +687,15 @@ def alternate_shifts(offer, limit=3):
         .select_related("shelter").order_by("date")
     terminal_ids = [s.pk for s in base if has_terminal_invite(offer.family, s)]
     base = base.exclude(pk__in=terminal_ids)
-    same = list(base.filter(shelter=offer.shift.shelter)[:limit])
-    if len(same) < limit:
-        same += list(base.exclude(shelter=offer.shift.shelter)[:limit - len(same)])
-    return same[:limit]
+    # Same shelter first, then family's mapped cluster, then rest.
+    mapped_ids = {sh.id for sh in mapped_shelters_for_family(
+        offer.shift.shelter.program, offer.family)}
+    ordered = (list(base.filter(shelter=offer.shift.shelter))
+               + [sh for sh in base.exclude(shelter=offer.shift.shelter)
+                  if sh.shelter_id in mapped_ids]
+               + [sh for sh in base.exclude(shelter=offer.shift.shelter)
+                  if sh.shelter_id not in mapped_ids])
+    return ordered[offset:offset + limit]
 
 
 class DeliveryCompletionError(ValueError):

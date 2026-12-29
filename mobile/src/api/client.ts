@@ -817,6 +817,8 @@ export const api = {
   declineOffer: (id: Id) =>
     tracked(['invite_skipped'], () =>
       request<{ offer: Offer; alternates: Shift[]; detail: string }>(`offers/${id}/decline/`, { method: 'POST', body: { skip: true } })),
+  alternates: (id: Id, offset: number) =>
+    request<{alternates: Shift[]; next_offset: number; has_more: boolean}>(`offers/${id}/alternates/?offset=${offset}`),
   chooseAlternate: (id: Id, shiftId: Id) =>
     tracked(['alternate_date_picked', 'signup_completed'], () =>
       request<Offer>(`offers/${id}/choose-alternate/`,

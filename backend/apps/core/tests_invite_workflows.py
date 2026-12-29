@@ -75,3 +75,17 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
         link, _raw, _reused = get_or_create_shared_invite_link(
             self.shift, created_by=self.user)
         self.assertLessEqual(link.expires_at.date(), self.shift.date)
+
+    def test_alternates_show_next_three(self):
+        offer = services.create_invite(self.shift, self.family, role="delivery")
+        for weeks in (3, 4, 5, 6):
+            Shift.objects.create(
+                shelter=self.shelter,
+                date=self.today + timedelta(days=7 * weeks), meals_needed=30)
+        first = self.client.get(f"/api/v1/offers/{offer.id}/alternates/")
+        self.assertEqual(len(first.data["alternates"]), 3)
+        self.assertTrue(first.data["has_more"])
+        second = self.client.get(
+            f"/api/v1/offers/{offer.id}/alternates/?offset=3")
+        self.assertEqual(len(second.data["alternates"]), 1)
+        self.assertFalse(second.data["has_more"])
