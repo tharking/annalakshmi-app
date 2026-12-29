@@ -2,7 +2,9 @@ from django.contrib.auth import get_user_model
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
+from apps.communications.models import AppNotification
 from apps.families.models import FamilyMember, VolunteerHours
+from apps.programs.models import ProgramSupervisor
 
 from .tests import join_program, make_family
 
@@ -67,3 +69,12 @@ class VolunteerHoursTests(APITestCase):
         self.client.force_authenticate(self.user)
         url = f"/api/v1/volunteer-hours/{entry}/"
         self.assertEqual(self.client.delete(url).status_code, 400)
+
+    def test_coordinator_is_notified(self):
+        program = self.family.program_memberships.first().program
+        boss = get_user_model().objects.create_user(phone="+14255550104")
+        ProgramSupervisor.objects.create(program=program, user=boss)
+        self.submit(self.user, self.me)
+        note = AppNotification.objects.get(kind="volunteer_hours")
+        self.assertEqual(note.recipient_user, boss)
+

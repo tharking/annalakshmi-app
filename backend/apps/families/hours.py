@@ -1,4 +1,6 @@
 """Volunteer hours: a person submits them, a coordinator approves them."""
+import logging
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -8,9 +10,15 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.communications.app_notifications import send_push
+from apps.communications.models import AppNotification
 from apps.core.permissions import get_user_family, is_coordinator
+from apps.shelters.models import Shelter
+from apps.shifts.services import organizer_recipients
 
 from .models import FamilyMember, VolunteerHours
+
+logger = logging.getLogger(__name__)
 
 
 class VolunteerHoursSerializer(serializers.ModelSerializer):
@@ -54,8 +62,40 @@ class VolunteerHoursView(APIView):
         serializer.is_valid(raise_exception=True)
         check_can_write(request.user, serializer.validated_data["member"])
         check_not_duplicate(serializer.validated_data)
-        serializer.save()
+        notify_reviewers(serializer.save())
         return Response(serializer.data, status=201)
+
+
+def notify_reviewers(entry):
+    """In-app and push alert for coordinators (never WhatsApp)."""
+    family = entry.member.family
+    users = {}
+    for membership in family.program_memberships.all():
+        program = membership.program
+        for user in organizer_recipients(
+                program, Shelter.objects.filter(program=program)):
+            users[user.pk] = (user, program)
+    for user, program in users.values():
+        if not can_review(user, family):
+            continue
+        row, created = AppNotification.objects.get_or_create(
+            dedupe_key=f"volunteer_hours:{entry.pk}:{user.pk}",
+            defaults={
+                "recipient_user": user,
+                "recipient_phone": user.phone or "",
+                "program": program,
+                "kind": "volunteer_hours",
+                "title": "Hours to review",
+                "body": "New volunteer hours are waiting for your review.",
+                "deep_link": {"route": "volunteer_hours", "params": {}},
+                "reference_type": "volunteer_hours",
+                "reference_id": str(entry.pk),
+            })
+        if created:
+            try:
+                send_push(row)
+            except Exception:  # an alert must never block the entry
+                logger.exception("volunteer hours push failed")
 
 
 def check_can_write(user, member):

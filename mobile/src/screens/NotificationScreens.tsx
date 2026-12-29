@@ -89,6 +89,8 @@ export function openDeepLinkTarget(
     });
   } else if (route === 'family_profile') {
     navigation.navigate('FamilyProfile');
+  } else if (route === 'volunteer_hours') {
+    navigation.navigate('VolunteerHours');
   } else if (route === 'manage') {
     navigation.navigate('Tabs', { screen: 'Manage' });
   } else if (route === 'profile') {
