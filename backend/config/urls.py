@@ -24,12 +24,6 @@ from apps.communications.notification_views import (
 )
 from apps.communications.views import WhatsAppWebhookView
 from apps.core import views as web
-from apps.core.detail_views import (
-    FamilyDetailView as FamilyDetailLandingView,
-)
-from apps.core.detail_views import (
-    ShelterDetailView as ShelterDetailLandingView,
-)
 from apps.core.admin_views import (
     CleanupNamesView,
     CleanupOrphanFamiliesView,
@@ -39,6 +33,8 @@ from apps.core.admin_views import (
     MergeDuplicatesView,
     NotificationLogsView,
 )
+from apps.core.detail_views import FamilyDetailView as FamilyDetailLandingView
+from apps.core.detail_views import ShelterDetailView as ShelterDetailLandingView
 from apps.core.telemetry_views import (
     ClientErrorIngestView,
     OrganizerHealthUsageView,
