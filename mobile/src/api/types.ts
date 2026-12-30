@@ -660,6 +660,25 @@ export interface IncomingFamilyJoinRequest {
   created_at?: string; decided_at?: string | null;
   decided_via?: string; merged?: boolean; marked_minor?: boolean;
 }
+export interface VolunteerHoursEntry {
+  id: Id; member: Id; member_name: string; date: string; hours: string;
+  description: string; status: 'pending' | 'approved' | 'rejected';
+  shift: Id | null;
+}
+export interface SignupAttendance {
+  shift: Id; date: string; shelter: string;
+  people: {
+    entry: Id; name: string; hours: string; attended: boolean; can_change: boolean;
+  }[];
+}
+export interface HoursPage<T> { results: T[]; next_offset: number | null }
+export interface HoursReport {
+  year: number; family_total: number; family_all_time: number;
+  people: {
+    member: Id; name: string; total: number; all_time: number;
+    entries: { date: string; hours: number; description: string; source: string }[];
+  }[];
+}
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
   home_address?: string;

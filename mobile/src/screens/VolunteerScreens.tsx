@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { HoursSummaryCard, SignupAttendanceCard } from './VolunteerHoursScreen';
 import { Image, Platform, Pressable, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
@@ -639,6 +640,7 @@ export function PhotoUploadScreen(
                 </Card>))}
         </>
       ) : null}
+      {shiftId ? <SignupAttendanceCard shiftId={shift?.primary_shift_id ?? shiftId} /> : null}
     </Screen>
   );
 }
@@ -686,6 +688,7 @@ export function MyHistoryScreen() {
   return (
     <Screen>
       <Text style={typography.title}>My service history</Text>
+      <HoursSummaryCard />
       <Text style={typography.body}>
         Your family&apos;s Signups and thank-you level, including service
         from before you signed in with your phone number.

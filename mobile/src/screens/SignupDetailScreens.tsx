@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { SignupAttendanceCard } from './VolunteerHoursScreen';
 import { Image, Share, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -376,6 +377,7 @@ export function SignupDetailScreen({ route }: {
           ))}
         </View>
       ) : null}
+      <SignupAttendanceCard shiftId={s.primary_shift_id ?? s.id} />
     </Screen>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { VolunteerHoursCard } from './VolunteerHoursScreen';
 import {
   ActivityIndicator, Image, Modal, PixelRatio, Pressable,
   ScrollView, Text, View,
@@ -2326,6 +2327,8 @@ export function ProfilePrivacyScreen() {
           ? navigation.navigate('FamilyDetail', {
             familyId: user.family_id, section: 'history' })
           : navigation.navigate('MyHistory'))} />
+
+      <VolunteerHoursCard />
 
       <Eyebrow>My settings</Eyebrow>
       <ListRow icon="notifications" title="Notifications"

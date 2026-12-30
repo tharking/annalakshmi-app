@@ -27,6 +27,7 @@ import type {
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, SharedInviteLink, HealthUsage,
   FeedComment, FeedEvent, FeedPage, FeedPerson,
+  VolunteerHoursEntry, SignupAttendance, HoursPage, HoursReport,
   FamilyDetail, ShelterDetail, ThankYouPost, ThankYouPostPatch,
 } from './types';
 import { normalizeThankYouPost } from '../utils/thankYouPost';
@@ -300,6 +301,34 @@ export const api = {
     `families/join-requests/${enc(String(requestId))}/`
     + `${approve ? 'approve' : 'decline'}/`,
     { method: 'POST', body: { mark_minor: markMinor } }),
+  signupAttendance: (q: { shift?: Id; year?: number; offset?: number }) =>
+    request<HoursPage<SignupAttendance>>('volunteer-hours/signups/?'
+      + (q.shift ? `shift=${q.shift}` : `offset=${q.offset ?? 0}${q.year ? `&year=${q.year}` : ''}`)),
+  setAttended: (entryId: Id, attended: boolean) =>
+    request<VolunteerHoursEntry>(`volunteer-hours/${entryId}/attendance/`,
+      { method: 'POST', body: { attended } }),
+  hoursReport: (year: number) =>
+    request<HoursReport>(`volunteer-hours/report/?year=${year}`),
+  adjustableHours: (offset = 0) =>
+    request<HoursPage<VolunteerHoursEntry>>(`volunteer-hours/adjustable/?offset=${offset}`),
+  adjustHours: (id: Id, hours: string, reason: string) =>
+    request<VolunteerHoursEntry>(`volunteer-hours/${id}/adjust/`,
+      { method: 'POST', body: { hours, reason } }),
+  volunteerHours: (offset = 0) =>
+    request<HoursPage<VolunteerHoursEntry> & { members: { id: Id; name: string }[] }>(
+      `volunteer-hours/?offset=${offset}`),
+  pendingVolunteerHours: (offset = 0) =>
+    request<HoursPage<VolunteerHoursEntry>>(`volunteer-hours/pending/?offset=${offset}`),
+  addVolunteerHours: (body: {
+    member: Id; date: string; hours: string; description: string;
+  }) => request<VolunteerHoursEntry>('volunteer-hours/', { method: 'POST', body }),
+  editVolunteerHours: (id: Id, body: {
+    member: Id; date: string; hours: string; description: string;
+  }) => request<VolunteerHoursEntry>(`volunteer-hours/${id}/`, { method: 'PATCH', body }),
+  withdrawVolunteerHours: (id: Id) =>
+    request<void>(`volunteer-hours/${id}/`, { method: 'DELETE' }),
+  reviewVolunteerHours: (id: Id, action: 'approve' | 'reject') =>
+    request<VolunteerHoursEntry>(`volunteer-hours/${id}/${action}/`, { method: 'POST' }),
   myFamily: () => request<Family>('families/me/'),
   /** One Family details landing, server-gated by viewer
    * (self / organizer / other volunteer public view). */
