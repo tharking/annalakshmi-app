@@ -23,6 +23,15 @@ def backfill(apps, schema_editor):
                     "status": "approved"})
 
 
+def flush_pending_triggers(apps, schema_editor):
+    # Backfill inserts queue deferred FK trigger events on Postgres.
+    # Django creates the service_record FK index as deferred SQL at the
+    # end of this migration, and CREATE INDEX fails with ObjectInUse
+    # ("pending trigger events") unless they are flushed first.
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+
 class Migration(migrations.Migration):
     dependencies = [("families", "0015_backfill_signup_hours"),
                     ("shifts", "0026_shift_supply_list")]
@@ -40,4 +49,6 @@ class Migration(migrations.Migration):
                 fields=("member", "service_record"),
                 name="uniq_volunteer_hours_per_member_imported")),
         migrations.RunPython(backfill, migrations.RunPython.noop),
+        migrations.RunPython(
+            flush_pending_triggers, migrations.RunPython.noop),
     ]
