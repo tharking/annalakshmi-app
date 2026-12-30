@@ -36,6 +36,7 @@ from .serializers import (
     ShiftOfferSerializer,
     ShiftSerializer,
 )
+from .signup_alerts import notify_open_signups
 from .validation import menu_selection, signup_counts
 
 
@@ -394,6 +395,7 @@ class ShiftGenerateView(APIView):
                 offer_reports.append(report)
                 if offer:
                     offers.append(offer)
+        notify_open_signups(created)
         return Response({
             "created_shifts": ShiftSerializer(created, many=True).data,
             "created_count": len(created),

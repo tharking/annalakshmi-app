@@ -451,6 +451,7 @@ class FamilyDetailView(APIView):
                              if own_member else {}),
                 "whatsapp_enabled": whatsapp_enabled,
                 "push_enabled": pref.push_enabled if pref else True,
+                "signup_alerts": pref.signup_alerts if pref else False,
             }
         return payload
 

@@ -549,6 +549,7 @@ class AppNotificationPreference(TimeStampedUUIDModel):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         related_name="app_notification_preference")
     push_enabled = models.BooleanField(default=True)
+    signup_alerts = models.BooleanField(default=False)
 
     def __str__(self):
         return f"{self.user} push={'on' if self.push_enabled else 'off'}"

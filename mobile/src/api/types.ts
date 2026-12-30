@@ -1481,6 +1481,7 @@ export interface FamilyDetail {
     consents: Record<string, boolean>;
     whatsapp_enabled?: boolean | null;
     push_enabled: boolean;
+    signup_alerts?: boolean;
   };
 }
 export interface ShelterDetail {

@@ -82,7 +82,59 @@ class Dec23Base(AnnalakshmiAPITestCase):
             meals_needed=40, **kw)
 
 
+class SignupAlertTests(Dec23Base):
+    def test_opt_in_is_personal_and_only_active_mappings_receive_one_notice(self):
+        from apps.communications.models import AppNotification
+        from apps.shelters.models import ShelterVolunteer
+        from apps.shifts.signup_alerts import notify_open_signups
+
+        prefs = "/api/v1/me/notifications/preferences/"
+        auth(self.client, self.guest_user)
+        self.assertFalse(self.client.get(prefs).data["signup_alerts"])
+        resp = self.client.post(prefs, {"signup_alerts": "false"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.client.post(prefs, {"push_enabled": False}, format="json")
+        saved = self.client.post(prefs, {"signup_alerts": True}, format="json")
+        self.assertEqual(saved.data, {"push_enabled": False, "signup_alerts": True})
+        mapping = ShelterVolunteer.objects.create(shelter=self.shelter, family=self.guest)
+        ShelterVolunteer.objects.create(shelter=self.shelter, family=self.host)
+        auth(self.client, self.organizer)
+        resp = self.client.post("/api/v1/shifts/create/", {
+            "shelter_id": str(self.shelter.id),
+            "date": (self.today + timedelta(days=10)).isoformat(),
+            "start_time": "14:30"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        shift = Shift.objects.get(pk=resp.data["id"])
+        self.assertEqual(shift.start_time.strftime("%H:%M"), "14:30")
+        notify_open_signups([shift])
+        notices = AppNotification.objects.filter(kind="open_signup")
+        row = notices.get()
+        self.assertEqual(row.recipient_user, self.guest_user)
+        self.assertEqual(row.deep_link["params"]["shift_id"], str(shift.id))
+        self.assertEqual(row.recipient_phone, "")
+        self.assertIsNone(row.notification_log_id)
+        mapping.is_active = False
+        mapping.save()
+        notify_open_signups([self.sunday(14)])
+        self.assertEqual(notices.count(), 1)
+
+
 class PrivacyDeliveryTests(Dec23Base):
+    def test_offer_acceptance_records_optional_cooking_estimates(self):
+        shift = self.sunday()
+        offer = ShiftOffer.objects.create(shift=shift, family=self.host,
+                                          role="cook", status="offered")
+        auth(self.client, self.host_user)
+        url = f"/api/v1/offers/{offer.id}/accept/"
+        resp = self.client.post(url, {"role": "delivery", "meals_pledged": 2},
+                                format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        resp = self.client.post(url, {"role": "cook", "meals_pledged": 12,
+                                      "people_attending": 3}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        offer.refresh_from_db()
+        self.assertEqual((offer.meals_pledged, offer.people_attending), (12, 3))
+
     def test_optional_estimates_are_team_only_and_never_cap_signup(self):
         shift = self.sunday()
         path = f"/api/v1/shifts/{shift.pk}/"

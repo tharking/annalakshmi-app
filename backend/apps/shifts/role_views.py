@@ -47,6 +47,7 @@ from .serializers import (
     ShiftApplicationSerializer,
     ShiftSerializer,
 )
+from .signup_alerts import notify_open_signups
 from .validation import menu_selection, signup_counts
 
 
@@ -133,6 +134,7 @@ class ShiftCreateView(APIView):
         if items:
             feed.emit_menu(shift, actor=request.user,
                            before_names=[], before_mode="unset")
+        notify_open_signups([shift])
         return Response(ShiftSerializer(shift, context={"request": request}).data,
                         status=201)
 

@@ -98,3 +98,14 @@ assert.ok(wizard.includes('humanLabel(signup.status)'),
   'raw signup status must not render');
 assert.ok(!wizard.includes('expires in 7 days'),
   'family invite expiry is 1 year');
+
+// Estimates belong to a specific shift or offer, never the general account step.
+const method = (start, end) => {
+  const a = client.indexOf(start);
+  const b = client.indexOf(end, a + start.length);
+  assert.ok(a >= 0 && b > a);
+  return client.slice(a, b);
+};
+assert.doesNotMatch(method('onboardingConfirm:', 'createFamilyInvite:'), /\bcounts\b/);
+assert.match(method('applyForShift:', 'shiftInvites:'), /\.\.\.counts/);
+assert.match(method('acceptOffer:', 'declineOffer:'), /\.\.\.counts/);

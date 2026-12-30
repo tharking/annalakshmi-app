@@ -205,7 +205,7 @@ export const api = {
     }),
   onboardingConfirm: (role?: string) =>
     request<OnboardingState>('onboarding/confirm/', {
-      method: 'POST', body: { ...(role ? { role } : {}), ...counts },
+      method: 'POST', body: role ? { role } : {},
     }),
   /** Adult member invites someone into their own family group;
    * the link joins directly, no approval step. */
@@ -236,6 +236,10 @@ export const api = {
   setNotificationPreferences: (pushEnabled: boolean) =>
     request<{ push_enabled: boolean }>('me/notifications/preferences/', {
       method: 'POST', body: { push_enabled: pushEnabled },
+    }),
+  setSignupAlerts: (enabled: boolean) =>
+    request<{ signup_alerts: boolean }>('me/notifications/preferences/', {
+      method: 'POST', body: { signup_alerts: enabled },
     }),
   registerPushDevice: (expoPushToken: string, platform: string) =>
     request<{ registered: boolean }>('me/push-devices/', {
@@ -814,7 +818,7 @@ export const api = {
   acceptOffer: (id: Id, role?: string, counts?: SignupEstimates) =>
     tracked(['invite_accepted', 'signup_completed'], () =>
       request<Offer>(`offers/${id}/accept/`,
-        { method: 'POST', body: role ? { role } : {} }),
+        { method: 'POST', body: { ...(role ? { role } : {}), ...counts } }),
       role ? { role } : undefined),
   declineOffer: (id: Id) =>
     tracked(['invite_skipped'], () =>

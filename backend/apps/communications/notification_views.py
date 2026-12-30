@@ -34,7 +34,8 @@ class PushDeviceSerializer(serializers.Serializer):
 
 
 class NotificationPreferenceSerializer(serializers.Serializer):
-    push_enabled = serializers.BooleanField()
+    push_enabled = serializers.BooleanField(required=False)
+    signup_alerts = serializers.BooleanField(required=False)
 
 
 def serialize(notification):
@@ -132,17 +133,20 @@ class MyNotificationPreferencesView(APIView):
         pref = AppNotificationPreference.objects.filter(
             user=request.user).first()
         return Response({
-            "push_enabled": pref.push_enabled if pref else True})
+            "push_enabled": pref.push_enabled if pref else True,
+            "signup_alerts": pref.signup_alerts if pref else False})
 
     def post(self, request):
-        enabled = request.data.get("push_enabled")
-        if not isinstance(enabled, bool):
+        changes = {k: request.data[k] for k in ("push_enabled", "signup_alerts")
+                   if k in request.data}
+        if not changes or any(not isinstance(v, bool) for v in changes.values()):
             return Response(
-                {"detail": "push_enabled must be true or false."},
+                {"detail": "Provide push_enabled or signup_alerts as true or false."},
                 status=400)
         pref, _ = AppNotificationPreference.objects.update_or_create(
-            user=request.user, defaults={"push_enabled": enabled})
-        return Response({"push_enabled": pref.push_enabled})
+            user=request.user, defaults=changes)
+        return Response({"push_enabled": pref.push_enabled,
+                         "signup_alerts": pref.signup_alerts})
 
 
 class MyPushDevicesView(APIView):

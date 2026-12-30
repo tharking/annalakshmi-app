@@ -909,6 +909,13 @@ function FamilyNotificationsSection({ data, reload }: {
           return v ? 'Push notifications are on.'
             : 'Push notifications are off.';
         })} />
+      <ToggleRow label="New Signups at my shelters"
+        description="Get inbox updates when organizers add Signups at shelters your family serves. No extra WhatsApp messages."
+        value={Boolean(prefs.signup_alerts)} disabled={busy}
+        onChange={(v) => void act(async () => {
+          const saved = await api.setSignupAlerts(v);
+          return saved.signup_alerts ? 'New Signup alerts are on.' : 'New Signup alerts are off.';
+        })} />
       <ToggleRow label="WhatsApp messages"
         description="Signup offers, confirmations and reminders on WhatsApp. Sign-in codes still arrive."
         value={Boolean(prefs.whatsapp_enabled)} disabled={busy || !slug}
