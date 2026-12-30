@@ -244,13 +244,22 @@ class VolunteerHours(TimeStampedUUIDModel):
     shift = models.ForeignKey(
         "shifts.Shift", null=True, blank=True,
         on_delete=models.SET_NULL, related_name="+")
+    # Set for imported verified service before app Signups (#211).
+    service_record = models.ForeignKey(
+        "shifts.ServiceRecord", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
         ordering = ["-date", "-created_at"]
-        constraints = [models.UniqueConstraint(
-            fields=["member", "shift"],
-            condition=models.Q(shift__isnull=False),
-            name="uniq_volunteer_hours_per_member_signup")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["member", "shift"],
+                condition=models.Q(shift__isnull=False),
+                name="uniq_volunteer_hours_per_member_signup"),
+            models.UniqueConstraint(
+                fields=["member", "service_record"],
+                condition=models.Q(service_record__isnull=False),
+                name="uniq_volunteer_hours_per_member_imported")]
 
 
 class FamilyInvite(TimeStampedUUIDModel):

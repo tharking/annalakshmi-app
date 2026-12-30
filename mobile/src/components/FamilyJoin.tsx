@@ -26,10 +26,16 @@ function errText(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
-export function FindYourFamilyCard({ onJoined }: {
+export function FindYourFamilyCard({ onJoined, variant = 'join' }: {
   /** Called after approval is confirmed, so the screen can move on. */
   onJoined?: () => void;
+  /** 'duplicate': the signed-in adult already has their own
+   * (duplicate) family record and is the only adult with a
+   * number in it, so asking to join merges that record in.
+   * Copy says so; the search/request flow is the same. */
+  variant?: 'join' | 'duplicate';
 }) {
+  const duplicate = variant === 'duplicate';
   const { refreshSession } = useAuth();
   const [mine, setMine] = useState<FamilyJoinRequest[]>([]);
   const [query, setQuery] = useState('');
@@ -111,8 +117,8 @@ export function FindYourFamilyCard({ onJoined }: {
         <Text style={typography.heading}>You are in</Text>
         <Notice tone="success"
           message={`${approved.family.name} approved your request. `
-            + 'Your past service now counts with the family, and '
-            + 'you sign in with your own number as before.'} />
+            + 'Your hours and Signups now count with the family, '
+            + 'and you sign in with your own number as before.'} />
         <Button title="Continue" loading={busy} onPress={async () => {
           setBusy(true);
           try { await refreshSession(); } finally { setBusy(false); }
@@ -148,18 +154,29 @@ export function FindYourFamilyCard({ onJoined }: {
   return (
     <Card>
       <Text style={typography.heading}>
-        Already have a family here?
+        {duplicate ? 'Duplicate family?' : 'Already have a family here?'}
       </Text>
       <Text style={typography.body}>
-        If your spouse or family already serves with Annalakshmi,
-        find them and ask to join. An adult in the family approves
-        first, then your past service counts together. Search shows
-        names only, never phone numbers.
+        {duplicate
+          ? 'If your family already serves with Annalakshmi under '
+            + 'another record, find them and ask to join. An adult '
+            + 'in that family approves first. Then your hours and '
+            + 'Signups combine with theirs and this duplicate '
+            + 'record goes away. Search shows names only, never '
+            + 'phone numbers.'
+          : 'If your spouse or family already serves with '
+            + 'Annalakshmi, find them and ask to join. An adult in '
+            + 'the family approves first, then your hours and '
+            + 'Signups count together. Search shows names only, '
+            + 'never phone numbers.'}
       </Text>
       {latest?.status === 'declined' ? (
         <Notice message={`${latest.family.name} declined your last `
-          + 'request. You can register your own family below, or '
-          + 'search and ask again if that was a mistake.'} />
+          + (duplicate
+            ? 'request. You can search and ask again if that was '
+              + 'a mistake, or ask an organizer for help.'
+            : 'request. You can register your own family below, '
+              + 'or search and ask again if that was a mistake.')} />
       ) : null}
       <TextField label="Family name" value={query}
         onChangeText={setQuery} placeholder="e.g. Sharma"
@@ -167,8 +184,11 @@ export function FindYourFamilyCard({ onJoined }: {
       <Button title="Search" variant="secondary" loading={busy}
         onPress={() => void search()} />
       {results !== null && results.length === 0 ? (
-        <Notice message={'No family found with that name. Check the '
-          + 'spelling, or register your family below.'} />
+        <Notice message={duplicate
+          ? 'No family found with that name. Check the spelling, '
+            + 'or ask an organizer for help.'
+          : 'No family found with that name. Check the spelling, '
+            + 'or register your family below.'} />
       ) : null}
       {(results ?? []).map((family) => (
         <View key={String(family.id)} style={{ gap: 4 }}>
@@ -244,8 +264,9 @@ export function IncomingFamilyJoinCard({ onDecided }: {
         : `Decline ${request.requester_name}?`,
       approve
         ? 'They will sign in with their own number and see your '
-          + 'family profile. Their past service counts with yours. '
-          + 'This combines their record into your family.'
+          + 'family profile. Their hours and Signups combine with '
+          + 'yours and their duplicate record goes away. This '
+          + 'cannot be undone.'
         : 'Nothing changes for either of you. They can register '
           + 'their own family, or ask again later.',
       approve ? 'Approve' : 'Decline',

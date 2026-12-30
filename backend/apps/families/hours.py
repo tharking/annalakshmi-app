@@ -6,6 +6,7 @@ import re
 import uuid
 
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -128,8 +129,8 @@ class VolunteerHoursSerializer(serializers.ModelSerializer):
     class Meta:
         model = VolunteerHours
         fields = ["id", "member", "member_name", "date", "hours",
-                  "description", "status", "shift"]
-        read_only_fields = ["status", "shift"]
+                  "description", "status", "shift", "service_record"]
+        read_only_fields = ["status", "shift", "service_record"]
 
     def get_member_name(self, entry):
         if self.context.get("for_coordinator") and entry.member.is_minor:
@@ -151,7 +152,7 @@ class VolunteerHoursSerializer(serializers.ModelSerializer):
 def check_not_duplicate(values, ignore=None):
     same_day = VolunteerHours.objects.filter(
         member=values["member"], date=values["date"])
-    if same_day.filter(shift__isnull=False, status=APPROVED).exists():
+    if same_day.filter(Q(shift__isnull=False) | Q(service_record__isnull=False), status=APPROVED).exists():
         raise ValidationError(
             {"detail": "A Signup already counts hours for that day."})
     rows = same_day.filter(
@@ -215,7 +216,7 @@ class VolunteerHoursView(APIView):
             return Response({"results": [], "next_offset": None,
                              "members": []})
         rows, after = page_of(VolunteerHours.objects.filter(
-            member__family=family, shift__isnull=True,
+            member__family=family, shift__isnull=True, service_record__isnull=True,
         ).select_related("member"), request)
         return Response({
             "results": VolunteerHoursSerializer(rows, many=True).data,
@@ -247,7 +248,7 @@ class VolunteerHoursEntryView(APIView):
     def get_entry(self, request, entry_id):
         entry = get_object_or_404(
             VolunteerHours.objects.select_for_update(),
-            pk=entry_id, shift__isnull=True)
+            pk=entry_id, shift__isnull=True, service_record__isnull=True)
         if not can_write(request.user, entry.member):
             raise PermissionDenied("You can't change this entry.")
         if entry.status != PENDING:
@@ -287,7 +288,10 @@ class PendingVolunteerHoursView(APIView):
         rows = VolunteerHours.objects.filter(
             status__in=[self.status] if not self.signup
             else [APPROVED, REJECTED],
-            shift__isnull=not self.signup,
+        ).filter(
+            Q(shift__isnull=False) | Q(service_record__isnull=False)
+            if self.signup else
+            Q(shift__isnull=True, service_record__isnull=True)
         ).select_related("member__family")
         allowed = {}
 
@@ -318,7 +322,7 @@ class ReviewVolunteerHoursView(APIView):
     def post(self, request, entry_id):
         entry = get_object_or_404(
             VolunteerHours.objects.select_for_update(),
-            pk=entry_id, shift__isnull=True)
+            pk=entry_id, shift__isnull=True, service_record__isnull=True)
         if not can_review(request.user, entry.member.family):
             raise PermissionDenied("You can't review this entry.")
         if entry.status != PENDING:
@@ -346,7 +350,9 @@ class AdjustHoursView(APIView):
     def post(self, request, entry_id):
         entry = get_object_or_404(
             VolunteerHours.objects.select_for_update(),
-            pk=entry_id, shift__isnull=False)
+            pk=entry_id)
+        if not (entry.shift_id or entry.service_record_id):
+            raise ValidationError({"detail": "Only Signup or past service hours can be adjusted."})
         if not can_review(request.user, entry.member.family):
             raise PermissionDenied("You can't change this entry.")
         reason = clean_text(str(request.data.get("reason") or ""))[:200]
@@ -371,8 +377,7 @@ class SignupHoursView(APIView):
         family = get_user_family(request.user)
         if family is None:
             return Response({"results": [], "next_offset": None})
-        mine = VolunteerHours.objects.filter(
-            member__family=family, shift__isnull=False)
+        mine = VolunteerHours.objects.filter(member__family=family).filter(Q(shift__isnull=False) | Q(service_record__isnull=False))
         wanted = request.query_params.get("shift")
         if wanted:
             try:
@@ -382,26 +387,37 @@ class SignupHoursView(APIView):
             mine = mine.filter(shift=primary_of(shift)) if shift else mine.none()
         else:
             mine = mine.filter(date__year=year_of(request))
-        ids, after = page_of(dict.fromkeys(
-            mine.order_by("-date", "shift").values_list("shift", flat=True)),
-            request)
+        keys = []
+        for shift_id, record_id in mine.order_by("-date").values_list(
+                "shift", "service_record"):
+            key = shift_id or record_id
+            if key not in keys:
+                keys.append(key)
+        ids, after = page_of(keys, request)
         signups, hosting = {}, {}
-        rows = VolunteerHours.objects.filter(shift__in=ids).select_related(
-            "member", "shift__shelter").order_by("-date", "member__name")
+        rows = VolunteerHours.objects.filter(
+            Q(shift__in=ids) | Q(service_record__in=ids)).select_related(
+            "member", "shift__shelter", "service_record__shelter"
+        ).order_by("-date", "member__name")
         for row in rows:
             own = row.member.family_id == family.pk
-            if row.shift_id not in hosting:
-                hosting[row.shift_id] = is_host(request.user, row.shift)
-            host = hosting[row.shift_id]
+            key = row.shift_id or row.service_record_id
+            if key not in hosting:
+                hosting[key] = bool(row.shift_id) and is_host(
+                    request.user, row.shift)
+            host = hosting[key]
             name = row.member.name
             if not own and row.member.is_minor:
                 if not host:
                     continue
                 # The host can uncheck a child without seeing the name.
                 name = f"A child in the {row.member.family.name} family"
-            signup = signups.setdefault(row.shift_id, {
-                "shift": row.shift_id, "date": row.date,
-                "shelter": row.shift.shelter.name, "people": []})
+            shelter = (row.shift.shelter if row.shift_id else
+                       row.service_record.shelter)
+            signup = signups.setdefault(key, {
+                "shift": key, "date": row.date,
+                "shelter": shelter.name if shelter else "Past service",
+                "people": []})
             signup["people"].append({
                 "entry": row.pk, "name": name,
                 "hours": row.hours, "attended": row.status == APPROVED,
@@ -418,11 +434,13 @@ class AttendanceView(APIView):
     @transaction.atomic
     def post(self, request, entry_id):
         entry = get_object_or_404(
-            VolunteerHours.objects.select_for_update(),
-            pk=entry_id, shift__isnull=False)
+            VolunteerHours.objects.select_for_update(), pk=entry_id)
+        if not (entry.shift_id or entry.service_record_id):
+            raise ValidationError(
+                {"detail": "Only Signup or past service attendance can change."})
         family = entry.member.family
         own = can_attend(request.user, entry.member)
-        if not (own or is_host(request.user, entry.shift)
+        if not (own or (entry.shift_id and is_host(request.user, entry.shift))
                 or can_review(request.user, family)):
             raise PermissionDenied("You can't change this person.")
         attended = serializers.BooleanField().run_validation(
@@ -457,7 +475,7 @@ class HoursReportView(APIView):
                 date__year=year, status=APPROVED).order_by("date")
             entries = [{"date": r.date, "hours": r.hours,
                         "description": r.description,
-                        "source": "Signup" if r.shift_id else "Other service"}
+                        "source": "Signup" if r.shift_id else "Past service" if r.service_record_id else "Other service"}
                        for r in rows]
             people.append({
                 "member": member.pk, "name": member.name,
