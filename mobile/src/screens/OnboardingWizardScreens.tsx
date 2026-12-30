@@ -17,6 +17,7 @@ import { useAsync } from '../hooks/useAsync';
 import { colors, radius, typography } from '../theme';
 import { formatDate } from '../utils/format';
 import { inviteRoleLabel } from '../utils/inviteLink';
+import { InviteInstallOptions } from './InviteInstallOptions';
 import { shareOrCopy } from '../utils/share';
 
 /** Post-auth onboarding wizard (join-family batch). The server
@@ -995,6 +996,7 @@ export function FamilyInviteLandingScreen(
                     until you confirm.
                   </Text>
                 ) : null}
+                {!user ? <InviteInstallOptions /> : null}
                 <Button title="Not now" variant="ghost"
                   onPress={leave} />
               </>

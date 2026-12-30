@@ -14,6 +14,7 @@ import { useAsync } from '../hooks/useAsync';
 import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 import { inviteRoleLabel } from '../utils/inviteLink';
+import { InviteInstallOptions } from './InviteInstallOptions';
 
 /** This screen lives in the auth, onboarding and main stacks
  * (deep link must land wherever the visitor currently is), so
@@ -233,6 +234,7 @@ export function InviteLandingScreen(
                       in this Signup team.
                     </Text>
                   ) : null}
+                  {!user ? <InviteInstallOptions /> : null}
                   <Button title="Not now" variant="ghost"
                     onPress={leave} />
                 </>

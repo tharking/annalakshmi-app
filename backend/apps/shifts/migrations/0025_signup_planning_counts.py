@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("shifts", "0024_thank_you_post_editor")]
+    dependencies = [("shifts", "0026_shift_supply_list")]
 
     operations = [
         migrations.AddField(
