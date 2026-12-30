@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SignupAttendanceCard } from './VolunteerHoursScreen';
-import { Image, Share, Text, View } from 'react-native';
+import { Image, Pressable, Share, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type { Id, Shift } from '../api/types';
 import {
-  Button, Card, Chip, ErrorState, ListRow, Loading, Notice,
+  Button, Card, Chip, confirmAction, ErrorState, ListRow, Loading, Notice,
   RoleTiles, Screen, TextField, TextLink,
 } from '../components/ui';
 import { FamilyAvatar } from '../components/ProfilePicture';
@@ -17,7 +17,7 @@ import { useAsync } from '../hooks/useAsync';
 import type {
   MainStackParamList, SignupSection,
 } from '../navigation/types';
-import { typography } from '../theme';
+import { colors, fonts, typography } from '../theme';
 import { displayName } from '../utils/displayName';
 import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { inviteShareBlurb } from '../utils/inviteShareBlurb';
@@ -287,8 +287,64 @@ export function SignupDetailScreen({ route }: {
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
       <Header s={s} canManage={canManage} />
+      {s.viewer_cancelled_invite ? (
+        <Notice tone="error" message={s.viewer_cancelled_invite.message} />
+      ) : null}
+      {!isPast && stage === 'confirmed'
+        && (isHost || canManage || (s.addable_shelters?.length ?? 0) > 0) ? (
+        <Card>
+          <Text style={typography.heading}>Shelters on this Signup</Text>
+          {[{ shift_id: String(s.id), name: s.shelter?.name ?? 'Shelter',
+              meals_needed: s.meals_needed ?? 0 },
+            ...(s.linked_shifts ?? [])].map((g) => (
+            <View key={g.shift_id} style={{ flexDirection: 'row',
+              alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={typography.small}>
+                {g.name} · {g.meals_needed} meals
+              </Text>
+              {(s.linked_shifts?.length ?? 0) > 0
+                && (isHost || canManage) ? (
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel={`Unlink ${g.name}`}
+                  onPress={() => { void (async () => {
+                    if (await confirmAction(`Unlink ${g.name}?`,
+                      `Remove ${g.name} (${g.meals_needed} meals)? `
+                      + 'It becomes its own Signup needing a family. '
+                      + 'Organizers will be notified and '
+                      + 'auto-scheduling will start for it.',
+                      `Unlink ${g.name}`)) {
+                      await api.unlinkLinkedShift(g.shift_id);
+                      await shift.reload();
+                    }
+                  })(); }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
+                  <Text style={{ color: colors.danger,
+                    fontFamily: fonts.semibold }}>×</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ))}
+          {(s.addable_shelters ?? []).map((g) => (
+            <View key={g.shift_id} style={{ flexDirection: 'row',
+              alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={typography.small}>
+                {g.shelter_name} · {g.meals_needed} meals
+              </Text>
+              <TextLink title="Add" onPress={() => { void (async () => {
+                if (await confirmAction(`Add ${g.shelter_name}?`,
+                  `Add ${g.shelter_name} (${g.meals_needed} meals)? `
+                  + `Pending invites for ${g.shelter_name} will be `
+                  + 'cancelled.', `Add ${g.shelter_name}`)) {
+                  await api.linkShift(s.id, g.shift_id);
+                  await shift.reload();
+                }
+              })(); }} />
+            </View>
+          ))}
+        </Card>
+      ) : null}
       {shareNote ? <Notice message={shareNote} /> : null}
-      {next ? (
+      {next && !s.viewer_cancelled_invite ? (
         <Button title={next.title}
           onPress={() => openSection(next!.section, s)} />
       ) : null}
