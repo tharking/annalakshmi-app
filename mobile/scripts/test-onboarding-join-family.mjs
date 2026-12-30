@@ -99,6 +99,11 @@ assert.ok(wizard.includes('humanLabel(signup.status)'),
 assert.ok(!wizard.includes('expires in 7 days'),
   'family invite expiry is 1 year');
 
+// Signed-out native links need the same HTTPS host as the build entitlements.
+assert.ok(nav.includes('process.env.EXPO_PUBLIC_INVITE_HOST'));
+assert.ok(nav.includes("'https://' + inviteHost"));
+assert.ok(main.includes('  {estimateFields}'), 'organizer family signup estimates');
+
 // Estimates belong to a specific shift or offer, never the general account step.
 const method = (start, end) => {
   const a = client.indexOf(start);

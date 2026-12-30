@@ -39,6 +39,9 @@ import {
   PhoneChangeScreen, PhotoUploadScreen,
 } from '../screens/VolunteerScreens';
 import {
+  HoursAddScreen, HoursAttendanceScreen, HoursReviewScreen, VolunteerHoursScreen,
+} from '../screens/VolunteerHoursScreen';
+import {
   NotificationSettingsScreen, NotificationsScreen, openDeepLinkTarget, PushEducationModal,
 } from '../screens/NotificationScreens';
 import { api } from '../api/client';
@@ -112,8 +115,10 @@ const headerOptions = {
 const webOrigin = Platform.OS === 'web'
   ? (globalThis as { location?: { origin: string } }).location?.origin
   : undefined;
+const inviteHost = process.env.EXPO_PUBLIC_INVITE_HOST?.trim().toLowerCase();
 const linking: LinkingOptions<ParamListBase> = {
-  prefixes: ['annalakshmi://', ...(webOrigin ? [webOrigin] : [])],
+  prefixes: ['annalakshmi://', ...(webOrigin ? [webOrigin] : []),
+    ...(Platform.OS !== 'web' && inviteHost ? ['https://' + inviteHost] : [])],
   config: {
     screens: {
       // Family invite first: invite/family/<token> must not be
@@ -604,6 +609,10 @@ export function RootNavigator() {
                 </Pressable>
               ),
             })} />
+          <MainStack.Screen name="HoursAttendance" component={HoursAttendanceScreen} options={{ title: 'Attendance' }} />
+          <MainStack.Screen name="HoursAdd" component={HoursAddScreen} options={{ title: 'Other service' }} />
+          <MainStack.Screen name="HoursReview" component={HoursReviewScreen} options={{ title: 'Review hours' }} />
+          <MainStack.Screen name="VolunteerHours" component={VolunteerHoursScreen} options={{ title: 'Volunteer hours' }} />
           <MainStack.Screen name="MyHistory" component={MyHistoryScreen} options={{ title: 'My service history' }} />
           <MainStack.Screen name="PhoneChange" component={PhoneChangeScreen} options={{ title: 'Change phone number' }} />
           <MainStack.Screen name="JoinProgram" component={JoinProgramScreen} options={{ title: 'Join Annalakshmi' }} />

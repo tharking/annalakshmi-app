@@ -27,6 +27,15 @@ class InputValidationTests(AnnalakshmiAPITestCase):
                         f"/api/v1/{path}/", {"shelter": value})
                     self.assertEqual(response.status_code, expected, response.data)
 
+    def test_bad_shelter_never_generates_for_every_shelter(self):
+        for value in ("", None, False, 0, []):
+            with self.subTest(value=value):
+                response = self.client.post(
+                    "/api/v1/shifts/generate/", {"shelter_id": value, "weeks": 1},
+                    format="json")
+                self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(Shift.objects.filter(shelter=self.shelter).exists())
+
     def test_invalid_numbers_and_menu_do_not_write_shifts(self):
         body = {"shelter_id": str(self.shelter.pk),
                 "date": (timezone.localdate() + timedelta(days=7)).isoformat()}

@@ -403,8 +403,9 @@ class ShiftAssignView(APIView):
                     shift, family, role, actor=request.user,
                     group_nearby=services.parse_group_nearby(request.data))
             else:
-                affected = services.unassign_slot(shift, role,
-                                                  actor=request.user)
+                affected = services.unassign_slot(
+                    shift, role, actor=request.user,
+                    family_id=request.data.get("family_id"))
                 if not affected:
                     return Response(
                         {"detail": "That slot is not assigned."}, status=409)
@@ -578,6 +579,16 @@ class ReplacementActionView(APIView):
                 return Response(
                     {"detail": "This replacement was already claimed."},
                     status=409)
+            if req.shift.date < timezone.localdate():
+                return Response(
+                    {"detail": "That Signup has passed."}, status=409)
+            team_ids = {f.id for f in services.team_families(req.shift)}
+            contributor_ids = {f.id for f in
+                               services.contributor_families(req.shift)}
+            if family.id in team_ids - contributor_ids:
+                return Response(
+                    {"detail": "Your family already holds a role on "
+                               "this Signup."}, status=409)
             req.claimed_by_family = family
             req.claimed_at = timezone.now()
             req.status = ReplacementRequest.Status.CLAIMED
@@ -587,11 +598,16 @@ class ReplacementActionView(APIView):
             except IntegrityError:
                 return Response({"detail": "Claim conflict; try again."},
                                 status=409)
-            services.notify_family(
-                req.requested_by_family,
-                f"{family.name} offered to take your {req.shift.shelter.name} "
-                f"shift on {req.shift.date:%b %d}. Please confirm in the app.",
-                program=program, reference_id=req.id, shift=req.shift)
+            if str(family.id) in (req.candidate_family_ids or []):
+                # Personally invited candidate accepting = assigned.
+                req = services.confirm_replacement(req, actor=request.user)
+            else:
+                services.notify_family(
+                    req.requested_by_family,
+                    f"{family.name} offered to take your "
+                    f"{req.shift.shelter.name} shift on "
+                    f"{req.shift.date:%b %d}. Please confirm in the app.",
+                    program=program, reference_id=req.id, shift=req.shift)
         elif self.action == "confirm":
             if not self._is_original_or_coordinator(request, req):
                 return Response(
@@ -602,10 +618,15 @@ class ReplacementActionView(APIView):
             except ValueError as exc:
                 return Response({"detail": str(exc)}, status=409)
         elif self.action == "decline-claim":
-            if not self._is_original_or_coordinator(request, req):
+            actor_family = get_user_family(request.user)
+            is_claimant = bool(actor_family and req.claimed_by_family_id
+                               and actor_family.id == req.claimed_by_family_id)
+            if not (is_claimant
+                    or self._is_original_or_coordinator(request, req)):
                 return Response(
-                    {"detail": "Only the original family or the shelter "
-                               "coordinator can decline a claim."}, status=403)
+                    {"detail": "Only the original family, the claiming "
+                               "family, or the shelter coordinator can "
+                               "decline a claim."}, status=403)
             if req.status != ReplacementRequest.Status.CLAIMED:
                 return Response({"detail": "No claim to decline."}, status=409)
             claimant = req.claimed_by_family

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { VolunteerHoursCard } from './VolunteerHoursScreen';
 import {
   ActivityIndicator, Image, Modal, PixelRatio, Pressable,
   ScrollView, Text, View,
@@ -175,6 +176,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const [pledge, setPledge] = useState('');
   const [attending, setAttending] = useState('');
   const [alternates, setAlternates] = useState<Shift[]>(offer?.alternates ?? []);
+  const [altOffset, setAltOffset] = useState(0);
+  const [altHasMore, setAltHasMore] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -222,6 +225,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       const result = await fn() as { alternates?: Shift[] } | undefined;
       if (result?.alternates?.length) {
         setAlternates(result.alternates);
+        setAltOffset(result.alternates.length);
+        setAltHasMore(true);
         setNotice('No problem. Choose another Signup below, or leave it with us.');
       } else {
         if (done) setNotice(done);
@@ -332,6 +337,15 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     && deliveryRun.status !== 'delivered' && actions.delivery);
   const hostSubmit = actions.hostSubmit && (isHost || canManage);
   const readyManage = actions.readyForPost && canManage;
+
+  const estimateFields = chosenSignupRole === 'delivery' ? null : (
+    <>
+      <TextField label="Meals your family can cook (optional)"
+        value={pledge} onChangeText={setPledge} keyboardType="number-pad" />
+      <TextField label="People coming from your family (optional)"
+        value={attending} onChangeText={setAttending} keyboardType="number-pad" />
+    </>
+  );
 
   // The one gold action, by urgency.
   let primary: React.ReactNode = null;
@@ -743,15 +757,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ].filter(Boolean).join(' / ')}
         </Text>
       ) : null}
-      {((canSignUp && !canManage) || offer?.status === 'offered')
-        && chosenSignupRole !== 'delivery' ? (
-        <>
-          <TextField label="Meals your family can cook (optional)"
-            value={pledge} onChangeText={setPledge} keyboardType="number-pad" />
-          <TextField label="People coming from your family (optional)"
-            value={attending} onChangeText={setAttending} keyboardType="number-pad" />
-        </>
-      ) : null}
+      {((canSignUp && !canManage) || offer?.status === 'offered') ? estimateFields : null}
       {primary}
       {offer?.status === 'offered' && actions.signUp ? (
         <TextLink danger title="Skip this invite" disabled={busy}
@@ -770,6 +776,16 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 () => api.chooseAlternate(offer.id, alt.id),
                 'Signup chosen. Thank you for serving.')} />
           ))}
+          {altHasMore ? (
+            <TextLink title="Show next 3" disabled={busy}
+              onPress={() => {
+                void api.alternates(offer.id, altOffset).then((r) => {
+                  if (r.alternates.length) setAlternates(r.alternates);
+                  setAltOffset(r.next_offset);
+                  setAltHasMore(r.has_more);
+                }).catch(() => setAltHasMore(false));
+              }} />
+          ) : null}
         </View>
       ) : null}
       {/* Upload pics is a main job after serving, not a detail:
@@ -872,6 +888,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 ))}
               </View>
             ) : null}
+            {estimateFields}
             <TextLink disabled={busy}
               title={chosenSignupRole === 'cook_delivery' ? 'Host this signup' : chosenSignupRole === 'cook' ? 'Sign up as host' : chosenSignupRole === 'contributor' ? 'Sign up as contributor' : 'Sign up to deliver'}
               onPress={() => void confirmServe(chosenSignupRole, 'signup')} />
@@ -1824,6 +1841,7 @@ export function MenuSuppliesScreen(
   const [newPrepSteps, setNewPrepSteps] = useState('');
   const [adding, setAdding] = useState(false);
   const [claimQty, setClaimQty] = useState<Record<string, string>>({});
+  const [supplyText, setSupplyText] = useState<string | undefined>();
   const { isOrganizer } = useAuth();
   const myFamily = useAsync(
     () => api.myFamily().catch(() => undefined), []);
@@ -1981,8 +1999,22 @@ export function MenuSuppliesScreen(
           ) : null}
         </Card>
       ) : null}
-      {shift.data?.menu_mode === 'in_app'
-        && shift.data.supplies_checklist?.length && shiftId ? (
+      {canEditMenu && shiftId ? (
+        <Card>
+          <Text style={typography.heading}>Supplies list</Text>
+          <Text style={typography.small}>One item per line. Contributors claim part or all.</Text>
+          <TextField label="Supplies needed" multiline
+            value={supplyText ?? (shift.data?.supply_list ?? []).join('\n')}
+            onChangeText={setSupplyText}
+            placeholder={'Rice 10 kg\nPaneer 5 kg\nFoil trays 10'} />
+          <Button title="Save supplies list" variant="secondary"
+            onPress={() => void api.setSupplyList(shiftId,
+              (supplyText ?? '').split('\n').map((x) => x.trim()).filter(Boolean))
+              .then(() => { setNotice('Supplies list saved. Contributors can claim items.'); return shift.reload(); })
+              .catch((e) => setError(e instanceof Error ? e.message : 'Could not save supplies.'))} />
+        </Card>
+      ) : null}
+      {shift.data?.supplies_checklist?.length && shiftId ? (
         <Card>
           <Text style={typography.heading}>Claim supplies</Text>
           <Text style={typography.small}>
@@ -1999,6 +2031,11 @@ export function MenuSuppliesScreen(
                       + (c.status === 'brought' ? ' · brought' : '')}
                   </Text>
                   {String(c.family_id) === String(myFamily.data?.id) ? (<>
+                    {c.status === 'brought' ? (
+                      <TextLink title="Undo brought" onPress={() => void api
+                        .supplyClaimAction(shiftId, c.id, 'claimed')
+                        .then(() => shift.reload())} />
+                    ) : null}
                     {c.status !== 'brought' ? (
                       <TextLink title="Brought" onPress={() => void api
                         .supplyClaimAction(shiftId, c.id, 'brought')
@@ -2025,7 +2062,7 @@ export function MenuSuppliesScreen(
                   </View>
                   <Button title="Claim" variant="secondary"
                     onPress={() => void api.claimSupply(
-                      shiftId, line.key, claimQty[line.key] ?? '')
+                      shiftId, line.key, claimQty[line.key]?.trim() || 'All')
                       .then(() => shift.reload())
                       .catch((e) => setError(e instanceof Error
                         ? e.message : 'Could not claim supplies.'))} />
@@ -2334,6 +2371,8 @@ export function ProfilePrivacyScreen() {
           ? navigation.navigate('FamilyDetail', {
             familyId: user.family_id, section: 'history' })
           : navigation.navigate('MyHistory'))} />
+
+      <VolunteerHoursCard />
 
       <Eyebrow>My settings</Eyebrow>
       <ListRow icon="notifications" title="Notifications"

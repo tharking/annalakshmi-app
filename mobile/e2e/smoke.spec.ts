@@ -13,6 +13,9 @@ test('sign-in, Home and Signups render', async ({ page }) => {
   await page.getByLabel('Send WhatsApp code').click();
 
   await expect(page.getByText('Enter your code')).toBeVisible();
+  await expect(page.getByLabel('Use a different number')).toBeVisible();
+  await page.getByLabel('Resend code', { exact: true }).click();
+  await expect(page.getByText(/Resend code in [0-9]+s/)).toBeVisible();
   await page.getByText('Verify and continue').click();
 
   await expect(page.getByText('Organizer home')).toBeVisible({

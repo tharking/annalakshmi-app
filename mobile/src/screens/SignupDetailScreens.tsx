@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { SignupAttendanceCard } from './VolunteerHoursScreen';
 import { Image, Share, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -376,6 +377,7 @@ export function SignupDetailScreen({ route }: {
           ))}
         </View>
       ) : null}
+      <SignupAttendanceCard shiftId={s.primary_shift_id ?? s.id} />
     </Screen>
   );
 }
@@ -386,6 +388,11 @@ export function SignupPeopleScreen({ route }: {
   const navigation = useNavigation<Nav>();
   const { isOrganizer, organizerShelterIds } = useAuth();
   const shift = useShift(route.params.shiftId);
+  const offers = useAsync(() => api.myOffers().catch(() => []), []);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [friendQ, setFriendQ] = useState('');
+  const [friends, setFriends] = useState<{id: Id; name: string}[]>([]);
+  const [notice, setNotice] = useState('');
   const s = shift.data;
   if (shift.loading && !s) return <Screen><Loading /></Screen>;
   if (!s) {
@@ -397,6 +404,14 @@ export function SignupPeopleScreen({ route }: {
     && (organizerShelterIds.length === 0
       || organizerShelterIds.map(String).includes(String(s.shelter.id))));
   const linked = s.linked_shifts ?? s.group?.linked_shifts ?? [];
+  const myOffer = (offers.data ?? []).find((o) =>
+    String(o.primary_shift_id ?? o.shift?.id) === String(s.id)
+    && o.status === 'accepted');
+  const contributorFamilies = Array.from(new Map(
+    (s.contributors ?? []).filter((c) => c.family_id && c.role === 'contributor')
+      .map((c) => [String(c.family_id), c])).values());
+  const toggle = (id: string) => setPicked((cur) =>
+    cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   return (
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
@@ -429,6 +444,43 @@ export function SignupPeopleScreen({ route }: {
               shelterId={g.shelter_id} name={g.name}
               subtitle={`${g.meals_needed} meals`} />
           ))}
+        </Card>
+      ) : null}
+      {myOffer ? (
+        <Card>
+          <Text style={typography.heading}>Can't make it?</Text>
+          <Text style={typography.small}>
+            Pick contributors on this Signup, or search friends, to
+            take over your role. Accepting assigns them. You keep
+            the role until someone accepts.
+          </Text>
+          {contributorFamilies.map((c) => (
+            <Chip key={String(c.family_id)}
+              selected={picked.includes(String(c.family_id))}
+              label={`${picked.includes(String(c.family_id)) ? '✓ ' : ''}${c.family_name ?? c.name} · contributor`}
+              onPress={() => toggle(String(c.family_id))} />
+          ))}
+          <TextField label="Search friends by family name" value={friendQ}
+            onChangeText={setFriendQ} placeholder="e.g. Sharma" />
+          <TextLink title="Search" onPress={() => {
+            void api.searchFamilies(friendQ).then(setFriends).catch(() => setFriends([]));
+          }} />
+          {friends.map((f) => (
+            <Chip key={String(f.id)} selected={picked.includes(String(f.id))}
+              label={`${picked.includes(String(f.id)) ? '✓ ' : ''}${f.name}`}
+              onPress={() => toggle(String(f.id))} />
+          ))}
+          {notice ? <Notice message={notice} tone="success" /> : null}
+          <Button title={picked.length
+            ? `Ask ${picked.length} selected to take over`
+            : 'Find a substitute'}
+            onPress={() => {
+              void api.requestReplacement(myOffer.id, undefined, picked)
+                .then(() => setNotice(picked.length
+                  ? 'Asked. First to accept is assigned your role.'
+                  : 'We are looking for a substitute.'))
+                .catch(() => setNotice('That did not go through.'));
+            }} />
         </Card>
       ) : null}
       {canManage ? (

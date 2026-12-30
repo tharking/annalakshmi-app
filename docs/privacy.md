@@ -63,6 +63,18 @@ Delivery notes must never identify shelter residents.
 | Service history / award tier | Tier + family name with consent | Tier lists per shelter | — | ✅ full own history | ✅ |
 | Shelter delivery instructions/contact | ❌ | ❌ | Assigned delivery family | Assigned only | ✅ |
 
+Signed-in volunteers browsing Signups can see the host family display
+name so they can choose who to cook with. Browsing alone never grants
+access to a home address, personal phone number, or attendance estimates.
+Accepted team members and program organizers can see totals for pledged
+meals and expected attendance. Families can leave both estimates blank.
+The shelter meal goal stays independent of these numbers.
+
+New Signup alerts are off by default. Each adult can opt in for their
+own account. These notices go to the in-app inbox for active, eligible
+shelter mappings. They contain the shelter and date and link to the
+Signup. They do not trigger a WhatsApp message or a device push.
+
 Backend serializers must enforce this table; the mobile app hiding a
 field is not enforcement. Add permission tests for every row when
 touching serializers.

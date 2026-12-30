@@ -18,7 +18,9 @@ from django.db import IntegrityError, transaction
 
 from .models import Consent, Family, FamilyMember
 
-_FILL_FIELDS = ("home_address",)
+_FILL_FIELDS = ("home_address", "home_zip", "zelle_handle",
+                "venmo_handle", "paypal_handle",
+                "payment_display_name")
 _MEMBER_FILL = ("name", "phone", "whatsapp_id")
 
 
@@ -62,6 +64,32 @@ def _merge_member_into(existing, absorbed):
         Consent.objects.get_or_create(
             member=existing, kind=consent.kind,
             defaults={"granted": consent.granted})
+    # Move every other row pointing at the absorbed member
+    # (volunteer hours, action tokens, claim conflicts...) before
+    # deleting it: those FKs cascade, so deleting first would
+    # silently erase the person's hours. A duplicate of a
+    # surviving row (same Signup hours, same consent kind) is
+    # dropped; the surviving record's choice wins, so an
+    # unchecked/rejected entry is never resurrected.
+    for model in apps.get_models():
+        if model in (FamilyMember, Consent):
+            continue
+        for field in model._meta.get_fields():
+            if getattr(field, "related_model", None) is not FamilyMember:
+                continue
+            if field.many_to_many:
+                for row in model.objects.filter(**{field.name: absorbed}):
+                    getattr(row, field.name).remove(absorbed)
+                    getattr(row, field.name).add(existing)
+            elif field.many_to_one or field.one_to_one:
+                for row in model.objects.filter(
+                        **{field.name: absorbed}):
+                    try:
+                        with transaction.atomic():
+                            setattr(row, field.name, existing)
+                            row.save(update_fields=[field.name])
+                    except IntegrityError:
+                        row.delete()
     absorbed.delete()
     return existing
 

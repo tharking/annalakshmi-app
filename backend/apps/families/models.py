@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from apps.core.models import TimeStampedUUIDModel
@@ -220,6 +221,47 @@ class FamilyJoinRequest(TimeStampedUUIDModel):
                 f"{self.target_family.name} ({self.status})")
 
 
+class VolunteerHours(TimeStampedUUIDModel):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE,
+                               related_name="volunteer_hours")
+    date = models.DateField()
+    hours = models.DecimalField(
+        max_digits=3, decimal_places=1,
+        validators=[MinValueValidator(0.5), MaxValueValidator(24)])
+    description = models.CharField(max_length=200)
+    status = models.CharField(max_length=10, choices=Status.choices,
+                              default=Status.PENDING)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    # Set when the hours come from a completed Signup.
+    shift = models.ForeignKey(
+        "shifts.Shift", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
+    # Set for imported verified service before app Signups (#211).
+    service_record = models.ForeignKey(
+        "shifts.ServiceRecord", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        ordering = ["-date", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["member", "shift"],
+                condition=models.Q(shift__isnull=False),
+                name="uniq_volunteer_hours_per_member_signup"),
+            models.UniqueConstraint(
+                fields=["member", "service_record"],
+                condition=models.Q(service_record__isnull=False),
+                name="uniq_volunteer_hours_per_member_imported")]
+
+
 class FamilyInvite(TimeStampedUUIDModel):
     """Single-use 1-year invite link (Kamal, Dec 27 2026).
 
@@ -373,3 +415,17 @@ class OnboardingState(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"Onboarding for {self.user_id} ({self.family_mode or 'new'})"
+
+
+class VolunteerHoursChange(TimeStampedUUIDModel):
+    """Audit trail: who changed which hours, and why."""
+    entry = models.ForeignKey(VolunteerHours, on_delete=models.CASCADE,
+                              related_name="changes")
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+")
+    old_hours = models.DecimalField(max_digits=3, decimal_places=1)
+    new_hours = models.DecimalField(max_digits=3, decimal_places=1)
+    old_status = models.CharField(max_length=10)
+    new_status = models.CharField(max_length=10)
+    reason = models.CharField(max_length=200, blank=True)

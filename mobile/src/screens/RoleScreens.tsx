@@ -849,9 +849,9 @@ export function VolunteersScreen({ route }: {
         (m) => familyIdOf(m) === mergePickId);
       const ok = await confirmAction(
         `Merge ${displayName(memberName(gone ?? mergeKeep!))} into ${displayName(memberName(mergeKeep!))}?`,
-        'Members, history, Signups and memberships move into the '
-        + 'kept family. The duplicate record is deleted. This '
-        + 'cannot be undone from the app.',
+        'Hours, Signups, members, history and memberships '
+        + 'combine into the kept family. The duplicate record '
+        + 'is deleted. This cannot be undone.',
         'Merge families');
       if (!ok) return;
     }

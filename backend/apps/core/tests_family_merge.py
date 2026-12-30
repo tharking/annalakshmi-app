@@ -7,7 +7,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from apps.communications.models import NotificationLog
-from apps.families.models import Consent, Family, FamilyMember
+from apps.families.models import Consent, Family, FamilyMember, VolunteerHours
 from apps.programs.models import Program, ProgramMembership
 from apps.recognition.services import award_rankings
 from apps.shelters.models import Shelter
@@ -108,3 +108,33 @@ class FamilyMergeTests(AnnalakshmiAPITestCase):
         self.assertEqual(member.family, self.my_family)
         self.assertEqual(member.user, lone)
         self.assertEqual(member.name, "Lone User")
+
+
+    def test_member_fold_keeps_hours_and_payment_handles(self):
+        # Same person twice: name-only spouse here, phone record with
+        # hours in her own family. Folding must not cascade-delete
+        # her volunteer hours, and blank payment/ZIP fields fill in.
+        FamilyMember.objects.create(
+            family=self.my_family, name="Priya Sharma",
+            relationship="spouse")
+        other, member = make_family(
+            "Priya Family", phone="+14255554005")
+        member.name = "Priya Sharma"
+        member.save(update_fields=["name"])
+        other.venmo_handle = "@priya"
+        other.home_zip = "98004"
+        other.save(update_fields=["venmo_handle", "home_zip"])
+        join_program(other, self.program)
+        VolunteerHours.objects.create(
+            member=member, date=self.today - timedelta(days=7),
+            hours=3, description="Signup: A One", status="approved")
+        resp = self.add_member("+14255554005", name="Priya Sharma")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["merged"])
+        priya = FamilyMember.objects.get(phone="+14255554005")
+        self.assertEqual(priya.family, self.my_family)
+        self.assertEqual(
+            VolunteerHours.objects.filter(member=priya).count(), 1)
+        self.my_family.refresh_from_db()
+        self.assertEqual(self.my_family.venmo_handle, "@priya")
+        self.assertEqual(self.my_family.home_zip, "98004")
