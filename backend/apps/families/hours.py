@@ -20,7 +20,7 @@ from apps.core.permissions import get_user_family, is_coordinator
 from apps.programs.access import user_blocked
 from apps.shelters.models import Shelter
 from apps.shifts.models import Shift
-from apps.shifts.services import organizer_recipients, primary_of
+from apps.shifts.services import organizer_recipients, primary_of, slot_family
 
 from .models import FamilyMember, VolunteerHours, VolunteerHoursChange
 
@@ -84,6 +84,16 @@ def can_attend(user, member):
         return False
     me = me_in(user, family)
     return me is None or not me.is_minor or me.pk == member.pk
+
+
+def is_host(user, shift):
+    """An adult of the family hosting this Signup."""
+    family = get_user_family(user)
+    cook = slot_family(shift, "cook") if family else None
+    if cook is None or cook.pk != family.pk:
+        return False
+    me = me_in(user, family)
+    return me is None or not me.is_minor
 
 
 def can_review(user, family):
@@ -375,20 +385,27 @@ class SignupHoursView(APIView):
         ids, after = page_of(dict.fromkeys(
             mine.order_by("-date", "shift").values_list("shift", flat=True)),
             request)
-        signups = {}
+        signups, hosting = {}, {}
         rows = VolunteerHours.objects.filter(shift__in=ids).select_related(
             "member", "shift__shelter").order_by("-date", "member__name")
         for row in rows:
             own = row.member.family_id == family.pk
+            if row.shift_id not in hosting:
+                hosting[row.shift_id] = is_host(request.user, row.shift)
+            host = hosting[row.shift_id]
+            name = row.member.name
             if not own and row.member.is_minor:
-                continue
+                if not host:
+                    continue
+                # The host can uncheck a child without seeing the name.
+                name = f"A child in the {row.member.family.name} family"
             signup = signups.setdefault(row.shift_id, {
                 "shift": row.shift_id, "date": row.date,
                 "shelter": row.shift.shelter.name, "people": []})
             signup["people"].append({
-                "entry": row.pk, "name": row.member.name,
+                "entry": row.pk, "name": name,
                 "hours": row.hours, "attended": row.status == APPROVED,
-                "can_change": can_attend(request.user, row.member)})
+                "can_change": host or can_attend(request.user, row.member)})
         return Response({
             "results": [signups[i] for i in ids if i in signups],
             "next_offset": after})
@@ -405,7 +422,8 @@ class AttendanceView(APIView):
             pk=entry_id, shift__isnull=False)
         family = entry.member.family
         own = can_attend(request.user, entry.member)
-        if not own and not can_review(request.user, family):
+        if not (own or is_host(request.user, entry.shift)
+                or can_review(request.user, family)):
             raise PermissionDenied("You can't change this person.")
         attended = serializers.BooleanField().run_validation(
             request.data.get("attended"))
@@ -429,6 +447,9 @@ class HoursReportView(APIView):
         family = get_user_family(request.user)
         people = []
         members = family.members.all() if family else []
+        counted = VolunteerHours.objects.filter(
+            member__family=family, status=APPROVED) if family else (
+                VolunteerHours.objects.none())
         for member in members:
             if not can_attend(request.user, member):
                 continue
@@ -441,5 +462,11 @@ class HoursReportView(APIView):
             people.append({
                 "member": member.pk, "name": member.name,
                 "total": sum((r["hours"] for r in entries), 0),
+                "all_time": sum((r.hours for r in counted.filter(
+                    member=member)), 0),
                 "entries": entries})
-        return Response({"year": year, "people": people})
+        return Response({
+            "year": year, "people": people,
+            "family_total": sum(
+                (r.hours for r in counted.filter(date__year=year)), 0),
+            "family_all_time": sum((r.hours for r in counted), 0)})

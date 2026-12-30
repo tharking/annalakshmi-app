@@ -7,7 +7,7 @@ from apps.communications.models import AppNotification
 from apps.families.models import FamilyMember, VolunteerHours
 from apps.programs.models import ProgramSupervisor
 from apps.shelters.models import Shelter
-from apps.shifts.models import ServiceRecord, Shift
+from apps.shifts.models import ServiceRecord, Shift, ShiftOffer
 
 from .tests import join_program, make_family
 
@@ -143,3 +143,25 @@ class VolunteerHoursTests(APITestCase):
             [])
         self.assertEqual(
             self.get(self.user, "signups/?shift=abc").data["results"], [])
+
+    def test_host_can_uncheck_other_families_without_child_names(self):
+        shift = self.signup()
+        host = get_user_model().objects.create_user(phone="+14255550105")
+        family, _ = make_family("Birch", phone="+14255550105", user=host)
+        ShiftOffer.objects.create(
+            shift=shift, family=family, role="cook",
+            status=ShiftOffer.Status.ACCEPTED)
+        ServiceRecord.objects.create(
+            family=family, shelter=shift.shelter, service_date=self.today,
+            shift=shift)
+        people = self.get(host, f"signups/?shift={shift.pk}").data[
+            "results"][0]["people"]
+        self.assertNotIn("Kid", [p["name"] for p in people])
+        entry = VolunteerHours.objects.get(shift=shift, member=self.child)
+        response = self.post(
+            host, f"{entry.pk}/attendance/", {"attended": False})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertNotIn("Kid", response.data["member_name"])
+        report = self.get(self.user, "report/").data
+        self.assertEqual(report["family_total"], 3)
+

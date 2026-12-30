@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { HoursSummaryCard } from './VolunteerHoursScreen';
 import { Image, Pressable, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -988,7 +989,10 @@ export function FamilySectionScreen({ route }: {
       ) : section === 'auto' ? (
         <FamilyAutoSection data={data} reload={detail.reload} />
       ) : section === 'history' ? (
-        <FamilyHistorySection data={data} />
+        <>
+          {data.viewer === 'self' ? <HoursSummaryCard /> : null}
+          <FamilyHistorySection data={data} />
+        </>
       ) : section === 'invites' ? (
         <FamilyInvitesSection data={data} reload={detail.reload} />
       ) : section === 'notifications' ? (

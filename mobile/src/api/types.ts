@@ -673,9 +673,9 @@ export interface SignupAttendance {
 }
 export interface HoursPage<T> { results: T[]; next_offset: number | null }
 export interface HoursReport {
-  year: number;
+  year: number; family_total: number; family_all_time: number;
   people: {
-    member: Id; name: string; total: number;
+    member: Id; name: string; total: number; all_time: number;
     entries: { date: string; hours: number; description: string; source: string }[];
   }[];
 }

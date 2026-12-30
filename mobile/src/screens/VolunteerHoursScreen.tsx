@@ -106,6 +106,35 @@ export function VolunteerHoursCard() {
   );
 }
 
+/** Service history box: family and individual totals. */
+export function HoursSummaryCard() {
+  const navigation = useNavigation<any>();
+  const year = Number(localTodayISO().slice(0, 4));
+  const report = useAsync(() => api.hoursReport(year), [year]);
+  const data = report.data;
+  return (
+    <Card>
+      <Text style={typography.heading}>Volunteer Hours</Text>
+      {report.loading ? <Loading />
+        : report.error ? <ErrorState message={report.error} onRetry={report.reload} />
+        : data ? (
+          <>
+            <Text style={typography.body}>
+              Family: {Number(data.family_total)} hours in {year} · {Number(data.family_all_time)} all time
+            </Text>
+            {data.people.map((p) => (
+              <Text key={p.member} style={typography.small}>
+                {p.name}: {Number(p.total)} in {year} · {Number(p.all_time)} all time
+              </Text>
+            ))}
+          </>
+        ) : null}
+      <Button title="Yearly report and attendance" variant="secondary"
+        onPress={() => navigation.navigate('VolunteerHours')} />
+    </Card>
+  );
+}
+
 /** Yearly totals per person, with export. */
 export function VolunteerHoursScreen() {
   const navigation = useNavigation<any>();
