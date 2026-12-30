@@ -254,7 +254,7 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
             self.assertNotIn(removed, resp.data)
         self.assertEqual(len(resp.data["members"]), 1)  # primary auto-created
         resp = self.client.post("/api/v1/families/me/members/",
-                                {"name": "Partner", "relationship": "spouse",
+                                {"is_minor_override": False, "name": "Partner", "relationship": "spouse",
                                  "phone": "425-555-0298"}, format="json")
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.data["phone"], "+14255550298")
@@ -545,6 +545,18 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
         }
         cfg.update(overrides)
         return cfg
+
+    def test_insecure_production_settings_rejected(self):
+        from config.settings import production_config_errors
+
+        for key, value in [
+                ("SECURE_HSTS_SECONDS", 0), ("SECURE_SSL_REDIRECT", False),
+                ("SESSION_COOKIE_SECURE", False), ("CSRF_COOKIE_SECURE", False),
+                ("CORS_ALLOWED_ORIGINS", ["http://app.example.net"]),
+                ("CSRF_TRUSTED_ORIGINS", ["https://*.example.net"])]:
+            with self.subTest(key=key):
+                errors = production_config_errors(self._prod_cfg(**{key: value}))
+                self.assertTrue(any(key in error for error in errors), errors)
 
     def test_production_config_accepts_complete_config(self):
         from config.settings import production_config_errors

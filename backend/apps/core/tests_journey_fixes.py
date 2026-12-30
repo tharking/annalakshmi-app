@@ -100,7 +100,7 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
         other, _ = make_family("Other Family", phone="+14255550605")
         join_program(other, self.program)
         resp = self.client.post("/api/v1/families/me/members/", {
-            "name": "Spouse", "relationship": "spouse",
+            "is_minor_override": False, "name": "Spouse", "relationship": "spouse",
             "phone": "+14255550605"}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"], "needs_merge_confirm")
@@ -108,7 +108,7 @@ class JourneyFixesTests(AnnalakshmiAPITestCase):
         # Nothing merged yet.
         self.assertTrue(Family.objects.filter(pk=other.pk).exists())
         resp = self.client.post("/api/v1/families/me/members/", {
-            "name": "Spouse", "relationship": "spouse",
+            "is_minor_override": False, "name": "Spouse", "relationship": "spouse",
             "phone": "+14255550605", "confirm_merge": True},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)

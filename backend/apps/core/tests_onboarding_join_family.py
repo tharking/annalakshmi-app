@@ -131,6 +131,7 @@ class NewUserFlowTests(OnboardingBase):
             "last_name": "Sharma",
             "members": [
                 {"name": "Rohan Sharma", "phone": "+14255550202",
+                 "is_minor": False,
                  "relationship": "spouse"},
                 {"name": "Kabir Sharma", "phone": "+14255550203",
                  "is_minor": True},
@@ -304,7 +305,7 @@ class SuggestionsAndJoinTests(OnboardingBase):
         self.submit_name("Asha", "Verma")
         resp = self.client.post("/api/v1/onboarding/family/", {
             "last_name": "Verma",
-            "members": [{"name": "Ananya Sharma",
+            "members": [{"name": "Ananya Sharma", "is_minor": False,
                          "phone": "+14255550101"}]}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"], "prompt_join_existing")
@@ -495,7 +496,7 @@ class ExistingNumberAndEstablishedTests(OnboardingBase):
         self.client.post("/api/v1/onboarding/family/skip/", {},
                          format="json")
         resp = self.client.post("/api/v1/families/me/members/", {
-            "name": "Rohan Sharma", "phone": "+14255550102",
+            "is_minor_override": False, "name": "Rohan Sharma", "phone": "+14255550102",
             "confirm_merge": True}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"], "prompt_join_existing")

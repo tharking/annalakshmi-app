@@ -703,7 +703,7 @@ def validate_meals_delivered(meals, planned_total,
     if meals is None:
         return None
     if isinstance(meals, bool) or not isinstance(meals, int) \
-            or meals <= 0:
+            or meals <= 0 or meals > 2_147_483_647:
         raise DeliveryCompletionError(
             "Meals delivered must be a positive whole number.",
             code="invalid_meals_delivered")
@@ -727,8 +727,19 @@ class AcceptOfferError(ValueError):
         self.code = code
 
 
+def _save_signup_counts(offer, counts):
+    if not counts:
+        return
+    # A grouped signup can mirror assignments across shelters. Count the
+    # family once on the primary and retain its estimate if unlinked.
+    ShiftOffer.objects.filter(
+        shift__in=grouped_shifts(offer.shift), family_id=offer.family_id,
+        status=ShiftOffer.Status.ACCEPTED,
+    ).exclude(role=ShiftOffer.Role.DELIVERY).update(**counts)
+
+
 @transaction.atomic
-def accept_offer(offer, group_nearby=True, role=None):
+def accept_offer(offer, group_nearby=True, role=None, counts=None):
     """Family accepts an invite and picks a role: host (cook),
     host+delivery, contributor, or delivery. First host wins;
     other invitees may still accept contributor/delivery.
@@ -763,8 +774,9 @@ def accept_offer(offer, group_nearby=True, role=None):
     if chosen != locked_offer.role:
         locked_offer.role = chosen
         locked_offer.save(update_fields=["role", "updated_at"])
-    assign_family(locked_offer.shift, locked_offer.family, chosen,
-                  notify=False, group_nearby=group_nearby)
+    assigned = assign_family(locked_offer.shift, locked_offer.family, chosen,
+                             notify=False, group_nearby=group_nearby)
+    _save_signup_counts(assigned, counts)
     offer.refresh_from_db()
     shift = offer.shift
     _notify_family(offer.family, settings.WHATSAPP_CONFIRMED_TEMPLATE,
@@ -3429,7 +3441,7 @@ def assign_family(shift, family, role, actor=None, notify=True,
 
 @transaction.atomic
 def confirm_self_signup(shift, family, role, actor=None, message="",
-                        source=ShiftOffer.Source.MANUAL):
+                        source=ShiftOffer.Source.MANUAL, counts=None):
     """Instant confirmation for an open slot (issue #87, Kamal
     Dec 25 2026): first family in gets it, no pending ask.
 
@@ -3454,7 +3466,8 @@ def confirm_self_signup(shift, family, role, actor=None, message="",
     if not slot_open(locked, role):
         raise ValueError("That slot is already filled. Watch the "
                          "replacement list for openings.")
-    assign_family(locked, family, role, actor=actor, source=source)
+    assigned = assign_family(locked, family, role, actor=actor, source=source)
+    _save_signup_counts(assigned, counts)
     application, _created = ShiftApplication.objects.update_or_create(
         shift=locked, family=family, role=role,
         status=ShiftApplication.Status.PENDING,

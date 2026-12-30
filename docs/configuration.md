@@ -136,3 +136,19 @@ never contain phone numbers, addresses, or social IDs.
 - Channel-config changes are audit-logged (who, when, which fields —
   never secret values). Secrets are write-only in the API: responses
   show only configured + masked last-4.
+
+## Invite links
+
+Use a distinct HTTPS hostname per environment. Set EXPO_PUBLIC_INVITE_HOST
+to its bare hostname for the native build. Serve the web app there and
+use the same hostname for shared invite URLs. Configure IOS_TEAM_ID,
+IOS_BUNDLE_IDENTIFIER, ANDROID_PACKAGE and ANDROID_SIGNING_SHA256 on the
+web server. Use the identifiers from the corresponding signed builds and
+comma-separated colon-delimited signing certificate fingerprints.
+
+Check that /.well-known/apple-app-site-association and
+/.well-known/assetlinks.json return the matching JSON without redirects.
+Missing configuration returns 404. Rebuild both native apps and test
+family and signup links from WhatsApp with and without the app installed.
+These associations only handle installed apps. They do not pass a generic
+token through installation.

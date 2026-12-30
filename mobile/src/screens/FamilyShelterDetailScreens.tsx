@@ -1,3 +1,4 @@
+import { MemberAgeQuestion } from './MemberAgeQuestion';
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -377,7 +378,7 @@ function FamilyMembersSection({ data, reload }: {
   const canEdit = data.permissions.can_edit_members;
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [minor, setMinor] = useState(false);
+  const [minor, setMinor] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -441,13 +442,9 @@ function FamilyMembersSection({ data, reload }: {
         <Card>
           <Text style={typography.heading}>Add a family member</Text>
           <TextField label="Name" value={name} onChangeText={setName} />
-          <ToggleRow label="Child under 18"
-            description={minor
-              ? 'On: kept private. No phone, no login, never shown to other volunteers.'
-              : 'Off: adult. A phone number lets them sign in.'}
-            value={minor}
+          <MemberAgeQuestion value={minor}
             onChange={(v) => { setMinor(v); if (v) setPhone(''); }} />
-          {!minor ? (
+          {minor === false ? (
             <TextField label="Mobile number (optional)"
               value={phone} onChangeText={setPhone}
               keyboardType="phone-pad" />
@@ -455,10 +452,11 @@ function FamilyMembersSection({ data, reload }: {
           <Button title="Add member" loading={busy}
             onPress={() => void act(async () => {
               if (!name.trim()) throw new Error('Enter their name.');
+              if (minor == null) throw new Error('Choose Yes or No for Child under 18.');
               const body = {
                 name: name.trim(), relationship: 'other',
                 phone: minor ? '' : phone.trim(),
-                is_minor_override: minor ? true : null,
+                is_minor_override: minor,
               };
               if (data.viewer === 'self') {
                 await api.addMember(body);
@@ -466,7 +464,7 @@ function FamilyMembersSection({ data, reload }: {
                 await api.addProgramFamilyMember(
                   slug, data.family_id, body);
               }
-              setName(''); setPhone(''); setMinor(false);
+              setName(''); setPhone(''); setMinor(null);
               return 'Member added.';
             })} />
         </Card>

@@ -319,6 +319,9 @@ class ShiftOffer(TimeStampedUUIDModel):
     # row lock; the DB guarantees one accepted family per exact role.
     role = models.CharField(max_length=30, choices=Role.choices,
                             default=Role.COOK_DELIVERY)
+    # Optional family estimates, independent of shelter goals and final delivery.
+    meals_pledged = models.PositiveIntegerField(null=True, blank=True)
+    people_attending = models.PositiveIntegerField(null=True, blank=True)
     # Invite-engine record (Phase 1): who invited, how, when it
     # expires, reminders sent, why it ended, role actually taken.
     source = models.CharField(max_length=20, choices=Source.choices,

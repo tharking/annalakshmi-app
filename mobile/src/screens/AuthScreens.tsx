@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Image, Keyboard, PixelRatio, Platform, Pressable,
+  ActivityIndicator, Image, Keyboard, Linking, PixelRatio, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { api, ApiError, IS_STAGING } from '../api/client';
+import { api, API_BASE_URL, ApiError, IS_STAGING } from '../api/client';
 import { Button, Card, CodeBoxes, LogoHeader, Notice, Screen } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import type { Program } from '../api/types';
@@ -148,6 +148,18 @@ function PhoneEntry({ busy, error, onSubmit }: {
               height: e.nativeEvent.layout.height,
             };
           }}>
+          <Text style={[typography.body, { textAlign: 'center' }]}>
+            Cook or deliver meals for local shelters. Sign in or create an account
+            with a WhatsApp code sent to your mobile number.
+          </Text>
+          <Text accessibilityRole="link"
+            style={[typography.bodyStrong, { textAlign: 'center', color: colors.purple,
+              textDecorationLine: 'underline', paddingVertical: 10 }]}
+            onPress={() => void Linking.openURL(
+              API_BASE_URL.replace(/\/api\/v1\/?$/, '') + '/privacy/',
+            ).catch(() => setLocalError('Could not open the privacy policy.'))}>
+            How we use your number
+          </Text>
           <View style={[styles.phoneRow, focused && styles.phoneRowFocused,
             { minHeight: L.inputH, paddingRight: L.innerGap,
               paddingLeft: L.sidePadding * 0.75, gap: L.innerGap }]}>
@@ -190,6 +202,9 @@ function PhoneEntry({ busy, error, onSubmit }: {
             </Text>
           </View>
         </View>
+        <Text style={[typography.small, { textAlign: 'center' }]}>
+          No WhatsApp? Ask your Sewa Seattle organizer for help volunteering.
+        </Text>
         {shownError ? <Notice message={shownError} tone="error" /> : null}
         <View style={{ flex: 0.9 }} />
         <View style={[styles.intro, { gap: L.innerGap, maxWidth: L.maxTextWidth }]}>

@@ -83,7 +83,7 @@ class DeliveryIntegrityTests(BatchBBase, AnnalakshmiAPITestCase):
         user, family = self.make("Meal Count Family")
         shift = self.shift_in(0)  # planned 50, cap 100
         run = self.assigned_run(shift, family)
-        for meals in (0, -1, 50.5, "50", True, 101, 5000):
+        for meals in (0, -1, 50.5, "50", "abc", True, 101, 5000, 2**31):
             resp = self.patch_status(
                 user, run, status="delivered", meals_delivered=meals)
             self.assertEqual(resp.status_code, 400, (meals, resp.data))

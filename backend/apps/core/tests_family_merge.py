@@ -35,7 +35,7 @@ class FamilyMergeTests(AnnalakshmiAPITestCase):
 
     def add_member(self, phone, name="Spouse", relationship="spouse",
                    confirm=True):
-        body = {"name": name, "relationship": relationship,
+        body = {"is_minor_override": False, "name": name, "relationship": relationship,
                 "phone": phone}
         if confirm:
             body["confirm_merge"] = True

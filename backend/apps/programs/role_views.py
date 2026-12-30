@@ -304,6 +304,10 @@ def _validate_organizer_member(family, data, member=None):
     minor = data.get(
         "is_minor_override",
         getattr(member, "is_minor_override", None))
+    if member is None and minor is None:
+        return None, Response(
+            {"detail": "Choose Yes or No for Child under 18.",
+             "code": "minor_answer_required"}, status=400)
     if "is_minor_override" in data:
         if data["is_minor_override"] is not None and not isinstance(
                 data["is_minor_override"], bool):

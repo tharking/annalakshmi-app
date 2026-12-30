@@ -42,9 +42,15 @@ class OrganizerFamilyMemberTests(AnnalakshmiAPITestCase):
         self.assertTrue(members[0]["has_login"])
         self.assertNotIn("date_of_birth", members[0])
 
+    def test_organizer_must_choose_age_on_create(self):
+        resp = self.client.post(self.base, {
+            "name": "Rohan Sharma", "relationship": "spouse"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.data["code"], "minor_answer_required")
+
     def test_add_edit_primary_and_remove_member(self):
         resp = self.client.post(self.base, {
-            "name": "Rohan Sharma", "relationship": "spouse",
+            "is_minor_override": False, "name": "Rohan Sharma", "relationship": "spouse",
             "phone": "425-555-0803"}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertEqual(resp.data["phone"], "+14255550803")
@@ -81,7 +87,7 @@ class OrganizerFamilyMemberTests(AnnalakshmiAPITestCase):
         join_program(other, self.program)
         # Another family's number: refused, no silent merge.
         resp = self.client.post(self.base, {
-            "name": "Copy Patel", "relationship": "other",
+            "is_minor_override": False, "name": "Copy Patel", "relationship": "other",
             "phone": "+14255550804"}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"],
@@ -89,7 +95,7 @@ class OrganizerFamilyMemberTests(AnnalakshmiAPITestCase):
         self.assertEqual(self.family.members.count(), 1)
         # Same family's number.
         resp = self.client.post(self.base, {
-            "name": "Copy Priya", "relationship": "other",
+            "is_minor_override": False, "name": "Copy Priya", "relationship": "other",
             "phone": "+14255550802"}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"],
@@ -97,7 +103,7 @@ class OrganizerFamilyMemberTests(AnnalakshmiAPITestCase):
         # A login number with no family member record.
         make_user("+14255550805", "Login Only")
         resp = self.client.post(self.base, {
-            "name": "Login Only", "relationship": "other",
+            "is_minor_override": False, "name": "Login Only", "relationship": "other",
             "phone": "+14255550805"}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"], "phone_taken_by_user")
@@ -109,7 +115,8 @@ class OrganizerFamilyMemberTests(AnnalakshmiAPITestCase):
                   "relationship": "neighbour"},
                  "invalid_relationship"),
                 ({"name": "Me"}, "name_required")]:
-            resp = self.client.post(self.base, body, format="json")
+            resp = self.client.post(
+                self.base, {"is_minor_override": False, **body}, format="json")
             self.assertEqual(resp.status_code, 400, resp.data)
             self.assertEqual(resp.data["code"], code)
 
@@ -213,7 +220,7 @@ class OrganizerFamilyMemberTests(AnnalakshmiAPITestCase):
     def test_only_organizer_manages_members(self):
         auth(self.client, self.family_user)
         resp = self.client.post(self.base, {
-            "name": "Rohan Sharma", "relationship": "spouse"},
+            "is_minor_override": False, "name": "Rohan Sharma", "relationship": "spouse"},
             format="json")
         self.assertEqual(resp.status_code, 404, resp.data)
         resp = self.client.patch(f"{self.base}{self.primary.id}/", {

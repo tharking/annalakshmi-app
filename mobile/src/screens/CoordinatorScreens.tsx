@@ -343,6 +343,7 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
   const navigation = useNav();
   const [date, setDate] = useState('');
   const [meals, setMeals] = useState('');
+  const [startTime, setStartTime] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -352,12 +353,17 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
     }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
+      if (startTime.trim() && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(startTime.trim())) {
+        setError('Enter a time like 14:30 or leave it blank.');
+        return;
+      }
       const shift = await api.createShift({
         shelter_id: shelterId, date: date.trim(),
+        ...(startTime.trim() ? { start_time: startTime.trim() } : {}),
         ...(meals.trim() ? { meals_needed: Number(meals) } : {}),
       });
       setNotice(`Signup added for ${formatDate(shift.date)}. It inherits the shelter menu.`);
-      setDate(''); setMeals('');
+      setDate(''); setMeals(''); setStartTime('');
       openSignup(navigation, shift.id, 'invites');
     } catch (e) { setError(errText(e, 'Could not add that Signup.')); }
     finally { setBusy(false); }
@@ -382,6 +388,8 @@ function ShiftsSection({ shelterId }: { shelterId: Id }) {
         <Text style={typography.heading}>Add a Signup</Text>
         <TextField required label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate}
           autoCapitalize="none" placeholder="2026-12-27" />
+        <TextField label="Start time (optional, 24-hour HH:MM)" value={startTime}
+          onChangeText={setStartTime} placeholder="14:30" />
         <TextField label="Meals needed (optional, defaults to shelter)" value={meals}
           onChangeText={setMeals} keyboardType="number-pad" />
         <Button title="Add Signup" variant="secondary" onPress={add} loading={busy} />

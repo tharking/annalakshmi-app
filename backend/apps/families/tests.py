@@ -40,7 +40,17 @@ class AddMemberTests(APITestCase):
 
     def add(self, payload):
         return self.client.post(
-            "/api/v1/families/me/members/", payload, format="json")
+            "/api/v1/families/me/members/",
+            {"is_minor_override": False, **payload}, format="json")
+
+    def test_unanswered_age_is_not_an_adult(self):
+        for extra in ({}, {"is_minor_override": None},
+                      {"is_minor_override": "false"}, {"is_minor_override": 0}):
+            resp = self.client.post("/api/v1/families/me/members/", {
+                "name": "Partner", "relationship": "spouse", **extra}, format="json")
+            self.assertEqual(resp.status_code, 400)
+            self.assertIn("is_minor_override", resp.data)
+        self.assertEqual(self.family.members.count(), 1)
 
     def test_spouse_capitalised_without_phone(self):
         # The exact audit repro: placeholder example, no phone.

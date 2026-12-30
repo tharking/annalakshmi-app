@@ -1063,7 +1063,7 @@ export function FamilyProfileScreen() {
             ? 'Loading your WhatsApp setting...'
             : whatsapp.error
               ? 'Could not load your WhatsApp setting. Tap Try again below.'
-              : 'Signup offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. You can still pick Signups in the app. Changes save as you tap.'}
+              : 'Signup offers, confirmations and reminders on WhatsApp. Turning this off stops those messages, but sign-in codes still arrive on WhatsApp. Check your in-app inbox for updates. You can still pick Signups in the app.'}
           value={whatsappEnabled ?? whatsapp.data?.enabled ?? false}
           disabled={whatsapp.loading || Boolean(whatsapp.error)}
           onChange={(v) => {
@@ -1223,7 +1223,7 @@ export function FamilyProfileScreen() {
                       }
                       await api.updateMember(m.id!, {
                         name: edit.name.trim(),
-                        is_minor_override: edit.is_minor ? true : null,
+                        is_minor_override: edit.is_minor,
                         ...(!edit.is_minor && edit.phone.trim()
                           ? { phone: edit.phone.trim() } : {}),
                       });

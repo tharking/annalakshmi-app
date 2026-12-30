@@ -37,7 +37,8 @@ console.log('accessibility contrast tests passed');
 // backend validation cannot proceed blank must use TextField's
 // required prop (visible suffix + accessibility label + web
 // aria-required), not only say "(required)" in label text.
-const screensDir = new URL('../src/screens/', import.meta.url).pathname;
+import { fileURLToPath } from 'node:url';
+const screensDir = fileURLToPath(new URL('../src/screens/', import.meta.url));
 const organizerFiles = [
   'CoordinatorScreens.tsx', 'GuardrailScreens.tsx',
   'InviteLinkScreens.tsx', 'OrganizerToolsScreens.tsx',

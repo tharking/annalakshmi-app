@@ -135,14 +135,14 @@ class FamilyUnitTests(AnnalakshmiAPITestCase):
         # Unconfirmed merge is refused first (never silent).
         resp = self.client.post(
             "/api/v1/families/me/members/",
-            {"name": "Partner", "relationship": "spouse",
+            {"is_minor_override": False, "name": "Partner", "relationship": "spouse",
              "phone": "+14255550215"}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"], "needs_merge_confirm")
         for _ in range(2):
             resp = self.client.post(
                 "/api/v1/families/me/members/",
-                {"name": "Partner", "relationship": "spouse",
+                {"is_minor_override": False, "name": "Partner", "relationship": "spouse",
                  "phone": "+14255550215", "confirm_merge": True},
                 format="json")
             self.assertEqual(resp.status_code, 200, resp.data)
@@ -157,7 +157,7 @@ class FamilyUnitTests(AnnalakshmiAPITestCase):
         auth(self.client, user)
         resp = self.client.post(
             "/api/v1/families/me/members/",
-            {"name": "Partner", "relationship": "spouse",
+            {"is_minor_override": False, "name": "Partner", "relationship": "spouse",
              "facebook_id": "x", "instagram_id": "y"}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertNotIn("facebook_id", resp.data)

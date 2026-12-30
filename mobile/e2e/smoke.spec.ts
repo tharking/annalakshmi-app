@@ -32,3 +32,17 @@ test('sign-in, Home and Signups render', async ({ page }) => {
   await page.getByLabel('Signups', { exact: true }).last().click();
   await expect(page.getByText('Signups').first()).toBeVisible();
 });
+
+test('sign-in help and keyboard navigation on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  const privacy = page.getByRole('link', { name: 'How we use your number' });
+  await expect(privacy).toBeVisible();
+  await expect(page.getByText(/No WhatsApp/)).toBeVisible();
+  await expect(page.getByText(/Sign in or create an account/)).toBeVisible();
+  const phone = page.getByPlaceholder('Your mobile number');
+  await phone.focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('Send WhatsApp code')).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});

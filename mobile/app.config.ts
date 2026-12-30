@@ -13,6 +13,11 @@ const env = (name: string, fallback: string): string =>
 // for beta/production projects later.
 const easProjectId = env('EAS_PROJECT_ID', 'a5030040-f319-4d56-b329-8910eeaabe84');
 
+const inviteHost = env('EXPO_PUBLIC_INVITE_HOST', '').toLowerCase();
+if (inviteHost && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(inviteHost)) {
+  throw new Error('EXPO_PUBLIC_INVITE_HOST must be a bare domain.');
+}
+
 const config: ExpoConfig = {
   name: env('EXPO_PUBLIC_APP_NAME', 'Annalakshmi'),
   slug: env('EXPO_SLUG', 'annalakshmi-alpha'),
@@ -27,6 +32,7 @@ const config: ExpoConfig = {
     backgroundColor: '#FFF8E7',
   },
   ios: {
+    ...(inviteHost ? { associatedDomains: ['applinks:' + inviteHost] } : {}),
     supportsTablet: true,
     bundleIdentifier: env('IOS_BUNDLE_IDENTIFIER', 'org.sewaseattle.annalakshmi'),
     googleServicesFile: './GoogleService-Info.plist',
@@ -39,6 +45,10 @@ const config: ExpoConfig = {
     },
   },
   android: {
+    intentFilters: inviteHost ? [{
+      action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'],
+      data: [{ scheme: 'https', host: inviteHost, pathPrefix: '/invite/' }],
+    }] : [],
     package: env('ANDROID_PACKAGE', 'org.sewaseattle.annalakshmi'),
     googleServicesFile: './google-services.json',
     adaptiveIcon: {

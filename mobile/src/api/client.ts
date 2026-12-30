@@ -1,4 +1,6 @@
 import { API_BASE_URL, tokenStore } from './base';
+
+type SignupEstimates = { meals_pledged?: number; people_attending?: number };
 import { trackApiError, trackEvent } from '../utils/telemetry';
 import type {
   AccessSettings,
@@ -203,7 +205,7 @@ export const api = {
     }),
   onboardingConfirm: (role?: string) =>
     request<OnboardingState>('onboarding/confirm/', {
-      method: 'POST', body: role ? { role } : {},
+      method: 'POST', body: { ...(role ? { role } : {}), ...counts },
     }),
   /** Adult member invites someone into their own family group;
    * the link joins directly, no approval step. */
@@ -756,11 +758,11 @@ export const api = {
     request<UnlinkShiftResult>(`shifts/${linkedShiftId}/unlink/`,
       { method: 'POST', body: {} }),
   /** Instant confirm: first family in gets the open role. */
-  applyForShift: (id: Id, role: ShiftRole, message?: string) => {
+  applyForShift: (id: Id, role: ShiftRole, message?: string, counts?: SignupEstimates) => {
     trackEvent('signup_started', { role });
     return tracked(['signup_completed'], () =>
       request<unknown>(`shifts/${id}/apply/`,
-        { method: 'POST', body: { role, ...(message ? { message } : {}) } }),
+        { method: 'POST', body: { role, ...counts, ...(message ? { message } : {}) } }),
       { role });
   },
   /** Organizer invite dashboard: status list + stale suggestions. */
@@ -809,7 +811,7 @@ export const api = {
         { method: 'POST', body: role ? { role } : {} }),
       { source: 'link', ...(role ? { role } : {}) }),
   myOffers: () => list<Offer>('offers/mine/'),
-  acceptOffer: (id: Id, role?: string) =>
+  acceptOffer: (id: Id, role?: string, counts?: SignupEstimates) =>
     tracked(['invite_accepted', 'signup_completed'], () =>
       request<Offer>(`offers/${id}/accept/`,
         { method: 'POST', body: role ? { role } : {} }),

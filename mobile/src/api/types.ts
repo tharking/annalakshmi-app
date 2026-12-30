@@ -776,6 +776,7 @@ export interface Shift {
   is_primary?: boolean; is_linked?: boolean;
   linked_shifts?: LinkedShift[];
   total_meals?: number;
+  cooking_estimates?: { meals_pledged: number | null; people_attending: number | null } | null;
   group_basis?: string;
   group?: ShiftGroup | null;
   /** What grouping nearby shelters would add if this Signup is

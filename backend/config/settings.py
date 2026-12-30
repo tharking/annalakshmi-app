@@ -455,7 +455,9 @@ def production_config_errors(cfg=None):
             "WHATSAPP_APP_SECRET", "META_EMBEDDED_SIGNUP_CONFIG_ID",
             "META_FACEBOOK_LOGIN_CONFIG_ID", "META_CONNECT_REDIRECT_URI",
             "PROGRAM_SECRETS_ENCRYPTION_KEY", "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
-            "WHATSAPP_BUSINESS_ACCOUNT_ID", "CORS_ALLOWED_ORIGINS")}
+            "WHATSAPP_BUSINESS_ACCOUNT_ID", "CORS_ALLOWED_ORIGINS",
+            "SECURE_SSL_REDIRECT", "SECURE_HSTS_SECONDS", "SESSION_COOKIE_SECURE",
+            "CSRF_COOKIE_SECURE", "CSRF_TRUSTED_ORIGINS")}
         cfg["DATABASE_CONFIGURED"] = bool(
             os.environ.get("DATABASE_URL") or os.environ.get("PGDATABASE"))
     errors = []
@@ -502,8 +504,25 @@ def production_config_errors(cfg=None):
             errors.append(f"{name} is required in production")
     if "*" in (cfg.get("ALLOWED_HOSTS") or []):
         errors.append("DJANGO_ALLOWED_HOSTS must not contain * in production")
-    if any("localhost" in str(o) or o == "*" for o in (cfg.get("CORS_ALLOWED_ORIGINS") or [])):
-        errors.append("CORS_ALLOWED_ORIGINS must list only production https origins")
+    for flag in ("SECURE_SSL_REDIRECT", "SESSION_COOKIE_SECURE", "CSRF_COOKIE_SECURE"):
+        if flag in cfg and not cfg[flag]:
+            errors.append(f"{flag} must be enabled in production")
+    if "SECURE_HSTS_SECONDS" in cfg and not (cfg["SECURE_HSTS_SECONDS"] or 0) > 0:
+        errors.append("SECURE_HSTS_SECONDS must be positive in production")
+    for key in ("CORS_ALLOWED_ORIGINS", "CSRF_TRUSTED_ORIGINS"):
+        for origin in cfg.get(key) or []:
+            try:
+                parsed = urlparse(origin)
+                valid = (parsed.scheme == "https" and parsed.hostname
+                         and parsed.hostname not in ("localhost", "127.0.0.1", "::1")
+                         and not parsed.username and "*" not in origin
+                         and not (parsed.path or parsed.params or parsed.query or parsed.fragment)
+                         and parsed.port != 0)
+            except ValueError:
+                valid = False
+            if not valid:
+                errors.append(f"{key} must list only production https origins")
+                break
     if cfg.get("SOCIAL_POSTING_ENABLED") and cfg.get("SOCIAL_POSTING_MODE") == "live":
         if cfg.get("FACEBOOK_POSTING_ENABLED") and not (
                 cfg.get("FACEBOOK_PAGE_ID") and cfg.get("FACEBOOK_PAGE_ACCESS_TOKEN")):

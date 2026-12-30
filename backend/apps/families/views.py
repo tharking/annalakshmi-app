@@ -284,6 +284,10 @@ class FamilyMemberListCreateView(APIView):
         data.pop("date_of_birth", None)
         if isinstance(data.get("phone"), str):
             data["phone"] = data["phone"].strip()
+        if not isinstance(data.get("is_minor_override"), bool):
+            return Response(
+                {"is_minor_override": ["Choose Yes or No for Child under 18."]},
+                status=400)
         phone_stripped_for_minor = False
         if _payload_is_minor(data) and (data.get("phone")
                                         or data.get("whatsapp_id")):

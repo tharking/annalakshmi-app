@@ -93,6 +93,7 @@ class ShiftSerializer(serializers.ModelSerializer):
     menu_names = serializers.SerializerMethodField()
     supplies_checklist = serializers.SerializerMethodField()
     delivery_details = serializers.SerializerMethodField()
+    cooking_estimates = serializers.SerializerMethodField()
     contributors = serializers.SerializerMethodField()
     contributor_count = serializers.SerializerMethodField()
     contributor_family_ids = serializers.SerializerMethodField()
@@ -124,7 +125,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "assigned_family", "cook_family", "delivery_family",
                   "primary_shift_id", "is_primary",
                   "is_linked", "linked_shifts", "group_basis", "group",
-                  "delivery_details",
+                  "delivery_details", "cooking_estimates",
                   "contributors", "contributor_count",
                   "contributor_family_ids",
                   "photo_thumbnails", "cancel_reason",
@@ -294,6 +295,26 @@ class ShiftSerializer(serializers.ModelSerializer):
     def get_total_meals(self, obj) -> int:
         return sum(g.meals_needed for g in self._grouped(obj))
 
+
+    def get_cooking_estimates(self, obj) -> dict | None:
+        primary = self._primary(obj)
+        families = {
+            offer.family_id: offer for offer in primary.offers.all()
+            if offer.status == ShiftOffer.Status.ACCEPTED
+            and offer.role != ShiftOffer.Role.DELIVERY
+            and (offer.meals_pledged or offer.people_attending)
+        }
+        if not families:
+            return None
+        user = self._request_user()
+        if not user or not user.is_authenticated or not (
+                self.get_is_team_member(primary)
+                or is_coordinator(user, program=primary.shelter.program)):
+            return None
+        return {
+            key: sum(getattr(offer, key) or 0 for offer in families.values()) or None
+            for key in ("meals_pledged", "people_attending")
+        }
 
     def get_delivery_details(self, obj) -> dict | None:
         """Pickup + drop-off for the delivery family (and host /

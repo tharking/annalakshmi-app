@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import get_user_family, is_coordinator
+from apps.core.validation import shelter_from_id, whole_number
 from apps.programs.models import Program, get_default_program
 from apps.programs.permissions import (
     can_access_program,
@@ -35,6 +36,7 @@ from .serializers import (
     ShiftOfferSerializer,
     ShiftSerializer,
 )
+from .validation import menu_selection, signup_counts
 
 
 def _require_family(request):
@@ -114,6 +116,8 @@ class ShiftListView(APIView):
         try:
             limit = min(max(int(request.query_params.get("limit", 200)), 1), 500)
             offset = max(int(request.query_params.get("offset", 0)), 0)
+            if offset > 2_147_483_647:
+                return Response({"detail": "offset is too large."}, status=400)
         except ValueError:
             return Response(
                 {"detail": "limit/offset must be whole numbers."}, status=400)
@@ -133,7 +137,7 @@ class ShiftListView(APIView):
         if request.query_params.get("shelter"):
             from django.db.models import Q
 
-            shelter_id = request.query_params["shelter"]
+            shelter_id = shelter_from_id(request.query_params["shelter"]).pk
             # Filtering by a linked shelter finds its primary card.
             qs = qs.filter(Q(shelter_id=shelter_id)
                            | Q(linked_shifts__shelter_id=shelter_id)) \
@@ -363,11 +367,10 @@ class ShiftGenerateView(APIView):
     def post(self, request):
         if not is_coordinator(request.user):
             return Response({"detail": "Organizer access required."}, status=403)
-        weeks = int(request.data.get("weeks") or 12)
+        weeks = whole_number(request.data.get("weeks", 12), "weeks", maximum=52)
         shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
-        if shelter_id:
-            shelter = get_object_or_404(
-                Shelter.objects.select_related("program"), pk=shelter_id)
+        if shelter_id is not None:
+            shelter = shelter_from_id(shelter_id)
             if not can_coordinate_program(request.user, shelter.program):
                 return Response({"detail": "Not your program."}, status=403)
             shelters = [shelter]
@@ -441,6 +444,7 @@ class OfferActionView(APIView):
             try:
                 services.accept_offer(
                     offer, role=request.data.get("role"),
+                    counts=signup_counts(request.data, request.data.get("role") or offer.role),
                     group_nearby=services.parse_group_nearby(request.data))
             except ValueError as exc:
                 return Response({"detail": str(exc),
@@ -1117,35 +1121,17 @@ class SignupMenuView(APIView):
                                before_mode=before_mode)
                 return Response(ShiftSerializer(
                     shift, context={"request": request}).data)
-        ids = request.data.get("menu_item_ids") or []
-        if not isinstance(ids, list):
-            return Response({"detail": "menu_item_ids must be a list."},
-                            status=400)
         from django.db.models import Q
 
-        items = list(MenuItem.objects.filter(
-            Q(program__isnull=True) | Q(program=shift.shelter.program),
-            pk__in=ids, is_active=True))
-        if len(items) != len(set(str(i) for i in ids)):
-            return Response({"detail": "One menu item was not found."},
-                            status=400)
+        items = menu_selection(request.data, shift.shelter.program)
         custom = str(request.data.get("custom_menu") or "").strip()
         if custom:
             item = MenuItem.objects.filter(
                 Q(program__isnull=True) | Q(program=shift.shelter.program),
                 name__iexact=custom[:160]).first()
             if item is None:
-                try:
-                    custom_serves = int(request.data.get("custom_serves"))
-                except (TypeError, ValueError):
-                    return Response(
-                        {"detail": "How many meals does one batch of "
-                                   "your menu serve? custom_serves is "
-                                   "required."}, status=400)
-                if custom_serves < 1 or custom_serves > 1000:
-                    return Response(
-                        {"detail": "custom_serves must be between 1 "
-                                   "and 1000."}, status=400)
+                custom_serves = whole_number(
+                    request.data.get("custom_serves"), "custom_serves", maximum=1000)
                 item = MenuItem.objects.create(
                     program=shift.shelter.program, name=custom[:160],
                     category=MenuItem.Category.CUSTOM, serves=custom_serves,

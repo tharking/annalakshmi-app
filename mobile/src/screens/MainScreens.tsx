@@ -172,6 +172,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   // (or must add the real family name).
   const [hostFormOpen, setHostFormOpen] = useState(false);
   const [signupRole, setSignupRole] = useState<ShiftRole | undefined>();
+  const [pledge, setPledge] = useState('');
+  const [attending, setAttending] = useState('');
   const [alternates, setAlternates] = useState<Shift[]>(offer?.alternates ?? []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -246,6 +248,17 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const confirmServe = async (
     role: ShiftRole, action: 'accept' | 'signup') => {
     setBusy(true); setError(undefined);
+    const cooking = role !== 'delivery';
+    if (cooking && [pledge.trim(), attending.trim()].some((v) =>
+      v && (!/^[0-9]+$/.test(v) || Number(v) < 1 || Number(v) > 2147483647))) {
+      setError('Use positive whole numbers for estimates or leave them blank.');
+      setBusy(false);
+      return;
+    }
+    const counts = {
+      ...(cooking && pledge.trim() ? { meals_pledged: Number(pledge) } : {}),
+      ...(cooking && attending.trim() ? { people_attending: Number(attending) } : {}),
+    };
     let preview = s.nearby_group_preview;
     let detail: Shift | undefined;
     try {
@@ -268,6 +281,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     const lines = [
       `${formatDate(s.date)}${s.start_time ? ` · ${formatTime(s.start_time)}` : ''}`,
       `Your role: ${roleLabel(role)}`,
+      ...(counts.meals_pledged ? ['Meals from your family: ' + counts.meals_pledged] : []),
+      ...(counts.people_attending ? ['People coming: ' + counts.people_attending] : []),
       ...shelters.map((x) => `${x.name}: ${x.meals_needed} meals`),
       `Total: ${bundleTotal} meals`,
       ...confirmDialogDetailLines(
@@ -290,11 +305,11 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       action === 'accept' ? 'Yes, we can serve' : 'Sign up');
     if (!ok) return;
     if (action === 'accept' && offer) {
-      await act(() => api.acceptOffer(offer.id, role),
+      await act(() => api.acceptOffer(offer.id, role, counts),
         `Confirmed. Thank you for serving. Total ${bundleTotal} meals `
         + `across ${shelters.length} ${plural(shelters.length, 'shelter', 'shelters')}.`);
     } else {
-      await act(() => api.applyForShift(s.id, role),
+      await act(() => api.applyForShift(s.id, role, undefined, counts),
         `Confirmed. Thank you for serving. Total ${bundleTotal} meals. `
         + 'Confirmation sent on WhatsApp.');
     }
@@ -718,6 +733,25 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ))}
         </View>
       ) : null}
+      {s.cooking_estimates ? (
+        <Text style={typography.small}>
+          {[
+            s.cooking_estimates.meals_pledged
+              ? 'Meals pledged by team: ' + s.cooking_estimates.meals_pledged : null,
+            s.cooking_estimates.people_attending
+              ? 'People expected: ' + s.cooking_estimates.people_attending : null,
+          ].filter(Boolean).join(' / ')}
+        </Text>
+      ) : null}
+      {((canSignUp && !canManage) || offer?.status === 'offered')
+        && chosenSignupRole !== 'delivery' ? (
+        <>
+          <TextField label="Meals your family can cook (optional)"
+            value={pledge} onChangeText={setPledge} keyboardType="number-pad" />
+          <TextField label="People coming from your family (optional)"
+            value={attending} onChangeText={setAttending} keyboardType="number-pad" />
+        </>
+      ) : null}
       {primary}
       {offer?.status === 'offered' && actions.signUp ? (
         <TextLink danger title="Skip this invite" disabled={busy}
@@ -985,6 +1019,7 @@ export function ShiftsScreen({ route }: {
   const [addShelter, setAddShelter] = useState<Shelter | undefined>();
   const [addDate, setAddDate] = useState('');
   const [addMeals, setAddMeals] = useState('');
+  const [startTime, setStartTime] = useState('');
   const [addBusy, setAddBusy] = useState(false);
   const [addNotice, setAddNotice] = useState<string | undefined>();
   const [addError, setAddError] = useState<string | undefined>();
@@ -1416,8 +1451,13 @@ export function ShiftsScreen({ route }: {
     }
     setAddBusy(true); setAddError(undefined); setAddNotice(undefined);
     try {
+      if (startTime.trim() && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(startTime.trim())) {
+        setAddError('Enter a time like 14:30 or leave it blank.');
+        return;
+      }
       const shift = await api.createShift({
         shelter_id: addShelter.id, date: addDate.trim(),
+        ...(startTime.trim() ? { start_time: startTime.trim() } : {}),
         ...(addMeals.trim() ? { meals_needed: Number(addMeals) } : {}),
       });
       const [y, m] = (shift.date ?? addDate.trim()).split('-').map(Number);
@@ -1426,7 +1466,7 @@ export function ShiftsScreen({ route }: {
       setTargetShiftId(String(shift.id));
       scrolledFor.current = undefined;
       setAddNotice(`Signup added for ${formatDate(shift.date ?? addDate.trim())} at ${addShelter.name}.`);
-      setAddDate(''); setAddMeals('');
+      setAddDate(''); setAddMeals(''); setStartTime('');
       await bundle.reload();
     } catch (e) {
       setAddError(e instanceof Error ? e.message : 'Could not add that Signup.');
@@ -1698,6 +1738,8 @@ export function ShiftsScreen({ route }: {
           <TextField required label="Date (YYYY-MM-DD)" value={addDate}
             onChangeText={setAddDate} autoCapitalize="none"
             placeholder="2026-12-27" />
+          <TextField label="Start time (optional, 24-hour HH:MM)" value={startTime}
+            onChangeText={setStartTime} placeholder="14:30" />
           <TextField label="Meals needed (optional, defaults to shelter)"
             value={addMeals} onChangeText={setAddMeals}
             keyboardType="number-pad" />

@@ -1,3 +1,4 @@
+import { MemberAgeQuestion } from './MemberAgeQuestion';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { displayName, isUnnamed } from '../utils/displayName';
 import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
@@ -1374,7 +1375,7 @@ export function VolunteerDetailScreen(
     useState<string | undefined>();
   const [memberForm, setMemberForm] = useState({
     name: '', phone: '', relationship: 'spouse',
-    is_primary: false, is_minor: false,
+    is_primary: false, is_minor: null as boolean | null,
   });
   const [memberBusy, setMemberBusy] = useState(false);
   const [memberNotice, setMemberNotice] =
@@ -1433,7 +1434,7 @@ export function VolunteerDetailScreen(
   const startAddMember = () => {
     setMemberForm({
       name: '', phone: '', relationship: 'spouse',
-      is_primary: false, is_minor: false,
+      is_primary: false, is_minor: null as boolean | null,
     });
     setMemberError(undefined); setMemberNotice(undefined);
     setEditingMember('new');
@@ -1453,10 +1454,14 @@ export function VolunteerDetailScreen(
       setMemberError('Enter the family member\'s name.');
       return;
     }
+    if (memberForm.is_minor === null) {
+      setMemberError('Choose Yes or No for Child under 18.');
+      return;
+    }
     if (memberForm.is_minor && memberForm.phone.trim()) {
       setMemberError('Children under 18 are kept private, so no '
         + 'phone number is stored for them. Clear the number '
-        + 'or untick Child under 18.');
+        + 'or choose No for an adult.');
       return;
     }
     setMemberBusy(true);
@@ -1473,7 +1478,7 @@ export function VolunteerDetailScreen(
       phone: lockedMember?.phone ?? memberForm.phone.trim(),
       is_primary: memberForm.is_primary,
       is_minor_override: lockedMember
-        ? null : memberForm.is_minor ? true : null,
+        ? lockedMember.is_minor_override ?? null : memberForm.is_minor,
     };
     try {
       if (editingMember === 'new') {
@@ -1741,13 +1746,7 @@ export function VolunteerDetailScreen(
                     (f) => ({ ...f, relationship: value }))} />
               ))}
             </View>
-            <ToggleRow label="Child under 18"
-              description={phoneLocked
-                ? `${editingFirstName} signs in with this number, so this member cannot be marked as a child under 18 here.`
-                : memberForm.is_minor
-                  ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
-                  : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'}
-              disabled={phoneLocked}
+            <MemberAgeQuestion disabled={phoneLocked}
               value={memberForm.is_minor}
               onChange={(v) => setMemberForm(
                 (f) => ({ ...f, is_minor: v,
@@ -1755,11 +1754,11 @@ export function VolunteerDetailScreen(
                   is_primary: v ? false : f.is_primary }))} />
             {memberForm.is_minor ? (
               <Text style={typography.small}>
-                Child under 18 is on. No phone or login for this
+                No phone or login for this
                 member. Turn it off only for an adult.
               </Text>
             ) : null}
-            {!memberForm.is_minor && phoneLocked ? (
+            {memberForm.is_minor === false && phoneLocked ? (
               <View style={{ gap: spacing.sm }}>
                 <Text style={typography.bodyStrong}>
                   Mobile / WhatsApp number
@@ -1799,7 +1798,7 @@ export function VolunteerDetailScreen(
                   </Text>
                 </View>
               </View>
-            ) : !memberForm.is_minor ? (
+            ) : memberForm.is_minor === false ? (
               <>
                 <TextField label="Mobile / WhatsApp number (optional)"
                   value={memberForm.phone}
@@ -1826,7 +1825,7 @@ export function VolunteerDetailScreen(
                 ) : null}
               </>
             ) : null}
-            {!memberForm.is_minor ? (
+            {memberForm.is_minor === false ? (
             <CheckboxRow label="Primary contact"
               description="The main contact for this family. Making this member primary replaces the current primary contact."
               value={memberForm.is_primary}
@@ -1838,7 +1837,7 @@ export function VolunteerDetailScreen(
               loading={memberBusy}
               onPress={() => void saveMember()} />
             {editingMemberRecord && !phoneLocked
-              && !memberForm.is_minor ? (
+              && memberForm.is_minor === false ? (
                 <Text style={typography.small}>
                   A number that already has a login is still refused.
                   No silent merge.

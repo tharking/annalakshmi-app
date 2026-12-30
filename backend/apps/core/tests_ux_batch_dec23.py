@@ -83,6 +83,41 @@ class Dec23Base(AnnalakshmiAPITestCase):
 
 
 class PrivacyDeliveryTests(Dec23Base):
+    def test_optional_estimates_are_team_only_and_never_cap_signup(self):
+        shift = self.sunday()
+        path = f"/api/v1/shifts/{shift.pk}/"
+        auth(self.client, self.host_user)
+        for bad in (0, True, -1, "abc", 2.5):
+            resp = self.client.post(path + "apply/", {
+                "role": "cook", "meals_pledged": bad}, format="json")
+            self.assertEqual(resp.status_code, 400, resp.data)
+        resp = self.client.post(path + "apply/", {
+            "role": "cook", "meals_pledged": 30, "people_attending": 2}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        auth(self.client, self.guest_user)
+        self.assertIsNone(self.client.get(path).data["cooking_estimates"])
+        resp = self.client.post(path + "apply/", {
+            "role": "contributor", "meals_pledged": 20}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        card = self.client.get(path).data
+        self.assertEqual(card["cooking_estimates"],
+                         {"meals_pledged": 50, "people_attending": 2})
+        self.assertEqual(card["meals_needed"], 40)
+
+
+    def test_schedule_shows_family_name_but_hides_private_details(self):
+        shift = self.sunday()
+        assign_family(shift, self.host, "cook", notify=False)
+        auth(self.client, self.guest_user)
+        resp = self.client.get("/api/v1/shifts/", {"shelter": str(self.shelter.pk)})
+        self.assertEqual(resp.status_code, 200)
+        card = next(row for row in resp.data if str(row["id"]) == str(shift.pk))
+        self.assertEqual(card["cook_family"]["name"], self.host.name)
+        self.assertIsNone(card["delivery_details"])
+        self.assertNotIn("42 Secret Street", str(card))
+        self.assertNotIn(self.host_user.phone, str(card))
+
+
     def test_host_address_hidden_until_contributor_joins(self):
         shift = self.sunday()
         assign_family(shift, self.host, "cook")

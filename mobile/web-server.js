@@ -77,8 +77,31 @@ function serveFile(req, res, filePath) {
 
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  const apple = urlPath === '/.well-known/apple-app-site-association';
+  if (apple || urlPath === '/.well-known/assetlinks.json') {
+    const { IOS_TEAM_ID, IOS_BUNDLE_IDENTIFIER, ANDROID_PACKAGE,
+      ANDROID_SIGNING_SHA256 } = process.env;
+    const fingerprints = (ANDROID_SIGNING_SHA256 || '').split(',').map(s => s.trim());
+    const ready = apple ? IOS_TEAM_ID && IOS_BUNDLE_IDENTIFIER
+      : ANDROID_PACKAGE && fingerprints.every(s => /^(?:[0-9a-f]{2}:){31}[0-9a-f]{2}$/i.test(s));
+    if (!ready) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const association = apple
+      ? { applinks: { apps: [], details: [{
+          appID: IOS_TEAM_ID + '.' + IOS_BUNDLE_IDENTIFIER, paths: ['/invite/*'],
+        }] } }
+      : [{ relation: ['delegate_permission/common.handle_all_urls'],
+          target: { namespace: 'android_app', package_name: ANDROID_PACKAGE,
+            sha256_cert_fingerprints: fingerprints } }];
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(association));
+    return;
+  }
   if (urlPath.startsWith('/api/') || urlPath.startsWith('/healthz')
-      || urlPath.startsWith('/media/')) {
+      || urlPath === '/privacy/' || urlPath.startsWith('/media/')) {
     proxy(req, res);
     return;
   }
