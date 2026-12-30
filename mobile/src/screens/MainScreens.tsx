@@ -567,73 +567,64 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ))}
         </Pressable>
       ) : null}
-      {grouped && detailOpen ? (<>
-        <Text style={typography.small}>
-          One grouped Signup:{' '}
-          {[`${s.shelter?.name ?? 'Shelter'} (${s.meals_needed ?? 0})`,
-            ...linked.map((g) => `${g.name} (${g.meals_needed})`)].join(' + ')}
-          {' '}— cook {totalMeals} meals in one go, one menu, one
-          one delivery pickup
-          {s.group?.delivery_pickup
-            ? ` from ${s.group.delivery_pickup.address
-              || `the host family's place`}`
-            : ''}.
-          {s.group?.basis === 'city_area'
-            ? ' Grouped because they are in the same city or area.'
-            : ''}
-        </Text>
-        {/* Host (or organizer) can drop the first shelter of the
-            grouped Signup too: the next linked shelter becomes
-            the first shelter and the removed one needs a family
-            again. */}
-        {stage === 'confirmed' && !isPast && linked.length
-          && (isHost || canManage
-            || canManageShelter?.(s.shelter?.id)
-            || canManageShelter?.(linked[0].shelter_id)) ? (
-            <TextLink danger disabled={busy}
-              title={`Remove ${s.shelter?.name ?? 'this shelter'} (${s.meals_needed ?? 0} meals)`}
-              onPress={() => void confirmThen(
-                `Remove ${s.shelter?.name ?? 'this shelter'}?`,
-                `Remove ${s.shelter?.name ?? 'this shelter'} `
-                + `(${s.meals_needed ?? 0} meals) `
-                + `from this grouped Signup? It will need a family `
-                + `again and the organizer will be notified. `
-                + `${linked[0].name} becomes the first shelter in `
-                + `this grouped Signup. `
-                + `Meals removed: ${s.meals_needed ?? 0}. `
-                + `New total to cook: `
-                + `${totalMeals - (s.meals_needed ?? 0)} meals.`,
-                `Remove ${s.shelter?.name ?? 'this shelter'}`,
-                () => api.unlinkLinkedShift(s.id),
-                `${s.shelter?.name ?? 'Shelter'} removed `
-                + `(${s.meals_needed ?? 0} meals removed). It now `
-                + `needs a family; ${linked[0].name} is now the `
-                + `first shelter in this grouped Signup and the `
-                + `new total to cook is `
-                + `${totalMeals - (s.meals_needed ?? 0)} meals.`)} />
-          ) : null}
-        {/* Host (or organizer) can drop one linked shelter they
-            cannot cook for; it needs a family again. */}
-        {stage === 'confirmed' && !isPast ? linked
-          .filter((g) => isHost || canManage
-            || canManageShelter?.(g.shelter_id))
-          .map((g) => (
-            <TextLink key={g.shift_id} danger disabled={busy}
-              title={`Unlink ${g.name} (${g.meals_needed} meals)`}
-              onPress={() => void confirmThen(
-                `Unlink ${g.name}?`,
-                `Remove ${g.name} (${g.meals_needed} meals) from this `
-                + `grouped Signup? ${g.name} will need a family again `
-                + `and the organizer will be notified. Meals removed: `
-                + `${g.meals_needed}. New total to cook: `
-                + `${totalMeals - g.meals_needed} meals.`,
-                `Unlink ${g.name}`,
-                () => api.unlinkLinkedShift(g.shift_id),
-                `${g.name} unlinked (${g.meals_needed} meals removed). `
-                + `It now needs a family; new total to cook is `
-                + `${totalMeals - g.meals_needed} meals.`)} />
-          )) : null}
-      </>) : null}
+      {s.viewer_cancelled_invite ? (
+        <Notice tone="error" message={s.viewer_cancelled_invite.message} />
+      ) : null}
+      {stage === 'confirmed' && !isPast
+        && (isHost || canManage || (s.addable_shelters?.length ?? 0) > 0) ? (
+        <View style={{ gap: 4 }}>
+          <Text style={typography.small}>Shelters on this Signup</Text>
+          {[{ shift_id: String(s.id), shelter_id: s.shelter?.id,
+              name: s.shelter?.name ?? 'Shelter',
+              meals_needed: s.meals_needed ?? 0 }, ...linked].map((g) => (
+            <View key={g.shift_id} style={{ flexDirection: 'row',
+              alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={typography.small}>
+                {g.name} · {g.meals_needed} meals
+              </Text>
+              {grouped && (isHost || canManage
+                || canManageShelter?.(g.shelter_id)) ? (
+                <Pressable disabled={busy} accessibilityRole="button"
+                  accessibilityLabel={`Unlink ${g.name}`}
+                  onPress={() => void confirmThen(
+                    `Unlink ${g.name}?`,
+                    `Remove ${g.name} (${g.meals_needed} meals) from `
+                    + `this Signup? It becomes its own Signup needing `
+                    + `a family. Organizers will be notified and `
+                    + `auto-scheduling will start for it. New total `
+                    + `to cook: ${totalMeals - g.meals_needed} meals.`,
+                    `Unlink ${g.name}`,
+                    () => api.unlinkLinkedShift(g.shift_id),
+                    `${g.name} unlinked. It now needs a family and `
+                    + `auto-scheduling has started.`)}
+                  style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
+                  <Text style={{ color: colors.danger,
+                    fontFamily: fonts.semibold }}>×</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ))}
+          {(s.addable_shelters ?? []).map((g) => (
+            <View key={g.shift_id} style={{ flexDirection: 'row',
+              alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={typography.small}>
+                {g.shelter_name} · {g.meals_needed} meals
+              </Text>
+              <TextLink disabled={busy} title="Add"
+                onPress={() => void confirmThen(
+                  `Add ${g.shelter_name}?`,
+                  `Add ${g.shelter_name} (${g.meals_needed} meals)? `
+                  + `New total: ${totalMeals + g.meals_needed} meals. `
+                  + `Pending invites for ${g.shelter_name} will be `
+                  + `cancelled.`,
+                  `Add ${g.shelter_name}`,
+                  () => api.linkShift(s.id, g.shift_id),
+                  `${g.shelter_name} added. New total `
+                  + `${totalMeals + g.meals_needed} meals.`)} />
+            </View>
+          ))}
+        </View>
+      ) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {offer?.status === 'offered' ? <Chip label="Waiting for your reply" /> : null}
         {isContributor
@@ -723,7 +714,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ))}
         </View>
       ) : null}
-      {primary}
+      {s.viewer_cancelled_invite ? null : primary}
       {offer?.status === 'offered' && actions.signUp ? (
         <TextLink danger title="Skip this invite" disabled={busy}
           onPress={() => void confirmThen("Skip this invite?",

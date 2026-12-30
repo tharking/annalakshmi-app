@@ -2843,6 +2843,12 @@ def unlink_linked_shift(shift, actor=None, note=""):
 
     feed.emit_shelter_unlinked(shift, new_primary, actor=actor,
                                host=host)
+    try:
+        auto_created, _auto_skipped = top_up_auto_invites(shift)
+        auto_invites_started = len(auto_created)
+    except Exception:
+        logger.exception("auto top-up after unlink failed")
+        auto_invites_started = 0
     return {
         "unlinked_shift_id": str(shift.id),
         "unlinked_shelter_id": str(shift.shelter_id),
@@ -2869,6 +2875,7 @@ def unlink_linked_shift(shift, actor=None, note=""):
         "host_family_name": host.name if host else None,
         "delivery_family_name": delivery.name if delivery else None,
         "organizers_notified": organizers_notified,
+        "auto_invites_started": auto_invites_started,
     }
 
 
@@ -3085,6 +3092,189 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
     feed.emit_shelter_linked(primary, linked, family=family,
                              actor=actor)
     return linked
+
+
+RELINK_CANCEL_REASON = "shelter_relinked"
+
+
+def _candidate_has_role_assignment(candidate):
+    return (
+        candidate.offers.filter(status__in=[
+            ShiftOffer.Status.ACCEPTED,
+            ShiftOffer.Status.COMPLETED]).exists()
+        or candidate.applications.filter(
+            status=ShiftApplication.Status.APPROVED).exists()
+        or candidate.replacement_requests.filter(
+            status=ReplacementRequest.Status.CLAIMED).exists())
+
+
+def addable_shelters(shift):
+    """Any same-date unassigned shelter with zero role assignments.
+    Pending invites do not hide it; any assigned role does."""
+    primary = primary_of(shift)
+    if (primary.date < timezone.localdate()
+            or primary.status in (
+                Shift.Status.WAITING_FOR_PICS,
+                Shift.Status.READY_FOR_POST,
+                Shift.Status.COMPLETED,
+                Shift.Status.CANCELLED)):
+        return []
+    candidates = (Shift.objects.select_related("shelter")
+                  .filter(date=primary.date,
+                          shelter__program=primary.shelter.program,
+                          shelter__is_active=True,
+                          status__in=[Shift.Status.OPEN,
+                                      Shift.Status.OFFERED],
+                          primary_shift__isnull=True,
+                          linked_shifts__isnull=True)
+                  .exclude(pk__in=[g.pk for g in grouped_shifts(primary)])
+                  .order_by("shelter__name"))
+    rows = []
+    for candidate in candidates:
+        if _candidate_has_role_assignment(candidate):
+            continue
+        rows.append({
+            "shift_id": str(candidate.id),
+            "shelter_id": str(candidate.shelter_id),
+            "shelter_name": candidate.shelter.name,
+            "name": candidate.shelter.name,
+            "meals_needed": candidate.meals_needed,
+            "pending_invites": candidate.offers.filter(
+                status=ShiftOffer.Status.OFFERED).count(),
+        })
+    return rows
+
+
+@transaction.atomic
+def link_shift(shift, candidate_id, actor=None):
+    primary = primary_of(Shift.objects.select_for_update(of=("self",))
+                         .select_related("shelter", "shelter__program")
+                         .get(pk=shift.pk))
+    # Lock primary row itself too (primary_of may return another row).
+    primary = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(pk=primary.pk)
+    try:
+        candidate = (Shift.objects.select_for_update()
+                     .select_related("shelter", "shelter__program")
+                     .get(pk=candidate_id))
+    except (Shift.DoesNotExist, ValueError, TypeError):
+        raise ValueError(
+            "That shelter Signup is no longer available to add.") from None
+    if (primary.date < timezone.localdate()
+            or primary.status in (
+                Shift.Status.WAITING_FOR_PICS,
+                Shift.Status.READY_FOR_POST,
+                Shift.Status.COMPLETED,
+                Shift.Status.CANCELLED)):
+        raise ValueError("This Signup can no longer add a shelter.")
+    if (candidate.date != primary.date
+            or candidate.shelter.program_id != primary.shelter.program_id
+            or not candidate.shelter.is_active
+            or candidate.status not in (Shift.Status.OPEN,
+                                        Shift.Status.OFFERED)
+            or candidate.primary_shift_id is not None
+            or candidate.linked_shifts.exists()
+            or candidate.pk in [g.pk for g in grouped_shifts(primary)]
+            or _candidate_has_role_assignment(candidate)):
+        raise ValueError(
+            "That shelter now has a role assigned or is no longer "
+            "available to add.")
+    previous_total = sum(g.meals_needed for g in grouped_shifts(primary))
+    cook = slot_family(primary, "cook")
+    delivery = slot_family(primary, "delivery")
+    pending = list(candidate.offers.select_related("family").filter(
+        status=ShiftOffer.Status.OFFERED))
+    for offer in pending:
+        offer.status = ShiftOffer.Status.CANCELLED
+        offer.responded_at = timezone.now()
+        offer.decline_reason = RELINK_CANCEL_REASON
+        offer.replacement_requested_at = None
+        offer.save(update_fields=[
+            "status", "responded_at", "decline_reason",
+            "replacement_requested_at", "updated_at"])
+        _notify_family(
+            offer.family, "",
+            f"Update: your invite for {candidate.shelter.name} on "
+            f"{candidate.date:%b %d} was cancelled because "
+            f"{candidate.shelter.name} was added to another "
+            "family's grouped Signup for the same date. "
+            "Thank you for being willing to serve.",
+            reference_id=candidate.id,
+            program=primary.shelter.program,
+            template_kind="signup_update", shift=candidate,
+            reference_type="shift_relinked")
+    candidate.primary_shift = primary
+    candidate.group_basis = "manual_add"
+    candidate.menu_mode = "unset"
+    _clear_host_details(candidate)
+    candidate.save()
+    candidate.menu_items.clear()
+    candidate.photos.update(shift=primary)
+    for party in candidate.parties.exclude(
+            status=CookingParty.Status.CANCELLED):
+        party.join_requests.filter(
+            status__in=["pending", "accepted"]).update(
+            status=JoinRequest.Status.CANCELLED)
+        party.status = CookingParty.Status.CANCELLED
+        party.save(update_fields=["status", "updated_at"])
+    DeliveryRun.objects.filter(
+        shift=candidate, status=DeliveryRun.Status.PLANNED).delete()
+    _sync_party(primary)
+    _sync_delivery_run(primary)
+    if cook is not None:
+        role = (ShiftOffer.Role.COOK_DELIVERY
+                if delivery is not None and delivery.id == cook.id
+                else ShiftOffer.Role.COOK)
+        _assign_family(candidate, cook, role, actor=actor, notify=False)
+        if delivery is not None and delivery.id != cook.id:
+            _assign_family(candidate, delivery,
+                           ShiftOffer.Role.DELIVERY,
+                           actor=actor, notify=False)
+    elif delivery is not None:
+        _assign_family(candidate, delivery, ShiftOffer.Role.DELIVERY,
+                       actor=actor, notify=False)
+    _refresh_group(primary)
+    _propagate_status(primary)
+    new_total = previous_total + candidate.meals_needed
+    organizers_notified = notify_organizers(
+        primary.shelter.program,
+        f"Update: {candidate.shelter.name} "
+        f"({candidate.meals_needed} meals) was added to the "
+        f"grouped Signup on {primary.date:%b %d} at "
+        f"{primary.shelter.name}. New total {new_total} meals. "
+        f"{len(pending)} pending invite(s) for "
+        f"{candidate.shelter.name} were cancelled.",
+        actor=actor, shelters=[candidate.shelter, primary.shelter],
+        reference_type="shift_relinked", reference_id=candidate.id)
+    actor_family = None
+    if actor is not None:
+        from apps.core.permissions import get_user_family
+        actor_family = get_user_family(actor)
+    if cook is not None and (actor_family is None
+                             or actor_family.id != cook.id):
+        _notify_family(
+            cook, "",
+            f"Update: {candidate.shelter.name} "
+            f"({candidate.meals_needed} meals) was added to your "
+            f"grouped Signup on {primary.date:%b %d}. "
+            f"New total to cook: {new_total} meals.",
+            reference_id=primary.id, program=primary.shelter.program,
+            template_kind="signup_update", shift=primary,
+            reference_type="shift_relinked")
+    from . import feed
+    feed.emit_shelter_linked(primary, [candidate], family=cook,
+                             actor=actor)
+    return {
+        "linked_shift_id": str(candidate.id),
+        "linked_shelter_id": str(candidate.shelter_id),
+        "linked_shelter_name": candidate.shelter.name,
+        "primary_shift_id": str(primary.id),
+        "previous_total_meals": previous_total,
+        "new_total_meals": new_total,
+        "total_meals": new_total,
+        "cancelled_invites": len(pending),
+        "organizers_notified": organizers_notified,
+    }
 
 
 DEFAULT_MENU_NAMES = ("Rajma Masala", "Jeera Rice", "Mixed Vegetable Sabzi")

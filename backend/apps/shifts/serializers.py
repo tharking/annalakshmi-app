@@ -107,6 +107,8 @@ class ShiftSerializer(serializers.ModelSerializer):
     cancel_reason_label = serializers.SerializerMethodField()
     past_unfilled = serializers.SerializerMethodField()
     open_role_intent = serializers.SerializerMethodField()
+    addable_shelters = serializers.SerializerMethodField()
+    viewer_cancelled_invite = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -130,6 +132,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "photo_thumbnails", "cancel_reason",
                   "cancelled_at", "cancel_reason_label",
                   "past_unfilled", "open_role_intent",
+                  "addable_shelters", "viewer_cancelled_invite",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -254,6 +257,54 @@ class ShiftSerializer(serializers.ModelSerializer):
         from .services import open_role_intent
 
         return open_role_intent(self._primary(obj))[0]
+
+    def get_addable_shelters(self, obj) -> list:
+        primary = self._primary(obj)
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return []
+        from .services import addable_shelters, slot_family
+        fam = get_user_family(user)
+        cook = slot_family(primary, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        if not is_host and not is_coordinator(
+                user, program=primary.shelter.program):
+            return []
+        return addable_shelters(primary)
+
+    def get_viewer_cancelled_invite(self, obj) -> dict | None:
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return None
+        fam = get_user_family(user)
+        if fam is None:
+            return None
+        from .models import ShiftOffer
+        from .services import RELINK_CANCEL_REASON
+        offer = (ShiftOffer.objects.filter(
+            shift__in=self._grouped(obj), family=fam,
+            status=ShiftOffer.Status.CANCELLED,
+            decline_reason=RELINK_CANCEL_REASON)
+            .select_related("shift__shelter")
+            .order_by("-responded_at").first())
+        if offer is None:
+            return None
+        # If viewer later joined grouped Signup, not cancelled view.
+        if ShiftOffer.objects.filter(
+                shift__in=self._grouped(obj), family=fam,
+                status__in=[ShiftOffer.Status.OFFERED,
+                            ShiftOffer.Status.ACCEPTED]).exists():
+            return None
+        return {
+            "offer_id": str(offer.id),
+            "status": "cancelled",
+            "reason": RELINK_CANCEL_REASON,
+            "shelter_name": offer.shift.shelter.name,
+            "message": (
+                "Signup cancelled. This invite was cancelled because "
+                f"{offer.shift.shelter.name} was added to another "
+                "family's grouped Signup for the same date."),
+        }
 
     def get_primary_shift_id(self, obj) -> str | None:
         return str(obj.primary_shift_id) if obj.is_linked else None
