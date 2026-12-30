@@ -846,13 +846,15 @@ export const api = {
   declineOffer: (id: Id) =>
     tracked(['invite_skipped'], () =>
       request<{ offer: Offer; alternates: Shift[]; detail: string }>(`offers/${id}/decline/`, { method: 'POST', body: { skip: true } })),
+  alternates: (id: Id, offset: number) =>
+    request<{alternates: Shift[]; next_offset: number; has_more: boolean}>(`offers/${id}/alternates/?offset=${offset}`),
   chooseAlternate: (id: Id, shiftId: Id) =>
     tracked(['alternate_date_picked', 'signup_completed'], () =>
       request<Offer>(`offers/${id}/choose-alternate/`,
         { method: 'POST', body: { shift_id: shiftId } })),
-  requestReplacement: (offerId: Id, note?: string) =>
+  requestReplacement: (offerId: Id, note?: string, candidateFamilyIds?: Id[]) =>
     request<{ detail: string }>(`offers/${offerId}/request-replacement/`,
-      { method: 'POST', body: note ? { note } : {} }),
+      { method: 'POST', body: { ...(note ? { note } : {}), candidate_family_ids: candidateFamilyIds ?? [] } }),
   replacements: (programSlug?: string, status = 'open') =>
     list<Replacement>(`replacements/${qs({ program: programSlug, status })}`),
   claimReplacement: (id: Id) =>
@@ -894,6 +896,8 @@ export const api = {
     action: 'release' | 'brought' | 'claimed') =>
     request<Shift>(`shifts/${id}/supplies/claims/${claimId}/`,
       { method: 'POST', body: { action } }),
+  setSupplyList: (id: Id, lines: string[]) =>
+    request<Shift>(`shifts/${id}/supplies/`, { method: 'POST', body: { lines } }),
   setSupplyCheck: (id: Id, key: string, checked: boolean) =>
     request<Shift>(`shifts/${id}/supplies/`,
       { method: 'POST', body: { key, checked } }),

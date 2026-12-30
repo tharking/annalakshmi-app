@@ -174,6 +174,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const [hostFormOpen, setHostFormOpen] = useState(false);
   const [signupRole, setSignupRole] = useState<ShiftRole | undefined>();
   const [alternates, setAlternates] = useState<Shift[]>(offer?.alternates ?? []);
+  const [altOffset, setAltOffset] = useState(0);
+  const [altHasMore, setAltHasMore] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -221,6 +223,8 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       const result = await fn() as { alternates?: Shift[] } | undefined;
       if (result?.alternates?.length) {
         setAlternates(result.alternates);
+        setAltOffset(result.alternates.length);
+        setAltHasMore(true);
         setNotice('No problem. Choose another Signup below, or leave it with us.');
       } else {
         if (done) setNotice(done);
@@ -737,6 +741,16 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                 () => api.chooseAlternate(offer.id, alt.id),
                 'Signup chosen. Thank you for serving.')} />
           ))}
+          {altHasMore ? (
+            <TextLink title="Show next 3" disabled={busy}
+              onPress={() => {
+                void api.alternates(offer.id, altOffset).then((r) => {
+                  if (r.alternates.length) setAlternates(r.alternates);
+                  setAltOffset(r.next_offset);
+                  setAltHasMore(r.has_more);
+                }).catch(() => setAltHasMore(false));
+              }} />
+          ) : null}
         </View>
       ) : null}
       {/* Upload pics is a main job after serving, not a detail:
@@ -1783,6 +1797,7 @@ export function MenuSuppliesScreen(
   const [newPrepSteps, setNewPrepSteps] = useState('');
   const [adding, setAdding] = useState(false);
   const [claimQty, setClaimQty] = useState<Record<string, string>>({});
+  const [supplyText, setSupplyText] = useState<string | undefined>();
   const { isOrganizer } = useAuth();
   const myFamily = useAsync(
     () => api.myFamily().catch(() => undefined), []);
@@ -1940,8 +1955,22 @@ export function MenuSuppliesScreen(
           ) : null}
         </Card>
       ) : null}
-      {shift.data?.menu_mode === 'in_app'
-        && shift.data.supplies_checklist?.length && shiftId ? (
+      {canEditMenu && shiftId ? (
+        <Card>
+          <Text style={typography.heading}>Supplies list</Text>
+          <Text style={typography.small}>One item per line. Contributors claim part or all.</Text>
+          <TextField label="Supplies needed" multiline
+            value={supplyText ?? (shift.data?.supply_list ?? []).join('\n')}
+            onChangeText={setSupplyText}
+            placeholder={'Rice 10 kg\nPaneer 5 kg\nFoil trays 10'} />
+          <Button title="Save supplies list" variant="secondary"
+            onPress={() => void api.setSupplyList(shiftId,
+              (supplyText ?? '').split('\n').map((x) => x.trim()).filter(Boolean))
+              .then(() => { setNotice('Supplies list saved. Contributors can claim items.'); return shift.reload(); })
+              .catch((e) => setError(e instanceof Error ? e.message : 'Could not save supplies.'))} />
+        </Card>
+      ) : null}
+      {shift.data?.supplies_checklist?.length && shiftId ? (
         <Card>
           <Text style={typography.heading}>Claim supplies</Text>
           <Text style={typography.small}>
@@ -1958,6 +1987,11 @@ export function MenuSuppliesScreen(
                       + (c.status === 'brought' ? ' · brought' : '')}
                   </Text>
                   {String(c.family_id) === String(myFamily.data?.id) ? (<>
+                    {c.status === 'brought' ? (
+                      <TextLink title="Undo brought" onPress={() => void api
+                        .supplyClaimAction(shiftId, c.id, 'claimed')
+                        .then(() => shift.reload())} />
+                    ) : null}
                     {c.status !== 'brought' ? (
                       <TextLink title="Brought" onPress={() => void api
                         .supplyClaimAction(shiftId, c.id, 'brought')
@@ -1984,7 +2018,7 @@ export function MenuSuppliesScreen(
                   </View>
                   <Button title="Claim" variant="secondary"
                     onPress={() => void api.claimSupply(
-                      shiftId, line.key, claimQty[line.key] ?? '')
+                      shiftId, line.key, claimQty[line.key]?.trim() || 'All')
                       .then(() => shift.reload())
                       .catch((e) => setError(e instanceof Error
                         ? e.message : 'Could not claim supplies.'))} />

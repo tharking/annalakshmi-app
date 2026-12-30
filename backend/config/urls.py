@@ -590,6 +590,8 @@ api = [
          OfferActionView.as_view(action="accept"), name="offer-accept"),
     path("offers/<uuid:offer_id>/decline/",
          OfferActionView.as_view(action="decline"), name="offer-decline"),
+    path("offers/<uuid:offer_id>/alternates/",
+         OfferActionView.as_view(action="alternates"), name="offer-alternates"),
     path("offers/<uuid:offer_id>/choose-alternate/",
          OfferActionView.as_view(action="choose-alternate"), name="offer-choose-alternate"),
     path("offers/<uuid:offer_id>/request-replacement/",

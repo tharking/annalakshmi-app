@@ -426,6 +426,23 @@ class OfferActionView(APIView):
     permission_classes = [IsAuthenticated]
     action = None  # accept | decline | choose-alternate | replacement
 
+    def get(self, request, offer_id):
+        fam, err = _require_family(request)
+        if err:
+            return err
+        offer = get_object_or_404(ShiftOffer, pk=offer_id, family=fam)
+        try:
+            offset = max(0, int(request.query_params.get("offset", 0)))
+        except ValueError:
+            offset = 0
+        alternates = services.alternate_shifts(offer, limit=3, offset=offset)
+        total = len(services.alternate_shifts(offer, limit=1000))
+        return Response({
+            "alternates": ShiftSerializer(
+                alternates, many=True, context={"request": request}).data,
+            "next_offset": offset + len(alternates),
+            "has_more": offset + len(alternates) < total})
+
     def post(self, request, offer_id):
         fam, err = _require_family(request)
         if err:
@@ -457,8 +474,11 @@ class OfferActionView(APIView):
                 "offer": ShiftOfferSerializer(offer, context={"request": request}).data,
                 "alternates": ShiftSerializer(alternates, many=True,
                                               context={"request": request}).data,
-                "detail": "No problem. Here are 3 other Signups — pick one with "
-                          "choose another Signup, or join one as a contributor.",
+                "next_offset": len(alternates),
+                "has_more": len(services.alternate_shifts(
+                    offer, limit=1000)) > len(alternates),
+                "detail": "No problem. Here are 3 other Signups — pick one, "
+                          "or show the next 3.",
             })
         if self.action == "choose-alternate":
             shift_id = request.data.get("shift_id")
@@ -478,7 +498,10 @@ class OfferActionView(APIView):
                 return Response(
                     {"detail": "You already declined that Signup, so "
                                "it cannot be offered again."}, status=409)
-            role = request.data.get("role") or ShiftOffer.Role.COOK_DELIVERY
+            # Alternate keeps the invited role unless the family
+            # explicitly picks another: a delivery invite must not
+            # silently become host+delivery on another date.
+            role = request.data.get("role") or offer.role
             if role not in ShiftOffer.Role.values:
                 return Response({"detail": "Unknown role."}, status=400)
             if not services.slot_open(shift, role):
@@ -509,8 +532,15 @@ class OfferActionView(APIView):
             if offer.status != ShiftOffer.Status.ACCEPTED:
                 return Response({"detail": "Only an accepted shift needs a replacement."},
                                 status=400)
+            from apps.families.models import Family
+            candidate_ids = request.data.get("candidate_family_ids") or []
+            candidates = list(Family.objects.filter(
+                id__in=candidate_ids,
+                program_memberships__program=offer.shift.shelter.program,
+                program_memberships__status="active").distinct())
             req = services.request_replacement(
-                offer, note=request.data.get("note", ""))
+                offer, note=request.data.get("note", ""),
+                candidate_families=candidates)
             from .serializers import ReplacementRequestSerializer
 
             return Response({
@@ -1203,10 +1233,10 @@ class SignupSupplyClaimsView(APIView):
                  "contribute_cta": services.contribute_cta_payload(
                      request.user, shift)},
                 status=403)
-        if shift.menu_mode != "in_app":
+        if shift.menu_mode != "in_app" and not shift.supply_list:
             return Response(
-                {"detail": "The host has not set a menu and supplies "
-                           "list in the app for this Signup."},
+                {"detail": "The host has not set a supplies list "
+                           "for this Signup yet."},
                 status=409)
         if shift.date < timezone.localdate():
             return Response({"detail": "That Signup has passed."},
@@ -1318,7 +1348,8 @@ class SignupSupplyClaimActionView(APIView):
 
 
 class SignupSuppliesView(APIView):
-    """POST shifts/<id>/supplies/ {key, checked}
+    """POST shifts/<id>/supplies/ {key, checked} or {lines:[...]}
+    Host simply populates supplies list, one item per line.
     Host family or organizer ticks a supplies-checklist line; the
     checkoff persists on the primary Signup."""
     serializer_class = ShiftSerializer
@@ -1341,10 +1372,28 @@ class SignupSuppliesView(APIView):
         if shift.date < timezone.localdate():
             return Response(
                 {"detail": "That Signup has passed."}, status=409)
-        if shift.menu_mode != "in_app":
+        if "lines" in request.data:
+            raw = request.data.get("lines") or []
+            if isinstance(raw, str):
+                raw = raw.splitlines()
+            lines = []
+            for item in raw:
+                label = " ".join(str(item).split())[:160]
+                if label and label not in lines:
+                    lines.append(label)
+            shift.supply_list = lines[:100]
+            if lines and shift.menu_mode == "unset":
+                shift.menu_mode = "in_app"
+            shift.save(update_fields=["supply_list", "menu_mode", "updated_at"])
+            services.notify_supply_changed(
+                shift, request.user,
+                "the host updated the supplies list. Contributors "
+                "can claim items now.")
+            return Response(ShiftSerializer(
+                shift, context={"request": request}).data)
+        if shift.menu_mode != "in_app" and not shift.supply_list:
             return Response(
-                {"detail": "The host has not set a menu and supplies "
-                           "list in the app for this Signup."},
+                {"detail": "The host has not set a supplies list yet."},
                 status=409)
         key = str(request.data.get("key") or "")
         valid = {line["key"] for line in services.supplies_checklist(shift)}

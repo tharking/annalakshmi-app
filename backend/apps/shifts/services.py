@@ -667,19 +667,35 @@ def offer_next_open_sunday_to_family(program, family,
     return done(last_guard_reason or "no_open_sunday")
 
 
-def alternate_shifts(offer, limit=3):
+def alternate_shifts(offer, limit=3, offset=0):
     """Three other open Signups to offer after a decline (same shelter first)."""
     # Alternates stay inside the same program.
-    base = Shift.objects.filter(status=Shift.Status.OPEN, date__gt=timezone.localdate(),
-                                primary_shift__isnull=True,
-                                shelter__program=offer.shift.shelter.program) \
-        .exclude(pk=offer.shift_id).select_related("shelter").order_by("date")
+    # Assigned Signups can still need the invited role (host
+    # filled, delivery open). Same-date alternates are not an
+    # alternate date. Role must actually be open.
+    base = Shift.objects.filter(
+        status__in=[Shift.Status.OPEN, Shift.Status.OFFERED,
+                    Shift.Status.ASSIGNED],
+        date__gt=timezone.localdate(),
+        primary_shift__isnull=True,
+        shelter__program=offer.shift.shelter.program) \
+        .exclude(pk=offer.shift_id).exclude(date=offer.shift.date) \
+        .select_related("shelter").order_by("date")
+    base = [s for s in base if slot_open(s, offer.role)]
+    base_ids = [s.pk for s in base]
+    base = Shift.objects.filter(pk__in=base_ids) \
+        .select_related("shelter").order_by("date")
     terminal_ids = [s.pk for s in base if has_terminal_invite(offer.family, s)]
     base = base.exclude(pk__in=terminal_ids)
-    same = list(base.filter(shelter=offer.shift.shelter)[:limit])
-    if len(same) < limit:
-        same += list(base.exclude(shelter=offer.shift.shelter)[:limit - len(same)])
-    return same[:limit]
+    # Same shelter first, then family's mapped cluster, then rest.
+    mapped_ids = {sh.id for sh in mapped_shelters_for_family(
+        offer.shift.shelter.program, offer.family)}
+    ordered = (list(base.filter(shelter=offer.shift.shelter))
+               + [sh for sh in base.exclude(shelter=offer.shift.shelter)
+                  if sh.shelter_id in mapped_ids]
+               + [sh for sh in base.exclude(shelter=offer.shift.shelter)
+                  if sh.shelter_id not in mapped_ids])
+    return ordered[offset:offset + limit]
 
 
 class DeliveryCompletionError(ValueError):
@@ -756,6 +772,10 @@ def accept_offer(offer, group_nearby=True, role=None):
         raise AcceptOfferError(
             "That Signup has passed, so it can no longer be "
             "confirmed.", code="signup_passed")
+    if offer_expires_at(locked_offer) <= timezone.now():
+        raise AcceptOfferError(
+            "This invite has expired. Other Signups are open "
+            "in the app.", code="offer_expired")
     if not slot_open(primary, chosen):
         raise AcceptOfferError(
             "That role is already filled. Contributor or another "
@@ -1011,7 +1031,7 @@ def send_due_reminders(today=None):
     return sent
 
 
-def request_replacement(offer, note=""):
+def request_replacement(offer, note="", candidate_families=()):
     """Open a replacement request; the family stays assigned until a
     claim is confirmed, so the shift is never silently unstaffed.
     Other program volunteers see it via GET replacements/ and claim."""
@@ -1023,6 +1043,15 @@ def request_replacement(offer, note=""):
                     ReplacementRequest.Status.CLAIMED],
         defaults={"offer": offer, "note": note or "",
                   "status": ReplacementRequest.Status.OPEN})
+    candidates = [f for f in candidate_families
+                  if f.id != offer.family_id]
+    if candidates:
+        merged = list(dict.fromkeys(
+            [*(req.candidate_family_ids or []),
+             *[str(f.id) for f in candidates]]))
+        req.candidate_family_ids = merged
+        req.save(update_fields=["candidate_family_ids", "updated_at"])
+        notify_replacement_candidates(req, candidates)
     notify_organizers(
         offer.shift.shelter.program,
         f"{offer.family.name} needs a substitute for "
@@ -1047,9 +1076,10 @@ def notify_replacement_candidates(req, families):
             continue
         logs.append(_notify_family(
             family, settings.WHATSAPP_REPLACEMENT_TEMPLATE,
-            f"Coverage is needed for {req.shift.shelter.name} on "
-            f"Signup {req.shift.date:%b %d}. Reply YES if your family "
-            f"can cover, or NO if not available.",
+            f"{req.requested_by_family.name} asks if your family can "
+            f"take over as {req.role.replace('_', ' + ')} for "
+            f"{req.shift.shelter.name} on {req.shift.date:%b %d}. "
+            f"Open the app to accept; accepting assigns the role.",
             reference_id=req.id, program=req.shift.shelter.program,
             template_kind="replacement", shift=req.shift,
             reference_type="replacement_request"))
@@ -1139,12 +1169,12 @@ def _notify_family(family, template, body, reference_id="", program=None,
     # decline buttons); the inbox keeps all three invite actions.
     whatsapp_kind = template_kind
     inbox_actions = None
-    if template_kind == "signup_invite" and not resolve_template(
-            program, "signup_invite", fallback=""):
-        whatsapp_kind = "offer"
-        template = resolve_template(
-            program, "offer",
-            fallback=settings.WHATSAPP_OFFER_TEMPLATE)
+    if template_kind == "signup_invite":
+        if not resolve_template(program, "signup_invite", fallback=""):
+            whatsapp_kind = "offer"
+            template = resolve_template(
+                program, "offer",
+                fallback=settings.WHATSAPP_OFFER_TEMPLATE)
         inbox_actions = [
             {"kind": "signup_invite", "action": action,
              "label": label,
@@ -3112,16 +3142,24 @@ def supplies_checklist(primary):
     line carries its live supply claims, first-come order."""
     import math
 
-    if primary.menu_mode != "in_app":
+    if primary.menu_mode != "in_app" and not primary.supply_list:
         return []
     claims_by_key = {}
     for row in supply_claim_rows(primary):
         claims_by_key.setdefault(row["line_key"], []).append(row)
-
+    lines = []
+    for raw in primary.supply_list or []:
+        label = str(raw).strip()
+        if label:
+            key = f"custom:{label}"
+            lines.append({"key": key, "menu_item": "Host supplies",
+                          "kind": "custom", "label": label,
+                          "batches": 1, "total_meals": 0,
+                          "checked": bool((primary.supply_checks or {}).get(key)),
+                          "claims": claims_by_key.get(key, [])})
     grouped = grouped_shifts(primary)
     total_meals = sum(g.meals_needed for g in grouped)
     checks = primary.supply_checks or {}
-    lines = []
     for item in primary.menu_items.all():
         batches = max(1, math.ceil(total_meals / (item.serves or 50)))
         for kind, text in (("ingredient", item.ingredients),
@@ -3518,7 +3556,8 @@ def _slot_reopened(shift, role):
 
 
 @transaction.atomic
-def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
+def unassign_slot(shift, role, actor=None, notify=True, _in_group=False,
+                  family_id=None):
     """Remove whoever holds the given slot(s). Returns affected offers.
 
     Cook (or cook+delivery) unassign detaches that one shelter from
@@ -3554,8 +3593,13 @@ def unassign_slot(shift, role, actor=None, notify=True, _in_group=False):
     for offer in accepted_offers(shift):
         if offer.status == ShiftOffer.Status.COMPLETED:
             continue
-        if not any(role_covers(offer.role, slot) and role_covers(role, slot)
-                   for slot in SLOTS):
+        if family_id and str(offer.family_id) != str(family_id):
+            continue
+        if role == ShiftOffer.Role.CONTRIBUTOR:
+            if offer.role != ShiftOffer.Role.CONTRIBUTOR:
+                continue
+        elif not any(role_covers(offer.role, slot)
+                     and role_covers(role, slot) for slot in SLOTS):
             continue
         remaining = [slot for slot in SLOTS
                      if role_covers(offer.role, slot)
