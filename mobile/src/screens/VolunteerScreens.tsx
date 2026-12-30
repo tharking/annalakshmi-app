@@ -962,9 +962,24 @@ export function FamilyProfileScreen() {
 
   const members = family.data?.members ?? [];
   const digitsOf = (v?: string) => (v ?? '').replace(/\D/g, '');
+  // Last 10 digits, so +1 / formatting differences still match
+  // the signed-in adult to their own member record.
+  const phoneKey = (v?: string) => digitsOf(v).slice(-10);
   const ownMember = members.find(
-    (m) => m.phone && digitsOf(m.phone) === digitsOf(user?.phone));
+    (m) => m.phone && phoneKey(m.phone) === phoneKey(user?.phone));
   const ownMemberId = ownMember?.id;
+  // Duplicate-family merge (server rule, join_requests.py): only
+  // the sole adult with a number/login can ask to join another
+  // family, merging this record in; children move with them and
+  // adults without a number do not block. The my-family payload
+  // carries no has_login flag, so adult + phone is the signal
+  // (a login is a WhatsApp number); the server still enforces.
+  const otherAdultLogins = members.filter((m) => !m.is_minor
+    && m.phone?.trim() && m.id !== ownMember?.id);
+  const isSoleAdultLogin = Boolean(ownMember && !ownMember.is_minor
+    && otherAdultLogins.length === 0);
+  const isEstablishedFamily = Boolean(ownMember
+    && !ownMember.is_minor && otherAdultLogins.length > 0);
   // Privacy choices are personal (#25): own record only.
   const consentMember = ownMember && !ownMember.is_minor
     ? ownMember : undefined;
@@ -1057,6 +1072,21 @@ export function FamilyProfileScreen() {
           <FindYourFamilyCard onJoined={() => {
             void family.reload(); void refreshSession();
           }} />
+        ) : show('family') && isSoleAdultLogin ? (
+          <FindYourFamilyCard variant="duplicate" onJoined={() => {
+            void family.reload(); void refreshSession();
+          }} />
+        ) : show('family') && isEstablishedFamily ? (
+          <Card>
+            <Text style={typography.heading}>Duplicate family?</Text>
+            <Text style={typography.body}>
+              Your family already has another adult with a number,
+              so it cannot be combined by one person asking. An
+              adult in the other family can add your number from
+              their family profile, or ask an organizer for help
+              merging a duplicate family.
+            </Text>
+          </Card>
         ) : null}
       {show('whatsapp') ? (<>
       <Card>

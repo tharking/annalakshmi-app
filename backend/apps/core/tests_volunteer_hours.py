@@ -165,3 +165,30 @@ class VolunteerHoursTests(APITestCase):
         report = self.get(self.user, "report/").data
         self.assertEqual(report["family_total"], 3)
 
+
+
+    def test_imported_past_service_counts_once_and_unchecks(self):
+        shelter = Shelter.objects.create(program=self.program, name="Old")
+        record = ServiceRecord.objects.create(
+            family=self.family, shelter=shelter, service_date=self.today,
+            kind=ServiceRecord.Kind.IMPORTED)
+        ServiceRecord.objects.create(
+            family=self.family, shelter=shelter, service_date=self.today,
+            kind=ServiceRecord.Kind.COOK_DELIVERY)
+        rows = VolunteerHours.objects.filter(service_record=record)
+        self.assertEqual(rows.count(), 2)
+        self.assertEqual([r.hours for r in rows], [3, 3])
+        self.assertEqual(self.submit().status_code, 400)
+        entry = rows.get(member=self.child)
+        path = f"{entry.pk}/attendance/"
+        self.assertEqual(self.post(self.other, path, {"attended": False}).status_code, 403)
+        self.assertEqual(self.post(self.user, path, {"attended": False}).status_code, 200)
+        record.save()
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, "rejected")
+        self.assertEqual(self.post(self.user, path, {"attended": True}).status_code, 200)
+        report = self.get(self.user, "report/").data
+        self.assertEqual(report["family_total"], 6)
+        attendance = self.get(self.user, "signups/").data["results"]
+        self.assertEqual(attendance[0]["shelter"], "Old")
+        self.assertEqual(len(attendance[0]["people"]), 2)

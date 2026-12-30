@@ -5,9 +5,11 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type {
-  DetailPhoto, DetailSignupRow, FamilyDetail, Id, ShelterDetail,
+  DetailPhoto, DetailSignupRow, FamilyDetail, FamilySearchResult,
+  Id, ShelterDetail,
 } from '../api/types';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
+import { FindYourFamilyCard } from '../components/FamilyJoin';
 import { InviteHistory } from '../components/InviteHistory';
 import {
   AutoSchedulingStatusCard, explicitSchedulingMode,
@@ -16,9 +18,9 @@ import {
 import { NearbyShelterPicker } from '../components/NearbyShelterPicker';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import {
-  Button, Card, Chip, confirmAction, EmptyState, ErrorState,
-  ListRow, Loading, Notice, Screen, StatTiles, TextField,
-  TextLink, ToggleRow,
+  Button, Card, CheckboxRow, Chip, confirmAction, EmptyState,
+  ErrorState, ListRow, Loading, Notice, Screen, StatTiles,
+  TextField, TextLink, ToggleRow,
 } from '../components/ui';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -157,7 +159,13 @@ export function FamilyDetailScreen({ route }: {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const [mergeTargetId, setMergeTargetId] = useState('');
+  // Merge picker: search by name, never paste a family id.
+  const [mergeQuery, setMergeQuery] = useState('');
+  const [mergeResults, setMergeResults] =
+    useState<FamilySearchResult[] | null>(null);
+  const [mergePicked, setMergePicked] =
+    useState<FamilySearchResult | null>(null);
+  const [mergeSearching, setMergeSearching] = useState(false);
   const slug = data?.program?.slug ?? programSlug;
 
   // Deep link to a section: open that subpage on top of the
@@ -206,15 +214,35 @@ export function FamilyDetailScreen({ route }: {
     data.since ? `Since ${formatDate(data.since)}` : null,
   ].filter(Boolean).join(' · ');
 
+  const searchMergeDuplicate = async () => {
+    if (mergeQuery.trim().length < 3) {
+      setError('Type at least 3 letters of the family name.');
+      return;
+    }
+    setMergeSearching(true); setError(undefined);
+    setNotice(undefined); setMergePicked(null);
+    try {
+      // Existing privacy-safe search (name + adult first names,
+      // never a phone). Exclude this family itself; the server
+      // also excludes the organizer's own family.
+      const results = await api.searchFamilies(mergeQuery.trim());
+      setMergeResults(results.filter(
+        (r) => String(r.id) !== String(familyId)));
+    } catch (e) {
+      setError(errText(e, 'Search did not go through. '
+        + 'Please try again.'));
+    } finally { setMergeSearching(false); }
+  };
+
   const overflowAction = async (
     action: 'merge' | 'remove' | 'delete') => {
     if (!slug) return;
     setError(undefined); setNotice(undefined);
     if (action === 'merge') {
-      const absorbed = mergeTargetId.trim();
+      const absorbed = mergePicked?.id;
       if (!absorbed) {
-        setError('Paste the duplicate family id to merge into '
-          + 'this family. Nothing was merged.');
+        setError('Search and pick the duplicate family to merge '
+          + 'into this family. Nothing was merged.');
         return;
       }
       const preview = await api.familyMerge(
@@ -225,14 +253,17 @@ export function FamilyDetailScreen({ route }: {
       if (!preview) return;
       const ok = await confirmAction('Merge duplicate family?',
         `${preview.absorbed?.family_name ?? 'The duplicate'} merges `
-        + `into ${data.name}. History, members and Signups move `
-        + 'together and the duplicate record is removed. '
-        + 'This cannot be undone.', 'Merge families');
+        + `into ${data.name}. Hours, Signups, members and history `
+        + 'combine into this family and the duplicate record is '
+        + 'removed. This cannot be undone.', 'Merge families');
       if (!ok) return;
       setBusy(true);
       try {
         await api.familyMerge(slug, familyId, absorbed, true);
-        setNotice('Families merged. History is together now.');
+        setNotice('Families merged. Hours and Signups are '
+          + 'together now.');
+        setMergeQuery(''); setMergeResults(null);
+        setMergePicked(null);
         await detail.reload();
       } catch (e) {
         setError(errText(e, 'Merge did not go through.'));
@@ -295,6 +326,22 @@ export function FamilyDetailScreen({ route }: {
       </Card>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {data.viewer === 'self' ? (
+        data.members.filter((m) => !m.is_minor
+          && (m.has_login || m.phone?.trim())).length > 1 ? (
+          <Card>
+            <Text style={typography.heading}>Duplicate family?</Text>
+            <Text style={typography.body}>
+              Your family already has another adult with a number,
+              so it cannot be combined by one person asking. Ask an
+              organizer for help merging a duplicate family.
+            </Text>
+          </Card>
+        ) : (
+          <FindYourFamilyCard variant="duplicate"
+            onJoined={() => void detail.reload()} />
+        )
+      ) : null}
       {overflow && data.permissions.can_merge_remove_delete ? (
         <Card>
           <Text style={typography.heading}>Organizer actions</Text>
@@ -302,11 +349,43 @@ export function FamilyDetailScreen({ route }: {
             Organizer access itself changes only in Manage, Setup,
             Program settings. It is never changed from a family page.
           </Text>
-          <TextField label="Duplicate family id to merge in"
-            value={mergeTargetId} onChangeText={setMergeTargetId}
-            autoCapitalize="none" />
-          <Button title="Preview and merge duplicate"
+          <Text style={typography.bodyStrong}>
+            Merge a duplicate into {data.name}
+          </Text>
+          <Text style={typography.small}>
+            Search by family name, or an adult member's first name,
+            and pick the duplicate record. Preview first; nothing
+            changes until you confirm.
+          </Text>
+          <TextField label="Search duplicate family"
+            value={mergeQuery} onChangeText={setMergeQuery}
+            placeholder="e.g. Sharma"
+            hint="Family name, or an adult member's first name." />
+          <Button title="Search" variant="secondary"
+            loading={mergeSearching} disabled={busy}
+            onPress={() => void searchMergeDuplicate()} />
+          {mergeResults !== null && mergeResults.length === 0 ? (
+            <Notice message={'No family found with that name. '
+              + 'Check the spelling. Name-only families with no '
+              + 'adult number do not appear here; merge those '
+              + 'from Volunteers.'} />
+          ) : null}
+          {(mergeResults ?? []).map((family) => (
+            <CheckboxRow key={String(family.id)}
+              label={family.name}
+              description={family.adult_first_names.length
+                ? `Adults: ${family.adult_first_names.join(', ')}`
+                : undefined}
+              value={mergePicked?.id === family.id}
+              disabled={busy}
+              onChange={() => setMergePicked(
+                mergePicked?.id === family.id ? null : family)} />
+          ))}
+          <Button title={mergePicked
+            ? `Preview merge of ${mergePicked.name}`
+            : 'Pick the duplicate above'}
             variant="secondary" loading={busy}
+            disabled={!mergePicked}
             onPress={() => void overflowAction('merge')} />
           <Button title="Remove family from program" variant="danger"
             loading={busy}
