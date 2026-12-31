@@ -277,7 +277,8 @@ class MyHistoryView(APIView):
 
         return Response(my_history(
             get_user_family(request.user),
-            program_slug=request.query_params.get("program") or None))
+            program_slug=request.query_params.get("program") or None,
+            user=request.user))
 
 
 class PhoneChangeRequestView(APIView):

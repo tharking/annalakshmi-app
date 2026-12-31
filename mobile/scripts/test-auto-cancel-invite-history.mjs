@@ -36,7 +36,7 @@ assert.ok(!coord.includes('pendingOpen'),
 // Family page history + shelter cancelled reason.
 const family = read('src/screens/FamilyShelterDetailScreens.tsx');
 assert.ok(family.includes('invites.history'), 'family history');
-assert.ok(family.includes('cancel_reason_label'),
+assert.ok(family.includes('cancellation_label'),
   'shelter cancelled reason');
 
 // Signups list: past unfilled organizer-only, cancelled Past-only.

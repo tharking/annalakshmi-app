@@ -824,6 +824,8 @@ export interface Shift {
   cancellation_source?: 'app' | 'organizer' | 'host' | '';
   cancellation_label?: string | null;
   thank_you_no_pics?: boolean;
+  /** Server-decided history-row primary action for this viewer. */
+  next_action?: 'complete_signup' | 'review_thank_you' | null;
   /** Organizer-only grace-week state for a past unfilled Signup. */
   past_unfilled?: {
     missing_roles: string[]; open_role_intent?: string;
@@ -1475,6 +1477,14 @@ export interface DetailSignupRow {
   source?: string; reminders_sent?: number;
   expires_at?: string | null; offered_at?: string | null;
   cancel_reason?: string; cancel_reason_label?: string;
+  /** History-row action fields (Dec 31 2026): server-decided
+   * primary action + attribution labels (absent/null on another
+   * family's public history). */
+  completion_label?: string | null;
+  cancellation_label?: string | null;
+  thank_you_no_pics?: boolean;
+  consented_photo_count?: number;
+  next_action?: 'complete_signup' | 'review_thank_you' | null;
 }
 export interface DetailPhoto {
   id: string; url: string; caption?: string;

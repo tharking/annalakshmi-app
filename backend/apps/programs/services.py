@@ -530,7 +530,7 @@ def program_roster(program, date_from=None, date_to=None, shelter_id=None,
     return rows
 
 
-def volunteer_history(program, family):
+def volunteer_history(program, family, user=None):
     """Past + future shifts/offers/service for one family in a program."""
     from django.utils import timezone
 
@@ -549,9 +549,12 @@ def volunteer_history(program, family):
             or o.status in ("completed", "declined", "cancelled", "expired")]
     return {
         "family": supervisor_family_payload(family, program),
-        "upcoming_shifts": ShiftOfferSerializer(upcoming, many=True).data,
-        "past_shifts": ShiftOfferSerializer(past, many=True).data,
-        "offers": ShiftOfferSerializer(list(offers), many=True).data,
+        "upcoming_shifts": ShiftOfferSerializer(
+            upcoming, many=True, context={"user": user}).data,
+        "past_shifts": ShiftOfferSerializer(
+            past, many=True, context={"user": user}).data,
+        "offers": ShiftOfferSerializer(
+            list(offers), many=True, context={"user": user}).data,
         "service_records": ServiceRecordSerializer(records, many=True).data,
         "counts": {"upcoming": len(upcoming), "past": len(past),
                    "service_records": records.count(),
@@ -669,7 +672,7 @@ def _test_social(program, config, channel, confirm):
                       else (result.error or f"Provider returned {result.status}.")}
 
 
-def my_history(family, program_slug=None):
+def my_history(family, program_slug=None, user=None):
     """A volunteer's own full history across every program they belong
     to (claimed phone-only history included): past/future shifts,
     offers, service records and award standing, grouped per program.
@@ -740,9 +743,12 @@ def my_history(family, program_slug=None):
                         "name": program.name, "brand_name": program.brand_name},
             "membership_status": membership.status if membership else None,
             "joined_via": membership.joined_via if membership else None,
-            "upcoming_shifts": ShiftOfferSerializer(upcoming, many=True).data,
-            "past_shifts": ShiftOfferSerializer(past, many=True).data,
-            "offers": ShiftOfferSerializer(offers, many=True).data,
+            "upcoming_shifts": ShiftOfferSerializer(
+                upcoming, many=True, context={"user": user}).data,
+            "past_shifts": ShiftOfferSerializer(
+                past, many=True, context={"user": user}).data,
+            "offers": ShiftOfferSerializer(
+                offers, many=True, context={"user": user}).data,
             "service_records": ServiceRecordSerializer(records, many=True).data,
             "award": award,
             "counts": counts,

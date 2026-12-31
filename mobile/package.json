@@ -14,7 +14,7 @@
     "test:permissions": "node scripts/test-permissions.mjs",
     "test:profile-character": "node scripts/test-profile-character.mjs",
     "test:release": "node scripts/test-release.mjs",
-    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label && npm run test:auto-refresh && npm run test:telemetry && npm run test:hooks-order && npm run test:phone-lock && npm run test:profile-back && npm run test:onboarding-join-family && npm run test:signup-months && npm run test:home-menu && npm run test:sewa-feed && npm run test:manage-ia && npm run test:assign-redesign && npm run test:profile-ia && npm run test:volunteers-filters && npm run test:assign-unify && npm run test:signup-detail && npm run test:view-signup && npm run test:nearby-shelters && npm run test:no-asks && npm run test:cook-together-fold && npm run test:family-shelter-details && npm run test:auto-cancel-invite-history && npm run test:thankyou-editor && npm run test:force-update && npm run test:merge-duplicate-family && npm run test:complete-signup",
+    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label && npm run test:auto-refresh && npm run test:telemetry && npm run test:hooks-order && npm run test:phone-lock && npm run test:profile-back && npm run test:onboarding-join-family && npm run test:signup-months && npm run test:home-menu && npm run test:sewa-feed && npm run test:manage-ia && npm run test:assign-redesign && npm run test:profile-ia && npm run test:volunteers-filters && npm run test:assign-unify && npm run test:signup-detail && npm run test:view-signup && npm run test:nearby-shelters && npm run test:no-asks && npm run test:cook-together-fold && npm run test:family-shelter-details && npm run test:auto-cancel-invite-history && npm run test:thankyou-editor && npm run test:force-update && npm run test:merge-duplicate-family && npm run test:complete-signup && npm run test:service-history-actions",
     "test:e2e": "playwright test",
     "test:accessibility": "node scripts/test-accessibility.mjs",
     "test:menu-display": "node scripts/test-menu-display.mjs",
@@ -43,7 +43,8 @@
     "test:thankyou-editor": "node --experimental-strip-types scripts/test-thankyou-editor.mjs",
     "test:force-update": "node --experimental-strip-types scripts/test-force-update.mjs",
     "test:merge-duplicate-family": "node scripts/test-merge-duplicate-family.mjs",
-    "test:complete-signup": "node scripts/test-complete-signup.mjs"
+    "test:complete-signup": "node scripts/test-complete-signup.mjs",
+    "test:service-history-actions": "node --experimental-strip-types scripts/test-service-history-actions.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",

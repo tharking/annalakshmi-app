@@ -558,7 +558,8 @@ class VolunteerHistoryView(APIView):
         membership = get_object_or_404(
             ProgramMembership.objects.select_related("family"),
             program=program, family_id=family_id)
-        return Response(services.volunteer_history(program, membership.family))
+        return Response(services.volunteer_history(
+            program, membership.family, user=request.user))
 
 
 class ChannelTestView(APIView):

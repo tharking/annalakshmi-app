@@ -15,6 +15,7 @@ import {
 } from '../components/ui';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { ShelterLink } from '../components/EntityLinks';
+import { HistorySignupCard } from '../components/HistorySignupCard';
 import {
   AutoSchedulingStatusCard, lastSuccessfulCookingPartyDate,
   mappedShelterNamesOf,
@@ -657,29 +658,15 @@ export function MyHistoryScreen() {
   // Grouped Signups fold into one row: shelter names joined,
   // meals totalled once, linked shelters never listed twice.
   const offerCards = (offers: Offer[]) => groupOffers(offers).map((group) => (
-    <Pressable key={group.key} accessibilityRole="button"
-      accessibilityLabel={`${formatDate(group.date)} at ${group.shelterNames.join(' and ') || 'a shelter'}. View Signup.`}
-      onPress={() => group.shiftId
-        ? navigation.navigate('SignupDetail',
-          { shiftId: group.shiftId })
-        : navigation.navigate('Tabs',
-          { screen: 'Shifts',
-            params: { filter: 'mine', resetAt: Date.now() } })}>
-      <Card>
-        <Text style={typography.body}>
-          {formatDate(group.date)}
-          {group.shelterNames.length
-            ? ` · ${group.shelterNames.join(' + ')}` : ''}
-          {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
-          {'  ›'}
-        </Text>
-        <Text style={typography.small}>
-          {[...group.roles.map((role) => roleLabel(role)),
-            ...group.statuses.map((status) => plainStatusLabel(status))]
-            .filter(Boolean).join(' · ')}
-        </Text>
-      </Card>
-    </Pressable>
+    <HistorySignupCard key={group.key}
+      title={`${formatDate(group.date)}${
+        group.shelterNames.length
+          ? ` · ${group.shelterNames.join(' + ')}` : ''}${
+        group.totalMeals ? ` · ${group.totalMeals} meals` : ''}`}
+      subtitle={group.roles.map((role) => roleLabel(role))
+        .filter(Boolean).join(' · ') || undefined}
+      shiftId={group.shiftId}
+      row={group} />
   ));
   const membershipLabel = (status?: string | null) => (
     status === 'active' ? 'Serving here now'
@@ -752,49 +739,51 @@ export function MyHistoryScreen() {
                               No past Signups.
                             </Text>
                           : merged.served.map((row) => (
-                            <Card key={row.key}>
-                              <Text style={typography.body}>
-                                {formatDate(row.date)}
-                                {row.shelterNames.length
+                            <HistorySignupCard key={row.key}
+                              title={`${formatDate(row.date)}${
+                                row.shelterNames.length
                                   ? ` · ${row.shelterNames.join(' + ')}`
-                                  : ''}
-                                {` · ${row.label}`}
-                                {row.mealsCredited
+                                  : ''} · ${row.label}${
+                                row.mealsCredited
                                   ? ` · ${row.mealsCredited} meals credited`
-                                  : ''}
-                              </Text>
-                              {row.recordCount > 1 ? (
-                                <Text style={typography.small}>
-                                  {row.recordCount} shelters that day,
-                                  meals combined.
-                                </Text>
-                              ) : null}
-                              {row.shiftId ? (
-                                <TextLink title="View Signup"
-                                  onPress={() => navigation.navigate(
-                                    'SignupDetail',
-                                    { shiftId: row.shiftId! })} />
-                              ) : null}
-                            </Card>))}
+                                  : ''}`}
+                              subtitle={row.recordCount > 1
+                                ? `${row.recordCount} shelters that day, meals combined.`
+                                : undefined}
+                              shiftId={row.shiftId}
+                              row={row} />))}
                         {merged.declined.length ? (
                           <>
                             <Text style={typography.body}>
                               Declined or cancelled
                             </Text>
                             {merged.declined.map((group) => (
-                              <Card key={group.key}>
-                                <Text style={typography.body}>
-                                  {formatDate(group.date)}
-                                  {group.shelterNames.length
+                              <HistorySignupCard key={group.key}
+                                title={`${formatDate(group.date)}${
+                                  group.shelterNames.length
                                     ? ` · ${group.shelterNames.join(' + ')}`
-                                    : ''}
-                                </Text>
-                                <Text style={typography.small}>
-                                  {group.statuses.map((status) =>
-                                    plainStatusLabel(status))
-                                    .filter(Boolean).join(' · ')}
-                                </Text>
-                              </Card>))}
+                                    : ''}`}
+                                subtitle={group.roles
+                                  .map((role) => roleLabel(role))
+                                  .filter(Boolean).join(' · ')
+                                  || undefined}
+                                shiftId={group.shiftId}
+                                row={{
+                                  ...group,
+                                  // A declined/expired invite keeps
+                                  // its own label; only a cancelled
+                                  // Signup shows the auto chip.
+                                  lifecycleStage:
+                                    group.lifecycleStage === 'cancelled'
+                                      ? 'cancelled' : undefined,
+                                  lifecycleLabel:
+                                    group.lifecycleStage === 'cancelled'
+                                      ? group.lifecycleLabel
+                                      : group.statuses.map((status) =>
+                                        plainStatusLabel(status))
+                                        .filter(Boolean).join(' · '),
+                                  nextAction: null,
+                                }} />))}
                           </>
                         ) : null}
                       </>
