@@ -143,7 +143,7 @@ Use a distinct HTTPS hostname per environment. Set EXPO_PUBLIC_INVITE_HOST
 to its bare hostname for the native build. Serve the web app there and
 set PUBLIC_INVITE_URL to https://<hostname>/invite on the backend.
 Invite pages use the current release ANDROID_UPDATE_URL and IOS_UPDATE_URL
-for optional store buttons. After installing, reopen the original link. Configure IOS_TEAM_ID,
+for optional store buttons. Configure IOS_TEAM_ID,
 IOS_BUNDLE_IDENTIFIER, ANDROID_PACKAGE and ANDROID_SIGNING_SHA256 on the
 web server. Use the identifiers from the corresponding signed builds and
 comma-separated colon-delimited signing certificate fingerprints.

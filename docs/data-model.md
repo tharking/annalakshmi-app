@@ -182,10 +182,23 @@ One Signup cook-and-delivery slot at one shelter.
 
 Shift auto-cancel fields: `cancel_reason` (`no_host_found`/`no_delivery_found`, blank otherwise) + `cancelled_at`, set by the daily cron on the whole grouped Signup after the 7-day grace week; invite rows are retained (cancel, never delete).
 
+### AppNotificationPreference
+
+Each login can opt into `signup_alerts` independently of `push_enabled`.
+The default is off. Each eligible adult receives at most one inbox
+notice per newly opened Signup at a mapped shelter, keyed by user and
+shift. These notices do not send WhatsApp messages or push alerts.
+
 ### ShiftOffer
 
+Optional `meals_pledged` and `people_attending` are nullable positive
+integers. A missing estimate means unknown. Group totals count each
+accepted cooking family once on the primary Signup. Linking a shelter
+copies the host estimates to the mirrored assignment. Estimates leave
+shelter targets, delivered meals and service credit unchanged.
+
 Invite + assignment record. Roles: `cook` (host), `contributor`
-(cap 8 families per Signup), `delivery`, `cook_delivery`
+(no family cap), `delivery`, `cook_delivery`
 (host+delivery). Invite fields: `source`
 (manual/organizer/auto/link/unknown), `invited_by`, `expires_at`
 (3 days or Signup date), `reminders_sent`, `terminal_reason`
