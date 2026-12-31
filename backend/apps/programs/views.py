@@ -389,6 +389,27 @@ class ProgramMembersView(APIView):
             or ProgramSupervisor.objects.filter(
                 program=program, user=request.user,
                 is_active=True).exists())
+        # Pending invites (any source) + blocked, bulk, for the
+        # "No Signup or invite yet" / invitations-off filters.
+        from django.db.models import Count as _Count
+
+        context["pending_invite_count_by_family"] = {
+            row["family_id"]: row["n"]
+            for row in ShiftOffer.objects.filter(
+                family_id__in=family_ids,
+                status=ShiftOffer.Status.OFFERED,
+                shift__shelter__program=program,
+                shift__date__gte=timezone.localdate(),
+            ).values("family_id").annotate(n=_Count("id"))}
+        from apps.core.utils import normalize_phone as _norm
+
+        from .access import blocked_numbers as _blocked_numbers
+
+        _blocked = set(_blocked_numbers(program))
+        context["blocked_family_ids"] = {
+            r.family_id for r in rows if _blocked and any(
+                _norm(m.phone) in _blocked
+                for m in r.family.members.all() if m.phone)}
         context["organizer_family_ids"] = set(_FM.objects.filter(
             user_id__in=_org_user_ids, family_id__in=family_ids
         ).values_list("family_id", flat=True))
@@ -479,8 +500,9 @@ class ProgramMemberRemoveView(APIView):
         program = _program_or_404(request, slug, manage=True)
         membership = get_object_or_404(
             ProgramMembership, program=program, family_id=family_id)
-        membership.status = ProgramMembership.Status.REMOVED
-        membership.save(update_fields=["status", "updated_at"])
+        from .services import soft_remove_member
+
+        soft_remove_member(program, membership)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

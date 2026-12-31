@@ -94,6 +94,8 @@ from apps.programs.meta_views import (
     MetaConnectStatusView,
 )
 from apps.programs.role_views import (
+    BulkInvitationsView,
+    BulkRemoveMembersView,
     ChannelTestView,
     ClaimConflictResolveView,
     ClaimConflictsView,
@@ -279,6 +281,12 @@ api = [
          FeedHideView.as_view(), name="program-feed-hide"),
     path("programs/<slug:slug>/members/", ProgramMembersView.as_view(),
          name="program-members"),
+    path("programs/<slug:slug>/members/bulk-invitations/",
+         BulkInvitationsView.as_view(),
+         name="program-members-bulk-invitations"),
+    path("programs/<slug:slug>/members/bulk-remove/",
+         BulkRemoveMembersView.as_view(),
+         name="program-members-bulk-remove"),
     path("programs/<slug:slug>/members/<uuid:family_id>/",
          ProgramMemberDetailView.as_view(), name="program-member-detail"),
     path("programs/<slug:slug>/members/<uuid:family_id>/family-members/",

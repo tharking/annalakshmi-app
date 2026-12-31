@@ -755,3 +755,152 @@ def my_history(family, program_slug=None, user=None):
         })
     return {"family_id": str(family.id), "family_name": family.name,
             "programs": entries, "totals": totals}
+
+
+# --- Manage volunteers: bulk invitations / remove (Dec 31 2026) ---
+
+BULK_FAMILY_CAP = 200
+
+_SKIP_LABELS = {
+    "already_on": "Volunteer invitations already on",
+    "stop": "STOP / left on WhatsApp",
+    "blocked": "Blocked number",
+    "no_shelter": "No shelter mapped",
+    "no_adult_contact": "No adult phone number",
+    "not_in_program": "Not an active volunteer in this program",
+    "upcoming_signup": "Has an upcoming Signup",
+}
+
+
+def _skip(family_id, family_name, reason):
+    return {"family_id": str(family_id), "family_name": family_name,
+            "reason": reason, "reason_label": _SKIP_LABELS[reason]}
+
+
+def cancel_pending_invites(program, family):
+    """Cancel every live Signup invite for a removed family so a
+    pending invite can never be accepted after removal. Returns
+    how many were cancelled."""
+    from apps.shifts.models import ShiftOffer
+
+    return ShiftOffer.objects.filter(
+        family=family, status=ShiftOffer.Status.OFFERED,
+        shift__shelter__program=program,
+    ).update(status=ShiftOffer.Status.CANCELLED,
+             terminal_reason=ShiftOffer.TerminalReason.CANCELLED,
+             responded_at=timezone.now())
+
+
+def soft_remove_member(program, membership):
+    """Soft remove + cancel pending invites, atomically."""
+    with transaction.atomic():
+        membership.status = ProgramMembership.Status.REMOVED
+        membership.save(update_fields=["status", "updated_at"])
+        return cancel_pending_invites(program, membership.family)
+
+
+def bulk_turn_on_invitations(program, family_ids, actor):
+    """Organizer bulk turn-on with attestation recorded by caller.
+
+    Per family, never fails the batch: skips already-on, STOP /
+    program opt-out (never overridden), blocked, no mapped
+    shelter, and no adult contact, each with a reason. Turned-on
+    families may immediately be offered the earliest open Signup
+    at their mapped shelters (anti-nagging guards apply inside
+    offer_next_open_sunday_to_family)."""
+    from apps.communications.models import WhatsAppOptIn
+    from apps.communications.optin import get_opt_in, is_suppressed, set_auto_scheduling_opt_out
+    from apps.shelters.nearby import mapped_shelters
+    from apps.shifts.services import offer_next_open_sunday_to_family
+
+    from .access import family_blocked
+
+    memberships = {
+        m.family_id: m for m in ProgramMembership.objects.filter(
+            program=program, family_id__in=family_ids,
+            status=ProgramMembership.Status.ACTIVE,
+        ).select_related("family").prefetch_related("family__members")}
+    families = {f.id: f for f in Family.objects.filter(
+        id__in=family_ids)}
+    turned_on, skipped = [], []
+    for family_id in family_ids:
+        membership = memberships.get(family_id)
+        family = membership.family if membership else families.get(family_id)
+        name = family.name if family else ""
+        if membership is None:
+            skipped.append(_skip(family_id, name, "not_in_program"))
+            continue
+        record = get_opt_in(program, family)
+        if record and record.auto_scheduling_enabled \
+                and not record.auto_scheduling_opted_out:
+            skipped.append(_skip(family_id, name, "already_on"))
+            continue
+        phones = [m.phone for m in family.members.all() if m.phone]
+        if (record and record.status == WhatsAppOptIn.Status.OPTED_OUT) \
+                or any(is_suppressed(p, program) for p in phones):
+            skipped.append(_skip(family_id, name, "stop"))
+            continue
+        if family_blocked(program, family):
+            skipped.append(_skip(family_id, name, "blocked"))
+            continue
+        if not mapped_shelters(program, family):
+            skipped.append(_skip(family_id, name, "no_shelter"))
+            continue
+        if not any(m.phone and not m.is_minor
+                   for m in family.members.all()):
+            skipped.append(_skip(family_id, name, "no_adult_contact"))
+            continue
+        with transaction.atomic():
+            set_auto_scheduling_opt_out(
+                program, family, False, "supervisor_record",
+                recorded_by=actor,
+                basis="Organizer attested these families agreed to "
+                      "volunteer invitations (bulk turn-on)")
+            offer = offer_next_open_sunday_to_family(
+                program, family, actor=actor)
+        turned_on.append({
+            "family_id": str(family_id), "family_name": name,
+            "offer_created": bool(offer and offer.get("created"))})
+    return {"turned_on": turned_on, "skipped": skipped,
+            "turned_on_count": len(turned_on),
+            "skipped_count": len(skipped)}
+
+
+def bulk_remove_members(program, family_ids):
+    """Soft remove only. Families with an upcoming accepted
+    Signup are skipped (remove one by one after unassigning);
+    pending invites of removed families are cancelled."""
+    from apps.shifts.models import ShiftOffer
+
+    memberships = {
+        m.family_id: m for m in ProgramMembership.objects.filter(
+            program=program, family_id__in=family_ids,
+            status=ProgramMembership.Status.ACTIVE,
+        ).select_related("family")}
+    families = {f.id: f for f in Family.objects.filter(
+        id__in=family_ids)}
+    upcoming = set(ShiftOffer.objects.filter(
+        family_id__in=family_ids,
+        status=ShiftOffer.Status.ACCEPTED,
+        shift__date__gte=timezone.localdate(),
+        shift__shelter__program=program,
+    ).exclude(shift__status__in=["cancelled", "completed"])
+     .values_list("family_id", flat=True))
+    removed, skipped, invites_cancelled = [], [], 0
+    for family_id in family_ids:
+        membership = memberships.get(family_id)
+        family = membership.family if membership else families.get(family_id)
+        name = family.name if family else ""
+        if membership is None:
+            skipped.append(_skip(family_id, name, "not_in_program"))
+            continue
+        if family_id in upcoming:
+            skipped.append(_skip(family_id, name, "upcoming_signup"))
+            continue
+        invites_cancelled += soft_remove_member(program, membership)
+        removed.append({"family_id": str(family_id),
+                        "family_name": name})
+    return {"removed": removed, "skipped": skipped,
+            "removed_count": len(removed),
+            "skipped_count": len(skipped),
+            "invites_cancelled": invites_cancelled}

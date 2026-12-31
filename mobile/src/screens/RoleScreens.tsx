@@ -666,9 +666,22 @@ export function VolunteersScreen({ route }: {
     (nameCounts.get(nameKey(m)) ?? 0) > 1;
   const hasNoPhone = (m: Member) =>
     !(m.member_phones ?? []).length;
+  const hasNoSignupOrInvite = (m: Member) =>
+    !m.fairness?.has_upcoming_accepted_shift
+    && !(m.pending_invite_count ?? 0)
+    && !m.offered_sunday && !m.auto_scheduling?.offered_sunday;
+  const invitationsOffReason = (m: Member) => (
+    m.auto_scheduling_on ? null
+      : m.is_blocked ? 'Blocked'
+        : m.whatsapp_opt_in_status === 'opted_out' ? 'STOP / left'
+          : m.auto_scheduling_requested ? 'Requested'
+            : shelterNamesOf(m).length === 0 ? 'No shelter'
+              : 'Off');
   const matchesShow = (m: Member, f: ShowFilter) => (
     f === 'needs_name' ? isUnnamed(memberName(m))
       : f === 'inactive' ? isInactive(m)
+      : f === 'no_signup_or_invite' ? hasNoSignupOrInvite(m)
+      : f === 'auto_off' ? !m.auto_scheduling_on
       : f === 'auto_requested' ? Boolean(m.auto_scheduling_requested)
       : f === 'auto_on' ? Boolean(m.auto_scheduling_on)
       : f === 'organizers' ? Boolean(m.is_organizer)
@@ -735,6 +748,10 @@ export function VolunteersScreen({ route }: {
   const showLabels: Record<ShowFilter, string> = {
     needs_name: `Needs name (${needsNameCount})`,
     inactive: `No Signup in 3 months (${inactiveCount})`,
+    no_signup_or_invite:
+      `No Signup or invite yet (${countFor('no_signup_or_invite')})`,
+    auto_off:
+      `Volunteer invitations off (${countFor('auto_off')})`,
     auto_on: 'Volunteer invitations on',
     auto_requested: `Requested invitations (${countFor('auto_requested')})`,
     organizers: 'Organizers',
@@ -900,6 +917,56 @@ export function VolunteersScreen({ route }: {
       }
     } catch (e) {
       setError(errText(e, 'Cleanup did not go through. Nothing changed.'));
+    } finally { setBusy(false); }
+  };
+
+  // Select mode + bulk turn-on / remove (supervisor only).
+  // Nothing is ever auto-selected; turn-on needs attestation.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkConfirm, setBulkConfirm] =
+    useState<'on' | 'remove' | null>(null);
+  const [attested, setAttested] = useState(false);
+  const shownMembers = visibleMembers.slice(
+    0, showAll ? undefined : 50);
+  const selectedMembers = allMembers.filter(
+    (m) => selected.includes(familyIdOf(m)));
+  const upcomingSelected = selectedMembers.filter(
+    (m) => m.fairness?.has_upcoming_accepted_shift).length;
+  const exitSelect = () => {
+    setSelectMode(false); setSelected([]);
+    setBulkConfirm(null); setAttested(false);
+  };
+  const runBulk = async () => {
+    if (!slug || !selected.length || !bulkConfirm) return;
+    if (bulkConfirm === 'on' && !attested) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      if (bulkConfirm === 'on') {
+        const r = await api.bulkTurnOnInvitations(slug, selected);
+        setNotice(`${r.turned_on_count} turned on`
+          + (r.skipped_count
+            ? `, ${r.skipped_count} skipped: `
+              + r.skipped.map((x) => `${displayName(x.family_name)} `
+                + `(${x.reason_label})`).join(', ')
+            : '') + '.');
+      } else {
+        const r = await api.bulkRemoveMembers(slug, selected);
+        setNotice(`${r.removed_count} removed from the program`
+          + (r.invites_cancelled
+            ? `, ${r.invites_cancelled} pending `
+              + `${r.invites_cancelled === 1 ? 'invite' : 'invites'} `
+              + 'cancelled' : '')
+          + (r.skipped_count
+            ? `, ${r.skipped_count} skipped: `
+              + r.skipped.map((x) => `${displayName(x.family_name)} `
+                + `(${x.reason_label})`).join(', ')
+            : '') + '.');
+      }
+      exitSelect();
+      reloadQueues();
+    } catch (e) {
+      setError(errText(e, 'That did not go through. Nothing changed.'));
     } finally { setBusy(false); }
   };
 
@@ -1244,6 +1311,79 @@ export function VolunteersScreen({ route }: {
       {members.data ? <Text style={typography.small}>
         {visibleMembers.length} of {allMembers.length} families
       </Text> : null}
+      {isSupervisor && visibleMembers.length ? (
+        selectMode ? (
+          <Card>
+            <Text style={typography.heading}>
+              {selected.length} selected
+            </Text>
+            <Text style={typography.small}>
+              Tick families below. Nothing is selected for you.
+            </Text>
+            <Button title={`Select all ${shownMembers.length} shown`}
+              variant="secondary" disabled={busy}
+              onPress={() => setSelected(shownMembers
+                .map(familyIdOf).filter(Boolean))} />
+            {bulkConfirm === 'on' ? (<>
+              <Text style={typography.body}>
+                Turn on volunteer invitations for{' '}
+                {selectedMembers.map(
+                  (m) => displayName(memberName(m))).join(', ')}?
+              </Text>
+              <Text style={typography.small}>
+                Invitation only. Nothing is assigned until they
+                accept. Only a few families are invited at a time
+                to avoid spam, and each family is reminded before
+                the next family is invited. They can decline or
+                ask for another date. Families who cannot be
+                turned on are skipped with a reason.
+              </Text>
+              <CheckboxRow
+                label="These families agreed to volunteer invitations"
+                value={attested} onChange={setAttested} />
+              <Button title={`Turn on invitations (${selected.length})`}
+                loading={busy} disabled={!selected.length || !attested}
+                onPress={() => void runBulk()} />
+            </>) : bulkConfirm === 'remove' ? (<>
+              <Text style={typography.body}>
+                Remove {selectedMembers.map(
+                  (m) => displayName(memberName(m))).join(', ')}{' '}
+                from the program?
+              </Text>
+              <Text style={typography.small}>
+                History is kept and they can be added back.
+                Pending invites are cancelled.
+                {upcomingSelected
+                  ? ` ${upcomingSelected} ha${upcomingSelected === 1
+                    ? 's' : 've'} an upcoming Signup and will be `
+                    + 'skipped; remove those one by one after '
+                    + 'unassigning.'
+                  : ''}
+              </Text>
+              <Button title={`Remove from program (${selected.length})`}
+                variant="danger" loading={busy}
+                disabled={!selected.length}
+                onPress={() => void runBulk()} />
+            </>) : (<>
+              <Button title={`Turn on invitations (${selected.length})`}
+                loading={busy} disabled={!selected.length}
+                onPress={() => { setAttested(false);
+                  setBulkConfirm('on'); }} />
+              <Button title={`Remove from program (${selected.length})`}
+                variant="danger" loading={busy}
+                disabled={!selected.length}
+                onPress={() => setBulkConfirm('remove')} />
+            </>)}
+            <Button title={bulkConfirm ? 'Back' : 'Cancel select'}
+              variant="ghost" disabled={busy}
+              onPress={() => (bulkConfirm
+                ? setBulkConfirm(null) : exitSelect())} />
+          </Card>
+        ) : (
+          <Button title="Select families" variant="secondary"
+            onPress={() => setSelectMode(true)} />
+        )
+      ) : null}
       {members.loading ? <Loading />
         : members.error ? <ErrorState message={members.error} onRetry={members.reload} />
         : allMembers.length === 0
@@ -1309,6 +1449,23 @@ export function VolunteersScreen({ route }: {
                   </View>
                   <PastCookPhotos photos={m.past_cook_photos} />
                 </Pressable>
+                {invitationsOffReason(m) ? (
+                  <View style={{ flexDirection: 'row',
+                    flexWrap: 'wrap', gap: 8 }}>
+                    <Chip label={invitationsOffReason(m)!} />
+                    {hasNoSignupOrInvite(m) ? (
+                      <Chip label="No Signup or invite yet" />
+                    ) : null}
+                  </View>
+                ) : null}
+                {selectMode && isSupervisor && fid ? (
+                  <CheckboxRow
+                    label={`Select ${displayName(memberName(m))}`}
+                    value={selected.includes(fid)}
+                    onChange={(v) => setSelected((cur) => (v
+                      ? [...cur, fid]
+                      : cur.filter((x) => x !== fid)))} />
+                ) : null}
                 {welcomeFilterOn && isSupervisor && fid ? (
                   <CheckboxRow
                     label={`Select ${displayName(memberName(m))} for welcome cleanup`}
@@ -1370,6 +1527,7 @@ export function VolunteerDetailScreen(
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoNotice, setAutoNotice] = useState<string | undefined>();
   const [autoError, setAutoError] = useState<string | undefined>();
+  const [autoAttested, setAutoAttested] = useState(false);
   // Family members section: one member form at a time
   // ('new' = adding, otherwise the member id being edited).
   const [editingMember, setEditingMember] =
@@ -1534,6 +1692,11 @@ export function VolunteerDetailScreen(
     const shelter = nearbyShelter;
     const wasOn = schedulingModeOf(
       detail.data?.whatsapp_opt_in) === 'auto';
+    if (turnOn && !wasOn && !autoAttested) {
+      setAutoError('Tick the attestation that this family agreed '
+        + 'to volunteer invitations first.');
+      return;
+    }
     if (turnOn && !shelter && mappedNames.length === 0) {
       setAutoError('Select a nearby shelter first. This family '
         + 'will also be mapped to other nearby shelters within '
@@ -1576,7 +1739,8 @@ export function VolunteerDetailScreen(
       const result = await api.recordWhatsAppOptIn(
         slug, familyId, turnOn ? 'auto' : 'manual_only',
         turnOn
-          ? 'Organizer turned on volunteer invitations in the app'
+          ? 'Organizer attested this family agreed to volunteer '
+            + 'invitations in the app'
             + (shelter ? ` (nearby shelter: ${shelter.name}).` : '.')
           : 'Organizer turned off volunteer invitations in the app.',
         turnOn ? shelter?.id : undefined);
@@ -1931,12 +2095,16 @@ export function VolunteerDetailScreen(
           <Button title="Turn off invitations" variant="secondary"
             loading={autoBusy}
             onPress={() => void toggleAutoScheduling(false)} />
-        </>) : (
+        </>) : (<>
+          <CheckboxRow
+            label="This family agreed to volunteer invitations"
+            value={autoAttested} onChange={setAutoAttested} />
           <Button title="Turn on invitations"
-            disabled={!nearbyShelter && mappedNames.length === 0}
+            disabled={(!nearbyShelter && mappedNames.length === 0)
+              || !autoAttested}
             loading={autoBusy}
             onPress={() => void toggleAutoScheduling(true)} />
-        )}
+        </>)}
         <Text style={typography.small}>
           Invites expire in 3 days with reminders on day 1 and
           day 2. Families who have not served in the longest

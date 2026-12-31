@@ -186,6 +186,8 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
     is_organizer = serializers.SerializerMethodField()
     auto_scheduling_on = serializers.SerializerMethodField()
     auto_scheduling_requested = serializers.SerializerMethodField()
+    pending_invite_count = serializers.SerializerMethodField()
+    is_blocked = serializers.SerializerMethodField()
 
     class Meta:
         model = ProgramMembership
@@ -202,6 +204,7 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
                   "auto_scheduling_eligible_from", "eligible_from",
                   "member_phones", "is_organizer",
                   "auto_scheduling_on", "auto_scheduling_requested",
+                  "pending_invite_count", "is_blocked",
                   "joined_via", "created_at", "updated_at"]
         read_only_fields = fields
 
@@ -241,6 +244,28 @@ class ProgramMembershipSerializer(serializers.ModelSerializer):
         record = self._opt_in_record(obj)
         return bool(record and record.auto_scheduling_requested_at
                     and not record.auto_scheduling_enabled)
+
+    def get_pending_invite_count(self, obj) -> int:
+        """Live Signup invites (any source) waiting on this family."""
+        bulk = self.context.get("pending_invite_count_by_family")
+        if bulk is not None:
+            return bulk.get(obj.family_id, 0)
+        from django.utils import timezone
+
+        from apps.shifts.models import ShiftOffer
+
+        return ShiftOffer.objects.filter(
+            family=obj.family, status=ShiftOffer.Status.OFFERED,
+            shift__shelter__program=obj.program,
+            shift__date__gte=timezone.localdate()).count()
+
+    def get_is_blocked(self, obj) -> bool:
+        bulk = self.context.get("blocked_family_ids")
+        if bulk is not None:
+            return obj.family_id in bulk
+        from .access import family_blocked
+
+        return family_blocked(obj.program, obj.family)
 
     def get_member_names(self, obj) -> list:
         # Names only for the volunteer list row; phone-like or
