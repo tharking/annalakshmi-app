@@ -1,7 +1,7 @@
 import { API_BASE_URL, tokenStore } from './base';
 import { trackApiError, trackEvent } from '../utils/telemetry';
 import type {
-  AccessSettings,
+  AccessSettings, BulkInvitationsResult, BulkRemoveResult,
   Award, ChannelConfig, ChannelTestResult, ClaimEvent,
   ClaimEventAction, CoordinatorAssignment,
   DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
@@ -498,6 +498,18 @@ export const api = {
     request<unknown>(
       `programs/${enc(slug)}/members/${familyId}/${hard ? '?hard=true' : ''}`,
       { method: 'DELETE' }),
+  /** Bulk turn-on volunteer invitations. Attestation mandatory:
+   * organizer ticks these families agreed; skips carry reasons. */
+  bulkTurnOnInvitations: (slug: string, familyIds: string[]) =>
+    request<BulkInvitationsResult>(
+      `programs/${enc(slug)}/members/bulk-invitations/`,
+      { method: 'POST',
+        body: { family_ids: familyIds, attested: true } }),
+  /** Bulk soft remove only; upcoming-Signup families skipped. */
+  bulkRemoveMembers: (slug: string, familyIds: string[]) =>
+    request<BulkRemoveResult>(
+      `programs/${enc(slug)}/members/bulk-remove/`,
+      { method: 'POST', body: { family_ids: familyIds } }),
   volunteerHistory: (slug: string, familyId: Id) =>
     request<VolunteerHistory>(`programs/${enc(slug)}/members/${familyId}/history/`),
   /** Preview writes nothing; classifies create/duplicate_review/error

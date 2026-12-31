@@ -220,8 +220,7 @@ class ProgramMemberDetailView(APIView):
             "true", "1", "yes") or bool(
             isinstance(request.data, dict) and request.data.get("hard"))
         if not hard:
-            membership.status = ProgramMembership.Status.REMOVED
-            membership.save(update_fields=["status", "updated_at"])
+            services.soft_remove_member(program, membership)
             return Response(status=204)
         blockers = services.family_history_blockers(family, program)
         if blockers:
@@ -1304,3 +1303,73 @@ class WhatsAppSendBatchActionView(APIView):
                 data["code"] = exc.code
             return Response(data, status=exc.status)
         return Response(batch_payload(batch))
+
+
+def _bulk_family_ids(request):
+    """Validated, deduped family_ids for bulk member actions."""
+    import uuid as _uuid
+
+    raw = request.data.get("family_ids")
+    if not isinstance(raw, list) or not raw:
+        return None, Response(
+            {"detail": "Select at least one family.",
+             "code": "family_ids_required"}, status=400)
+    if len(raw) > services.BULK_FAMILY_CAP:
+        return None, Response(
+            {"detail": f"Select at most {services.BULK_FAMILY_CAP} "
+                       "families at a time.",
+             "code": "too_many_families"}, status=400)
+    ids = []
+    for value in raw:
+        try:
+            fid = _uuid.UUID(str(value))
+        except (ValueError, TypeError, AttributeError):
+            return None, Response(
+                {"detail": "family_ids must be family IDs.",
+                 "code": "invalid_family_id"}, status=400)
+        if fid not in ids:
+            ids.append(fid)
+    return ids, None
+
+
+class BulkInvitationsView(APIView):
+    """POST programs/{slug}/members/bulk-invitations/
+    {family_ids, attested: true} (supervisor).
+
+    Bulk turn-on of volunteer invitations. The attestation tick
+    ("These families agreed to volunteer invitations") is
+    mandatory and audit-logged per family; without it nothing
+    changes. Ineligible families are skipped with reasons, the
+    batch never fails on one family."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        program = _program_or_404(request, slug, manage=True)
+        if request.data.get("attested") is not True:
+            return Response(
+                {"detail": "Tick the attestation that these "
+                           "families agreed to volunteer "
+                           "invitations first.",
+                 "code": "attestation_required"}, status=400)
+        family_ids, error = _bulk_family_ids(request)
+        if error is not None:
+            return error
+        return Response(services.bulk_turn_on_invitations(
+            program, family_ids, request.user))
+
+
+class BulkRemoveMembersView(APIView):
+    """POST programs/{slug}/members/bulk-remove/ {family_ids}
+    (supervisor). Soft remove only; upcoming-Signup families
+    are skipped with a reason, pending invites cancelled."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        program = _program_or_404(request, slug, manage=True)
+        family_ids, error = _bulk_family_ids(request)
+        if error is not None:
+            return error
+        return Response(services.bulk_remove_members(
+            program, family_ids))

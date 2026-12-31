@@ -164,6 +164,7 @@ export function FamilyDetailScreen({ route }: {
   const [mergePicked, setMergePicked] =
     useState<FamilySearchResult | null>(null);
   const [mergeSearching, setMergeSearching] = useState(false);
+  const [attested, setAttested] = useState(false);
   const slug = data?.program?.slug ?? programSlug;
 
   // Deep link to a section: open that subpage on top of the
@@ -288,6 +289,26 @@ export function FamilyDetailScreen({ route }: {
     } finally { setBusy(false); }
   };
 
+  const toggleInvitations = async () => {
+    if (!slug) return;
+    if (!autoOn && !attested) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await api.recordWhatsAppOptIn(
+        slug, data.family_id, autoOn ? 'manual_only' : 'auto',
+        autoOn ? 'Organizer turned off volunteer invitations from '
+          + 'Family details'
+          : 'Organizer attested this family agreed to volunteer '
+            + 'invitations (Family details)');
+      setNotice(autoOn ? 'Volunteer invitations are off.'
+        : 'Volunteer invitations are on.');
+      setAttested(false);
+      await detail.reload();
+    } catch (e) {
+      setError(errText(e, 'Volunteer invitations were not changed.'));
+    } finally { setBusy(false); }
+  };
+
   return (
     <Screen onRefresh={() => void detail.reload()}
       refreshing={detail.refreshing}>
@@ -340,9 +361,47 @@ export function FamilyDetailScreen({ route }: {
             onJoined={() => void detail.reload()} />
         )
       ) : null}
+      {data.viewer === 'organizer'
+        && (data.permissions.can_edit_auto
+          || data.permissions.can_merge_remove_delete) ? (
+          <Card>
+            <Text style={typography.heading}>Organizer actions</Text>
+            <Text style={typography.body}>
+              Volunteer invitations are {autoOn ? 'on' : 'off'}.
+              {data.stats.upcoming === 0
+                && !(data.invites?.pending_count ?? 0)
+                ? ' No Signup or invite yet.' : ''}
+              {joinedShelters.length === 0 && !autoOn
+                ? ' No shelter mapped yet.' : ''}
+            </Text>
+            {!autoOn && data.permissions.can_edit_auto ? (<>
+              <Text style={typography.small}>
+                Invitation only. Nothing is assigned until they
+                accept. Only a few families are invited at a time
+                to avoid spam, and each family is reminded before
+                the next family is invited.
+              </Text>
+              <CheckboxRow
+                label="This family agreed to volunteer invitations"
+                value={attested} onChange={setAttested} />
+            </>) : null}
+            {data.permissions.can_edit_auto ? (
+              <Button title={autoOn ? 'Turn off invitations'
+                  : 'Turn on invitations'} loading={busy}
+                disabled={!autoOn && (!attested
+                  || joinedShelters.length === 0)}
+                onPress={() => void toggleInvitations()} />
+            ) : null}
+            {data.permissions.can_merge_remove_delete ? (
+              <Button title="Remove family from program"
+                variant="danger" loading={busy}
+                onPress={() => void overflowAction('remove')} />
+            ) : null}
+          </Card>
+        ) : null}
       {overflow && data.permissions.can_merge_remove_delete ? (
         <Card>
-          <Text style={typography.heading}>Organizer actions</Text>
+          <Text style={typography.heading}>More organizer actions</Text>
           <Text style={typography.small}>
             Organizer access itself changes only in Manage, Setup,
             Program settings. It is never changed from a family page.
@@ -385,9 +444,6 @@ export function FamilyDetailScreen({ route }: {
             variant="secondary" loading={busy}
             disabled={!mergePicked}
             onPress={() => void overflowAction('merge')} />
-          <Button title="Remove family from program" variant="danger"
-            loading={busy}
-            onPress={() => void overflowAction('remove')} />
           <Button title="Hard delete (no history only)"
             variant="ghost" loading={busy}
             onPress={() => void overflowAction('delete')} />
@@ -749,6 +805,7 @@ function FamilyAutoSection({ data, reload }: {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [attested, setAttested] = useState(false);
   if (data.viewer === 'volunteer' || !data.auto_scheduling) {
     return <EmptyState title="Private setting"
       message="Volunteer invitations are shown only to this family and organizers." />;
@@ -766,23 +823,23 @@ function FamilyAutoSection({ data, reload }: {
   }
   const toggle = async (turnOn: boolean) => {
     if (!slug) return;
-    const ok = await confirmAction(
-      turnOn ? 'Turn on invitations?' : 'Turn off invitations?',
-      turnOn
-        ? `Shelters: ${mapped.join(', ') || 'none joined yet'}. `
-          + 'Open Signups will be offered on WhatsApp. Nothing '
-          + 'is booked without a reply.'
-        : 'No Signups will be offered automatically. The family '
+    if (turnOn && !attested) return;
+    if (!turnOn) {
+      const ok = await confirmAction(
+        'Turn off invitations?',
+        'No Signups will be offered automatically. The family '
           + 'can still pick Signups itself.',
-      turnOn ? 'Turn on' : 'Turn off');
-    if (!ok) return;
+        'Turn off');
+      if (!ok) return;
+    }
     setBusy(true); setError(undefined); setNotice(undefined);
     try {
       await api.recordWhatsAppOptIn(
         slug, data.family_id, turnOn ? 'auto' : 'manual_only',
-        turnOn ? 'Organizer turned on volunteer invitations from '
-          + 'Family details' : 'Organizer turned off '
-          + 'volunteer invitations from Family details');
+        turnOn ? 'Organizer attested this family agreed to '
+          + 'volunteer invitations (Family details)'
+          : 'Organizer turned off volunteer invitations from '
+            + 'Family details');
       setNotice(turnOn ? 'Volunteer invitations are on.'
         : 'Volunteer invitations are off.');
       await reload();
@@ -806,10 +863,21 @@ function FamilyAutoSection({ data, reload }: {
       </Text>
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
+      {!on && data.permissions.can_edit_auto ? (<>
+        <Text style={typography.small}>
+          Invitation only. Nothing is assigned until they accept.
+          Only a few families are invited at a time to avoid spam,
+          and each family is reminded before the next family is
+          invited. They can decline or ask for another date.
+        </Text>
+        <CheckboxRow
+          label="This family agreed to volunteer invitations"
+          value={attested} onChange={setAttested} />
+      </>) : null}
       {data.permissions.can_edit_auto ? (
         <Button title={on ? 'Turn off invitations'
           : 'Turn on invitations'} loading={busy}
-          disabled={!on && mapped.length === 0}
+          disabled={!on && (mapped.length === 0 || !attested)}
           onPress={() => void toggle(!on)} />
       ) : null}
     </Card>

@@ -7,6 +7,7 @@ import type { Id } from '../api/types';
  * the one list (supervisor-only ones gated in the screen), the
  * same pattern as Signups alerts landing filtered. */
 export type VolunteerFilter = 'needs_name' | 'inactive'
+  | 'no_signup_or_invite' | 'auto_off'
   | 'auto_requested' | 'auto_on' | 'organizers'
   | 'same_phone' | 'matched_check' | 'possible_duplicates'
   | 'no_phone' | 'welcome_waiting' | 'welcome_stop'

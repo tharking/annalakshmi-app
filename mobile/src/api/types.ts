@@ -134,6 +134,9 @@ export interface ProgramMembership {
   is_organizer?: boolean;
   auto_scheduling_on?: boolean;
   auto_scheduling_requested?: boolean;
+  /** Live Signup invites (any source) waiting on this family. */
+  pending_invite_count?: number;
+  is_blocked?: boolean;
   past_cook_photos?: PastCookPhoto[];
   services_last_12m?: number; total_services?: number;
   last_served?: string | null; next_assigned?: string | null;
@@ -1575,4 +1578,22 @@ export interface ShelterDetail {
     shift_id?: string }[];
   /** Signup team for this shelter + its organizers only. */
   contact?: { name: string; phone: string };
+}
+
+/** Bulk Manage-volunteers results: per-family, skips carry reasons. */
+export interface BulkSkip {
+  family_id: string; family_name: string;
+  reason: string; reason_label: string;
+}
+export interface BulkInvitationsResult {
+  turned_on: { family_id: string; family_name: string;
+    offer_created?: boolean }[];
+  skipped: BulkSkip[];
+  turned_on_count: number; skipped_count: number;
+}
+export interface BulkRemoveResult {
+  removed: { family_id: string; family_name: string }[];
+  skipped: BulkSkip[];
+  removed_count: number; skipped_count: number;
+  invites_cancelled: number;
 }
