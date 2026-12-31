@@ -157,7 +157,8 @@ class FamilyUnitTests(AnnalakshmiAPITestCase):
         auth(self.client, user)
         resp = self.client.post(
             "/api/v1/families/me/members/",
-            {"name": "Partner", "relationship": "spouse",
+            {"is_minor_override": False, "name": "Partner",
+             "relationship": "spouse",
              "facebook_id": "x", "instagram_id": "y"}, format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
         self.assertNotIn("facebook_id", resp.data)

@@ -14,6 +14,24 @@ This document is the contract summary. The generated OpenAPI schema is
 authoritative for field-level detail; if the two disagree, fix whichever
 is wrong in the same PR.
 
+## Signup and family inputs
+
+- Adding a member (`POST /families/me/members/`, organizer
+  family-member endpoint, onboarding family group) requires an
+  explicit Child under 18 answer: `is_minor_override` / `is_minor`
+  as a JSON boolean. Adult phone is optional; omit contact fields
+  for children, the server discards them for minors. Legacy cached
+  clients that sent null/omitted with a phone are still treated as
+  adult (children never carried a phone in those clients);
+  unanswered with no phone returns 400.
+- `POST /shifts/create/` accepts optional local `start_time`
+  (`"09:30"`). Malformed IDs, invalid menu selections, and
+  out-of-range numbers return 400 (meals_needed 1-1000, generate
+  weeks 1-52, custom_serves 1-1000, list offset up to 100000).
+  An unknown shelter UUID returns 404. Omit the shelter filter
+  for authorized bulk generation; an empty shelter ID is invalid
+  and never generates for every shelter.
+
 ## Authentication
 
 Phone-number identity, WhatsApp OTP only. No passwords, no SMS fallback.
@@ -165,7 +183,7 @@ only — never phone, minors, or address.
 | GET | `/onboarding/family-suggestions/` | user | Same-last-name families, privacy payload |
 | GET | `/onboarding/family-search/?q=` | user | Alias of `/families/search/` |
 | POST | `/families/join-requests/` | user | Ask to join a suggested/searched family; adult members notified on WhatsApp (`family_join_request` template) + in-app; one adult approves (may mark the requester under 18: `mark_minor` on approve); expires after 14 days (`410 request_expired` on a late decision) |
-| POST | `/onboarding/family/` | user | Create family group `{last_name?\|family_name?,members?:[{name,phone?,relationship?,is_minor?}],skip_members?}`; a member number already in another family is `409 prompt_join_existing` with privacy-safe `existing_family` and no partial write |
+| POST | `/onboarding/family/` | user | Create family group `{last_name?\|family_name?,members?:[{name,phone?,relationship?,is_minor}],skip_members?}`; a member number already in another family is `409 prompt_join_existing` with privacy-safe `existing_family` and no partial write |
 | POST | `/onboarding/family/skip/` | user | Skip family setup; default one-member family, resumable |
 | POST | `/onboarding/context/` | user | Store link context `{program_slug?\|family_invite_token?\|signup_invite_token?,role?,source?}`; returns state with the confirmation card; nothing joins yet |
 | POST | `/onboarding/confirm/` | user | `{role?}` join exactly what the card showed (program, family invite direct add, or Signup team); adds `confirmation_result` |
@@ -356,7 +374,7 @@ their program through the shelter.
 | `POST /api/v1/programs/<slug>/members/` | supervisor/admin | Add existing family by `phone` or `family_id` (or create phone-only volunteer with `name`). WhatsApp opt-in: `whatsapp_opt_in_basis` or `attest_whatsapp_opt_in:true` records the supervisor attestation; no basis → `unknown`, no shift messages. |
 | `GET/PATCH /api/v1/programs/<slug>/members/<family_id>/` | supervisor/admin | Privacy-safe volunteer view incl. `members[]` (name/relationship/phone/primary/minor) and `whatsapp_opt_in` {status, basis, source, recorded_by_phone, recorded_at, opted_out_at, intro_sent_at, strictness}; edit name/`nearby_shelter_id` (maps family to that shelter + direct 10-mile neighbors)/primary name+phone only (legacy `city`/`area`/`contact_email` in a PATCH are ignored); `primary_phone` may only correct a number with no login yet — changing a linked sign-in number is refused `400 use_phone_change` (nothing in the PATCH saves; the volunteer moves their own number via the verified phone-change flow), and a number that already has a login is `409 phone_taken_by_user` |
 | `POST /api/v1/programs/<slug>/members/<family_id>/whatsapp-opt-in/` | supervisor/admin | `{status: attested\|confirmed\|opted_out, basis}` — basis mandatory, audit-logged; overriding an opt-out is `409 opted_out_cannot_override` (volunteer must START / confirm link / claim+consent) |
-| `POST /api/v1/programs/<slug>/members/<family_id>/family-members/` | supervisor/admin | Add family member `{name, relationship, phone?, is_primary?, is_minor_override?}`; one number one family (`409` clash, never silent merge), children under 18 carry no phone, no WhatsApp message sent |
+| `POST /api/v1/programs/<slug>/members/<family_id>/family-members/` | supervisor/admin | Add family member `{name, relationship, phone?, is_primary?, is_minor_override}`; one number one family (`409` clash, never silent merge), children under 18 carry no phone, no WhatsApp message sent |
 | `PATCH/DELETE /api/v1/programs/<slug>/members/<family_id>/family-members/<member_id>/` | supervisor/admin | Edit/remove family member; primary contact and the family's last number are protected, a linked login member's phone cannot change here |
 | `POST /api/v1/programs/<slug>/me/auto-scheduling/` | volunteer family | `{enabled, nearby_shelter_id?}` family turns own auto-scheduling on/off, no organizer approval; needs at least one mapped shelter, picking a nearby shelter in-flow when it has none (mapped to it + direct 10-mile neighbors); earliest open Signup across all mapped shelters offered; blocked families refused. Response: `mapped_shelter_ids`/`mapped_shelter_names`, `added_shelter_ids`/`added_shelter_names`; `main_shelter_id`/`main_shelter_name`/`main_shelter` deprecated nulls, and `main_shelter_id` in the request is a deprecated alias for `nearby_shelter_id` |
 | `DELETE /api/v1/programs/<slug>/members/<family_id>/` | supervisor/admin | Soft-remove membership; `?hard=true` hard-deletes only with no history, else `409` |

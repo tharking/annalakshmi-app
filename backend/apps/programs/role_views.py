@@ -311,6 +311,23 @@ def _validate_organizer_member(family, data, member=None):
                 {"detail": "Child under 18 must be true or false.",
                  "code": "invalid_is_minor"}, status=400)
         cleaned["is_minor_override"] = data["is_minor_override"]
+    # Age answer (issue #68): explicit boolean on create. Cached
+    # old clients sent null for adults (true for a child, phone
+    # hidden), so legacy null + a phone still means adult.
+    if member is None and not isinstance(minor, bool):
+        if minor is None and normalize_phone(data.get("phone") or ""):
+            minor = False
+            cleaned["is_minor_override"] = False
+        else:
+            return None, Response(
+                {"detail": "Choose Yes or No for Child under 18.",
+                 "code": "minor_answer_required"}, status=400)
+    elif member is not None and minor is None and normalize_phone(
+            data.get("phone") or getattr(member, "phone", "") or ""):
+        # Editing a legacy member whose answer was never stored:
+        # a phone means adult (children never carry one).
+        minor = False
+        cleaned["is_minor_override"] = False
     if minor and member is not None and member.user_id is not None:
         return None, Response(
             {"detail": "This member signs in with their own "

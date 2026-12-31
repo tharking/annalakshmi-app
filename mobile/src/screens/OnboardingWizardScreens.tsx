@@ -1,3 +1,4 @@
+import { MemberAgeQuestion } from './MemberAgeQuestion';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Image, Text, useWindowDimensions, View,
@@ -164,7 +165,7 @@ function OtherFamilyCard({ family, busy, onJoin, joinLabel }: {
 }
 
 interface MemberRow {
-  name: string; phone: string; isMinor: boolean;
+  name: string; phone: string; isMinor: boolean | null;
 }
 
 export function OnboardingWizardScreen() {
@@ -667,13 +668,13 @@ export function OnboardingWizardScreen() {
                     onChangeText={(v) => setMemberRows((rows) =>
                       rows.map((r, j) => (j === i
                         ? { ...r, name: v } : r)))} />
-                  <ToggleRow label="Child under 18"
+                  <MemberAgeQuestion
                     value={row.isMinor}
                     onChange={(v) => setMemberRows((rows) =>
                       rows.map((r, j) => (j === i
                         ? { ...r, isMinor: v, phone: v ? '' : r.phone }
                         : r)))} />
-                  {!row.isMinor ? (
+                  {row.isMinor === false ? (
                     <TextField label="Their mobile number (optional)"
                       value={row.phone} keyboardType="phone-pad"
                       onChangeText={(v) => setMemberRows((rows) =>
@@ -689,19 +690,23 @@ export function OnboardingWizardScreen() {
               <Button title="Add a family member" variant="secondary"
                 disabled={busy}
                 onPress={() => setMemberRows((rows) => [...rows,
-                  { name: '', phone: '', isMinor: false }])} />
+                  { name: '', phone: '', isMinor: null }])} />
             </>
           ) : null}
           <Button title="Create a new family group" loading={busy}
             onPress={() => void (async () => {
               const name = (familyName || defaultName).trim();
+              if (!skipMembers && memberRows.some((r) => r.name.trim() && r.isMinor == null)) {
+                setError('Choose Yes or No for Child under 18 for each member.');
+                return;
+              }
               const members = skipMembers ? [] : memberRows
                 .filter((r) => r.name.trim())
                 .map((r) => ({
                   name: r.name.trim(),
                   ...(r.phone.trim() && !r.isMinor
                     ? { phone: r.phone.trim() } : {}),
-                  ...(r.isMinor ? { is_minor: true } : {}),
+                  is_minor: r.isMinor === true,
                 }));
               setBusy(true); setError(undefined);
               try {

@@ -4,13 +4,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import is_coordinator
+from apps.core.validation import shelter_from_id
 from apps.programs.models import Program, get_default_program
 from apps.programs.permissions import (
     can_access_program,
     can_coordinate_program,
     user_program_ids,
 )
-from apps.shelters.models import Shelter
 
 from . import services
 from .models import RecognitionPost
@@ -47,7 +47,7 @@ class RecognitionListView(APIView):
         else:
             qs = qs.filter(status=RecognitionPost.Status.PUBLISHED)
         if request.query_params.get("shelter"):
-            qs = qs.filter(shelter_id=request.query_params["shelter"])
+            qs = qs.filter(shelter=shelter_from_id(request.query_params["shelter"]))
         return Response(RecognitionPostSerializer(qs, many=True).data)
 
 
@@ -61,8 +61,7 @@ class RecognitionGenerateView(APIView):
         shelter = None
         shelter_id = request.data.get("shelter_id") or request.data.get("shelter")
         if shelter_id:
-            shelter = get_object_or_404(
-                Shelter.objects.select_related("program"), pk=shelter_id)
+            shelter = shelter_from_id(shelter_id)
         program = shelter.program if shelter else None
         if program is None and request.data.get("program_slug"):
             program = get_object_or_404(Program, slug=request.data["program_slug"])
@@ -88,9 +87,7 @@ class AwardsView(APIView):
         shelter = None
         program = None
         if request.query_params.get("shelter"):
-            shelter = get_object_or_404(
-                Shelter.objects.select_related("program"),
-                pk=request.query_params["shelter"])
+            shelter = shelter_from_id(request.query_params["shelter"])
             program = shelter.program
         elif request.query_params.get("program"):
             program = get_object_or_404(
@@ -149,9 +146,7 @@ class RecognitionQueueView(APIView):
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
         if request.query_params.get("shelter"):
-            shelter = get_object_or_404(
-                Shelter.objects.select_related("program"),
-                pk=request.query_params["shelter"])
+            shelter = shelter_from_id(request.query_params["shelter"])
             if not can_access_program(request.user, shelter.program):
                 from django.http import Http404
 

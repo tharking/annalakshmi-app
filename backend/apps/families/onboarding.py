@@ -697,7 +697,17 @@ def create_family_group(user, data):
         if not _real_name(name):
             raise OnboardingError("Each member needs a real name.",
                                   "member_name_required")
-        is_minor = bool(raw.get("is_minor"))
+        is_minor = raw.get("is_minor")
+        if not isinstance(is_minor, bool):
+            # Legacy cached clients omitted is_minor for adults
+            # (true for a child, phone hidden): null/missing with
+            # a phone is an adult; otherwise the answer is required.
+            if is_minor is None and normalize_phone(raw.get("phone") or ""):
+                is_minor = False
+            else:
+                raise OnboardingError(
+                    "Choose Yes or No for Child under 18.",
+                    "minor_answer_required")
         phone = "" if is_minor else normalize_phone(raw.get("phone") or "")
         if phone and phone != normalize_phone(user.phone):
             existing = FamilyMember.objects.filter(
@@ -740,7 +750,7 @@ def create_family_group(user, data):
         member = FamilyMember.objects.create(
             family=family, name=item["name"], phone=item["phone"],
             relationship=item["relationship"],
-            is_minor_override=True if item["is_minor"] else None,
+            is_minor_override=item["is_minor"],
             profile_details_source="family")
         added.append(member)
     state.family_mode = OnboardingState.FamilyMode.CREATED

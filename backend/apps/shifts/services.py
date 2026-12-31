@@ -30,6 +30,7 @@ from apps.communications.providers import (
     first_name,
     send_whatsapp,
 )
+from apps.core.validation import MAX_MEALS_DELIVERED
 from apps.families.models import Family
 
 from .models import (
@@ -721,7 +722,7 @@ def validate_meals_delivered(meals, planned_total,
     if meals is None:
         return None
     if isinstance(meals, bool) or not isinstance(meals, int) \
-            or meals <= 0:
+            or meals <= 0 or meals > MAX_MEALS_DELIVERED:
         raise DeliveryCompletionError(
             "Meals delivered must be a positive whole number.",
             code="invalid_meals_delivered")

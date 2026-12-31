@@ -1,3 +1,4 @@
+import { MemberAgeQuestion } from './MemberAgeQuestion';
 import React, { useEffect, useState } from 'react';
 import { HoursSummaryCard, SignupAttendanceCard } from './VolunteerHoursScreen';
 import { Image, Platform, Pressable, Text, View } from 'react-native';
@@ -1216,17 +1217,12 @@ export function FamilyProfileScreen() {
                 <>
                   <TextField label="Name" value={edit.name}
                     onChangeText={(v) => setEdit({ name: v })} />
-                  <ToggleRow label="Child under 18"
-                    description={edit.is_minor
-                      ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
-                      : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'}
-                    value={edit.is_minor}
+                  <MemberAgeQuestion value={edit.is_minor}
                     onChange={(v) => setEdit(
                       { is_minor: v, phone: v ? '' : edit.phone })} />
                   {edit.is_minor ? (
                     <Text style={typography.small}>
-                      Child under 18 is on. No phone or login for
-                      this member. Turn it off only for an adult.
+                      No phone or login for this member.
                     </Text>
                   ) : null}
                   {!edit.is_minor && !m.phone ? (
@@ -1245,7 +1241,7 @@ export function FamilyProfileScreen() {
                       }
                       await api.updateMember(m.id!, {
                         name: edit.name.trim(),
-                        is_minor_override: edit.is_minor ? true : null,
+                        is_minor_override: edit.is_minor,
                         ...(!edit.is_minor && edit.phone.trim()
                           ? { phone: edit.phone.trim() } : {}),
                       });

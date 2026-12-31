@@ -20,9 +20,11 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.serializers import TimeField
 from rest_framework.views import APIView
 
 from apps.core.permissions import get_user_family
+from apps.core.validation import MAX_MEALS_NEEDED, uuid_value, whole_number
 from apps.families.models import Family
 from apps.programs.models import ProgramMembership
 from apps.programs.permissions import (
@@ -36,7 +38,6 @@ from . import services
 from .models import (
     CookingParty,
     JoinRequest,
-    MenuItem,
     ReplacementRequest,
     Shift,
     ShiftOffer,
@@ -46,6 +47,7 @@ from .serializers import (
     ShiftApplicationSerializer,
     ShiftSerializer,
 )
+from .validation import menu_selection
 
 
 def shift_or_404(request, shift_id):
@@ -98,7 +100,8 @@ class ShiftCreateView(APIView):
 
     def post(self, request):
         shelter = shelter_or_404(
-            request, request.data.get("shelter_id") or request.data.get("shelter"))
+            request, uuid_value(request.data.get("shelter_id")
+                                or request.data.get("shelter"), "shelter"))
         err = require_coordinator(request, shelter)
         if err:
             return err
@@ -110,22 +113,25 @@ class ShiftCreateView(APIView):
             return Response(
                 {"detail": "A shift already exists for this shelter/date."},
                 status=409)
+        items = menu_selection(request.data, shelter.program)
+        start_time = TimeField(allow_null=True).run_validation(
+            request.data.get("start_time") or None)
         shift = Shift.objects.create(
             shelter=shelter, date=shift_date,
-            start_time=request.data.get("start_time") or None,
-            meals_needed=int(request.data.get("meals_needed")
-                             or shelter.meals_needed),
+            start_time=start_time,
+            meals_needed=whole_number(
+                request.data.get("meals_needed", shelter.meals_needed),
+                "meals_needed", maximum=MAX_MEALS_NEEDED),
             notes=request.data.get("notes", ""))
-        menu_ids = request.data.get("menu_item_ids") or []
-        if menu_ids:
+        if items:
             # Explicit menu = in_app. No auto-default menu from the
             # shelter selection until the host chooses in_app.
             shift.menu_mode = "in_app"
             shift.save(update_fields=["menu_mode", "updated_at"])
-            shift.menu_items.set(MenuItem.objects.filter(pk__in=menu_ids))
+            shift.menu_items.set(items)
         from . import feed
 
-        if menu_ids:
+        if items:
             feed.emit_menu(shift, actor=request.user,
                            before_names=[], before_mode="unset")
         return Response(ShiftSerializer(shift, context={"request": request}).data,
