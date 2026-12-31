@@ -99,8 +99,9 @@ Monorepo:
   before inviting the next family, decline/another date. No
   separate new-Signup alert toggle (#85 closed as covered by
   Home next 3, Signups, contributor joining, and these
-  invitations). Home/Signups prompt when off, "Not now" hides
-  90 days; permanent toggle in Profile/Family details.
+  invitations). Persistent Home and Signups card whenever
+  invitations are off; permanent toggle also in
+  Profile/Family details.
   Internal API/model names stay `auto_scheduling`.
 - **Auto-scheduling is OFF by default** for every volunteer. The
   family turns it on/off itself, picking a nearby shelter in the

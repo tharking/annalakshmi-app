@@ -13,7 +13,6 @@ import {
   Button, Card, Chip, confirmAction, Notice,
 } from './ui';
 import { NearbyShelterPicker } from './NearbyShelterPicker';
-import { storage } from '../utils/storage';
 import {
   mappedNamesFromResponse, nearbyMappingNote, nearbyShelters,
 } from '../utils/nearbyShelters';
@@ -45,7 +44,6 @@ export const INVITE_SERVE_COPY =
   + 'only a few families at a time and remind you before '
   + 'inviting the next family. You can decline or ask for '
   + 'another date.';
-export const INVITE_SERVE_DISMISS_DAYS = 90;
 
 export function schedulingModeOf(optIn?: WhatsAppOptIn | null): SchedulingMode {
   // Off by default: auto only when the API says an organizer
@@ -203,7 +201,7 @@ export function eligibilityText(input: {
 export function AutoSchedulingStatusCard({ info,
   mappedShelterNames, joinedShelterNames, offeredSignup,
   lastCookingPartyDate, onJoinShelter, programSlug, onChanged,
-  collapsed, promptDismissalKey }: {
+  collapsed }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   mappedShelterNames?: string[];
   joinedShelterNames: string[];
@@ -215,10 +213,6 @@ export function AutoSchedulingStatusCard({ info,
   /** Home/Signups prompt: summary with expand, so serving
    * comes first. */
   collapsed?: boolean;
-  /** When set, "Not now" hides the collapsed prompt for
-   * INVITE_SERVE_DISMISS_DAYS. Permanent toggle stays in
-   * Profile/Family details. */
-  promptDismissalKey?: string;
 }) {
   const [expanded, setExpanded] = useState(!collapsed);
   const [busy, setBusy] = useState(false);
@@ -229,22 +223,6 @@ export function AutoSchedulingStatusCard({ info,
   const [localInfo, setLocalInfo] = useState<
     AutoSchedulingInfo | undefined>();
   const [localMapped, setLocalMapped] = useState<string[]>([]);
-  const [dismissed, setDismissed] = useState(false);
-  useEffect(() => {
-    if (!collapsed || !promptDismissalKey) return;
-    let live = true;
-    void storage.getItemAsync(promptDismissalKey).then((v) => {
-      if (live && v && v > localTodayISO()) setDismissed(true);
-    });
-    return () => { live = false; };
-  }, [collapsed, promptDismissalKey]);
-  const dismissPrompt = () => {
-    setDismissed(true);
-    if (promptDismissalKey) {
-      void storage.setItemAsync(promptDismissalKey,
-        addDaysISO(localTodayISO(), INVITE_SERVE_DISMISS_DAYS));
-    }
-  };
   const [shelters, setShelters] = useState<Shelter[]>([]);
   const [pickedId, setPickedId] = useState<Id | undefined>();
   const shown = localInfo ?? info;
@@ -328,7 +306,6 @@ export function AutoSchedulingStatusCard({ info,
   };
 
   if (!expanded) {
-    if (dismissed && !on) return null;
     return (
       <Card>
         <Text style={typography.heading}>{INVITE_SERVE_TITLE}</Text>
@@ -348,10 +325,6 @@ export function AutoSchedulingStatusCard({ info,
         <Button title={hasMapped
             ? 'Invitation details' : 'Select a nearby shelter'}
           variant="secondary" onPress={() => setExpanded(true)} />
-        {!on && promptDismissalKey ? (
-          <Button title="Not now" variant="secondary"
-            onPress={dismissPrompt} />
-        ) : null}
       </Card>
     );
   }

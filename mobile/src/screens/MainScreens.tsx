@@ -1568,6 +1568,17 @@ export function ShiftsScreen({ route }: {
           {appliedCount ? ' matching filters' : ''}
         </ResultCount>
       ) : null}
+      {isVolunteer && hasFamily && data?.family
+        && !data.family.auto_scheduling
+          ?.auto_scheduling_enabled ? (
+        <AutoSchedulingStatusCard
+          info={data.family.auto_scheduling}
+          mappedShelterNames={data.family.mapped_shelter_names}
+          joinedShelterNames={data.family.mapped_shelter_names ?? []}
+          programSlug={slug} onChanged={bundle.reload}
+          onJoinShelter={() => navigation.navigate('MyShelters')}
+          collapsed />
+      ) : null}
       {showListLoading ? (
         <Loading label={firstMatchPending
           ? 'Finding the first month with Signups needing a family…'
@@ -1600,18 +1611,6 @@ export function ShiftsScreen({ route }: {
                 or turn on invitations and we will invite your
                 family when a host or delivery is needed.
               </Text>
-              <AutoSchedulingStatusCard
-                info={data?.family?.auto_scheduling}
-                mappedShelterNames={data?.family
-                  ?.mapped_shelter_names}
-                joinedShelterNames={data?.family
-                  ?.mapped_shelter_names ?? []}
-                programSlug={slug} onChanged={bundle.reload}
-                promptDismissalKey={user?.family_id
-                  ? `invite-serve-dismissed:${user.family_id}`
-                  : undefined}
-                onJoinShelter={() => navigation.navigate('MyShelters')}
-                collapsed />
             </>) : null}
           </>)
           : (<>

@@ -14,21 +14,21 @@ for (const s of [
   'Turn on invitations',
   'Volunteer invitations on',
   'Volunteer invitations off',
-  'INVITE_SERVE_DISMISS_DAYS = 90',
-  'title="Not now"',
-  'promptDismissalKey',
 ]) assert.ok(card.includes(s), `card copy ${s}`);
 
 const home = read('src/screens/HomeScreens.tsx');
-assert.ok(home.includes('invite-serve-dismissed:${vol.family_id}'),
-  'home prompt dismissal key');
+assert.ok(home.includes('AutoSchedulingStatusCard')
+  && home.includes('auto_scheduling_enabled'),
+  'home persistent card when off');
+assert.ok(!card.includes('Not now'), 'invite card not dismissible');
 const main = read('src/screens/MainScreens.tsx');
 assert.ok(main.includes('AutoSchedulingStatusCard'),
   'signups empty prompt card');
 assert.ok(main.includes('join as a contributor'),
   'signups contributor first');
-assert.ok(main.includes('invite-serve-dismissed:${user.family_id}'),
-  'signups prompt dismissal key');
+assert.ok(main.includes('data.family.auto_scheduling'),
+  'signups persistent card when off');
+assert.ok(!main.includes('Not now'), 'signups card not dismissible');
 
 // No user-facing "auto-scheduling" string remains in mobile src
 // (comments and the API path auto-scheduling/ are internal).

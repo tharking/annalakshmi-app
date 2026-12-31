@@ -488,8 +488,6 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             ?? vol.history.last_served,
         })}
         programSlug={programSlug} onChanged={reload}
-        promptDismissalKey={vol.family_id
-          ? `invite-serve-dismissed:${vol.family_id}` : undefined}
         onJoinShelter={() => navigation.navigate('MyShelters')} collapsed />
       ) : null}
       <SectionTitle>Your history</SectionTitle>
