@@ -219,6 +219,28 @@ class SuggestionsAndJoinTests(OnboardingBase):
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertNotIn("Kabir", json.dumps(resp.data))
 
+    def test_suggestions_wait_for_name_confirmation_and_refresh(self):
+        # Imported name is unconfirmed: no suggestions from it yet,
+        # so the wrong family is never surfaced (#215).
+        user = make_user("+14255550235", "Priya Sharma")
+        auth(self.client, user)
+        data = self.state()
+        self.assertTrue(data["needs_name"])
+        self.assertEqual(data["same_last_name_suggestions"], [])
+        resp = self.client.get(
+            "/api/v1/onboarding/family-suggestions/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["results"], [])
+        # Correcting to a no-match last name clears suggestions.
+        data = self.submit_name("Priya", "Verma")
+        self.assertFalse(data["needs_name"])
+        self.assertEqual(data["same_last_name_suggestions"], [])
+        # Correcting to a matching last name refreshes them.
+        data = self.submit_name("Priya", "Sharma")
+        self.assertEqual(
+            [s["id"] for s in data["same_last_name_suggestions"]],
+            [str(self.target.id)])
+
     def test_join_request_approval_merges_and_connects_name_record(self):
         # Parent added Priya by name, no number.
         waiting = FamilyMember.objects.create(

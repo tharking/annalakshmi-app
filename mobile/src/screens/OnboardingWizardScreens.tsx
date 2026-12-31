@@ -206,9 +206,9 @@ export function OnboardingWizardScreen() {
     const detail = next.confirmation_result?.detail
       ?? next.confirmation_result?.message;
     if (detail) setNotice(detail);
-    if (next.same_last_name_suggestions?.length) {
-      setSuggestions(next.same_last_name_suggestions);
-    }
+    // Always replace, including with empty: correcting the last
+    // name to a no-match must clear stale suggestions (#215).
+    setSuggestions(next.same_last_name_suggestions ?? []);
     // Roles/family may have changed; reconcile the session (this
     // also refetches onboarding state, keeping server truth).
     void refreshSession();
@@ -296,7 +296,7 @@ export function OnboardingWizardScreen() {
     if (state?.next_step !== 'family') return;
     let live = true;
     api.onboardingFamilySuggestions()
-      .then((r) => { if (live && r.results?.length) setSuggestions(r.results); })
+      .then((r) => { if (live) setSuggestions(r.results ?? []); })
       .catch(() => { /* state suggestions already shown */ });
     return () => { live = false; };
   }, [state?.next_step]);
@@ -348,7 +348,8 @@ export function OnboardingWizardScreen() {
         {header}
         <Text style={typography.title}>Your name</Text>
         <Text style={typography.body}>
-          So your family group and thank-you posts use your real name.
+          Check your first and last name. We use your last name to
+          find family groups you may want to join.
         </Text>
         <TextField required label="First name" value={firstName}
           onChangeText={setFirstName} autoComplete="given-name"
@@ -768,11 +769,20 @@ export function OnboardingWizardScreen() {
         <Button title="Search for other families"
           variant="secondary" disabled={busy}
           onPress={() => setFamilyView('search')} />
-        {/* No last-name match: offer a link others can join with. */}
-        {suggestions.length ? null : <FamilyInviteShareCard />}
         <Button title="Continue and add my family members"
           disabled={busy}
           onPress={() => setFamilyView('create')} />
+        {/* No last-name match: offer a link others can join with.
+            Only once a family exists, else invite create 404s. */}
+        {!suggestions.length && state.family ? (
+          <>
+            <Text style={typography.body}>
+              No family groups matched your last name. Search for
+              another name or invite someone to your group.
+            </Text>
+            <FamilyInviteShareCard />
+          </>
+        ) : null}
         <Button title="Skip for now" variant="ghost" loading={busy}
           onPress={() => void act(() => api.onboardingFamilySkip())} />
         <Text style={typography.small}>

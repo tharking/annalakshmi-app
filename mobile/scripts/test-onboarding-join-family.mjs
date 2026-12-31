@@ -87,6 +87,23 @@ assert.ok(wizard.includes('home_alert'));
 assert.ok(wizard.includes('adult_members'));
 assert.ok(wizard.includes('never phone numbers or children'));
 
+// #215: correcting the last name clears stale suggestions and
+// refreshes the join card; card only when a family exists.
+assert.ok(wizard.includes(
+  'setSuggestions(next.same_last_name_suggestions ?? [])'),
+  'apply must replace suggestions even when empty');
+assert.ok(wizard.includes('setSuggestions(r.results ?? [])'),
+  'suggestions fetch must replace even when empty');
+assert.ok(!wizard.includes('same_last_name_suggestions?.length'),
+  'stale-suggestion length guard must not return');
+assert.ok(wizard.includes('!suggestions.length && state.family'),
+  'join card only when no match and a family exists');
+assert.ok(wizard.includes(
+  'No family groups matched your last name'),
+  'no-match join card copy missing');
+assert.ok(wizard.includes('Check your first and last name'),
+  'name confirmation copy missing');
+
 console.log('onboarding-join-family tests passed');
 
 // Nakul screenshots: one logo, no developer strings, clear actions.
