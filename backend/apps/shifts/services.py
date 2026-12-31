@@ -3237,7 +3237,14 @@ def link_shift(shift, candidate_id, actor=None):
         role = (ShiftOffer.Role.COOK_DELIVERY
                 if delivery is not None and delivery.id == cook.id
                 else ShiftOffer.Role.COOK)
-        _assign_family(candidate, cook, role, actor=actor, notify=False)
+        mirrored = _assign_family(candidate, cook, role, actor=actor, notify=False)
+        # If this shelter is promoted later, preserve the existing host pledge.
+        host_offer = next((offer for offer in accepted_offers(primary)
+                           if offer.family_id == cook.id and role_covers(offer.role, "cook")), None)
+        if host_offer and (host_offer.meals_pledged or host_offer.people_attending):
+            mirrored.meals_pledged = host_offer.meals_pledged
+            mirrored.people_attending = host_offer.people_attending
+            mirrored.save(update_fields=["meals_pledged", "people_attending", "updated_at"])
         if delivery is not None and delivery.id != cook.id:
             _assign_family(candidate, delivery,
                            ShiftOffer.Role.DELIVERY,

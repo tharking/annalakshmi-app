@@ -1290,6 +1290,27 @@ class CombinedUnassignTests(AnnalakshmiAPITestCase):
 
 
 class RelinkShelterTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
+    def test_bad_candidate_rejected_and_host_estimate_survives_promotion(self):
+        base = self.shifts["Base Shelter"]
+        far = self.shifts["Far Shelter"]
+        host_offer = assign_family(base, self.host, "cook", notify=False, group_nearby=False)
+        host_offer.meals_pledged = 28
+        host_offer.people_attending = 3
+        host_offer.save()
+        self.auth(self.host_user)
+        url = f"/api/v1/shifts/{base.pk}/link/"
+        for invalid in ("unknown", 25, ["wrong"]):
+            response = self.client.post(url, {"candidate_shift_id": invalid}, format="json")
+            self.assertEqual(response.status_code, 400, response.data)
+        response = self.client.post(url, {"candidate_shift_id": str(far.pk)}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        response = self.client.post(f"/api/v1/shifts/{base.pk}/unlink/", {}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        details = self.client.get(f"/api/v1/shifts/{far.pk}/")
+        self.assertEqual(details.data["cooking_estimates"],
+                         {"meals_pledged": 28, "people_attending": 3})
+
+
     def test_addable_any_same_date_zero_roles_only_and_link_cancels_pending(self):
         assign_family(self.shifts["Base Shelter"], self.host,
                       "cook_delivery", notify=False, group_nearby=False)

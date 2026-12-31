@@ -53,6 +53,13 @@ for (const label of ['Family members', 'Family details',
   'Volunteers in rotation', 'Shelter menus', 'Edit shelter']) {
   assert.ok(detail.includes(label), `landing row ${label}`);
 }
+// The detail shortcuts must support the same planning fields as Signups.
+assert.ok(detail.includes('start_time: newTime.trim()'));
+assert.ok(detail.includes('plans[row.offer_id]'));
+assert.ok(detail.includes("row.role === 'delivery' ? undefined"));
+assert.ok(detail.includes('meals_pledged: Number(meals)'));
+assert.ok(detail.includes('people_attending: Number(people)'));
+
 // Deleted concepts stay deleted in the new pages.
 for (const banned of ['asks to serve', 'Ask to serve',
   'main shelter', 'primary shelter', 'cook together',

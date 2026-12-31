@@ -36,6 +36,23 @@ test('sign-in, Home and Signups render', async ({ page }) => {
   await expect(page.getByText('Signups').first()).toBeVisible();
 });
 
+test('new volunteer confirms a surname and can invite family when unmatched', async ({ page }, info) => {
+  await page.goto('/');
+  await page.getByPlaceholder('Your mobile number').fill(info.retry ? '4255550197' : '4255550196');
+  await page.getByLabel('Send WhatsApp code').click();
+  await page.getByText('Verify and continue').click();
+  const first = page.getByLabel('First name (required)', { exact: true });
+  const last = page.getByLabel('Last name (required)', { exact: true });
+  await expect(first).toBeVisible({ timeout: 30_000 });
+  await first.fill('Asha');
+  await last.fill('Alderwood');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByText(/No family groups matched/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Create and share invite link')).toBeVisible();
+  await page.getByText('Search for other families').click();
+  await expect(page.getByText('Join an existing family group')).toBeVisible();
+});
+
 test('sign-in help and keyboard navigation on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/');

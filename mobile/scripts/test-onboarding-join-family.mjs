@@ -104,6 +104,10 @@ assert.ok(nav.includes('process.env.EXPO_PUBLIC_INVITE_HOST'));
 assert.ok(nav.includes("'https://' + inviteHost"));
 assert.ok(main.includes('  {estimateFields}'), 'organizer family signup estimates');
 
+assert.ok(wizard.includes('setSuggestions(next.same_last_name_suggestions ?? [])'));
+assert.ok(wizard.includes('No family groups matched your last name'));
+assert.ok(wizard.includes('<FamilyInviteShareCard />'));
+
 // Estimates belong to a specific shift or offer, never the general account step.
 const method = (start, end) => {
   const a = client.indexOf(start);

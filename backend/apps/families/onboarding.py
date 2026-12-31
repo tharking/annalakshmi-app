@@ -266,9 +266,12 @@ def derive(user, state=None):
     if not first and _real_name(user.name):
         first, last = _split_name(user.name)
     inferred = _inferred_family_complete(user, family)
-    needs_name = not organizer_only and (
-        not _real_name(user.name)
-        or (not state.name_completed_at and not last and not inferred))
+    # An imported or prefilled surname is editable until the volunteer
+    # confirms it. Preserve established families and completed setups.
+    review_name = not (state.name_completed_at or inferred
+                       or state.family_completed_at or state.family_skipped_at
+                       or state.completed_at)
+    needs_name = not organizer_only and (not _real_name(user.name) or review_name)
     joined = _joined_programs(family)
     needs_program = not organizer_only and not joined
     pending = None if organizer_only else _pending_join_request(user)
@@ -453,7 +456,7 @@ def state_payload(user):
             requester_payload(pending) if pending else None),
         "same_last_name_suggestions": (
             same_last_name_suggestions(user, d["last_name"])
-            if d["needs_family_setup"] and not pending else []),
+            if d["needs_family_setup"] and not d["needs_name"] and not pending else []),
     }
 
 
@@ -465,6 +468,7 @@ def submit_name(user, first_name, last_name):
             "Please enter your first and last name.",
             "name_required")
     state = get_state(user)
+    previous_name = user.name
     user.name = f"{first} {last}"[:120]
     user.save(update_fields=["name", "updated_at"])
     family = get_user_family(user)
@@ -473,6 +477,11 @@ def submit_name(user, first_name, last_name):
                                or member.user_id == user.id):
         member.name = user.name
         member.save(update_fields=["name", "updated_at"])
+    if (family and family.created_by_id == user.pk and not state.family_completed_at
+            and not family.members.exclude(user=user).exists()
+            and (is_placeholder_family_name(family.name) or family.name == previous_name)):
+        family.name = f"{last} family"
+        family.save(update_fields=["name", "updated_at"])
     state.first_name, state.last_name = first, last
     state.name_completed_at = timezone.now()
     state.save(update_fields=["first_name", "last_name",
@@ -591,6 +600,8 @@ def same_last_name_suggestions(user, last_name=None):
     or an adult member's last name). Privacy payload only."""
     if last_name is None:
         d = derive(user)
+        if d["needs_name"]:
+            return []
         last_name = d["last_name"]
     last = str(last_name or "").strip()
     if len(last) < 2:

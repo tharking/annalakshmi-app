@@ -872,6 +872,10 @@ function FamilyInvitesSection({ data, reload }: {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [plans, setPlans] = useState<Record<string, { meals?: string; people?: string }>>({});
+  const updatePlan = (id: string, key: 'meals' | 'people', value: string) => {
+    setPlans((all) => ({ ...all, [id]: { ...all[id], [key]: value } }));
+  };
   if (!data.invites) {
     return <EmptyState title="Private invites"
       message="Pending invites are shown only to this family and organizers." />;
@@ -897,19 +901,41 @@ function FamilyInvitesSection({ data, reload }: {
           <View key={row.offer_id ?? row.shift_id} style={{ gap: 8 }}>
             <SignupRowCard row={row} />
             {data.viewer === 'self' && row.offer_id ? (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Button title="Accept invite" disabled={busy}
-                  onPress={() => void act(async () => {
-                    await api.acceptOffer(row.offer_id!);
-                    return 'Invite accepted. See you there.';
-                  })} />
-                <Button title="Skip" variant="secondary"
-                  disabled={busy}
-                  onPress={() => void act(async () => {
-                    await api.declineOffer(row.offer_id!);
-                    return 'Skipped. Another family will be asked.';
-                  })} />
-              </View>
+              <>
+                {row.role !== 'delivery' ? (
+                  <>
+                    <TextField label="Meals your family can cook (optional)"
+                      keyboardType="number-pad" value={plans[row.offer_id]?.meals ?? ''}
+                      onChangeText={(v) => updatePlan(row.offer_id!, 'meals', v)} />
+                    <TextField label="People coming from your family (optional)"
+                      keyboardType="number-pad" value={plans[row.offer_id]?.people ?? ''}
+                      onChangeText={(v) => updatePlan(row.offer_id!, 'people', v)} />
+                  </>
+                ) : null}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Button title="Accept invite" disabled={busy}
+                    onPress={() => void act(async () => {
+                      const plan = row.role === 'delivery' ? undefined : plans[row.offer_id!];
+                      const meals = plan?.meals?.trim();
+                      const people = plan?.people?.trim();
+                      if ([meals, people].some((v) => v &&
+                        (!/^[0-9]+$/.test(v) || Number(v) < 1 || Number(v) > 2147483647))) {
+                        throw new Error('Use positive whole numbers for estimates or leave them blank.');
+                      }
+                      await api.acceptOffer(row.offer_id!, undefined, {
+                        ...(meals ? { meals_pledged: Number(meals) } : {}),
+                        ...(people ? { people_attending: Number(people) } : {}),
+                      });
+                      return 'Invite accepted. See you there.';
+                    })} />
+                  <Button title="Skip" variant="secondary"
+                    disabled={busy}
+                    onPress={() => void act(async () => {
+                      await api.declineOffer(row.offer_id!);
+                      return 'Skipped. Another family will be asked.';
+                    })} />
+                </View>
+              </>
             ) : null}
             {data.viewer === 'organizer'
               && data.permissions.can_edit_invites ? (
@@ -1283,6 +1309,7 @@ function ShelterSignupsSection({ data, reload }: {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const slug = data.program?.slug;
+  const [newTime, setNewTime] = useState('');
   const [newDate, setNewDate] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() + 7);
     return d.toISOString().slice(0, 10);
@@ -1295,22 +1322,30 @@ function ShelterSignupsSection({ data, reload }: {
       {error ? <Notice message={error} tone="error" /> : null}
       {data.permissions.can_manage_signups ? (
         <Card>
-          <TextField label="New Signup date (YYYY-MM-DD)"
+          <TextField required label="New Signup date (YYYY-MM-DD)"
             value={newDate} onChangeText={setNewDate}
             autoCapitalize="none" />
+          <TextField label="Start time (optional, 24-hour HH:MM)"
+            value={newTime} onChangeText={setNewTime} placeholder="14:30" />
           <Button title="Add a Signup" loading={busy}
             onPress={async () => {
               if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate.trim())) {
                 setError('Use a date like 2027-01-10.');
                 return;
               }
+              if (newTime.trim() && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(newTime.trim())) {
+                setError('Enter a time like 14:30 or leave it blank.');
+                return;
+              }
               setBusy(true); setError(undefined);
               try {
                 await api.createShift({
+                  ...(newTime.trim() ? { start_time: newTime.trim() } : {}),
                   shelter_id: data.shelter_id,
                   date: newDate.trim(),
                   meals_needed: data.meals_needed || undefined,
                 });
+                setNewTime('');
                 setNotice('Signup added.');
                 await reload();
               } catch (e) {

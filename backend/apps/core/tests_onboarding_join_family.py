@@ -202,6 +202,35 @@ class SuggestionsAndJoinTests(OnboardingBase):
             extra_members=[("Rohan Sharma", "+14255550102", False),
                            ("Kabir Sharma", "", True)])
 
+    def test_prefill_is_reviewed_before_matching_and_does_not_auto_join(self):
+        user = make_user("+14255550172", "Asha Sharma")
+        login = self.otp_login(user.phone)
+        before = self.state()
+        self.assertEqual(before["next_step"], "name")
+        self.assertEqual(before["user"]["last_name"], "Sharma")
+        self.assertEqual(before["same_last_name_suggestions"], [])
+        suggestions = self.client.get("/api/v1/onboarding/family-suggestions/")
+        self.assertEqual(suggestions.data["results"], [])
+        corrected = self.submit_name("Asha", "Rivera")
+        self.assertFalse(corrected["needs_name"])
+        self.assertEqual(corrected["same_last_name_suggestions"], [])
+        self.assertEqual(corrected["family"]["name"], "Rivera family")
+        self.assertEqual(corrected["family"]["id"], login["family_id"])
+        self.assertFalse(FamilyJoinRequest.objects.filter(requester_user=user).exists())
+        self.assertFalse(self.state()["needs_name"])
+        self.client.post("/api/v1/onboarding/program/", {}, format="json")
+        invitation = self.client.post("/api/v1/families/me/invites/", {}, format="json")
+        self.assertEqual(invitation.status_code, 201, invitation.data)
+        self.assertIn("/invite/family/", invitation.data["url"])
+
+    def test_corrected_last_name_replaces_prefilled_matches(self):
+        user = make_user("+14255550173", "Asha Rivera")
+        self.otp_login(user.phone)
+        after = self.submit_name("Asha", "sharma")
+        self.assertEqual([row["id"] for row in after["same_last_name_suggestions"]],
+                         [str(self.target.id)])
+        self.assertNotEqual(after["family"]["id"], str(self.target.id))
+
     def test_suggestions_and_search_privacy(self):
         self.otp_login("+14255550231")
         data = self.submit_name()

@@ -319,7 +319,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         + 'Confirmation sent on WhatsApp.');
     }
   };
-  const canSignUp = isVolunteer && !isHost && !isDelivery
+  const canSignUp = !s.viewer_cancelled_invite && isVolunteer && !isHost && !isDelivery
     && !isContributor && !isPast
     && stage !== 'completed' && stage !== 'cancelled'
     && openRoles.length > 0
@@ -338,6 +338,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   const hostSubmit = actions.hostSubmit && (isHost || canManage);
   const readyManage = actions.readyForPost && canManage;
 
+  const showInvite = !s.viewer_cancelled_invite && offer?.status === 'offered' && actions.signUp;
   const estimateFields = chosenSignupRole === 'delivery' ? null : (
     <>
       <TextField label="Meals your family can cook (optional)"
@@ -429,6 +430,10 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       onPress={() => navigation.navigate('SignupDetail',
         { shiftId: s.id, section: 'invites' })} />;  } else {
     primary = null;
+  }
+
+  if ((canSignUp && !canManage) || showInvite) {
+    primary = <>{estimateFields}{primary}</>;
   }
 
   // Designer-mock ranking: status pill and accent bar lead the card,
@@ -727,17 +732,6 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             onChangeText={(v) => { edited.current.meals = true; setMeals(v); }} keyboardType="numeric" />
         </>) : null}
       </>) : null}
-      {((canSignUp && !canManage) || offer?.status === 'offered') && openRoles.length > 1 ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {openRoles.map((role) => (
-            <Chip key={role} selected={chosenSignupRole === role}
-              label={role === 'cook_delivery' ? 'Host + deliver'
-                : role === 'cook' ? 'Host'
-                : role === 'contributor' ? 'Contributor' : 'Deliver'}
-              onPress={() => setSignupRole(role)} />
-          ))}
-        </View>
-      ) : null}
       {s.cooking_estimates ? (
         <Text style={typography.small}>
           {[
@@ -748,7 +742,17 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ].filter(Boolean).join(' / ')}
         </Text>
       ) : null}
-      {((canSignUp && !canManage) || offer?.status === 'offered') ? estimateFields : null}
+      {((canSignUp && !canManage) || showInvite) && openRoles.length > 1 ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {openRoles.map((role) => (
+            <Chip key={role} selected={chosenSignupRole === role}
+              label={role === 'cook_delivery' ? 'Host + deliver'
+                : role === 'cook' ? 'Host'
+                : role === 'contributor' ? 'Contributor' : 'Deliver'}
+              onPress={() => setSignupRole(role)} />
+          ))}
+        </View>
+      ) : null}
       {s.viewer_cancelled_invite ? null : primary}
       {offer?.status === 'offered' && actions.signUp ? (
         <TextLink danger title="Skip this invite" disabled={busy}
@@ -757,7 +761,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             "Skip", () => api.declineOffer(offer.id),
             'Skipped. Choose another date below if you like.')} />
       ) : null}
-      {alternates.length && offer && actions.signUp ? (
+      {alternates.length && offer && actions.signUp && !s.viewer_cancelled_invite ? (
         <View style={{ gap: 4 }}>
           <Text style={typography.small}>Or choose another Signup:</Text>
           {alternates.slice(0, 3).map((alt) => (
