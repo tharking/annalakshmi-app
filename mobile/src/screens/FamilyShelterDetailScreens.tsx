@@ -1,3 +1,4 @@
+import { MemberAgeQuestion } from './MemberAgeQuestion';
 import React, { useEffect, useRef, useState } from 'react';
 import { HoursSummaryCard } from './VolunteerHoursScreen';
 import { Image, Pressable, Text, View } from 'react-native';
@@ -454,7 +455,7 @@ function FamilyMembersSection({ data, reload }: {
   const canEdit = data.permissions.can_edit_members;
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [minor, setMinor] = useState(false);
+  const [minor, setMinor] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -518,13 +519,9 @@ function FamilyMembersSection({ data, reload }: {
         <Card>
           <Text style={typography.heading}>Add a family member</Text>
           <TextField label="Name" value={name} onChangeText={setName} />
-          <ToggleRow label="Child under 18"
-            description={minor
-              ? 'On: kept private. No phone, no login, never shown to other volunteers.'
-              : 'Off: adult. A phone number lets them sign in.'}
-            value={minor}
+          <MemberAgeQuestion value={minor}
             onChange={(v) => { setMinor(v); if (v) setPhone(''); }} />
-          {!minor ? (
+          {minor === false ? (
             <TextField label="Mobile number (optional)"
               value={phone} onChangeText={setPhone}
               keyboardType="phone-pad" />
@@ -532,10 +529,11 @@ function FamilyMembersSection({ data, reload }: {
           <Button title="Add member" loading={busy}
             onPress={() => void act(async () => {
               if (!name.trim()) throw new Error('Enter their name.');
+              if (minor == null) throw new Error('Choose Yes or No for Child under 18.');
               const body = {
                 name: name.trim(), relationship: 'other',
                 phone: minor ? '' : phone.trim(),
-                is_minor_override: minor ? true : null,
+                is_minor_override: minor,
               };
               if (data.viewer === 'self') {
                 await api.addMember(body);
@@ -543,7 +541,7 @@ function FamilyMembersSection({ data, reload }: {
                 await api.addProgramFamilyMember(
                   slug, data.family_id, body);
               }
-              setName(''); setPhone(''); setMinor(false);
+              setName(''); setPhone(''); setMinor(null);
               return 'Member added.';
             })} />
         </Card>
@@ -1275,6 +1273,7 @@ function ShelterSignupsSection({ data, reload }: {
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const slug = data.program?.slug;
+  const [newTime, setNewTime] = useState('');
   const [newDate, setNewDate] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() + 7);
     return d.toISOString().slice(0, 10);
@@ -1287,22 +1286,30 @@ function ShelterSignupsSection({ data, reload }: {
       {error ? <Notice message={error} tone="error" /> : null}
       {data.permissions.can_manage_signups ? (
         <Card>
-          <TextField label="New Signup date (YYYY-MM-DD)"
+          <TextField required label="New Signup date (YYYY-MM-DD)"
             value={newDate} onChangeText={setNewDate}
             autoCapitalize="none" />
+          <TextField label="Start time (optional, 24-hour HH:MM)"
+            value={newTime} onChangeText={setNewTime} placeholder="14:30" />
           <Button title="Add a Signup" loading={busy}
             onPress={async () => {
               if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate.trim())) {
                 setError('Use a date like 2027-01-10.');
                 return;
               }
+              if (newTime.trim() && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(newTime.trim())) {
+                setError('Enter a time like 14:30 or leave it blank.');
+                return;
+              }
               setBusy(true); setError(undefined);
               try {
                 await api.createShift({
+                  ...(newTime.trim() ? { start_time: newTime.trim() } : {}),
                   shelter_id: data.shelter_id,
                   date: newDate.trim(),
                   meals_needed: data.meals_needed || undefined,
                 });
+                setNewTime('');
                 setNotice('Signup added.');
                 await reload();
               } catch (e) {

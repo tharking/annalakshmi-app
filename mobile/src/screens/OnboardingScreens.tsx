@@ -1,3 +1,4 @@
+import { MemberAgeQuestion } from './MemberAgeQuestion';
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { api, ApiError } from '../api/client';
@@ -220,7 +221,7 @@ export function FamilyRegistrationScreen({ navigation, onFinish }: {
 }
 
 const EMPTY_MEMBER: FamilyMember = { name: '', relationship: '', phone: '',
-  is_minor_override: false };
+  is_minor_override: null };
 
 const RELATIONSHIPS: { value: string; label: string }[] = [
   { value: 'spouse', label: 'Spouse' },
@@ -261,6 +262,9 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
 
   const add = async (confirmMerge = false) => {
     const problems: Record<string, string> = {};
+    if (member.is_minor_override == null) {
+      problems.age = 'Choose Yes or No for Child under 18.';
+    }
     if (!member.name.trim()) problems.name = 'Please enter their name.';
     if (!member.relationship) {
       problems.relationship = 'Choose how they are related to you.';
@@ -284,7 +288,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         relationship: member.relationship,
         ...(member.phone?.trim() && !isChildUnder18
           ? { phone: member.phone.trim() } : {}),
-        ...(isChildUnder18 ? { is_minor_override: true } : {}),
+        is_minor_override: member.is_minor_override,
         ...(confirmMerge ? { confirm_merge: true } : {}),
       };
       const saved = await api.addMember(body);
@@ -372,15 +376,11 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
         {fields.relationship
           ? <Text style={[typography.body, { color: colors.danger, fontWeight: '600' }]}>{fields.relationship}</Text> : null}
       </View>
-      <ToggleRow label="Child under 18"
-        value={isChildUnder18} onChange={setChildUnder18}
-        description={isChildUnder18
-          ? 'On: child. No phone number is stored, they cannot sign in, and they are never messaged or shown publicly.'
-          : 'Off: adult. A phone number can be added so they can sign in and get WhatsApp messages.'} />
+      <MemberAgeQuestion value={member.is_minor_override} onChange={setChildUnder18} />
       {isChildUnder18 ? (
         <Notice message={'For a child under 18 we only keep their name. '
           + 'No phone number or username is asked for or stored.'} />
-      ) : (
+      ) : member.is_minor_override === false ? (
         <>
           <TextField label="Their mobile number — also their WhatsApp (optional)"
             value={member.phone}
@@ -389,7 +389,7 @@ export function AddMembersScreen({ onDone }: { onDone: () => void }) {
             hint={fields.phone
               ?? 'One number only: the mobile they use for WhatsApp. Leave blank if they do not have one; adults verify their own number with a WhatsApp code.'} />
         </>
-      )}
+      ) : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {savedMsg ? <Notice message={savedMsg} tone="success" /> : null}
       <Button title="Add this member" onPress={() => void add()} loading={busy} />

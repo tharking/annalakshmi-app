@@ -92,6 +92,18 @@ Enabled-but-dry-run only logs what would post, in both paths. Tagging is allowed
 on the `no_tagging` opt-out, which organizers must honor; posts
 never contain phone numbers, addresses, or social IDs.
 
+## Production HTTPS checks
+
+Beta/production boot refuses insecure web settings
+(`production_config_errors`): `SECURE_SSL_REDIRECT`,
+`SESSION_COOKIE_SECURE`, and `CSRF_COOKIE_SECURE` enabled,
+`SECURE_HSTS_SECONDS` positive, and `CORS_ALLOWED_ORIGINS` /
+`CSRF_TRUSTED_ORIGINS` listing only real https origins (no
+localhost, wildcard, path, or empty list). Secure cookie/HSTS
+defaults turn on when `DJANGO_DEBUG` is false; do not disable
+`DJANGO_SECURE_SSL_REDIRECT` or set `DJANGO_HSTS_SECONDS=0` in
+production.
+
 ## Changing a choice later
 
 - **New host:** deploy the same Docker image, copy env vars, point DNS.

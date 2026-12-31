@@ -92,10 +92,11 @@ Rules:
       gunicorn (not `runserver`), static files served correctly.
 - [ ] Env vars set from `.env.example` list; secrets in provider secret
       manager (see below).
-- [ ] `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` locked to real
-      domains.
-- [ ] HTTPS enforced, HSTS, secure cookies; health-check endpoint
-      configured with the provider.
+- [ ] `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`,
+      `CSRF_TRUSTED_ORIGINS` locked to real https origins.
+- [ ] HTTPS enforced (SSL redirect), HSTS positive, secure
+      session/CSRF cookies; boot validation rejects insecure
+      values. Health-check endpoint configured with the provider.
 - [ ] Scheduled jobs running: offer expiry, 1-month/1-week reminders,
       replacement flow, award recompute (management commands on cron, or
       Celery beat — one mechanism, documented).

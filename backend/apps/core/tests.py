@@ -254,7 +254,8 @@ class FamilyPrivacyTests(AnnalakshmiAPITestCase):
             self.assertNotIn(removed, resp.data)
         self.assertEqual(len(resp.data["members"]), 1)  # primary auto-created
         resp = self.client.post("/api/v1/families/me/members/",
-                                {"name": "Partner", "relationship": "spouse",
+                                {"is_minor_override": False, "name": "Partner",
+                                 "relationship": "spouse",
                                  "phone": "425-555-0298"}, format="json")
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.data["phone"], "+14255550298")
@@ -540,11 +541,30 @@ class ConfigAndSocialTests(AnnalakshmiAPITestCase):
             "WHATSAPP_APP_SECRET": "app-secret-123",
             "WHATSAPP_BUSINESS_ACCOUNT_ID": "123456789",
             "CORS_ALLOWED_ORIGINS": ["https://join.sewa.example.net"],
+            "CSRF_TRUSTED_ORIGINS": ["https://api.sewa.example.net"],
+            "SECURE_SSL_REDIRECT": True, "SECURE_HSTS_SECONDS": 31536000,
+            "SESSION_COOKIE_SECURE": True, "CSRF_COOKIE_SECURE": True,
             "SOCIAL_POSTING_ENABLED": False, "SOCIAL_POSTING_MODE": "dry_run",
             "FACEBOOK_POSTING_ENABLED": False, "INSTAGRAM_POSTING_ENABLED": False,
         }
         cfg.update(overrides)
         return cfg
+
+    def test_insecure_production_settings_rejected(self):
+        from config.settings import production_config_errors
+
+        for key, value in [
+                ("SECURE_HSTS_SECONDS", 0), ("SECURE_SSL_REDIRECT", False),
+                ("SESSION_COOKIE_SECURE", False),
+                ("CSRF_COOKIE_SECURE", False),
+                ("CORS_ALLOWED_ORIGINS", ["http://app.example.net"]),
+                ("CORS_ALLOWED_ORIGINS", []),
+                ("CSRF_TRUSTED_ORIGINS", ["https://*.example.net"]),
+                ("CSRF_TRUSTED_ORIGINS", [])]:
+            with self.subTest(key=key, value=value):
+                errors = production_config_errors(
+                    self._prod_cfg(**{key: value}))
+                self.assertTrue(any(key in error for error in errors), errors)
 
     def test_production_config_accepts_complete_config(self):
         from config.settings import production_config_errors
@@ -777,6 +797,9 @@ class HealthzTests(AnnalakshmiAPITestCase):
             "WHATSAPP_APP_SECRET": "app-secret-123",
             "WHATSAPP_BUSINESS_ACCOUNT_ID": "123456789",
             "CORS_ALLOWED_ORIGINS": ["https://join.sewa.example.net"],
+            "CSRF_TRUSTED_ORIGINS": ["https://api.sewa.example.net"],
+            "SECURE_SSL_REDIRECT": True, "SECURE_HSTS_SECONDS": 31536000,
+            "SESSION_COOKIE_SECURE": True, "CSRF_COOKIE_SECURE": True,
         }
         self.assertEqual(production_config_errors(cfg), [])
 

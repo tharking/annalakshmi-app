@@ -284,6 +284,19 @@ class FamilyMemberListCreateView(APIView):
         data.pop("date_of_birth", None)
         if isinstance(data.get("phone"), str):
             data["phone"] = data["phone"].strip()
+        # Age answer (issue #68): new clients send an explicit
+        # boolean. Cached old clients sent null/omitted for adults
+        # (child was true, phone hidden), so legacy null + a phone
+        # still means adult; unanswered with no phone must choose.
+        if not isinstance(data.get("is_minor_override"), bool):
+            if data.get("is_minor_override") is None and (
+                    data.get("phone") or data.get("whatsapp_id")):
+                data["is_minor_override"] = False
+            else:
+                return Response(
+                    {"is_minor_override": [
+                        "Choose Yes or No for Child under 18."]},
+                    status=400)
         phone_stripped_for_minor = False
         if _payload_is_minor(data) and (data.get("phone")
                                         or data.get("whatsapp_id")):

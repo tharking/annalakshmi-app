@@ -959,6 +959,7 @@ export function ShiftsScreen({ route }: {
   const [addShelter, setAddShelter] = useState<Shelter | undefined>();
   const [addDate, setAddDate] = useState('');
   const [addMeals, setAddMeals] = useState('');
+  const [startTime, setStartTime] = useState('');
   const [addBusy, setAddBusy] = useState(false);
   const [addNotice, setAddNotice] = useState<string | undefined>();
   const [addError, setAddError] = useState<string | undefined>();
@@ -1388,10 +1389,14 @@ export function ShiftsScreen({ route }: {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(addDate.trim())) {
       setAddError('Enter the Signup date as YYYY-MM-DD.'); return;
     }
+    if (startTime.trim() && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(startTime.trim())) {
+      setAddError('Enter a time like 14:30 or leave it blank.'); return;
+    }
     setAddBusy(true); setAddError(undefined); setAddNotice(undefined);
     try {
       const shift = await api.createShift({
         shelter_id: addShelter.id, date: addDate.trim(),
+        ...(startTime.trim() ? { start_time: startTime.trim() } : {}),
         ...(addMeals.trim() ? { meals_needed: Number(addMeals) } : {}),
       });
       const [y, m] = (shift.date ?? addDate.trim()).split('-').map(Number);
@@ -1400,7 +1405,7 @@ export function ShiftsScreen({ route }: {
       setTargetShiftId(String(shift.id));
       scrolledFor.current = undefined;
       setAddNotice(`Signup added for ${formatDate(shift.date ?? addDate.trim())} at ${addShelter.name}.`);
-      setAddDate(''); setAddMeals('');
+      setAddDate(''); setAddMeals(''); setStartTime('');
       await bundle.reload();
     } catch (e) {
       setAddError(e instanceof Error ? e.message : 'Could not add that Signup.');
@@ -1672,6 +1677,8 @@ export function ShiftsScreen({ route }: {
           <TextField required label="Date (YYYY-MM-DD)" value={addDate}
             onChangeText={setAddDate} autoCapitalize="none"
             placeholder="2026-12-27" />
+          <TextField label="Start time (optional, 24-hour HH:MM)" value={startTime}
+            onChangeText={setStartTime} placeholder="14:30" />
           <TextField label="Meals needed (optional, defaults to shelter)"
             value={addMeals} onChangeText={setAddMeals}
             keyboardType="number-pad" />
