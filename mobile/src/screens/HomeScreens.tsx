@@ -269,7 +269,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
     <>
       {/* Joining a shelter is the family's choice: select a
           nearby shelter and its 10-mile neighbors are mapped
-          too. The family turns auto-scheduling on/off here. */}
+          too. The family turns volunteer invitations on/off here. */}
       {(vol.waiting_for_pics_items ?? []).filter((w) => String(w.date) <= localTodayISO()).map((w) => {
         const shared = picsSharedLine(w.consented_photo_count);
         return (
@@ -488,6 +488,8 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             ?? vol.history.last_served,
         })}
         programSlug={programSlug} onChanged={reload}
+        promptDismissalKey={vol.family_id
+          ? `invite-serve-dismissed:${vol.family_id}` : undefined}
         onJoinShelter={() => navigation.navigate('MyShelters')} collapsed />
       ) : null}
       <SectionTitle>Your history</SectionTitle>
@@ -825,7 +827,7 @@ export function HomeScreen() {
                     {att!.auto_scheduling_requests}{' '}
                     {plural(att!.auto_scheduling_requests,
                       'family requested', 'families requested')}
-                    auto-scheduling.
+                    volunteer invitations.
                   </AttentionLine>
                 ) : null}
                 {(att?.welcome_waiting ?? 0) > 0 ? (

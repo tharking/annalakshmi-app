@@ -683,7 +683,7 @@ class TwoLevelOptOutTests(GuardrailFixture):
         record.refresh_from_db()
         self.assertEqual(record.status, "confirmed")
         self.assertFalse(record.auto_scheduling_opted_out)
-        # START does not enable auto-scheduling (organizer-only).
+        # START does not enable volunteer invitations (organizer-only).
         self.assertFalse(record.auto_scheduling_enabled)
         self.assertTrue(ProgramMembership.objects.filter(
             program=self.program, family=family, status="active").exists())

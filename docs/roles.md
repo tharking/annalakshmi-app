@@ -304,8 +304,8 @@ Meta policy guardrails (Kamal, Dec 20 2026), implemented in
   inactivates membership + cancels queued welcomes). The welcome
   counts as the introduction: the first shift message does not
   repeat it.
-- **Auto-scheduling off by default** (Kamal, Dec 22 2026): every
-  volunteer starts with auto-scheduling off. There is no main
+- **Volunteer invitations off by default** (Kamal, Dec 22 2026): every
+  volunteer starts with volunteer invitations off. There is no main
   shelter (Dec 28 2026): selecting a nearby shelter maps the
   family to it plus every active shelter within a direct
   10-mile radius, and a new shelter auto-attaches families
@@ -391,5 +391,5 @@ skips only WhatsApp; push/Home/inbox still carry the invite.
 
 There are no gap/cap/wait/cadence knobs and no decline cooldown or
 ranking boosts. The only auto setting is the program kill switch
-(Setup → Annalakshmi settings → Auto-scheduling on/off); off pauses
+(Setup → Annalakshmi settings → Volunteer invitations on/off); off pauses
 auto invites without changing any family's on/off state.

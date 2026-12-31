@@ -13,6 +13,7 @@ import {
   Button, Card, Chip, confirmAction, Notice,
 } from './ui';
 import { NearbyShelterPicker } from './NearbyShelterPicker';
+import { storage } from '../utils/storage';
 import {
   mappedNamesFromResponse, nearbyMappingNote, nearbyShelters,
 } from '../utils/nearbyShelters';
@@ -22,8 +23,8 @@ import {
  * MANUAL (manual-only) with LEAVE/STOP (program opt-out). */
 
 export const SCHEDULING_LABEL: Record<SchedulingMode, string> = {
-  auto: 'Auto-scheduling on',
-  manual_only: 'Auto-scheduling off',
+  auto: 'Volunteer invitations on',
+  manual_only: 'Volunteer invitations off',
 };
 export const BATCH_STATUS_LABEL: Record<WhatsAppBatchStatus, string> = {
   awaiting_review: 'Trial sent — awaiting your review',
@@ -31,6 +32,20 @@ export const BATCH_STATUS_LABEL: Record<WhatsAppBatchStatus, string> = {
   paused: 'Paused',
   completed: 'Completed — all queued welcomes sent',
 };
+
+/** "Invite me to serve" (Kamal, Dec 31 2026): the family-facing
+ * name for automatic volunteer invitations. Invitation only,
+ * small batches, reminder before the next family. Internal API
+ * names stay auto_scheduling. */
+export const INVITE_SERVE_TITLE = 'Invite me to serve';
+export const INVITE_SERVE_COPY =
+  'When a Signup at my shelters needs a host or delivery, '
+  + 'invite my family automatically. Invitation only. Nothing '
+  + 'is assigned until we accept. To avoid spam, we invite '
+  + 'only a few families at a time and remind you before '
+  + 'inviting the next family. You can decline or ask for '
+  + 'another date.';
+export const INVITE_SERVE_DISMISS_DAYS = 90;
 
 export function schedulingModeOf(optIn?: WhatsAppOptIn | null): SchedulingMode {
   // Off by default: auto only when the API says an organizer
@@ -40,7 +55,7 @@ export function schedulingModeOf(optIn?: WhatsAppOptIn | null): SchedulingMode {
     && !optIn?.auto_scheduling_opted_out ? 'auto' : 'manual_only';
 }
 
-/** Organizer list rows show auto-scheduling only. WhatsApp
+/** Organizer list rows show volunteer invitations only. WhatsApp
  * consent is not organizer UX (Kamal, Dec 23 2026): sign-in and
  * welcome-no-opt-out mean opted in, and the family toggles
  * WhatsApp messages in its own profile. */
@@ -175,7 +190,7 @@ export function eligibilityText(input: {
     ? ` Last successful hosted Signup: ${formatDate(input.lastCookingPartyDate)}.`
     : '';
   void input.eligibleFrom;
-  return `Eligible for auto-scheduling invites: families who have `
+  return `Eligible for volunteer invitations: families who have `
     + `not served in the longest time are invited first.${last}`;
 }
 
@@ -188,7 +203,7 @@ export function eligibilityText(input: {
 export function AutoSchedulingStatusCard({ info,
   mappedShelterNames, joinedShelterNames, offeredSignup,
   lastCookingPartyDate, onJoinShelter, programSlug, onChanged,
-  collapsed }: {
+  collapsed, promptDismissalKey }: {
   info?: AutoSchedulingInfo | WhatsAppOptIn | null;
   mappedShelterNames?: string[];
   joinedShelterNames: string[];
@@ -197,8 +212,13 @@ export function AutoSchedulingStatusCard({ info,
   onJoinShelter?: () => void;
   programSlug?: string;
   onChanged?: () => void | Promise<void>;
-  /** Home: one-line summary with expand, so serving comes first. */
+  /** Home/Signups prompt: summary with expand, so serving
+   * comes first. */
   collapsed?: boolean;
+  /** When set, "Not now" hides the collapsed prompt for
+   * INVITE_SERVE_DISMISS_DAYS. Permanent toggle stays in
+   * Profile/Family details. */
+  promptDismissalKey?: string;
 }) {
   const [expanded, setExpanded] = useState(!collapsed);
   const [busy, setBusy] = useState(false);
@@ -209,6 +229,22 @@ export function AutoSchedulingStatusCard({ info,
   const [localInfo, setLocalInfo] = useState<
     AutoSchedulingInfo | undefined>();
   const [localMapped, setLocalMapped] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (!collapsed || !promptDismissalKey) return;
+    let live = true;
+    void storage.getItemAsync(promptDismissalKey).then((v) => {
+      if (live && v && v > localTodayISO()) setDismissed(true);
+    });
+    return () => { live = false; };
+  }, [collapsed, promptDismissalKey]);
+  const dismissPrompt = () => {
+    setDismissed(true);
+    if (promptDismissalKey) {
+      void storage.setItemAsync(promptDismissalKey,
+        addDaysISO(localTodayISO(), INVITE_SERVE_DISMISS_DAYS));
+    }
+  };
   const [shelters, setShelters] = useState<Shelter[]>([]);
   const [pickedId, setPickedId] = useState<Id | undefined>();
   const shown = localInfo ?? info;
@@ -241,17 +277,19 @@ export function AutoSchedulingStatusCard({ info,
     }
     const ok = await confirmAction(
       turnOn && on ? 'Add these shelters?'
-        : turnOn ? 'Turn on auto-scheduling?'
-        : 'Turn off auto-scheduling?',
+        : turnOn ? 'Turn on invitations?'
+        : 'Turn off invitations?',
       turnOn
         ? (picked
           ? `Nearby shelter: ${picked.name}. `
             + `${nearbyMappingNote(picked, shelters)} `
           : `Shelters: ${mappedNames.join(', ')}. `)
-          + "We'll offer open Signups on WhatsApp. "
-          + 'Nothing is booked without your reply.'
-        : 'No Signups will be offered automatically. '
-          + 'You can turn this back on any time.',
+          + 'We invite only a few families at a time and '
+          + 'remind you before inviting the next family. '
+          + 'Invitation only: nothing is assigned until you '
+          + 'accept. You can decline or ask for another date.'
+        : 'No invitations will be sent automatically. '
+          + 'You can turn invitations back on any time.',
       turnOn && on ? 'Add shelters'
         : turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
@@ -273,58 +311,62 @@ export function AutoSchedulingStatusCard({ info,
       const resultOffered = result.offered_sunday
         ?? offeredSignupOf(result.auto_scheduling);
       setNotice(turnOn
-        ? (on ? 'Shelters added. Auto-scheduling stays on. '
-            : 'Auto-scheduling is on. ')
+        ? (on ? 'Shelters added. Volunteer invitations stay on. '
+            : 'Volunteer invitations are on. ')
           + (nowMapped.length
             ? `Shelters: ${nowMapped.join(', ')}. ` : '')
           + (resultOffered
             ? `Offered Signup: ${offeredSignupText(resultOffered)}.`
             : 'No Signup offered yet.')
-        : 'Auto-scheduling is off. Your family can still '
+        : 'Volunteer invitations are off. Your family can still '
           + 'pick Signups itself.');
       await onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message
-        : 'Auto-scheduling was not changed. Nothing was changed.');
+        : 'Volunteer invitations were not changed. Nothing was changed.');
     } finally { setBusy(false); }
   };
 
   if (!expanded) {
+    if (dismissed && !on) return null;
     return (
       <Card>
-        <Text style={typography.heading}>Auto-scheduling</Text>
+        <Text style={typography.heading}>{INVITE_SERVE_TITLE}</Text>
         <Text style={typography.body}>
-          {on ? 'On' : 'Off'}
+          {on ? 'Volunteer invitations on' : 'Volunteer invitations off'}
           {hasMapped ? ` · Shelters: ${mappedNames.join(', ')}` : ''}
-          {on ? '' : ' · Get offered open Signups on WhatsApp.'}
         </Text>
+        {!on ? (
+          <Text style={typography.body}>{INVITE_SERVE_COPY}</Text>
+        ) : null}
         {notice ? <Notice message={notice} tone="success" /> : null}
         {error ? <Notice message={error} tone="error" /> : null}
         {!on && hasMapped && programSlug ? (
-          <Button title="Turn on" loading={busy}
+          <Button title="Turn on invitations" loading={busy}
             onPress={() => void toggle(true)} />
         ) : null}
         <Button title={hasMapped
-            ? 'Auto-scheduling details' : 'Select a nearby shelter'}
+            ? 'Invitation details' : 'Select a nearby shelter'}
           variant="secondary" onPress={() => setExpanded(true)} />
+        {!on && promptDismissalKey ? (
+          <Button title="Not now" variant="secondary"
+            onPress={dismissPrompt} />
+        ) : null}
       </Card>
     );
   }
   return (
     <Card>
-      <Text style={typography.heading}>Auto-scheduling</Text>
+      <Text style={typography.heading}>{INVITE_SERVE_TITLE}</Text>
       <View style={styles.chipRow}>
-        <Chip label={on ? 'On' : 'Off'} selected={on} />
+        <Chip label={on ? 'Volunteer invitations on'
+          : 'Volunteer invitations off'} selected={on} />
       </View>
+      <Text style={typography.body}>{INVITE_SERVE_COPY}</Text>
       <Text style={typography.body}>
         Shelters we serve: {hasMapped
           ? mappedNames.join(', ') : 'none selected yet'}
       </Text>
-      {!on ? (
-        <Text style={typography.body}>
-          Get offered open Signups on WhatsApp.
-        </Text>
-      ) : null}
       {offered && on ? (
         <Text style={typography.body}>
           Offered Signup: {offeredSignupText(offered)} — waiting
@@ -350,11 +392,11 @@ export function AutoSchedulingStatusCard({ info,
             <Button title="Add these shelters" loading={busy}
               onPress={() => void toggle(true)} />
           ) : null}
-          <Button title="Turn off auto-scheduling"
+          <Button title="Turn off invitations"
             variant="secondary" loading={busy}
             onPress={() => void toggle(false)} />
         </>) : (
-          <Button title="Turn on auto-scheduling" loading={busy}
+          <Button title="Turn on invitations" loading={busy}
             onPress={() => void toggle(true)} />
         )
       ) : null}

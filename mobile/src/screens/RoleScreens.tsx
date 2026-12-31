@@ -310,7 +310,7 @@ export function ManageHubScreen() {
       <ScreenHeader eyebrow="Organizer home" title="Manage"
         subtitle={`${currentProgram.brand_name ?? currentProgram.name} · ${roleSummary(currentProgram)}`} />
       <ListRow tone="purple" icon="people" title="Volunteers"
-        subtitle="Families, cleanup filters, auto-scheduling"
+        subtitle="Families, cleanup filters, volunteer invitations"
         badgeCount={(att?.auto_scheduling_requests ?? 0)
           + (att?.needs_name ?? 0)
           + (att?.duplicate_reviews_open ?? 0)
@@ -735,8 +735,8 @@ export function VolunteersScreen({ route }: {
   const showLabels: Record<ShowFilter, string> = {
     needs_name: `Needs name (${needsNameCount})`,
     inactive: `No Signup in 3 months (${inactiveCount})`,
-    auto_on: 'Auto-scheduling on',
-    auto_requested: `Requested auto-scheduling (${countFor('auto_requested')})`,
+    auto_on: 'Volunteer invitations on',
+    auto_requested: `Requested invitations (${countFor('auto_requested')})`,
     organizers: 'Organizers',
     same_phone: `Same phone twice (${openDup.length})`,
     matched_check: `Matched record check (${matchedEvents.length})`,
@@ -1319,7 +1319,7 @@ export function VolunteersScreen({ route }: {
                 ) : null}
                 {showFilters.includes('auto_requested')
                   && m.auto_scheduling_requested && fid ? (
-                  <Button title="Review & turn on auto-scheduling"
+                  <Button title="Review & turn on invitations"
                     variant="secondary"
                     onPress={() => navigation.navigate(
                       'FamilyDetail', { familyId: fid, section: 'auto' })} />
@@ -1543,8 +1543,8 @@ export function VolunteerDetailScreen(
     }
     const ok = await confirmAction(
       turnOn && wasOn ? 'Add these shelters?'
-        : turnOn ? 'Turn on auto-scheduling?'
-        : 'Turn off auto-scheduling?',
+        : turnOn ? 'Turn on invitations?'
+        : 'Turn off invitations?',
       turnOn
         ? `Family: ${familyName}\n`
           + (shelter
@@ -1567,7 +1567,7 @@ export function VolunteerDetailScreen(
           + 'No Signups will be offered automatically. They can '
           + 'still pick Signups themselves and will still get '
           + 'confirmations and reminders for Signups they chose. '
-          + 'You can turn auto-scheduling back on any time.',
+          + 'You can turn invitations back on any time.',
       turnOn && wasOn ? 'Add shelters'
         : turnOn ? 'Turn on' : 'Turn off');
     if (!ok) return;
@@ -1576,9 +1576,9 @@ export function VolunteerDetailScreen(
       const result = await api.recordWhatsAppOptIn(
         slug, familyId, turnOn ? 'auto' : 'manual_only',
         turnOn
-          ? 'Organizer turned on auto-scheduling in the app'
+          ? 'Organizer turned on volunteer invitations in the app'
             + (shelter ? ` (nearby shelter: ${shelter.name}).` : '.')
-          : 'Organizer turned off auto-scheduling in the app.',
+          : 'Organizer turned off volunteer invitations in the app.',
         turnOn ? shelter?.id : undefined);
       const offered = offeredSignupOf(
         result.auto_scheduling, result, result.whatsapp_opt_in);
@@ -1611,19 +1611,19 @@ export function VolunteerDetailScreen(
       setAutoNotice(turnOn
         ? (wasOn
           ? `Shelters added for ${familyName}. `
-            + 'Auto-scheduling stays on. '
-          : `Auto-scheduling is on for ${familyName}. `)
+            + 'Volunteer invitations stay on. '
+          : `Volunteer invitations are on for ${familyName}. `)
           + (nowMapped.length
             ? `Shelters: ${nowMapped.join(', ')}. ` : '')
           + (offered
             ? `Offered Signup: ${offeredSignupText(offered)}.`
             : `No Signup offered yet.${reason ? ` ${reason}` : ''}`)
-        : `Auto-scheduling is off for ${familyName}. `
+        : `Volunteer invitations are off for ${familyName}. `
           + 'They can still pick Signups themselves.');
       await detail.reload();
     } catch (e) {
       setAutoError(errText(e,
-        'Auto-scheduling was not changed. Nothing was changed.'));
+        'Volunteer invitations were not changed. Nothing was changed.'));
     } finally { setAutoBusy(false); }
   };
 
@@ -1853,7 +1853,7 @@ export function VolunteerDetailScreen(
         )}
       </Card>
       <Card>
-        <Text style={typography.heading}>Auto-scheduling</Text>
+        <Text style={typography.heading}>Volunteer invitations</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8,
           alignItems: 'center' }}>
           <Chip label={autoOn ? 'On' : 'Off'} selected={autoOn} />
@@ -1903,7 +1903,7 @@ export function VolunteerDetailScreen(
             : (shelters.data ?? []).length === 0
               ? <Text style={typography.small}>
                   No shelters yet. Add a shelter first, then
-                  turn on auto-scheduling.
+                  turn on invitations.
                 </Text>
               : (
                 <NearbyShelterPicker shelters={shelters.data ?? []}
@@ -1928,11 +1928,11 @@ export function VolunteerDetailScreen(
               loading={autoBusy}
               onPress={() => void toggleAutoScheduling(true)} />
           ) : null}
-          <Button title="Turn off auto-scheduling" variant="secondary"
+          <Button title="Turn off invitations" variant="secondary"
             loading={autoBusy}
             onPress={() => void toggleAutoScheduling(false)} />
         </>) : (
-          <Button title="Turn on auto-scheduling"
+          <Button title="Turn on invitations"
             disabled={!nearbyShelter && mappedNames.length === 0}
             loading={autoBusy}
             onPress={() => void toggleAutoScheduling(true)} />

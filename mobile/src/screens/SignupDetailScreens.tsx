@@ -326,7 +326,7 @@ export function SignupDetailScreen({ route }: {
                       `Remove ${g.name} (${g.meals_needed} meals)? `
                       + 'It becomes its own Signup needing a family. '
                       + 'Organizers will be notified and '
-                      + 'auto-scheduling will start for it.',
+                      + 'volunteer invitations will start for it.',
                       `Unlink ${g.name}`)) {
                       await api.unlinkLinkedShift(g.shift_id);
                       await shift.reload();

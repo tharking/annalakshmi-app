@@ -48,7 +48,7 @@ STOP_KEYWORDS = {"STOP", "UNSUBSCRIBE", "OPT OUT", "OPTOUT", "END", "QUIT"}
 START_KEYWORDS = {"START", "UNSTOP", "OPT IN", "OPTIN"}
 # Welcome-message reply keywords (also offered as template buttons):
 # YES = stay in the program (auto-scheduling stays off unless an
-# organizer enabled it), MANUAL = auto-scheduling off/opt-out only
+# organizer enabled it), MANUAL = volunteer invitations off/opt-out only
 # (manual shift picking, confirmations/reminders kept), LEAVE =
 # program opt-out entirely. STOP = program opt-out + no business
 # messages (WhatsApp policy).
@@ -435,7 +435,7 @@ def set_auto_scheduling_opt_out(program, family, opted_out, source,
                                 recorded_by=None, basis=""):
     """Scheduling toggle, timestamped + audited.
 
-    Auto-scheduling is off by default. An organizer action
+    Volunteer invitations are off by default. An organizer action
     (source="supervisor_record") or the family itself
     (source="family_self"; at least one mapped shelter, enforced
     by the endpoint) enables it. A volunteer YES/START
@@ -489,15 +489,15 @@ def set_auto_scheduling_opt_out(program, family, opted_out, source,
 
 
 def request_auto_scheduling(program, family, recorded_by=None):
-    """Record a family's request to turn auto-scheduling on when
+    """Record a family's request to turn volunteer invitations on when
     it has no mapped shelter yet. Idempotent: a
     repeat request keeps the original timestamp and writes no
-    second audit event. Does not enable auto-scheduling."""
+    second audit event. Does not enable volunteer invitations."""
     record = get_opt_in(program, family)
     if record is None:
         record, _ = ensure_opt_in(
             program, family, status=WhatsAppOptIn.Status.CONFIRMED,
-            basis="Family requested auto-scheduling in the app",
+            basis="Family requested invitations in the app",
             source="family_self", recorded_by=recorded_by)
     if record.auto_scheduling_requested_at is None:
         record.auto_scheduling_requested_at = timezone.now()
@@ -509,7 +509,7 @@ def request_auto_scheduling(program, family, recorded_by=None):
             opt_in=record, kind=WhatsAppOptInEvent.Kind.SCHEDULING,
             from_status="manual_only",
             to_status="requested_auto_scheduling",
-            basis="Family requested auto-scheduling "
+            basis="Family requested invitations "
                   "before picking a nearby shelter",
             source="family_self", recorded_by=recorded_by)
     return record
@@ -556,7 +556,7 @@ def welcome_body(program):
         f"Namaste! You have been added to {program_name}'s approved "
         f"volunteers list. You will receive WhatsApp messages to sign "
         f"up for volunteering shifts. Reply YES to stay in the "
-        f"program, MANUAL to opt out of auto-scheduling "
+        f"program, MANUAL to opt out of volunteer invitations "
         f"(no offer messages; you can still manually pick shifts "
         f"occasionally via link/app, and will still get confirmations "
         f"and reminders for shifts you choose), or LEAVE to opt out "

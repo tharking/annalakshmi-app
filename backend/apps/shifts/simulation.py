@@ -551,7 +551,7 @@ def simulation_context(token):
         ctx["title"] = "Welcome to the volunteers list"
         ctx["message"] = welcome_body(program)
         ctx["actions"] = [
-            {"value": "YES", "label": "YES — stay on auto-scheduling"},
+            {"value": "YES", "label": "YES — stay on volunteer invitations"},
             {"value": "MANUAL", "label": "MANUAL — I will pick shifts",
              "secondary": True},
             {"value": "LEAVE", "label": "LEAVE — opt out of program",
@@ -741,8 +741,8 @@ def _perform_action(token, action, data, files=None):
                 "No adult contact phone for this family.", status=400)
         outcome = handle_inbound_keyword(phone, action, program=token.program)
         labels = {
-            "staying": "YES recorded: staying on the auto-scheduling list.",
-            "manual_only": "MANUAL recorded: auto-scheduling off; "
+            "staying": "YES recorded: staying on the volunteer invitations list.",
+            "manual_only": "MANUAL recorded: volunteer invitations off; "
                            "manual shift picking and reminders kept.",
             "program_opted_out": f"{action} recorded: opted out of "
                                  f"the program.",

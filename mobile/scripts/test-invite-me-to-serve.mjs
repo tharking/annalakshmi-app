@@ -1,0 +1,52 @@
+// "Invite me to serve" rename guards (Kamal, Dec 31 2026; #85
+// closed as covered, no separate signup-alert toggle).
+import assert from 'node:assert';
+import { readFileSync, readdirSync } from 'node:fs';
+const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+
+const card = read('src/components/guardrails.tsx');
+for (const s of [
+  "INVITE_SERVE_TITLE = 'Invite me to serve'",
+  'only a few families at a time and remind you before ',
+  'Nothing ',
+  'is assigned until we accept',
+  'decline or ask for ',
+  'Turn on invitations',
+  'Volunteer invitations on',
+  'Volunteer invitations off',
+  'INVITE_SERVE_DISMISS_DAYS = 90',
+  'title="Not now"',
+  'promptDismissalKey',
+]) assert.ok(card.includes(s), `card copy ${s}`);
+
+const home = read('src/screens/HomeScreens.tsx');
+assert.ok(home.includes('invite-serve-dismissed:${vol.family_id}'),
+  'home prompt dismissal key');
+const main = read('src/screens/MainScreens.tsx');
+assert.ok(main.includes('AutoSchedulingStatusCard'),
+  'signups empty prompt card');
+assert.ok(main.includes('join as a contributor'),
+  'signups contributor first');
+assert.ok(main.includes('invite-serve-dismissed:${user.family_id}'),
+  'signups prompt dismissal key');
+
+// No user-facing "auto-scheduling" string remains in mobile src
+// (comments and the API path auto-scheduling/ are internal).
+const walk = (dir) => readdirSync(new URL(`../${dir}`, import.meta.url),
+  { withFileTypes: true }).flatMap((e) => (e.isDirectory()
+  ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
+for (const file of walk('src')) {
+  if (!/\.(ts|tsx)$/.test(file)) continue;
+  for (const line of read(file).split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')
+      || trimmed.startsWith('/*')) continue;
+    const strings = line.match(/'[^']*'|"[^"]*"|`[^`]*`|>[^<]*</g) ?? [];
+    for (const s of strings) {
+      assert.ok(!/[Aa]uto-scheduling/.test(s)
+        || s.includes('auto-scheduling/'),
+      `${file}: user-facing auto-scheduling in ${s}`);
+    }
+  }
+}
+console.log('invite-me-to-serve ok');

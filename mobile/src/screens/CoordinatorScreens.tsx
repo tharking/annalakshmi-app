@@ -133,7 +133,7 @@ export function useVolunteerPool(shelterId: Id) {
       let rank = 3;
       let detail: string | undefined;
       if (here?.is_active && m.auto_scheduling_on) {
-        rank = 0; detail = 'joined this shelter, auto-scheduling on';
+        rank = 0; detail = 'joined this shelter, volunteer invitations on';
       } else if (here?.is_active) {
         rank = 1; detail = 'joined this shelter';
       } else if (here) {
@@ -415,7 +415,7 @@ function VolunteersSection({ shelterId }: { shelterId: Id }) {
       <Text style={typography.heading}>Families joined here</Text>
       <Text style={typography.small}>
         Read-only. A family mapped to this shelter with
-        auto-scheduling on may get automatic Signup offers here.
+        volunteer invitations on may get automatic Signup offers here.
         Shelters are selected on the family page in Volunteers,
         so there are no switches here to disagree with it.
       </Text>
@@ -969,7 +969,7 @@ export function ShiftManageScreen(
     `${row.never_served ? 'never served'
       : `last served ${row.days_since_last_signup ?? '?'} days ago`}`
     + ` · ${row.services_last_12m ?? 0} in 12 mo`
-    + (row.auto_scheduling_on ? ' · auto-scheduling on' : ''));
+    + (row.auto_scheduling_on ? ' · volunteer invitations on' : ''));
 
   const familyRow = (familyId: Id, name: string, detail: string,
     opts?: { nextUp?: boolean; disabled?: boolean }) => {
@@ -1399,7 +1399,7 @@ export function ShiftManageScreen(
                       ? ' · already invited, pending'
                       : acceptedIds.has(String(f.id))
                         ? ' · already on the team' : '')
-                  + (f.autoOn ? ' · auto-scheduling on' : '')
+                  + (f.autoOn ? ' · volunteer invitations on' : '')
                   + (f.detail ? ` · ${f.detail}` : '')
                   + (f.distinguish ? ` · ${f.distinguish}` : ''),
               { disabled: f.placeholder }))}

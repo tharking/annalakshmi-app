@@ -96,7 +96,7 @@ class WhatsAppOptIn(TimeStampedUUIDModel):
     # Signup/login/YES never enable it.
     auto_scheduling_enabled = models.BooleanField(default=False,
                                                   db_index=True)
-    # Family requested auto-scheduling before picking a
+    # Family requested invitations before picking a
     # nearby shelter. Organizers see this request; it
     # clears when auto-scheduling is turned on or the family
     # cancels/turns it off.
@@ -128,7 +128,7 @@ class WhatsAppOptInEvent(TimeStampedUUIDModel):
 
     class Kind(models.TextChoices):
         OPT_IN = "opt_in", "WhatsApp opt-in status"
-        SCHEDULING = "scheduling", "Auto-scheduling (manual-only) state"
+        SCHEDULING = "scheduling", "Volunteer invitations (manual-only) state"
         PROGRAM = "program", "Program membership (opt-out / rejoin)"
 
     opt_in = models.ForeignKey(WhatsAppOptIn, on_delete=models.CASCADE,

@@ -91,6 +91,17 @@ Monorepo:
   (within 10 miles) into one grouped Signup / one pickup. One Signup
   is primary, others link to it. Host/organizer can unlink a shelter;
   removing the primary promotes a linked shelter. No meal cap.
+- **"Invite me to serve" naming (Kamal, Dec 31 2026):**
+  user-facing name for automatic volunteer invitations; status
+  "Volunteer invitations on/off", button "Turn on invitations".
+  Copy must say invitation only, nothing assigned until accept,
+  only a few families invited at a time to avoid spam, reminder
+  before inviting the next family, decline/another date. No
+  separate new-Signup alert toggle (#85 closed as covered by
+  Home next 3, Signups, contributor joining, and these
+  invitations). Home/Signups prompt when off, "Not now" hides
+  90 days; permanent toggle in Profile/Family details.
+  Internal API/model names stay `auto_scheduling`.
 - **Auto-scheduling is OFF by default** for every volunteer. The
   family turns it on/off itself, picking a nearby shelter in the
   same flow (mapped to it plus direct 10-mile neighbors; there is
