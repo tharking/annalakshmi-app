@@ -1744,6 +1744,9 @@ export function RecognitionQueueScreen(
     consented_photo_count: i.consented_photo_count ?? 0,
     caption: i.caption ?? i.post_caption ?? null,
     photos: i.photos ?? [],
+    completion_source: i.completion_source,
+    completion_label: i.completion_label,
+    thank_you_no_pics: i.thank_you_no_pics,
   });
   // Thank-you queue is past work only: a future Signup never
   // appears here, whatever stage its stored data carries.
@@ -1806,9 +1809,29 @@ export function RecognitionQueueScreen(
           size={32} subtitle="Host" />
       ) : null}
       <Text style={typography.small}>
-        {picsSharedLine(item.consented_photo_count)
-          ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
+        {item.thank_you_no_pics
+          ? 'No pics — text thank-you (family names + shelter)'
+          : picsSharedLine(item.consented_photo_count)
+            ?? `${item.photo_count} pic${item.photo_count === 1 ? '' : 's'}`}
       </Text>
+      {item.completion_label ? (
+        <Text style={typography.small}>{item.completion_label}</Text>
+      ) : null}
+      {item.completion_source === 'app' ? (
+        <Button title="Undo auto-completion" variant="ghost"
+          onPress={() => void (async () => {
+            const ok = await confirmAction(
+              'Undo auto-completion?',
+              'Use this only if the service did not happen. '
+              + 'Credit and hours will be reversed and the '
+              + 'Signup goes back to needing details.',
+              'Undo auto-completion');
+            if (!ok) return;
+            await api.undoAutoCompletion(item.shift_id);
+            setReadyNotice('Auto-completion undone.');
+            await home.reload();
+          })()} />
+      ) : null}
       <ThankYouPostEditor key={item.shift_id} shiftId={item.shift_id}
         onCompleted={async () => {
           setReadyNotice('Marked completed. Thank you!');

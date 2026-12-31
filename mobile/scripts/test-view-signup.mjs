@@ -36,7 +36,7 @@ assert.equal(merged.served[0].shiftId, 's1');
 for (const [file, needles] of Object.entries({
   'src/components/SewaFeed.tsx': ["'SignupDetail'", 'signup.shift_id'],
   'src/screens/NotificationScreens.tsx': ["route === 'signup_detail'"],
-  'src/screens/HomeScreens.tsx': ["'SignupDetail'", "section: 'photos'"],
+  'src/screens/HomeScreens.tsx': ["'SignupDetail'", "'CompleteSignup'"],
   'src/screens/VolunteerScreens.tsx': ["'SignupDetail'", 'row.shiftId'],
   'src/screens/RoleScreens.tsx': ["'SignupDetail'", 'group.shiftId'],
   'src/screens/ShelterIssuesScreen.tsx': ['firstMenu.shift_id'],

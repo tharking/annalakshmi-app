@@ -109,6 +109,12 @@ class ShiftSerializer(serializers.ModelSerializer):
     open_role_intent = serializers.SerializerMethodField()
     addable_shelters = serializers.SerializerMethodField()
     viewer_cancelled_invite = serializers.SerializerMethodField()
+    completion_source = serializers.SerializerMethodField()
+    completion_at = serializers.SerializerMethodField()
+    completion_label = serializers.SerializerMethodField()
+    cancellation_source = serializers.SerializerMethodField()
+    cancellation_label = serializers.SerializerMethodField()
+    thank_you_no_pics = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -133,6 +139,9 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "cancelled_at", "cancel_reason_label",
                   "past_unfilled", "open_role_intent",
                   "addable_shelters", "viewer_cancelled_invite",
+                  "completion_source", "completion_at",
+                  "completion_label", "cancellation_source",
+                  "cancellation_label", "thank_you_no_pics",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -438,6 +447,27 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_posted_at(self, obj):
         return self._primary(obj).posted_at
+
+    def get_completion_source(self, obj) -> str:
+        return self._primary(obj).completion_source
+
+    def get_completion_at(self, obj):
+        return self._primary(obj).completion_at
+
+    def get_completion_label(self, obj) -> str | None:
+        return obj.completion_label
+
+    def get_cancellation_source(self, obj) -> str:
+        return self._primary(obj).cancellation_source
+
+    def get_cancellation_label(self, obj) -> str | None:
+        return obj.cancellation_label
+
+    def get_thank_you_no_pics(self, obj) -> bool:
+        primary = self._primary(obj)
+        return (primary.lifecycle_stage == "ready_for_post"
+                and not primary.photos.filter(
+                    consent_confirmed=True).exists())
 
     def get_photo_count(self, obj) -> int:
         return self._primary(obj).photos.count()

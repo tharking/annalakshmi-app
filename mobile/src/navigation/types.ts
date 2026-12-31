@@ -59,6 +59,7 @@ export type MainStackParamList = {
    * deep link opens that action subpage directly. */
   SignupDetail: { shiftId: Id; section?: SignupSection };
   SignupPeople: { shiftId: Id };
+  CompleteSignup: { shiftId: Id };
   /** One Family details landing: summary rows to subpages.
    * Every family bubble/name tap lands here; a section deep link
    * (family/<id>?section=history) opens that subpage on top. */
