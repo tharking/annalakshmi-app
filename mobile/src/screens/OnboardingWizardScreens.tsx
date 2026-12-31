@@ -768,6 +768,8 @@ export function OnboardingWizardScreen() {
         <Button title="Search for other families"
           variant="secondary" disabled={busy}
           onPress={() => setFamilyView('search')} />
+        {/* No last-name match: offer a link others can join with. */}
+        {suggestions.length ? null : <FamilyInviteShareCard />}
         <Button title="Continue and add my family members"
           disabled={busy}
           onPress={() => setFamilyView('create')} />
