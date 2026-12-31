@@ -214,11 +214,11 @@ class DeliveredNeverTappedTests(AnnalakshmiAPITestCase):
     def everyone(self, meals):
         return {f.id: meals for f in (self.host, self.driver, self.helper)}
 
-    def home_history(self):
-        self.client.force_authenticate(self.host_user)
+    def home(self, user=None):
+        self.client.force_authenticate(user or self.host_user)
         return self.client.get(
             f"/api/v1/programs/{self.program.slug}/home-summary/"
-        ).data["volunteer"]["history"]
+        ).data["volunteer"]
 
     def stage(self):
         return Shift.objects.get(pk=self.shift.pk).lifecycle_stage
@@ -330,9 +330,35 @@ class DeliveredNeverTappedTests(AnnalakshmiAPITestCase):
         # Hours count once per person, not once per shelter.
         self.assertEqual(VolunteerHours.objects.count(), 4)
         # Home: both shelters served, one thank-you post waiting.
-        history = self.home_history()
+        history = self.home()["history"]
         self.assertEqual(history["total_services"], 2)
         self.assertEqual(history["meals_served"], 85)
         self.assertEqual(history["pending_post_services"], 1)
         self.mark_posted()
-        self.assertEqual(self.home_history()["pending_post_services"], 0)
+        self.assertEqual(
+            self.home()["history"]["pending_post_services"], 0)
+
+    def test_home_asks_host_for_pics_after_delivered(self):
+        near = Shelter.objects.create(
+            name="Untapped Near Shelter", program=self.program,
+            city="Fictional", area="Fictional", latitude=47.05,
+            longitude=-122.0, meals_needed=35)
+        Shift.objects.create(
+            shelter=near, date=timezone.localdate(), meals_needed=35)
+        self.staff_team()
+
+        def cards(user=None):
+            return [(c["shift_id"], c["total_meals"])
+                    for c in self.home(user)["waiting_for_pics_items"]]
+
+        card = [(str(self.shift.id), 85)]  # one card for the group
+        self.assertEqual(cards(), card)
+        self.assertEqual(self.tap_delivered().status_code, 200)
+        self.assertEqual(cards(), card)
+        self.assertEqual(cards(self.driver_user), [])  # host only
+        # Credit counted once: the waiting Signup is not added again.
+        history = self.home()["history"]
+        self.assertEqual(history["total_services"], 2)
+        self.assertEqual(history["meals_served"], 85)
+        self.host_submit(meals=85)
+        self.assertEqual(cards(), [])
