@@ -9,7 +9,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.families.models import Family, FamilyMember
+from apps.families.models import Family, FamilyMember, OnboardingState
 from apps.programs.models import (
     ProgramChannelConfig,
     ProgramMembership,
@@ -179,6 +179,12 @@ class Command(BaseCommand):
         shifts_created = 0
         for shelter in shelter_list:
             shifts_created += len(generate_shifts(shelter, weeks=12))
+        # Demo accounts have already confirmed their names.
+        for demo_user in User.objects.filter(phone__startswith="+155501"):
+            OnboardingState.objects.update_or_create(
+                user=demo_user,
+                defaults={"name_completed_at": timezone.now()})
+
         self.stdout.write(self.style.SUCCESS(
             f"Seeded {len(shelters)} shelters, {len(families)} families, "
             f"{created} service records, {shifts_created} new signups. "

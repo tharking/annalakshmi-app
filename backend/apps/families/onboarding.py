@@ -266,9 +266,10 @@ def derive(user, state=None):
     if not first and _real_name(user.name):
         first, last = _split_name(user.name)
     inferred = _inferred_family_complete(user, family)
+    # Everyone confirms their name once, even when an import or a family
+    # member already filled it in (#215).
     needs_name = not organizer_only and (
-        not _real_name(user.name)
-        or (not state.name_completed_at and not last and not inferred))
+        not _real_name(user.name) or not state.name_completed_at)
     joined = _joined_programs(family)
     needs_program = not organizer_only and not joined
     pending = None if organizer_only else _pending_join_request(user)
@@ -451,9 +452,12 @@ def state_payload(user):
         "confirmation": d["confirmation"],
         "pending_join_request": (
             requester_payload(pending) if pending else None),
+        # No suggestions from an unconfirmed last name (#215): an
+        # imported wrong name must not surface the wrong family.
         "same_last_name_suggestions": (
             same_last_name_suggestions(user, d["last_name"])
-            if d["needs_family_setup"] and not pending else []),
+            if d["needs_family_setup"] and not pending
+            and not d["needs_name"] else []),
     }
 
 
@@ -589,8 +593,10 @@ def skip_program(user):
 def same_last_name_suggestions(user, last_name=None):
     """Existing families sharing the user's last name (family name
     or an adult member's last name). Privacy payload only."""
+    d = derive(user)
+    if d["needs_name"]:
+        return []
     if last_name is None:
-        d = derive(user)
         last_name = d["last_name"]
     last = str(last_name or "").strip()
     if len(last) < 2:
