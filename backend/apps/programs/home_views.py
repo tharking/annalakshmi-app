@@ -339,6 +339,7 @@ def _volunteer_section(program, family, today):
     # completion). Count them so history never reads 0 after serving.
     from apps.shifts.services import slot_family
     pending_shifts = []
+    posts_waiting = 0  # one post per group, credited already or not
     for shift in (Shift.objects.filter(
             shelter__program=program, date__lte=today,
             status__in=[Shift.Status.ASSIGNED,
@@ -346,7 +347,11 @@ def _volunteer_section(program, family, today):
                         Shift.Status.READY_FOR_POST])
             .select_related("shelter").prefetch_related("offers__family")):
         cook = slot_family(shift, "cook")
-        if cook and cook.id == family.id and not records.filter(
+        if cook is None or cook.id != family.id:
+            continue
+        if not shift.is_linked:
+            posts_waiting += 1
+        if not records.filter(
                 shelter=shift.shelter,
                 service_date=shift.date).exists():
             pending_shifts.append(shift)
@@ -443,7 +448,7 @@ def _volunteer_section(program, family, today):
                 default=None).isoformat() if (agg["last"] or pending_last)
                 else None,
             "award_tier": tier,
-            "pending_post_services": len(pending_shifts),
+            "pending_post_services": posts_waiting,
             "last_signup_date": (last_signup_date.isoformat()
                                  if last_signup_date else None),
             "last_signup_shift_id": (str(last_signup["shift_id"])

@@ -872,6 +872,64 @@ def record_service_credit(family, shelter, service_date, kind,
     return record, created
 
 
+def _credit_families(families, grouped, meals):
+    """One service credit per family per shelter. Grouped shelters
+    keep their own planned meals; a solo Signup uses `meals`."""
+    for grouped_shift in grouped:
+        meals_served = (grouped_shift.meals_needed if len(grouped) > 1
+                        else meals or grouped_shift.meals_needed)
+        for family in families:
+            record_service_credit(
+                family, grouped_shift.shelter, grouped_shift.date,
+                ServiceRecord.Kind.COOK_DELIVERY, meals_served,
+                shift=grouped_shift)
+
+
+def record_unconfirmed_delivery(primary, meals=None,
+                                organizer_override=False):
+    """Record the service when nobody tapped Delivered.
+
+    A past Signup reaches Waiting for pics by date alone, so the
+    host's details, or an organizer marking it ready or posted, can
+    be the first confirmation that it was served. Give the team the
+    same credit (and hours) Delivered gives. No pics-needed messages:
+    that step is over. Does nothing once a delivery is recorded.
+    """
+    run = DeliveryRun.objects.select_for_update().filter(
+        shift=primary).first()
+    if run is not None and run.status in (
+            DeliveryRun.Status.DELIVERED, DeliveryRun.Status.CONFIRMED):
+        return
+    grouped = grouped_shifts(primary)
+    try:
+        validate_meals_delivered(
+            meals, sum(g.meals_needed for g in grouped),
+            organizer_override=organizer_override)
+    except DeliveryCompletionError:
+        # An unlikely count never feeds meal totals and awards.
+        meals = None
+    served = {fam.id: fam for fam in team_families(primary)}
+    if run is not None and run.status == DeliveryRun.Status.CANCELLED:
+        # The delivery was called off, so that family did not serve
+        # unless it also hosted or contributed.
+        cook = slot_family(primary, "cook")
+        helped = {fam.id for fam in contributor_families(primary)}
+        if cook is not None:
+            helped.add(cook.id)
+        served = {pk: fam for pk, fam in served.items() if pk in helped}
+    elif run is not None:
+        run.status = DeliveryRun.Status.DELIVERED
+        run.delivered_at = timezone.now()
+        run.meals_delivered = meals or run.meals_delivered
+        run.save(update_fields=[
+            "status", "delivered_at", "meals_delivered", "updated_at"])
+    ShiftOffer.objects.filter(
+        shift__in=grouped, family_id__in=served,
+        status=ShiftOffer.Status.ACCEPTED).update(
+        status=ShiftOffer.Status.COMPLETED)
+    _credit_families(served.values(), grouped, meals)
+
+
 @transaction.atomic
 def complete_delivery(run, meals=None, organizer_override=False,
                       today=None, actor=None):
@@ -907,6 +965,15 @@ def complete_delivery(run, meals=None, organizer_override=False,
         effective_meals,
         sum(g.meals_needed for g in grouped),
         organizer_override=organizer_override)
+    if primary.status in (Shift.Status.READY_FOR_POST,
+                          Shift.Status.COMPLETED):
+        # A late tap: the host or an organizer already confirmed this
+        # Signup. Never send it back to Waiting for pics.
+        record_unconfirmed_delivery(
+            primary, effective_meals,
+            organizer_override=organizer_override)
+        run.refresh_from_db()
+        return run
     run.status = DeliveryRun.Status.DELIVERED
     run.delivered_at = timezone.now()
     if meals is not None:
@@ -929,15 +996,7 @@ def complete_delivery(run, meals=None, organizer_override=False,
     ShiftOffer.objects.filter(
         shift__in=grouped, status=ShiftOffer.Status.ACCEPTED).update(
         status=ShiftOffer.Status.COMPLETED)
-    for grouped_shift in grouped:
-        meals_served = (grouped_shift.meals_needed if len(grouped) > 1
-                        else run.meals_delivered
-                        or grouped_shift.meals_needed)
-        for family in served.values():
-            record_service_credit(
-                family, grouped_shift.shelter, grouped_shift.date,
-                ServiceRecord.Kind.COOK_DELIVERY, meals_served,
-                shift=grouped_shift)
+    _credit_families(served.values(), grouped, run.meals_delivered)
     places = ", ".join(g.shelter.name for g in grouped)
     notify_team_families(
         primary,
@@ -4460,6 +4519,8 @@ def host_submit_prefill(shift):
 def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=""):
     """Host confirms pics/attendees/meal/meals on the PRIMARY ->
     Ready for post, propagated to linked shifts."""
+    from apps.core.permissions import is_coordinator
+
     shift = primary_of(shift)
     _apply_family_name(shift, family_name)
     if _placeholder_family(shift):
@@ -4490,6 +4551,9 @@ def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=
         "host_attendees", "host_meal", "host_meals_count",
         "host_submitted_at", "host_submitted_by", "status", "updated_at"])
     _propagate_status(shift)
+    record_unconfirmed_delivery(
+        shift, meals_count, organizer_override=is_coordinator(
+            actor, program=shift.shelter.program))
     cook = slot_family(shift, "cook")
     notify_organizers(
         shift.shelter.program,
@@ -4545,6 +4609,8 @@ def confirm_sunday_posted(shift, actor, family_name=""):
         "thank_you_caption", "thank_you_caption_auto_snapshot",
         "posted_at", "posted_by", "status", "updated_at"])
     _propagate_status(shift)
+    # Signups made ready before this step existed.
+    record_unconfirmed_delivery(shift, shift.host_meals_count)
     for fam in team_families(shift):
         if _actor_family_id(actor) == fam.id:
             continue
@@ -4972,6 +5038,7 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
         "host_submitted_at", "host_submitted_by", "status",
         "updated_at"])
     _propagate_status(shift)
+    record_unconfirmed_delivery(shift, shift.host_meals_count)
     notify_organizers(
         shift.shelter.program,
         f"{shift.shelter.name} on {shift.date:%b %d} was marked "

@@ -297,6 +297,13 @@ The countable unit for fairness and awards. Created when a family
 completes a cook+delivery, joins a party, or an imported past meal is
 approved.
 
+Normally that is the Delivered tap. If nobody tapped it, the same
+credit is recorded when the host submits pictures and details, or an
+organizer marks the Signup ready without pictures or posted. The date
+passing alone never records service, so a no-show can still be
+recorded until then. A Delivered tap after that never moves the
+Signup back to Waiting for pics.
+
 One credit per family+shelter+date, whatever recorded it first
 (issue #13, Kamal Dec 25 2026): imported meals are authoritative,
 completing in-app links the existing imported record instead of
