@@ -140,7 +140,7 @@ function useFamilyDetail(familyId: Id, programSlug?: string) {
 const FAMILY_SECTION_TITLES: Record<FamilySection, string> = {
   overview: 'Family details', members: 'Family members',
   details: 'Family details', shelters: 'Shelters we serve',
-  auto: 'Auto-scheduling', history: 'Service history',
+  auto: 'Invite me to serve', history: 'Service history',
   invites: 'Invites', notifications: 'Notifications & privacy',
 };
 
@@ -416,7 +416,7 @@ export function FamilyDetailScreen({ route }: {
         onPress={() => open('shelters')} />
       {data.auto_scheduling !== undefined
         && data.viewer !== 'volunteer' ? (
-          <ListRow icon="repeat" title="Auto-scheduling"
+          <ListRow icon="repeat" title="Invite me to serve"
             subtitle={`${autoOn ? 'On' : 'Off'}${
               data.auto_scheduling?.pending_invites
                 ? ` · ${data.auto_scheduling.pending_invites} ${
@@ -751,7 +751,7 @@ function FamilyAutoSection({ data, reload }: {
   const [error, setError] = useState<string | undefined>();
   if (data.viewer === 'volunteer' || !data.auto_scheduling) {
     return <EmptyState title="Private setting"
-      message="Auto-scheduling is shown only to this family and organizers." />;
+      message="Volunteer invitations are shown only to this family and organizers." />;
   }
   const on = explicitSchedulingMode(data.auto_scheduling) === 'auto';
   const mapped = mappedShelterNamesOf(
@@ -767,7 +767,7 @@ function FamilyAutoSection({ data, reload }: {
   const toggle = async (turnOn: boolean) => {
     if (!slug) return;
     const ok = await confirmAction(
-      turnOn ? 'Turn on auto-scheduling?' : 'Turn off auto-scheduling?',
+      turnOn ? 'Turn on invitations?' : 'Turn off invitations?',
       turnOn
         ? `Shelters: ${mapped.join(', ') || 'none joined yet'}. `
           + 'Open Signups will be offered on WhatsApp. Nothing '
@@ -780,20 +780,20 @@ function FamilyAutoSection({ data, reload }: {
     try {
       await api.recordWhatsAppOptIn(
         slug, data.family_id, turnOn ? 'auto' : 'manual_only',
-        turnOn ? 'Organizer turned on auto-scheduling from '
+        turnOn ? 'Organizer turned on volunteer invitations from '
           + 'Family details' : 'Organizer turned off '
-          + 'auto-scheduling from Family details');
-      setNotice(turnOn ? 'Auto-scheduling is on.'
-        : 'Auto-scheduling is off.');
+          + 'volunteer invitations from Family details');
+      setNotice(turnOn ? 'Volunteer invitations are on.'
+        : 'Volunteer invitations are off.');
       await reload();
     } catch (e) {
-      setError(errText(e, 'Auto-scheduling was not changed.'));
+      setError(errText(e, 'Volunteer invitations were not changed.'));
     } finally { setBusy(false); }
   };
   return (
     <Card>
       <Text style={typography.heading}>
-        Auto-scheduling is {on ? 'on' : 'off'}
+        Volunteer invitations are {on ? 'on' : 'off'}
       </Text>
       <Text style={typography.body}>
         {mapped.length
@@ -807,8 +807,8 @@ function FamilyAutoSection({ data, reload }: {
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
       {data.permissions.can_edit_auto ? (
-        <Button title={on ? 'Turn off auto-scheduling'
-          : 'Turn on auto-scheduling'} loading={busy}
+        <Button title={on ? 'Turn off invitations'
+          : 'Turn on invitations'} loading={busy}
           disabled={!on && mapped.length === 0}
           onPress={() => void toggle(!on)} />
       ) : null}

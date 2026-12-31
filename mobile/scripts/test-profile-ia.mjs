@@ -21,7 +21,7 @@ assert.ok(profile.includes('rolePrograms.length > 1'));
 assert.ok(profile.includes('Organizer view'));
 // Rows with live summaries.
 for (const t of ['Family members', 'Family details',
-  'Invite a family member', 'My shelters', 'Auto-scheduling',
+  'Invite a family member', 'My shelters', 'Invite me to serve',
   'Service history', 'Notifications', 'My privacy choices',
   'Change phone number', 'Sign out'])
   assert.ok(profile.includes(`title="${t}"`), t);

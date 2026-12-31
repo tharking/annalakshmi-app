@@ -350,7 +350,7 @@ class ShiftOffer(TimeStampedUUIDModel):
     class Source(models.TextChoices):
         MANUAL = "manual", "Manual signup"
         ORGANIZER = "organizer", "Organizer invite"
-        AUTO = "auto", "Auto-scheduling invite"
+        AUTO = "auto", "Volunteer invitation"
         LINK = "link", "Invite link"
         UNKNOWN = "unknown", "Unknown (before invite engine)"
 

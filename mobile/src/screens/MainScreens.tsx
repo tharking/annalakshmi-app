@@ -37,6 +37,7 @@ import {
 } from '../utils/signupMonths';
 import { useShelters } from './OnboardingScreens';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
+import { AutoSchedulingStatusCard } from '../components/guardrails';
 import {
   FamilyInviteShareCard, OnboardingResumeCard,
 } from './OnboardingWizardScreens';
@@ -579,12 +580,12 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
                     `Remove ${g.name} (${g.meals_needed} meals) from `
                     + `this Signup? It becomes its own Signup needing `
                     + `a family. Organizers will be notified and `
-                    + `auto-scheduling will start for it. New total `
+                    + `volunteer invitations will start for it. New total `
                     + `to cook: ${totalMeals - g.meals_needed} meals.`,
                     `Unlink ${g.name}`,
                     () => api.unlinkLinkedShift(g.shift_id),
                     `${g.name} unlinked. It now needs a family and `
-                    + `auto-scheduling has started.`)}
+                    + `volunteer invitations have started.`)}
                   style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
                   <Text style={{ color: colors.danger,
                     fontFamily: fonts.semibold }}>×</Text>
@@ -1567,6 +1568,17 @@ export function ShiftsScreen({ route }: {
           {appliedCount ? ' matching filters' : ''}
         </ResultCount>
       ) : null}
+      {isVolunteer && hasFamily && data?.family
+        && !data.family.auto_scheduling
+          ?.auto_scheduling_enabled ? (
+        <AutoSchedulingStatusCard
+          info={data.family.auto_scheduling}
+          mappedShelterNames={data.family.mapped_shelter_names}
+          joinedShelterNames={data.family.mapped_shelter_names ?? []}
+          programSlug={slug} onChanged={bundle.reload}
+          onJoinShelter={() => navigation.navigate('MyShelters')}
+          collapsed />
+      ) : null}
       {showListLoading ? (
         <Loading label={firstMatchPending
           ? 'Finding the first month with Signups needing a family…'
@@ -1575,7 +1587,7 @@ export function ShiftsScreen({ route }: {
       )
         : bundle.error ? <ErrorState message={bundle.error} onRetry={bundle.reload} />
         : visible.length === 0
-          ? (
+          ? (<>
             <EmptyState
               title={appliedCount
                 ? 'No Signups match these filters'
@@ -1590,7 +1602,17 @@ export function ShiftsScreen({ route }: {
               onAction={appliedCount ? clearFilters
                 : isCurrentMonth ? undefined
                   : () => setMonth({ y: curY, m: curM - 1 })} />
-          )
+            {isVolunteer && hasFamily && !isPastMonth
+              && !data?.family?.auto_scheduling
+                ?.auto_scheduling_enabled ? (<>
+              <Text style={typography.body}>
+                Hosted Signups can still take contributors. Open
+                a Signup in another month to join as a contributor,
+                or turn on invitations and we will invite your
+                family when a host or delivery is needed.
+              </Text>
+            </>) : null}
+          </>)
           : (<>
               {visible.slice(0, Math.max(showCount,
                 visible.findIndex(isTarget) + 1)).map((s) => {
@@ -2272,7 +2294,7 @@ export function ProfilePrivacyScreen() {
         onPress={() => navigation.navigate(
           isVolunteer ? 'MyShelters' : 'JoinProgram')} />
       {isVolunteer ? (
-        <ListRow icon="repeat" title="Auto-scheduling"
+        <ListRow icon="repeat" title="Invite me to serve"
           subtitle={family.loading ? 'Loading…'
             : autoOn
               ? `On${joined.length ? ` · ${joined
@@ -2281,7 +2303,7 @@ export function ProfilePrivacyScreen() {
               : 'Off. Turn on to get invites when a Signup '
                 + 'needs a family.'}
           badgeCount={autoOn ? 1 : 0}
-          badgeLabel="Auto-scheduling on"
+          badgeLabel="Volunteer invitations on"
           onPress={() => (user?.family_id
             ? navigation.navigate('FamilyDetail', {
               familyId: user.family_id, section: 'auto' })

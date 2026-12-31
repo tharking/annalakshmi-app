@@ -401,7 +401,7 @@ def rank_families(shelter=None, today=None, families=None):
 
             manual_only = is_manual_only(shelter.program, fam)
             if manual_only:
-                reasons.append("auto-scheduling off: organizer invite "
+                reasons.append("volunteer invitations off: organizer invite "
                                "or manual signup only")
         mapping = mappings.get(fam.id) if shelter is not None else None
         ranked.append({
@@ -5393,7 +5393,7 @@ def _notify_organizers_invite_expired(offer):
             f"{offer.family.name} did not reply to the invite "
             f"for {shift.shelter.name} on {shift.date:%b %d} "
             "within 3 days, so it was cancelled. The next family "
-            "is invited automatically if auto-scheduling is on.",
+            "is invited automatically if volunteer invitations are on.",
             shelters=[shift.shelter], reference_type="shift_offer",
             reference_id=offer.id,
             dedupe_prefix=f"invite_expired:{offer.id}")
@@ -5740,12 +5740,12 @@ def _send_cluster_shortfall_alerts(shortfalls, today):
             for reason, count in sorted(
                 counts.items(), key=lambda item: -item[1]))
         body = (
-            f"Auto-scheduling shortfall (T-{threshold} days) for "
+            f"Volunteer invitations shortfall (T-{threshold} days) for "
             f"the {cluster_names} cluster: " + "; ".join(lines)
             + ". No eligible auto families left. Pool: "
             + reason_text
             + ". Please invite families manually, ask families to "
-            "enable auto-scheduling, or share the Signup link.")
+            "enable volunteer invitations, or share the Signup link.")
         first = signups[0]
         try:
             sent += notify_organizers(

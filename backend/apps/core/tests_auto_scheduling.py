@@ -675,7 +675,7 @@ class SelfJoinLeaveNearbyTests(AutoSchedulingTests):
 
 
 class FamilyAutoSchedulingToggleTests(AutoSchedulingTests):
-    """Family turns its own auto-scheduling on/off, no organizer
+    """Family turns its own volunteer invitations on/off, no organizer
     approval; needs a mapped shelter, picking a nearby shelter
     in-flow when it has none."""
 

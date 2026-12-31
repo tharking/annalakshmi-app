@@ -47,7 +47,7 @@ assert.ok(nav.includes("ShelterDetail: 'shelter/:shelterId/:section?'"),
 
 const detail = read('src/screens/FamilyShelterDetailScreens.tsx');
 for (const label of ['Family members', 'Family details',
-  'Shelters we serve', 'Auto-scheduling', 'Service history',
+  'Shelters we serve', 'Invite me to serve', 'Service history',
   'Invites', 'Notifications & privacy', 'Address & notes',
   'Upcoming Signups', 'Past service & pics',
   'Volunteers in rotation', 'Shelter menus', 'Edit shelter']) {

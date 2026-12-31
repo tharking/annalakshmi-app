@@ -182,10 +182,10 @@ export interface SupervisorFamily {
 export type WhatsAppOptInStatus =
   | 'unknown' | 'attested' | 'confirmed' | 'opted_out';
 /** Two-level opt-out: auto (offer messages) vs manual_only (MANUAL —
- * no auto-scheduling offers; manual picking + confirmations kept).
+ * no volunteer invitations offers; manual picking + confirmations kept).
  * Program opt-out is status opted_out + inactive membership. */
 export type SchedulingMode = 'auto' | 'manual_only';
-/** Auto-scheduling is off by default for every volunteer. An
+/** Volunteer invitations are off by default for every volunteer. An
  * organizer or the family explicitly enables it; turning it on
  * requires at least one mapped shelter (select a nearby shelter
  * and its direct 10-mile neighbors are mapped too). */

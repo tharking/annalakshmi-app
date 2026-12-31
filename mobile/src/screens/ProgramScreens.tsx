@@ -156,7 +156,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
       <Text style={typography.heading}>Blocked numbers</Text>
       <Text style={typography.small}>
         A blocked number cannot sign up to host, join, or deliver,
-        and is never auto-scheduled. Their family cannot bypass it
+        and is never invited automatically. Their family cannot bypass it
         with another number. They can still sign in and see history.
       </Text>
       {(data?.blocked_numbers ?? []).length === 0
@@ -177,7 +177,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
         onPress={() => void (async () => {
           if (await confirmAction('Block this number?',
             'It cannot host, join, or deliver signups, and will '
-              + 'not be auto-scheduled.',
+              + 'not be invited automatically.',
             'Block number')) {
             await act('block', blockPhone.trim(), 'Number blocked.');
             setBlockPhone('');
@@ -315,8 +315,8 @@ export function ProgramSettingsScreen() {
       <TextField label="Logo URL (optional)" value={form.logo_url}
         onChangeText={(v) => set({ logo_url: v })} autoCapitalize="none" />
       <Card>
-        <Text style={typography.heading}>Auto-scheduling</Text>
-        <ToggleRow label="Auto-scheduling on"
+        <Text style={typography.heading}>Volunteer invitations</Text>
+        <ToggleRow label="Volunteer invitations on"
           description="Off pauses all automatic Signup invites. Organizer invites still work."
           value={auto.enabled}
           onChange={(v) => setAuto((a) => ({ ...a, enabled: v }))} />

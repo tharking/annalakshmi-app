@@ -23,8 +23,8 @@ const ms = (value: number | null | undefined): string =>
 
 const SOURCE_LABELS: Record<string, string> = {
   organizer: 'Organizer invites',
-  auto: 'Auto-scheduling',
-  auto_scheduling: 'Auto-scheduling',
+  auto: 'Volunteer invitations',
+  auto_scheduling: 'Volunteer invitations',
   link: 'Generic link',
   manual: 'Manual',
 };
@@ -140,7 +140,7 @@ export function HealthUsageScreen() {
               ))}
             <Text style={typography.small}>
               Server health is checked daily. Reminder and
-              auto-scheduling jobs run at 8:00 and 8:30 AM.
+              volunteer invitation jobs run at 8:00 and 8:30 AM.
             </Text>
           </Card>
 

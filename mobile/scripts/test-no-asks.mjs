@@ -47,8 +47,8 @@ for (const needle of [
 assert.ok(!files.client.includes('joinPartyAsContributor'));
 assert.ok(!files.volunteer.includes('JoinAsContributorForm'));
 assert.ok(!files.volunteer.includes('Accept (shares your address)'));
-// Rename only: requested auto-scheduling.
-assert.ok(files.role.includes('Requested auto-scheduling'));
+// Rename only: requested invitations.
+assert.ok(files.role.includes('Requested invitations'));
 assert.ok(files.home.includes('families requested'));
 // Kept flows: instant signup, invite accept, substitute
 // confirm, family-join approval.

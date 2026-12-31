@@ -410,7 +410,7 @@ export const api = {
     request<unknown>(
       `programs/${enc(slug)}/feed/${enc(String(eventId))}/`,
       { method: 'DELETE' }),
-  /** Family turns its own auto-scheduling on/off, no organizer
+  /** Family turns its own volunteer invitations on/off, no organizer
    * approval; nearbyShelterId selects a nearby shelter in-flow
    * (it and its direct 10-mile neighbors get mapped). */
   /** Family profile WhatsApp toggle: on by default (sign-in /

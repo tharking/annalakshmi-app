@@ -73,7 +73,7 @@ function CleanupSection({ slug, batch, members, onBatch }: {
       return fid ? [{
         familyId: fid,
         name: m.family_name ?? m.family?.name ?? 'Family',
-        // Auto-scheduling is off by default, so it is not a
+        // Volunteer invitations are off by default, so it is not a
         // distinguishing label here.
         detail: '',
       }] : [];

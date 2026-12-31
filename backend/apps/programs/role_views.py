@@ -805,7 +805,7 @@ class MemberWhatsAppOptInView(APIView):
                 # family overrides; only the program kill switch
                 # remains. Old clients get a plain error.
                 raise OptInError(
-                    "Auto-scheduling settings were removed. Invites "
+                    "Volunteer invitation settings were removed. Invites "
                     "expire in 3 days with reminders on day 1 and "
                     "day 2; only the program on/off switch remains.",
                     code="config_removed")
@@ -836,7 +836,7 @@ class MemberWhatsAppOptInView(APIView):
                         and not mapped_shelters(program, family):
                     raise OptInError(
                         "Select a nearby shelter for "
-                        "auto-scheduling. The family will also be "
+                        "volunteer invitations. The family will also be "
                         "mapped to other nearby shelters within "
                         "10 miles.",
                         code="nearby_shelter_required")
@@ -926,7 +926,7 @@ class MyAutoSchedulingView(APIView):
     """POST programs/{slug}/me/auto-scheduling/
     {enabled: bool, nearby_shelter_id?}
 
-    The family turns its own auto-scheduling on or off, no
+    The family turns its own volunteer invitations on or off, no
     organizer approval (Kamal, Dec 25 2026). There is no main
     shelter: turning on needs at least one mapped shelter -- the
     family picks a nearby shelter in the same flow via
@@ -985,7 +985,7 @@ class MyAutoSchedulingView(APIView):
                 record.status == WhatsAppOptIn.Status.OPTED_OUT):
             return Response(
                 {"detail": "WhatsApp messages are opted out, so "
-                           "auto-scheduling cannot be turned on. "
+                           "volunteer invitations cannot be turned on. "
                            "Reply START on WhatsApp first.",
                  "code": "whatsapp_opted_out"}, status=409)
 
@@ -1008,7 +1008,7 @@ class MyAutoSchedulingView(APIView):
                 and not mapped_shelters(program, family):
             return Response(
                 {"detail": "Select a nearby shelter to turn on "
-                           "auto-scheduling. Your family will also "
+                           "volunteer invitations. Your family will also "
                            "be mapped to other nearby shelters "
                            "within 10 miles.",
                  "code": "nearby_shelter_required"}, status=400)
@@ -1020,7 +1020,7 @@ class MyAutoSchedulingView(APIView):
                 set_auto_scheduling_opt_out(
                     program, family, True, "family_self",
                     recorded_by=request.user,
-                    basis="Family turned off auto-scheduling "
+                    basis="Family turned off volunteer invitations "
                           "in the app")
             else:
                 if chosen is not None:
@@ -1030,7 +1030,7 @@ class MyAutoSchedulingView(APIView):
                 set_auto_scheduling_opt_out(
                     program, family, False, "family_self",
                     recorded_by=request.user,
-                    basis="Family turned on auto-scheduling "
+                    basis="Family turned on volunteer invitations "
                           "in the app"
                           + (f" (nearby shelter: {chosen.name})"
                              if chosen is not None else ""))
@@ -1050,9 +1050,9 @@ class MyAutoSchedulingView(APIView):
             auto["offered_sunday"] = offered
             auto["next_offered_sunday"] = offered
         detail = (
-            "Auto-scheduling is off. Your family can still pick "
+            "Volunteer invitations are off. Your family can still pick "
             "Signups itself." if not enabled else
-            "Auto-scheduling is on. Offers can come from your "
+            "Volunteer invitations are on. Offers can come from your "
             "mapped shelters: "
             + ", ".join(auto["mapped_shelter_names"]) + ".")
         return Response({

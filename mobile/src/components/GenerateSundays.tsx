@@ -27,8 +27,8 @@ export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
       `This creates the next 12 Signups${scope} that do not exist yet.`
       + (offerNext
         ? ' It also offers the soonest open Signup to the next family '
-          + 'with auto-scheduling on who is mapped to this shelter. '
-          + 'Families with auto-scheduling off, or not mapped to '
+          + 'with volunteer invitations on who is mapped to this shelter. '
+          + 'Families with volunteer invitations off, or not mapped to '
           + 'this shelter, are skipped and named in the result.'
         : ' No Signup is offered to anyone; offering is separate.'),
       'Generate Signups');
@@ -53,7 +53,7 @@ export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
           lines.push(
             'Skipped: ' + report.skipped.map((x) =>
               `${x.family_name} (${x.reason_label})`).join('; ')
-            + '. Turn on auto-scheduling and select a nearby '
+            + '. Turn on invitations and select a nearby '
             + 'shelter in Volunteers to include them next time.');
         }
       }
@@ -69,7 +69,7 @@ export function GenerateSignupsButton({ shelterId, shelterName, onDone }: {
       {error ? <Notice message={error} tone="error" /> : null}
       <CheckboxRow
         label="Also offer the soonest open Signup"
-        description="Separate from creating Signups. Offers it to the next family with auto-scheduling on who is mapped to this shelter."
+        description="Separate from creating Signups. Offers it to the next family with volunteer invitations on who is mapped to this shelter."
         value={offerNext} onChange={setOfferNext} />
       <Button title={`Generate Signups${shelterId ? '' : ' (all shelters)'}`}
         variant="secondary" loading={busy} onPress={() => void run()} />
