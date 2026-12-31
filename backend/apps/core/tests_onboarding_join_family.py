@@ -476,6 +476,9 @@ class ExistingNumberAndEstablishedTests(OnboardingBase):
         login = self.otp_login("+14255550102")
         self.assertTrue(login["claimed_volunteer_record"])
         self.assertEqual(login["family_id"], str(target.id))
+        # Already named by the family, but confirms it once (#215).
+        self.assertTrue(self.state()["needs_name"])
+        self.submit_name("Rohan", "Sharma")
         data = self.state()
         self.assertFalse(data["needs_name"])
         self.assertFalse(data["needs_family_setup"])
@@ -519,6 +522,7 @@ class ExistingNumberAndEstablishedTests(OnboardingBase):
             approver_name="Meera Iyer",
             extra_members=[("Arun Iyer", "+14255550322", False)])
         auth(self.client, other_user)
+        self.submit_name("Meera", "Iyer")
         resp = self.client.post("/api/v1/onboarding/context/", {
             "family_invite_token": token}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)

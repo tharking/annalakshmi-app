@@ -266,9 +266,10 @@ def derive(user, state=None):
     if not first and _real_name(user.name):
         first, last = _split_name(user.name)
     inferred = _inferred_family_complete(user, family)
+    # Everyone confirms their name once, even when an import or a family
+    # member already filled it in (#215).
     needs_name = not organizer_only and (
-        not _real_name(user.name)
-        or (not state.name_completed_at and not last and not inferred))
+        not _real_name(user.name) or not state.name_completed_at)
     joined = _joined_programs(family)
     needs_program = not organizer_only and not joined
     pending = None if organizer_only else _pending_join_request(user)
