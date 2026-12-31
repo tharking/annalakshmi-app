@@ -193,7 +193,7 @@ class InviteLinkRedeemView(APIView):
         try:
             result = invite_links.redeem_invite_link(
                 raw_token, request.user, family,
-                role=request.data.get("role"))
+                role=request.data.get("role"), estimates=request.data)
         except InviteLinkError as exc:
             return _error(exc)
         return Response(result, status=200)

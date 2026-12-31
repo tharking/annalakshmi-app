@@ -108,13 +108,23 @@ assert.ok(wizard.includes('setSuggestions(next.same_last_name_suggestions ?? [])
 assert.ok(wizard.includes('No family groups matched your last name'));
 assert.ok(wizard.includes('<FamilyInviteShareCard />'));
 
-// Estimates belong to a specific shift or offer, never the general account step.
+// All cooking paths must accept estimates on the relevant request.
 const method = (start, end) => {
   const a = client.indexOf(start);
   const b = client.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a);
   return client.slice(a, b);
 };
-assert.doesNotMatch(method('onboardingConfirm:', 'createFamilyInvite:'), /\bcounts\b/);
+assert.match(method('onboardingConfirm:', 'createFamilyInvite:'), /counts\?: SignupEstimates/);
+assert.match(method('onboardingConfirm:', 'createFamilyInvite:'), /\.\.\.counts/);
+assert.match(method('redeemInviteLink:', 'acceptOffer:'), /\.\.\.counts/);
+assert.ok(wizard.includes('signup ? estimates.counts(chosenRole) : undefined'));
+assert.ok(wizard.includes('<InviteInstallOptions saved />'));
+const landing = read('../src/screens/InviteLinkScreens.tsx');
+assert.ok(landing.includes('api.onboardingContext({ signup_invite_token: token, role })'));
+assert.ok(landing.includes('api.redeemInviteLink(token, chosen, estimates.counts(chosen))'));
+const install = read('../src/screens/InviteInstallOptions.tsx');
+assert.ok(install.includes('Save invite and install the app'));
+assert.doesNotMatch(install, /[?&]referrer=|signup_invite_token|family_invite_token/);
 assert.match(method('applyForShift:', 'shiftInvites:'), /\.\.\.counts/);
 assert.match(method('acceptOffer:', 'declineOffer:'), /\.\.\.counts/);

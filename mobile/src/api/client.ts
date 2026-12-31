@@ -204,9 +204,9 @@ export const api = {
     request<OnboardingState>('onboarding/context/', {
       method: 'POST', body,
     }),
-  onboardingConfirm: (role?: string) =>
+  onboardingConfirm: (role?: string, counts?: SignupEstimates) =>
     request<OnboardingState>('onboarding/confirm/', {
-      method: 'POST', body: role ? { role } : {},
+      method: 'POST', body: { ...(role ? { role } : {}), ...counts },
     }),
   /** Adult member invites someone into their own family group;
    * the link joins directly, no approval step. */
@@ -840,11 +840,11 @@ export const api = {
     request<InviteLinkLanding>(
       `invite-links/${encodeURIComponent(token)}/`,
       { auth: false }),
-  redeemInviteLink: (token: string, role?: string) =>
+  redeemInviteLink: (token: string, role?: string, counts?: SignupEstimates) =>
     tracked(['invite_accepted', 'signup_completed'], () =>
       request<InviteLinkRedeemResult>(
         `invite-links/${encodeURIComponent(token)}/redeem/`,
-        { method: 'POST', body: role ? { role } : {} }),
+        { method: 'POST', body: { ...(role ? { role } : {}), ...counts } }),
       { source: 'link', ...(role ? { role } : {}) }),
   myOffers: () => list<Offer>('offers/mine/'),
   acceptOffer: (id: Id, role?: string, counts?: SignupEstimates) =>

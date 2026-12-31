@@ -46,7 +46,7 @@ export interface OnboardingConfirmation {
   program?: OnboardingProgram | null;
   family?: OnboardingFamily | null;
   signup?: {
-    shift_id: Id; date: string;
+    shift_id: Id; date: string; start_time?: string | null;
     shelters: ({ name: string; meals_needed?: number } | string)[];
     host_family_name?: string | null;
     role_intent?: string | null;

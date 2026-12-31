@@ -86,6 +86,20 @@ class Phase4Base(AnnalakshmiAPITestCase):
             format="json")
 
 
+class LinkEstimateTests(Phase4Base):
+    def test_validate_before_claiming_link_and_save_once(self):
+        token = self.create_link(max_uses=1).data["token"]
+        user, family = self.make_member("Robin", "+14255550183")
+        for role, value in (("delivery", 5), ("cook", "bad")):
+            response = self.redeem(token, user, role=role, meals_pledged=value)
+            self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(ShiftOffer.objects.filter(family=family).exists())
+        response = self.redeem(token, user, role="cook", meals_pledged=15, people_attending=2)
+        self.assertEqual(response.status_code, 200, response.data)
+        offer = ShiftOffer.objects.get(shift=self.shift, family=family, status="accepted")
+        self.assertEqual((offer.meals_pledged, offer.people_attending), (15, 2))
+
+
 class CreateLinkTests(Phase4Base):
     def test_defaults_and_token_hashed_not_stored_plain(self):
         before = timezone.now()

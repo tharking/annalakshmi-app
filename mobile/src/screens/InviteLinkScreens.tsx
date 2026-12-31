@@ -15,6 +15,7 @@ import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 import { inviteRoleLabel } from '../utils/inviteLink';
 import { InviteInstallOptions } from './InviteInstallOptions';
+import { useInviteEstimates } from './useInviteEstimates';
 
 /** This screen lives in the auth, onboarding and main stacks
  * (deep link must land wherever the visitor currently is), so
@@ -46,11 +47,13 @@ export function InviteLandingScreen(
   const navigation = useNavigation<InviteNav>();
   const {
     user, hasFamily, pendingInvite, setPendingInvite, refreshSession,
+    applyOnboardingState, resumeOnboardingWizard,
   } = useAuth();
   const token = route.params?.token ?? pendingInvite?.token ?? '';
   const landing = useAsync(
     () => api.inviteLinkLanding(token), [token]);
   const data = landing.data;
+  const estimates = useInviteEstimates();
   const [role, setRole] = useState<string | undefined>(
     pendingInvite?.role);
   const [busy, setBusy] = useState(false);
@@ -82,6 +85,22 @@ export function InviteLandingScreen(
     else navigation.navigate(user ? 'Tabs' : 'SignIn');
   };
 
+  const saveForApp = async () => {
+    if (!user || !role || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const next = await api.onboardingContext({ signup_invite_token: token, role });
+      setPendingInvite(null);
+      applyOnboardingState(next);
+      resumeOnboardingWizard();
+    } catch (e) {
+      setError(errText(e, 'Could not save this invite. Please try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const accept = async (picked?: string) => {
     const chosen = picked ?? role;
     if (!chosen) return;
@@ -102,7 +121,7 @@ export function InviteLandingScreen(
     }
     setBusy(true);
     try {
-      const redeemed = await api.redeemInviteLink(token, chosen);
+      const redeemed = await api.redeemInviteLink(token, chosen, estimates.counts(chosen));
       setResult(redeemed);
       setFilled(undefined);
       setPendingInvite(null);
@@ -221,6 +240,7 @@ export function InviteLandingScreen(
                         onPress={() => setRole(choice)} />
                     ))}
                   </View>
+                  {user && role && role !== 'delivery' ? estimates.fields : null}
                   <Button
                     title={user
                       ? `Join as ${inviteRoleLabel(role).toLowerCase()}`
@@ -234,7 +254,10 @@ export function InviteLandingScreen(
                       in this Signup team.
                     </Text>
                   ) : null}
-                  {!user ? <InviteInstallOptions /> : null}
+                  {user ? (
+                    <InviteInstallOptions disabled={busy || !role}
+                      onSave={() => void saveForApp()} />
+                  ) : <InviteInstallOptions />}
                   <Button title="Not now" variant="ghost"
                     onPress={leave} />
                 </>

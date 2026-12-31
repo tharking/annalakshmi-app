@@ -8,7 +8,7 @@ only); one family per user; established-family merge blocked.
 Fictional people/555 numbers only.
 """
 import json
-from datetime import timedelta
+from datetime import time, timedelta
 
 from django.test import override_settings
 from django.utils import timezone
@@ -469,7 +469,7 @@ class InviteTests(OnboardingBase):
         shift = Shift.objects.create(
             shelter=self.shelter,
             date=timezone.localdate() + timedelta(days=10),
-            meals_needed=50)
+            meals_needed=50, start_time=time(14, 30))
         invite_links.services.assign_family(
             shift, host_family, ShiftOffer.Role.COOK)
         link, raw = invite_links.create_invite_link(
@@ -481,20 +481,29 @@ class InviteTests(OnboardingBase):
         self.assertEqual(resp.status_code, 200, resp.data)
         card = resp.data["confirmation"]
         self.assertEqual(card["source"], "signup_invite")
+        self.assertEqual(card["signup"]["start_time"], "14:30:00")
         self.assertEqual(card["signup"]["host_family_name"],
                          "Sharma family")
         self.assertEqual(card["signup"]["shelters"][0]["name"],
                          "Porchlight")
         self.assertIn("contributor", card["signup"]["open_roles"])
+        # A new session on a second device needs only the verified account.
+        self.client.credentials()
+        from apps.accounts.models import User
+        auth(self.client, User.objects.get(phone="+14255550301"))
+        restored = self.state()["confirmation"]
+        self.assertEqual(restored["signup"], card["signup"])
+        self.assertNotIn(raw, json.dumps(restored))
         resp = self.client.post("/api/v1/onboarding/confirm/",
-                                {"role": "contributor"}, format="json")
+                                {"role": "contributor", "meals_pledged": 8,
+                                 "people_attending": 3}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(resp.data["needs_program"])
         result = resp.data["confirmation_result"]["signup"]
         self.assertEqual(result["role"], "contributor")
         self.assertTrue(ShiftOffer.objects.filter(
             shift=shift, status=ShiftOffer.Status.ACCEPTED,
-            role=ShiftOffer.Role.CONTRIBUTOR).exists())
+            role=ShiftOffer.Role.CONTRIBUTOR, meals_pledged=8, people_attending=3).exists())
 
 
 class ExistingNumberAndEstablishedTests(OnboardingBase):

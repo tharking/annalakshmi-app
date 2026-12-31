@@ -152,5 +152,9 @@ Check that /.well-known/apple-app-site-association and
 /.well-known/assetlinks.json return the matching JSON without redirects.
 Missing configuration returns 404. Rebuild both native apps and test
 family and signup links from WhatsApp with and without the app installed.
-These associations only handle installed apps. They do not pass a generic
-token through installation.
+For a generic Signup invite on either platform, sign in on the web and
+reach the confirmation screen before installing. The server stores the
+pending invite reference on the verified account. Sign in to the same
+environment with the same number to resume and confirm in the app.
+No signup happens until confirmation. A user who installs before
+signing in must reopen the link. Store URLs never include invite tokens.

@@ -146,7 +146,8 @@ class OnboardingConfirmView(APIView):
     def post(self, request):
         try:
             return Response(onboarding.confirm_context(
-                request.user, role=request.data.get("role") or None))
+                request.user, role=request.data.get("role") or None,
+                estimates=request.data))
         except OnboardingError as exc:
             return _error(exc)
 

@@ -15,9 +15,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { colors, radius, typography } from '../theme';
-import { formatDate } from '../utils/format';
+import { formatDate, formatTime } from '../utils/format';
 import { inviteRoleLabel } from '../utils/inviteLink';
 import { InviteInstallOptions } from './InviteInstallOptions';
+import { useInviteEstimates } from './useInviteEstimates';
 import { shareOrCopy } from '../utils/share';
 
 /** Post-auth onboarding wizard (join-family batch). The server
@@ -186,6 +187,7 @@ export function OnboardingWizardScreen() {
   const [lastName, setLastName] = useState(
     state?.user.last_name
     ?? state?.user.name?.split(' ').slice(-1)[0] ?? '');
+  const estimates = useInviteEstimates();
   const [role, setRole] = useState<string | undefined>(
     pendingInvite?.role);
   const [pickerPrograms, setPickerPrograms] = useState<
@@ -398,6 +400,7 @@ export function OnboardingWizardScreen() {
           <Card>
             <Text style={typography.heading}>
               Signup · {formatDate(signup.date)}
+              {signup.start_time ? ' at ' + formatTime(signup.start_time) : ''}
             </Text>
             {(signup.shelters ?? []).map((shelter, i) => (
               <Text key={i} style={typography.body}>
@@ -441,12 +444,14 @@ export function OnboardingWizardScreen() {
               confirmation.expires_at.slice(0, 10))}.
           </Text>
         ) : null}
+        {signup && chosenRole && chosenRole !== 'delivery' ? estimates.fields : null}
         <Button title="Confirm" loading={busy}
           disabled={Boolean(signup) && openRoles.length > 1
             && !chosenRole}
           onPress={() => void (async () => {
             const ok = await act(
-              () => api.onboardingConfirm(chosenRole ?? undefined));
+              () => api.onboardingConfirm(chosenRole ?? undefined,
+                signup ? estimates.counts(chosenRole) : undefined));
             if (ok) {
               setPendingInvite(null);
               setPendingFamilyInvite(null);
@@ -459,6 +464,7 @@ export function OnboardingWizardScreen() {
           Nothing joins until you confirm. We will ask again next
           time you open the app.
         </Text>
+        {signup || confirmation?.family ? <InviteInstallOptions saved /> : null}
       </Screen>
     );
   }

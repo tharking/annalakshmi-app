@@ -221,11 +221,14 @@ def _confirmation(state, user, family):
         expires_at = invite.expires_at
     if state.context_signup_invite_id:
         from apps.shifts.invite_links import public_landing_payload
+        from apps.shifts.services import primary_of
 
         link = state.context_signup_invite
         program = program or link.program
         landing = public_landing_payload(link)
+        start_time = primary_of(link.shift).start_time
         signup = {
+            "start_time": start_time.isoformat() if start_time else None,
             "shift_id": str(link.shift_id),
             "date": landing["date"],
             "shelters": landing["shelters"],
@@ -999,7 +1002,7 @@ def set_context(user, data):
     return state_payload(user)
 
 
-def confirm_context(user, role=None):
+def confirm_context(user, role=None, estimates=None):
     """The confirmation tap: join exactly what the card showed."""
     state = get_state(user)
     d = derive(user, state)
@@ -1024,7 +1027,7 @@ def confirm_context(user, role=None):
         try:
             result["signup"] = redeem_invite_link_row(
                 state.context_signup_invite, user, family,
-                role=role or state.context_role or None)
+                role=role or state.context_role or None, estimates=estimates)
         except InviteLinkError as exc:
             raise OnboardingError(exc.detail, exc.code,
                                   status=exc.status,

@@ -449,17 +449,17 @@ def _ensure_program_membership(link, family, user):
     return False
 
 
-def redeem_invite_link(raw_token, user, family, role=None):
+def redeem_invite_link(raw_token, user, family, role=None, estimates=None):
     link = resolve_invite_link(raw_token)
     if link is None:
         raise InviteLinkError(
             "This invite link is not valid. Please ask the "
             "organizer for a new link.",
             code="link_not_found", status=404)
-    return redeem_invite_link_row(link, user, family, role=role)
+    return redeem_invite_link_row(link, user, family, role=role, estimates=estimates)
 
 
-def redeem_invite_link_row(link, user, family, role=None):
+def redeem_invite_link_row(link, user, family, role=None, estimates=None):
     """Accept an open role through a link. Returns a result dict.
 
     The claim + membership + team join run in one transaction:
@@ -492,6 +492,9 @@ def redeem_invite_link_row(link, user, family, role=None):
             code="role_required", status=400,
             extra={"open_roles": open_roles(primary),
                    "role_intent": link.role_intent})
+    from .validation import signup_counts
+
+    counts = signup_counts(estimates or {}, chosen)
     # A specific-intent link redeems for that role, with one
     # exception: if that role filled meanwhile, joining as a
     # contributor is offered instead (never a waitlist).
@@ -568,7 +571,7 @@ def redeem_invite_link_row(link, user, family, role=None):
                 link, family, user)
             application = services.confirm_self_signup(
                 primary, family, chosen, actor=user,
-                source=ShiftOffer.Source.LINK)
+                source=ShiftOffer.Source.LINK, counts=counts)
             offer = (ShiftOffer.objects.filter(
                 shift=services.primary_of(application.shift),
                 family=family, status=ShiftOffer.Status.ACCEPTED)
