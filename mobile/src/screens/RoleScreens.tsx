@@ -30,6 +30,7 @@ import {
 } from '../components/ui';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { FamilyAvatar } from '../components/ProfilePicture';
+import { HistorySignupCard } from '../components/HistorySignupCard';
 import { roleSummary, useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -1960,24 +1961,17 @@ export function VolunteerDetailScreen(
             {(history.data?.upcoming_shifts ?? []).length === 0
               ? <Text style={typography.small}>No upcoming Signups.</Text>
               : groupOffers(history.data!.upcoming_shifts).map((group) => (
-                <Card key={group.key}>
-                  <Text style={typography.body}>
-                    {formatDate(group.date)}
-                    {group.shelterNames.length
-                      ? ` · ${group.shelterNames.join(' + ')}` : ''}
-                    {group.totalMeals ? ` · ${group.totalMeals} meals` : ''}
-                  </Text>
-                  <Text style={typography.small}>
-                    {[...group.roles.map((role) => roleLabel(role)),
-                      ...group.statuses.map((status) => statusLabel(status))]
-                      .filter(Boolean).join(' · ')}
-                  </Text>
-                  {group.shiftId ? (
-                    <TextLink title="View Signup"
-                      onPress={() => navigation.navigate('SignupDetail',
-                        { shiftId: group.shiftId! })} />
-                  ) : null}
-                </Card>))}
+                <HistorySignupCard key={group.key}
+                  title={`${formatDate(group.date)}${
+                    group.shelterNames.length
+                      ? ` · ${group.shelterNames.join(' + ')}` : ''}${
+                    group.totalMeals
+                      ? ` · ${group.totalMeals} meals` : ''}`}
+                  subtitle={group.roles
+                    .map((role) => roleLabel(role))
+                    .filter(Boolean).join(' · ') || undefined}
+                  shiftId={group.shiftId}
+                  row={group} />))}
             <Text style={typography.body}>Past</Text>
             {(() => {
               const merged = mergePastHistory(
@@ -1990,47 +1984,47 @@ export function VolunteerDetailScreen(
                         No past Signups yet.
                       </Text>
                     : merged.served.map((row) => (
-                      <Card key={row.key}>
-                        <Text style={typography.body}>
-                          {formatDate(row.date)}
-                          {row.shelterNames.length
-                            ? ` · ${row.shelterNames.join(' + ')}` : ''}
-                          {` · ${row.label}`}
-                          {row.mealsCredited
+                      <HistorySignupCard key={row.key}
+                        title={`${formatDate(row.date)}${
+                          row.shelterNames.length
+                            ? ` · ${row.shelterNames.join(' + ')}`
+                            : ''} · ${row.label}${
+                          row.mealsCredited
                             ? ` · ${row.mealsCredited} meals credited`
-                            : ''}
-                        </Text>
-                        {row.recordCount > 1 ? (
-                          <Text style={typography.small}>
-                            {row.recordCount} shelters that day,
-                            meals combined.
-                          </Text>
-                        ) : null}
-                        {row.shiftId ? (
-                          <TextLink title="View Signup"
-                            onPress={() => navigation.navigate(
-                              'SignupDetail', { shiftId: row.shiftId! })} />
-                        ) : null}
-                      </Card>))}
+                            : ''}`}
+                        subtitle={row.recordCount > 1
+                          ? `${row.recordCount} shelters that day, meals combined.`
+                          : undefined}
+                        shiftId={row.shiftId}
+                        row={row} />))}
                   {merged.declined.length ? (
                     <>
                       <Text style={typography.body}>
                         Declined or cancelled
                       </Text>
                       {merged.declined.map((group) => (
-                        <Card key={group.key}>
-                          <Text style={typography.body}>
-                            {formatDate(group.date)}
-                            {group.shelterNames.length
+                        <HistorySignupCard key={group.key}
+                          title={`${formatDate(group.date)}${
+                            group.shelterNames.length
                               ? ` · ${group.shelterNames.join(' + ')}`
-                              : ''}
-                          </Text>
-                          <Text style={typography.small}>
-                            {group.statuses.map((status) =>
-                              statusLabel(status))
-                              .filter(Boolean).join(' · ')}
-                          </Text>
-                        </Card>))}
+                              : ''}`}
+                          subtitle={group.roles
+                            .map((role) => roleLabel(role))
+                            .filter(Boolean).join(' · ') || undefined}
+                          shiftId={group.shiftId}
+                          row={{
+                            ...group,
+                            lifecycleStage:
+                              group.lifecycleStage === 'cancelled'
+                                ? 'cancelled' : undefined,
+                            lifecycleLabel:
+                              group.lifecycleStage === 'cancelled'
+                                ? group.lifecycleLabel
+                                : group.statuses.map((status) =>
+                                  statusLabel(status))
+                                  .filter(Boolean).join(' · '),
+                            nextAction: null,
+                          }} />))}
                     </>
                   ) : null}
                   <Text style={typography.small}>

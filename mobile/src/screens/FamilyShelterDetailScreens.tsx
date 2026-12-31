@@ -9,6 +9,7 @@ import type {
   Id, ShelterDetail,
 } from '../api/types';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
+import { HistorySignupCard } from '../components/HistorySignupCard';
 import { FindYourFamilyCard } from '../components/FamilyJoin';
 import { InviteHistory } from '../components/InviteHistory';
 import {
@@ -75,37 +76,33 @@ function PhotoStrip({ photos }: { photos: DetailPhoto[] }) {
 function SignupRowCard({ row, showFamilies = false }: {
   row: DetailSignupRow; showFamilies?: boolean;
 }) {
-  const navigation = useNavigation<Nav>();
+  const subtitle = [
+    row.role_label,
+    row.needs?.length ? `Needs ${row.needs.join(' and ')}` : null,
+    row.contributor_count
+      ? `${row.contributor_count} ${plural(
+        row.contributor_count, 'contributor', 'contributors')}`
+      : null,
+    row.status && row.status !== 'accepted'
+      && row.status !== 'completed'
+      ? statusLabel(row.status) : null,
+  ].filter(Boolean).join(' · ') || undefined;
   return (
-    <Card>
-      <Pressable accessibilityRole="button"
-        accessibilityLabel={`${formatDate(row.date)} at ${
-          row.shelter?.name ?? 'a shelter'}. View Signup.`}
-        onPress={() => navigation.navigate('SignupDetail', {
-          shiftId: row.shift_id,
-        })}>
-        <Text style={typography.bodyStrong}>
-          {formatDate(row.date)}
-          {row.start_time ? ` · ${formatTime(row.start_time)}` : ''}
-          {row.meals_needed ? ` · ${row.meals_needed} meals` : ''}
-          {'  ›'}
-        </Text>
-        <Text style={typography.small}>
-          {[
-            row.role_label,
-            row.lifecycle_stage === 'cancelled'
-              && row.cancel_reason_label
-              ? `Cancelled · ${row.cancel_reason_label}`
-              : row.lifecycle_label ?? statusLabel(row.status),
-            row.needs?.length
-              ? `Needs ${row.needs.join(' and ')}` : null,
-            row.contributor_count
-              ? `${row.contributor_count} ${plural(
-                row.contributor_count, 'contributor', 'contributors')}`
-              : null,
-          ].filter(Boolean).join(' · ')}
-        </Text>
-      </Pressable>
+    <HistorySignupCard
+      title={`${formatDate(row.date)}${
+        row.start_time ? ` · ${formatTime(row.start_time)}` : ''}${
+        row.meals_needed ? ` · ${row.meals_needed} meals` : ''}`}
+      subtitle={subtitle}
+      shiftId={row.shift_id}
+      row={{
+        lifecycleStage: row.lifecycle_stage,
+        lifecycleLabel: row.lifecycle_label,
+        completionLabel: row.completion_label,
+        cancellationLabel: row.cancellation_label,
+        thankYouNoPics: row.thank_you_no_pics,
+        consentedPhotoCount: row.consented_photo_count,
+        nextAction: row.next_action,
+      }}>
       {row.shelter ? (
         <ShelterLink shelterId={row.shelter.id}
           name={row.shelter.name}
@@ -125,7 +122,7 @@ function SignupRowCard({ row, showFamilies = false }: {
             avatarUrl={row.delivery_family.avatar_url}
             subtitle="Delivery" size={32} />
         ) : null}
-    </Card>
+    </HistorySignupCard>
   );
 }
 
@@ -852,16 +849,16 @@ function FamilyHistorySection({ data }: { data: FamilyDetail }) {
         <SignupRowCard key={row.offer_id ?? row.shift_id} row={row} />
       ))}
       {data.history.service_records.map((record) => (
-        <Card key={record.id}>
-          <Text style={typography.bodyStrong}>
-            {formatDate(record.date)} · {record.meals_served} meals
-            credited
-          </Text>
+        <HistorySignupCard key={record.id}
+          title={`${formatDate(record.date)} · ${
+            record.meals_served} meals credited`}
+          row={{ lifecycleLabel:
+            `Imported past service · ${record.meals_served} meals credited` }}>
           {record.shelter ? (
             <ShelterLink shelterId={record.shelter.id}
               name={record.shelter.name} />
           ) : null}
-        </Card>
+        </HistorySignupCard>
       ))}
       <PhotoStrip photos={data.history.photos} />
     </>

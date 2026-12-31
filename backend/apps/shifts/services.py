@@ -5128,6 +5128,31 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
 # text thank-you from family names + shelter), visibly labelled
 # as an app action. Money is never auto-completed.
 
+def history_next_action(shift, *, is_host=False, is_organizer=False,
+                        today=None):
+    """The one primary action a history row may offer this viewer
+    (Kamal, Dec 31 2026). Server decides with the same permissions
+    as the endpoints, so the app never shows a button that 403s:
+    complete = host family or organizer once the date has arrived
+    and the Signup is still waiting (POST shifts/<id>/complete/);
+    review thank-you = organizer only, Ready for post
+    (shifts/<id>/post/). Everything else is label + View details.
+    """
+    primary = primary_of(shift)
+    stage = primary.lifecycle_stage
+    if stage == Shift.Stage.READY_FOR_POST:
+        return "review_thank_you" if is_organizer else None
+    today = today or timezone.localdate()
+    if not (is_host or is_organizer):
+        return None
+    if (primary.date <= today
+            and stage in (Shift.Stage.WAITING_FOR_PICS,
+                          Shift.Stage.CONFIRMED)
+            and slot_family(primary, "cook") is not None):
+        return "complete_signup"
+    return None
+
+
 @transaction.atomic
 def complete_signup(shift, actor=None, source="host",
                     absent_member_ids=(), today=None):
