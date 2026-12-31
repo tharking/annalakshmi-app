@@ -5228,8 +5228,7 @@ def complete_signup(shift, actor=None, source="host",
     record_unconfirmed_delivery(primary, primary.host_meals_count)
     absent = [str(m) for m in (absent_member_ids or [])]
     if absent:
-        from apps.families.models import (
-            FamilyMember, VolunteerHours, VolunteerHoursChange)
+        from apps.families.models import FamilyMember, VolunteerHours, VolunteerHoursChange
         team_ids = [fam.id for fam in team_families(primary)]
         members = list(FamilyMember.objects.filter(
             pk__in=absent, family_id__in=team_ids))

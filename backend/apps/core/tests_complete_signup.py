@@ -9,12 +9,20 @@ from apps.families.models import FamilyMember, VolunteerHours
 from apps.programs.models import ProgramSupervisor, get_default_program
 from apps.shelters.models import Shelter
 from apps.shifts.models import (
-    DeliveryRun, Photo, ServiceRecord, Shift, ShiftOffer, SupplyClaim,
+    DeliveryRun,
+    Photo,
+    ServiceRecord,
+    Shift,
+    ShiftOffer,
+    SupplyClaim,
 )
 from apps.shifts.services import (
-    assign_family, auto_cancel_past_unfilled,
-    auto_complete_past_signups, complete_signup,
-    sunday_post_caption, undo_auto_completion,
+    assign_family,
+    auto_cancel_past_unfilled,
+    auto_complete_past_signups,
+    complete_signup,
+    sunday_post_caption,
+    undo_auto_completion,
 )
 
 from .tests import AnnalakshmiAPITestCase, join_program, make_family

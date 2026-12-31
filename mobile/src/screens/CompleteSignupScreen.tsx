@@ -5,30 +5,30 @@
 // Signup to Ready for post. The organizer thank-you post is the
 // last action. Auto-completed Signups show the app label here.
 import React, { useEffect, useState } from 'react';
-import { Image, Modal, Pressable, View } from 'react-native';
-import { Text } from '../components/Text';
+import { Image, Modal, Pressable, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import * as ImagePicker from 'expo-image-picker';
 
 import { api } from '../api/client';
 import type { HostSubmitPrefill, Shift } from '../api/types';
 import {
-  Button, Card, Chip, Empty, Loading, Notice, Screen,
-  SectionTitle, TextField, TextLink,
-} from '../components';
-import { colors } from '../theme';
-import { typography } from '../theme/typography';
-import type { MainStackParams } from '../navigation/types';
+  Button, Card, Chip, EmptyState, Loading, Notice, Screen,
+  TextField, TextLink,
+} from '../components/ui';
+import { colors, typography } from '../theme';
+import type { MainStackParamList } from '../navigation/types';
 import { formatDate } from '../utils/format';
-import { isPlaceholderFamilyName } from '../utils/familyName';
-import { errorMessage } from './shared';
+import { isPlaceholderFamilyName } from '../utils/displayName';
 
-type Props = NativeStackScreenProps<MainStackParams, 'CompleteSignup'>;
+const errorMessage = (e: unknown) =>
+  e instanceof Error ? e.message : 'Something went wrong.';
+
+type Props = NativeStackScreenProps<MainStackParamList, 'CompleteSignup'>;
 
 function OkRow({ ok, text }: { ok: boolean; text: string }) {
   return (
     <Text style={[typography.body,
-      { color: ok ? colors.green : colors.maroon }]}>
+      { color: ok ? colors.success : colors.maroon }]}>
       {ok ? '✓ ' : '• '}{text}
     </Text>
   );
@@ -63,7 +63,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
 
   if (!shift) {
     return (
-      <Screen title="Complete Signup">
+      <Screen>
         {error ? <Notice message={error} tone="error" /> : <Loading />}
       </Screen>
     );
@@ -80,7 +80,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
   const placeholder = Boolean(shift.cook_family
     && isPlaceholderFamilyName(shift.cook_family.name));
   const deliveryName = shift.delivery_family?.name;
-  const places = [shift.shelter.name,
+  const places = [shift.shelter?.name ?? 'Shelter',
     ...(shift.linked_shifts ?? []).map((g) => g.name)].join(' + ');
   const alreadyDone = stage === 'ready_for_post'
     || stage === 'completed';
@@ -115,11 +115,24 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
           allowsMultipleSelection: true });
       if (result.canceled) return;
       for (const asset of result.assets) {
-        await api.uploadPhoto(shiftId, {
-          uri: asset.uri,
-          name: asset.fileName ?? `pic-${Date.now()}.jpg`,
-          type: asset.mimeType ?? 'image/jpeg',
-        }, true);
+        const form = new FormData();
+        const name = asset.fileName ?? `pic-${Date.now()}.jpg`;
+        const webFile = (asset as { file?: Blob }).file;
+        if (webFile) {
+          form.append('image', webFile, name);
+        } else if (asset.uri.startsWith('blob:')
+          || asset.uri.startsWith('data:')) {
+          form.append('image',
+            await (await fetch(asset.uri)).blob(), name);
+        } else {
+          form.append('image', {
+            uri: asset.uri, name,
+            type: asset.mimeType ?? 'image/jpeg',
+          } as unknown as Blob);
+        }
+        form.append('shift', String(shiftId));
+        form.append('consent_confirmed', 'true');
+        await api.uploadPhoto(form);
       }
       setNotice('Pics added with consent confirmed.');
       await load();
@@ -149,7 +162,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
   };
 
   return (
-    <Screen title="Complete Signup" footer={alreadyDone
+    <Screen footer={alreadyDone
       ? <Button title="Back to Signup"
           onPress={() => navigation.goBack()} />
       : (
@@ -157,7 +170,10 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
           disabled={!canComplete}
           onPress={() => void complete()} />
       )}>
-      <SectionTitle>{formatDate(shift.date)} · {places}</SectionTitle>
+      <Text style={typography.title}>Complete Signup</Text>
+      <Text style={typography.heading}>
+        {formatDate(shift.date)} · {places}
+      </Text>
       <Text style={typography.small}>
         OK each part below, then tap Complete Signup. Menu,
         supplies and pending invites close with defaults. An
@@ -201,8 +217,8 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
         <Card>
           <Text style={typography.heading}>2 · Pics reviewed</Text>
           {photos.length === 0 ? (
-            <Empty title="No pics yet"
-              body="Add pics with consent to complete. After 8 days the app completes without pics, with a text thank-you." />
+            <EmptyState title="No pics yet"
+              message="Add pics with consent to complete. After 8 days the app completes without pics, with a text thank-you." />
           ) : (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap',
               gap: 10 }}>
@@ -227,7 +243,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
                       ...consent, [ph.id]: !consent[ph.id] })}>
                     <Text style={[typography.small, {
                       color: consent[ph.id]
-                        ? colors.green : colors.maroon }]}>
+                        ? colors.success : colors.maroon }]}>
                       {consent[ph.id]
                         ? '✓ Consent confirmed'
                         : 'Tap to confirm consent'}
@@ -282,7 +298,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
                       onPress={() => toggle(absent, m.id, setAbsent)}>
                       <Text style={[typography.body, {
                         color: checked
-                          ? colors.green : colors.maroon }]}>
+                          ? colors.success : colors.maroon }]}>
                         {checked ? '☑ ' : '☐ '}{m.name}
                         {m.is_minor ? ' (child)' : ''}
                       </Text>
