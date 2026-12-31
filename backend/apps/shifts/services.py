@@ -42,6 +42,7 @@ from .models import (
     Shift,
     ShiftApplication,
     ShiftOffer,
+    SupplyClaim,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,7 @@ logger = logging.getLogger(__name__)
 # Invite engine constants (fixed by spec, not organizer knobs).
 AUTO_PENDING_TARGET = 3
 AUTO_CANCEL_GRACE_DAYS = 7
+AUTO_COMPLETE_AFTER_DAYS = 8
 INVITE_EXPIRY_DAYS = 3
 INVITE_REMINDER_DAYS = (1, 2)
 # Anti-nagging guards for auto invites (Kamal, Dec 29 2026).
@@ -872,6 +874,64 @@ def record_service_credit(family, shelter, service_date, kind,
     return record, created
 
 
+def _credit_families(families, grouped, meals):
+    """One service credit per family per shelter. Grouped shelters
+    keep their own planned meals; a solo Signup uses `meals`."""
+    for grouped_shift in grouped:
+        meals_served = (grouped_shift.meals_needed if len(grouped) > 1
+                        else meals or grouped_shift.meals_needed)
+        for family in families:
+            record_service_credit(
+                family, grouped_shift.shelter, grouped_shift.date,
+                ServiceRecord.Kind.COOK_DELIVERY, meals_served,
+                shift=grouped_shift)
+
+
+def record_unconfirmed_delivery(primary, meals=None,
+                                organizer_override=False):
+    """Record the service when nobody tapped Delivered.
+
+    A past Signup reaches Waiting for pics by date alone, so the
+    host's details, or an organizer marking it ready or posted, can
+    be the first confirmation that it was served. Give the team the
+    same credit (and hours) Delivered gives. No pics-needed messages:
+    that step is over. Does nothing once a delivery is recorded.
+    """
+    run = DeliveryRun.objects.select_for_update().filter(
+        shift=primary).first()
+    if run is not None and run.status in (
+            DeliveryRun.Status.DELIVERED, DeliveryRun.Status.CONFIRMED):
+        return
+    grouped = grouped_shifts(primary)
+    try:
+        validate_meals_delivered(
+            meals, sum(g.meals_needed for g in grouped),
+            organizer_override=organizer_override)
+    except DeliveryCompletionError:
+        # An unlikely count never feeds meal totals and awards.
+        meals = None
+    served = {fam.id: fam for fam in team_families(primary)}
+    if run is not None and run.status == DeliveryRun.Status.CANCELLED:
+        # The delivery was called off, so that family did not serve
+        # unless it also hosted or contributed.
+        cook = slot_family(primary, "cook")
+        helped = {fam.id for fam in contributor_families(primary)}
+        if cook is not None:
+            helped.add(cook.id)
+        served = {pk: fam for pk, fam in served.items() if pk in helped}
+    elif run is not None:
+        run.status = DeliveryRun.Status.DELIVERED
+        run.delivered_at = timezone.now()
+        run.meals_delivered = meals or run.meals_delivered
+        run.save(update_fields=[
+            "status", "delivered_at", "meals_delivered", "updated_at"])
+    ShiftOffer.objects.filter(
+        shift__in=grouped, family_id__in=served,
+        status=ShiftOffer.Status.ACCEPTED).update(
+        status=ShiftOffer.Status.COMPLETED)
+    _credit_families(served.values(), grouped, meals)
+
+
 @transaction.atomic
 def complete_delivery(run, meals=None, organizer_override=False,
                       today=None, actor=None):
@@ -907,6 +967,15 @@ def complete_delivery(run, meals=None, organizer_override=False,
         effective_meals,
         sum(g.meals_needed for g in grouped),
         organizer_override=organizer_override)
+    if primary.status in (Shift.Status.READY_FOR_POST,
+                          Shift.Status.COMPLETED):
+        # A late tap: the host or an organizer already confirmed this
+        # Signup. Never send it back to Waiting for pics.
+        record_unconfirmed_delivery(
+            primary, effective_meals,
+            organizer_override=organizer_override)
+        run.refresh_from_db()
+        return run
     run.status = DeliveryRun.Status.DELIVERED
     run.delivered_at = timezone.now()
     if meals is not None:
@@ -929,15 +998,7 @@ def complete_delivery(run, meals=None, organizer_override=False,
     ShiftOffer.objects.filter(
         shift__in=grouped, status=ShiftOffer.Status.ACCEPTED).update(
         status=ShiftOffer.Status.COMPLETED)
-    for grouped_shift in grouped:
-        meals_served = (grouped_shift.meals_needed if len(grouped) > 1
-                        else run.meals_delivered
-                        or grouped_shift.meals_needed)
-        for family in served.values():
-            record_service_credit(
-                family, grouped_shift.shelter, grouped_shift.date,
-                ServiceRecord.Kind.COOK_DELIVERY, meals_served,
-                shift=grouped_shift)
+    _credit_families(served.values(), grouped, run.meals_delivered)
     places = ", ".join(g.shelter.name for g in grouped)
     notify_team_families(
         primary,
@@ -1569,22 +1630,31 @@ def past_unfilled_info(shift, today=None):
               else Shift.CancelReason.NO_DELIVERY_FOUND)
     recorded = has_recorded_service(primary) or primary.status in (
         Shift.Status.WAITING_FOR_PICS, Shift.Status.READY_FOR_POST)
-    auto_cancel_date = (None if recorded else
+    has_host = "host" not in missing
+    auto_cancel_date = (None if recorded or has_host else
                         primary.date + timedelta(
                             days=AUTO_CANCEL_GRACE_DAYS))
+    auto_complete_date = (
+        primary.date + timedelta(days=AUTO_COMPLETE_AFTER_DAYS)
+        if has_host else None)
     missing_label = ("host/delivery" if len(missing) == 2
                      else missing[0])
     label = f"Past · no {missing_label} found"
     if auto_cancel_date is not None:
         label += f" · auto-cancels {auto_cancel_date:%b %d}"
+    elif auto_complete_date is not None and not recorded:
+        label += (f" · auto-completes "
+                  f"{auto_complete_date:%b %d}")
     return {
         "missing_roles": missing,
         "open_role_intent": intent,
         "cancel_reason": reason,
         "auto_cancel_date": (auto_cancel_date.isoformat()
                              if auto_cancel_date else None),
+        "auto_complete_date": (auto_complete_date.isoformat()
+                               if auto_complete_date else None),
         "recorded_service": recorded,
-        "needs_organizer_flag": recorded,
+        "needs_organizer_flag": recorded and not has_host,
         "label": label,
     }
 
@@ -4097,8 +4167,8 @@ def sunday_post_caption(shift, family_name=""):
         f"Thank you, {family}!",
         "",
         f"On Sunday, {shift.date:%B %d}, they prepared "
-        f"{shift.host_meal or 'a fresh meal'} for {meals} people "
-        f"at {places}.",
+        + (f"{shift.host_meal} " if shift.host_meal else "meals ")
+        + f"for {meals} people at {places}.",
     ]
     # Contributors + delivery get their own thanks. Placeholder
     # family names never reach the public caption.
@@ -4422,6 +4492,30 @@ def host_submit_prefill(shift):
         meals_count, meals_source = None, "none"
 
     checklist = waiting_for_pics_checklist(shift)
+    from apps.core.utils import public_media_url
+    role_by_family = {}
+    for offer in accepted_offers(shift):
+        role_by_family.setdefault(offer.family_id, offer.role)
+    team_detail = []
+    for fam in team_families(shift):
+        role = role_by_family.get(fam.id, "contributor")
+        team_detail.append({
+            "family_id": str(fam.id),
+            "family_name": display_name(fam.name),
+            "role": ("host" if role in ("cook", "cook_delivery")
+                     else role),
+            "members": [
+                {"id": str(m.id), "name": m.name,
+                 "is_minor": bool(m.is_minor)}
+                for m in fam.members.all()],
+        })
+    photo_rows = [{
+        "id": str(ph.id),
+        "url": (public_media_url(ph.image.url)
+                if ph.image else ph.image_url),
+        "consent_confirmed": bool(ph.consent_confirmed),
+        "caption": ph.caption or "",
+    } for ph in shift.photos.all()]
     return {
         "shift_id": str(shift.id),
         "stage": shift.lifecycle_stage,
@@ -4453,6 +4547,10 @@ def host_submit_prefill(shift):
                     "meals_count": meals_source},
         "prefill": {"attendees": attendees, "meal": meal,
                     "meals_count": meals_count},
+        "team_families": team_detail,
+        "photos": photo_rows,
+        "completion_source": shift.completion_source,
+        "completion_label": shift.completion_label,
     }
 
 
@@ -4460,6 +4558,8 @@ def host_submit_prefill(shift):
 def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=""):
     """Host confirms pics/attendees/meal/meals on the PRIMARY ->
     Ready for post, propagated to linked shifts."""
+    from apps.core.permissions import is_coordinator
+
     shift = primary_of(shift)
     _apply_family_name(shift, family_name)
     if _placeholder_family(shift):
@@ -4486,10 +4586,20 @@ def submit_host_details(shift, actor, attendees, meal, meals_count, family_name=
     shift.host_submitted_at = timezone.now()
     shift.host_submitted_by = actor
     shift.status = Shift.Status.READY_FOR_POST
+    if not shift.completion_source:
+        cook = slot_family(shift, "cook")
+        shift.completion_source = (
+            "host" if cook is not None
+            and _actor_family_id(actor) == cook.id else "organizer")
+        shift.completion_at = timezone.now()
     shift.save(update_fields=[
         "host_attendees", "host_meal", "host_meals_count",
-        "host_submitted_at", "host_submitted_by", "status", "updated_at"])
+        "host_submitted_at", "host_submitted_by", "status",
+        "completion_source", "completion_at", "updated_at"])
     _propagate_status(shift)
+    record_unconfirmed_delivery(
+        shift, meals_count, organizer_override=is_coordinator(
+            actor, program=shift.shelter.program))
     cook = slot_family(shift, "cook")
     notify_organizers(
         shift.shelter.program,
@@ -4545,6 +4655,8 @@ def confirm_sunday_posted(shift, actor, family_name=""):
         "thank_you_caption", "thank_you_caption_auto_snapshot",
         "posted_at", "posted_by", "status", "updated_at"])
     _propagate_status(shift)
+    # Signups made ready before this step existed.
+    record_unconfirmed_delivery(shift, shift.host_meals_count)
     for fam in team_families(shift):
         if _actor_family_id(actor) == fam.id:
             continue
@@ -4822,10 +4934,13 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
         for grouped_shift in grouped:
             _cancel_offers(grouped_shift)  # organizer follows up
             grouped_shift.status = Shift.Status.CANCELLED
+            grouped_shift.cancellation_source = "organizer"
+            grouped_shift.cancelled_at = timezone.now()
             _append_note(grouped_shift, kind,
                          note or f"{cook.name} did not show.", actor)
-            grouped_shift.save(
-                update_fields=["status", "notes", "updated_at"])
+            grouped_shift.save(update_fields=[
+                "status", "cancellation_source", "cancelled_at",
+                "notes", "updated_at"])
         summary.update(status=Shift.Status.CANCELLED,
                        lifecycle_stage=Shift.Stage.CANCELLED,
                        shift_ids=[str(g.id) for g in grouped])
@@ -4849,9 +4964,13 @@ def apply_shift_exception(shift, kind, actor=None, note=""):
         status="rejected",
         rejection_reason="Shelter closed that Signup.")
     shift.status = Shift.Status.CANCELLED
+    shift.cancellation_source = "organizer"
+    shift.cancelled_at = timezone.now()
     _append_note(shift, kind,
                  note or f"{shift.shelter.name} closed.", actor)
-    shift.save(update_fields=["status", "notes", "updated_at"])
+    shift.save(update_fields=[
+        "status", "cancellation_source", "cancelled_at",
+        "notes", "updated_at"])
     summary.update(status=shift.status,
                    lifecycle_stage=shift.lifecycle_stage,
                    families_notified=len(notified))
@@ -4967,11 +5086,15 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
     shift.host_submitted_at = timezone.now()
     shift.host_submitted_by = actor
     shift.status = Shift.Status.READY_FOR_POST
+    if not shift.completion_source:
+        shift.completion_source = "organizer"
+        shift.completion_at = timezone.now()
     shift.save(update_fields=[
         "notes", "host_attendees", "host_meal", "host_meals_count",
         "host_submitted_at", "host_submitted_by", "status",
-        "updated_at"])
+        "completion_source", "completion_at", "updated_at"])
     _propagate_status(shift)
+    record_unconfirmed_delivery(shift, shift.host_meals_count)
     notify_organizers(
         shift.shelter.program,
         f"{shift.shelter.name} on {shift.date:%b %d} was marked "
@@ -4995,6 +5118,264 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
     feed.emit_thank_you(shift, FeedEvent.Kind.THANK_YOU_READY,
                         actor=actor)
     return shift
+
+
+# --- Complete Signup (Kamal, Dec 30 2026) -----------------------
+# One action: host OKs delivery + pics + volunteers in one sheet;
+# everything else defaults. Completion -> Ready for post; the
+# organizer thank-you post is the last action. After 8 days the
+# app auto-completes a signed-up Signup itself (no pics needed,
+# text thank-you from family names + shelter), visibly labelled
+# as an app action. Money is never auto-completed.
+
+def history_next_action(shift, *, is_host=False, is_organizer=False,
+                        today=None):
+    """The one primary action a history row may offer this viewer
+    (Kamal, Dec 31 2026). Server decides with the same permissions
+    as the endpoints, so the app never shows a button that 403s:
+    complete = host family or organizer once the date has arrived
+    and the Signup is still waiting (POST shifts/<id>/complete/);
+    review thank-you = organizer only, Ready for post
+    (shifts/<id>/post/). Everything else is label + View details.
+    """
+    primary = primary_of(shift)
+    stage = primary.lifecycle_stage
+    if stage == Shift.Stage.READY_FOR_POST:
+        return "review_thank_you" if is_organizer else None
+    today = today or timezone.localdate()
+    if not (is_host or is_organizer):
+        return None
+    if (primary.date <= today
+            and stage in (Shift.Stage.WAITING_FOR_PICS,
+                          Shift.Stage.CONFIRMED)
+            and slot_family(primary, "cook") is not None):
+        return "complete_signup"
+    return None
+
+
+@transaction.atomic
+def complete_signup(shift, actor=None, source="host",
+                    absent_member_ids=(), today=None):
+    """Complete a Signup to Ready for post with defaults.
+
+    source: "host" / "organizer" (pics required, actor is the
+    human) or "app" (day-8 auto-complete, no pics required).
+    absent_member_ids: team members the host unchecked in the
+    volunteers review; their hours are removed, family credit
+    and roles stay. Idempotent: already Ready/Completed returns
+    unchanged and is never relabelled."""
+    if source not in ("host", "organizer", "app"):
+        raise ValueError("Unknown completion source.")
+    primary = Shift.objects.select_for_update().select_related(
+        "shelter", "shelter__program").get(
+        pk=primary_of(shift).pk)
+    if primary.status in (Shift.Status.READY_FOR_POST,
+                          Shift.Status.COMPLETED):
+        return primary
+    if primary.status == Shift.Status.CANCELLED:
+        raise ValueError("This Signup is cancelled.")
+    today = today or timezone.localdate()
+    if primary.date > today:
+        raise ValueError(
+            "This Signup has not happened yet; it can be "
+            "completed on or after its date.")
+    cook = slot_family(primary, "cook")
+    if cook is None:
+        raise ValueError(
+            "No host family is on this Signup, so there is "
+            "nobody to complete it for.")
+    if _placeholder_family(primary):
+        raise ValueError(
+            "Add the host family's real name first, so the "
+            "thank-you post does not say 'My family'.")
+    if source != "app" and not primary.photos.filter(
+            consent_confirmed=True).exists():
+        raise ValueError(
+            "Add pics first: at least one picture with "
+            "confirmed consent is needed to complete.")
+    grouped = grouped_shifts(primary)
+    now = timezone.now()
+    if primary.menu_mode == Shift.MenuMode.UNSET:
+        primary.menu_mode = Shift.MenuMode.OUTSIDE_APP
+    if not (primary.host_meal or "").strip():
+        primary.host_meal = ", ".join(
+            m.name for m in primary.menu_items.all())
+    if not (primary.host_attendees or "").strip():
+        from apps.core.utils import display_name
+        primary.host_attendees = ", ".join(
+            display_name(fam.name) for fam in team_families(primary)
+            if not is_placeholder_family_name(fam.name))
+    if not primary.host_meals_count:
+        primary.host_meals_count = sum(
+            g.meals_needed for g in grouped)
+    primary.host_submitted_at = primary.host_submitted_at or now
+    if actor is not None:
+        primary.host_submitted_by = actor
+    primary.status = Shift.Status.READY_FOR_POST
+    primary.completion_source = source
+    primary.completion_at = now
+    primary.save(update_fields=[
+        "menu_mode", "host_meal", "host_attendees",
+        "host_meals_count", "host_submitted_at",
+        "host_submitted_by", "status", "completion_source",
+        "completion_at", "updated_at"])
+    Shift.objects.filter(pk__in=[g.pk for g in grouped]).exclude(
+        pk=primary.pk).update(
+        status=Shift.Status.READY_FOR_POST,
+        completion_source=source, completion_at=now,
+        updated_at=now)
+    SupplyClaim.objects.filter(
+        shift=primary, status=SupplyClaim.Status.CLAIMED).update(
+        status=SupplyClaim.Status.CLOSED_HOST_PROVIDED,
+        updated_at=now)
+    ShiftOffer.objects.filter(
+        shift__in=grouped,
+        status=ShiftOffer.Status.OFFERED).update(
+        status=ShiftOffer.Status.EXPIRED,
+        terminal_reason=ShiftOffer.TerminalReason.CANCELLED,
+        responded_at=now, updated_at=now)
+    ReplacementRequest.objects.filter(
+        shift__in=grouped,
+        status__in=[ReplacementRequest.Status.OPEN,
+                    ReplacementRequest.Status.CLAIMED]).update(
+        status=ReplacementRequest.Status.CANCELLED,
+        updated_at=now)
+    if slot_family(primary, "delivery") is None:
+        run = DeliveryRun.objects.filter(shift=primary).first()
+        if run is None:
+            # Planned, so record_unconfirmed_delivery marks it
+            # delivered and credits the team in one path.
+            DeliveryRun.objects.create(
+                shift=primary, family=cook,
+                status=DeliveryRun.Status.PLANNED,
+                meals_delivered=primary.host_meals_count,
+                notes="Host delivered (no delivery person).")
+    record_unconfirmed_delivery(primary, primary.host_meals_count)
+    absent = [str(m) for m in (absent_member_ids or [])]
+    if absent:
+        from apps.families.models import FamilyMember, VolunteerHours, VolunteerHoursChange
+        team_ids = [fam.id for fam in team_families(primary)]
+        members = list(FamilyMember.objects.filter(
+            pk__in=absent, family_id__in=team_ids))
+        host_members = [m for m in members
+                        if m.family_id == cook.id]
+        if host_members and len(host_members) >= cook.members.count():
+            raise ValueError(
+                "At least one host family member must stay "
+                "checked as attending.")
+        for entry in VolunteerHours.objects.filter(
+                shift=primary, member__in=members).exclude(
+                status=VolunteerHours.Status.REJECTED):
+            old = entry.status
+            entry.status = VolunteerHours.Status.REJECTED
+            entry.save(update_fields=["status", "updated_at"])
+            VolunteerHoursChange.objects.create(
+                entry=entry, changed_by=actor,
+                old_hours=entry.hours, new_hours=entry.hours,
+                old_status=old, new_status=entry.status,
+                reason="Marked absent at Signup completion")
+    places = ", ".join(g.shelter.name for g in grouped)
+    if source == "app":
+        body = (
+            f"{places} on {primary.date:%b %d} was "
+            "auto-completed by the app (8 days passed) and is "
+            "ready for the thank-you post"
+            + (" — no pics, text thank-you from family names "
+               "and shelter." if not primary.photos.filter(
+                   consent_confirmed=True).exists() else "."))
+    else:
+        body = (
+            f"{cook.name} completed the Signup for {places} on "
+            f"{primary.date:%b %d}. It is ready for the "
+            "thank-you post.")
+    notify_organizers(
+        primary.shelter.program, body, actor=actor,
+        shelters=[g.shelter for g in grouped],
+        reference_type="shift", reference_id=primary.id,
+        dedupe_prefix=f"complete_signup:{primary.id}")
+    from . import feed
+    from .models import FeedEvent
+
+    feed.emit_thank_you(primary, FeedEvent.Kind.THANK_YOU_READY,
+                        actor=actor)
+    return primary
+
+
+def auto_complete_past_signups(today=None, dry_run=False):
+    """Day-8 backstop: past Signups with a host that nobody
+    completed auto-complete to Ready for post, labelled as app
+    actions. Already Ready/Completed/cancelled and no-host
+    Signups (auto-cancel's job) are untouched."""
+    today = today or timezone.localdate()
+    cutoff = today - timedelta(days=AUTO_COMPLETE_AFTER_DAYS)
+    candidates = (Shift.objects.filter(
+        primary_shift__isnull=True, date__lte=cutoff,
+        status__in=[Shift.Status.OPEN, Shift.Status.OFFERED,
+                    Shift.Status.ASSIGNED,
+                    Shift.Status.WAITING_FOR_PICS])
+        .select_related("shelter", "shelter__program")
+        .order_by("date", "shelter__name"))
+    completed = []
+    for shift in candidates:
+        if slot_family(shift, "cook") is None:
+            continue
+        if _placeholder_family(shift):
+            continue
+        if dry_run:
+            completed.append(str(shift.id))
+            continue
+        try:
+            complete_signup(shift, actor=None, source="app",
+                            today=today)
+        except ValueError:
+            logger.exception(
+                "auto-complete skipped shift %s", shift.id)
+            continue
+        completed.append(str(shift.id))
+    return {"completed": completed, "dry_run": dry_run}
+
+
+@transaction.atomic
+def undo_auto_completion(shift, actor=None):
+    """Organizer correction: an auto-completed Signup that did
+    not happen goes back to Details needed; credit/hours are
+    reversed, audit note kept. Only before the thank-you post."""
+    primary = Shift.objects.select_for_update().get(
+        pk=primary_of(shift).pk)
+    if primary.completion_source != "app" or \
+            primary.status != Shift.Status.READY_FOR_POST:
+        raise ValueError(
+            "Only an auto-completed Signup that is still ready "
+            "for post can be undone.")
+    grouped = grouped_shifts(primary)
+    ServiceRecord.objects.filter(shift__in=grouped).delete()
+    ShiftOffer.objects.filter(
+        shift__in=grouped,
+        status=ShiftOffer.Status.COMPLETED).update(
+        status=ShiftOffer.Status.ACCEPTED, updated_at=timezone.now())
+    DeliveryRun.objects.filter(
+        shift=primary,
+        status=DeliveryRun.Status.DELIVERED).update(
+        status=DeliveryRun.Status.PLANNED, delivered_at=None,
+        updated_at=timezone.now())
+    _append_note(primary, "undo_auto_completion",
+                 "Organizer undid the app auto-completion; "
+                 "service did not happen as assumed.", actor)
+    primary.status = Shift.Status.WAITING_FOR_PICS
+    primary.completion_source = ""
+    primary.completion_at = None
+    primary.host_submitted_at = None
+    primary.host_submitted_by = None
+    primary.save(update_fields=[
+        "status", "completion_source", "completion_at",
+        "host_submitted_at", "host_submitted_by", "notes",
+        "updated_at"])
+    Shift.objects.filter(pk__in=[g.pk for g in grouped]).exclude(
+        pk=primary.pk).update(
+        status=Shift.Status.WAITING_FOR_PICS,
+        completion_source="", completion_at=None,
+        updated_at=timezone.now())
+    return primary
 
 
 # --- Daily invite-engine cron: expire day-3 invites, remind
@@ -5110,7 +5491,7 @@ def auto_cancel_past_unfilled(today=None, dry_run=False):
     flagged_by_program = {}
     for shift in candidates:
         info = past_unfilled_info(shift, today=today)
-        if info is None:
+        if info is None or "host" not in info["missing_roles"]:
             continue
         if info["recorded_service"]:
             flagged.append(str(shift.id))
@@ -5124,7 +5505,8 @@ def auto_cancel_past_unfilled(today=None, dry_run=False):
             primary = Shift.objects.select_for_update().get(pk=shift.pk)
             # Re-check under lock: a late record/assign beats cancel.
             info = past_unfilled_info(primary, today=today)
-            if info is None or info["recorded_service"]:
+            if info is None or "host" not in info["missing_roles"] \
+                    or info["recorded_service"]:
                 if info is not None:
                     flagged.append(str(primary.id))
                 continue
@@ -5159,6 +5541,7 @@ def auto_cancel_past_unfilled(today=None, dry_run=False):
                 grouped_shift.status = Shift.Status.CANCELLED
                 grouped_shift.cancel_reason = info["cancel_reason"]
                 grouped_shift.cancelled_at = now
+                grouped_shift.cancellation_source = "app"
                 _append_note(
                     grouped_shift, "auto_cancel",
                     f"No {info['missing_roles'][0]} found within "
@@ -5166,7 +5549,7 @@ def auto_cancel_past_unfilled(today=None, dry_run=False):
                     None)
                 grouped_shift.save(update_fields=[
                     "status", "cancel_reason", "cancelled_at",
-                    "notes", "updated_at"])
+                    "cancellation_source", "notes", "updated_at"])
             cancelled.append(str(primary.id))
             by_program.setdefault(
                 primary.shelter.program_id, []).append(primary)
@@ -5400,12 +5783,15 @@ def run_daily_auto_scheduling(today=None, dry_run=False):
     report = {"expired": 0, "reminded": 0, "scanned": 0,
               "offered": 0, "skipped": {}, "dry_run": dry_run,
               "auto_cancelled": 0, "auto_cancel_flagged": 0,
+              "auto_completed": 0,
               "shortfalls": 0, "shortfall_alerts": 0}
 
     def skip(reason, count=1):
         report["skipped"][reason] = \
             report["skipped"].get(reason, 0) + count
 
+    done = auto_complete_past_signups(today=today, dry_run=dry_run)
+    report["auto_completed"] = len(done["completed"])
     auto = auto_cancel_past_unfilled(today=today, dry_run=dry_run)
     report["auto_cancelled"] = len(auto["cancelled"])
     report["auto_cancel_flagged"] = len(auto["flagged"])

@@ -114,6 +114,17 @@ Monorepo:
   on cancelled Signups. No
   gap/cap/cooldown/ranking boosts; only the program kill switch.
   Signup, login, and joining a shelter never enable it.
+- **Complete Signup (Kamal, Dec 30 2026):** one sheet, host OKs
+  delivery + pics (consented pics required) + volunteers inline;
+  completion -> Ready for post, organizer thank-you last. Defaults:
+  menu outside app, supplies closed host-provided, no delivery =
+  host delivered, pending invites cancelled, money never touched.
+  After 8 days the app auto-completes a host-signed-up Signup to
+  Ready for post even with no pics (text thank-you, family names +
+  shelter), labelled "Auto-completed by app"; no-host Signups
+  auto-cancel labelled "Auto-cancelled by app". Completion/
+  cancellation source stored; organizer can undo an auto-completion
+  before posting.
 - **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
   unset/in_app/outside_app; no auto-default menu until in_app.
   Team families claim supplies first-come with partial

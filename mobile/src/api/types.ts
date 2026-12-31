@@ -745,7 +745,7 @@ export interface ShiftGroup {
 export interface SupplyClaim {
   id: string; line_key: string; family_id: string;
   family_name: string; quantity: string;
-  status: 'claimed' | 'brought' | 'released'; created_at?: string | null;
+  status: 'claimed' | 'brought' | 'released' | 'closed_host_provided'; created_at?: string | null;
 }
 export interface SupplyLine {
   key: string; menu_item: string;
@@ -818,6 +818,14 @@ export interface Shift {
   cancel_reason?: string;
   cancelled_at?: string | null;
   cancel_reason_label?: string;
+  completion_source?: 'host' | 'organizer' | 'app' | '';
+  completion_at?: string | null;
+  completion_label?: string | null;
+  cancellation_source?: 'app' | 'organizer' | 'host' | '';
+  cancellation_label?: string | null;
+  thank_you_no_pics?: boolean;
+  /** Server-decided history-row primary action for this viewer. */
+  next_action?: 'complete_signup' | 'review_thank_you' | null;
   /** Organizer-only grace-week state for a past unfilled Signup. */
   past_unfilled?: {
     missing_roles: string[]; open_role_intent?: string;
@@ -863,6 +871,15 @@ export interface HostSubmitPrefill {
   photo_count?: number; consented_photo_count?: number;
   missing?: string[];
   sources?: { attendees?: string; meal?: string; meals_count?: string };
+  team_families?: {
+    family_id: string; family_name: string; role: string;
+    members: { id: string; name: string; is_minor?: boolean }[];
+  }[];
+  photos?: {
+    id: string; url?: string | null;
+    consent_confirmed: boolean; caption?: string;
+  }[];
+  completion_source?: string; completion_label?: string | null;
 }
 /** POST shifts/<id>/unlink/ — host/organizer removes one shelter
  * (linked, or the primary) from a grouped Signup; it needs a family
@@ -1120,6 +1137,8 @@ export interface HomeLifecycleItem {
   caption_edited_by?: ThankYouEditedBy;
   caption_edited_at?: string | null; details_changed?: boolean;
   photos: (string | ThankYouPostPhoto)[]; photo_urls?: string[];
+  completion_source?: string; completion_label?: string | null;
+  thank_you_no_pics?: boolean;
 }
 export interface NudgeResult {
   shift_id: string; missing: string[];
@@ -1458,6 +1477,14 @@ export interface DetailSignupRow {
   source?: string; reminders_sent?: number;
   expires_at?: string | null; offered_at?: string | null;
   cancel_reason?: string; cancel_reason_label?: string;
+  /** History-row action fields (Dec 31 2026): server-decided
+   * primary action + attribution labels (absent/null on another
+   * family's public history). */
+  completion_label?: string | null;
+  cancellation_label?: string | null;
+  thank_you_no_pics?: boolean;
+  consented_photo_count?: number;
+  next_action?: 'complete_signup' | 'review_thank_you' | null;
 }
 export interface DetailPhoto {
   id: string; url: string; caption?: string;

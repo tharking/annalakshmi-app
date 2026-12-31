@@ -328,24 +328,10 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
   if (offer?.status === 'offered' && actions.signUp) {
     primary = <Button title="Accept invite" loading={busy}
       onPress={() => void confirmServe(chosenSignupRole, 'accept')} />;
-  } else if (hostSubmit && !(s.consented_photo_count ?? s.photo_count ?? 0)) {
-    primary = <Button loading={busy} title="Add pics first"
-      onPress={() => navigation.navigate('SignupDetail',
-        { shiftId: s.id, section: 'photos' })} />;  } else if (hostSubmit) {
-    primary = <Button loading={busy} disabled={prefillLoading}
-      title={prefillLoading ? 'Loading who attended…'
-        : 'Confirm, ready for post'}
-      onPress={() => {
-        if (!attendees.trim() || !meal.trim() || !(Number(meals) > 0)) {
-          setError('Check who attended, the meal, and number of meals, then confirm.');
-          return;
-        }
-        void act(() => api.hostSubmitSignup(s.id, {
-          attendees: attendees.trim(), meal: meal.trim(),
-          meals_count: Number(meals),
-          ...(familyName.trim() ? { family_name: familyName.trim() } : {}),
-        }), 'Thank you. This Signup is ready for its thank-you post.');
-      }} />;
+  } else if (hostSubmit) {
+    primary = <Button loading={busy} title="Complete Signup"
+      onPress={() => navigation.navigate('CompleteSignup',
+        { shiftId: s.id })} />;
   } else if (readyManage) {
     primary = <Button title="Review thank-you post" loading={busy}
       onPress={() => navigation.navigate('SignupDetail',
@@ -409,7 +395,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
 
   // Designer-mock ranking: status pill and accent bar lead the card,
   // date is the eyebrow, cooking/delivering are tinted role tiles.
-  const statusText = canManage && s.past_unfilled
+  const statusText = s.cancellation_label
+    ?? s.completion_label
+    ?? (canManage && s.past_unfilled
     ? s.past_unfilled.label
     : stage === 'cancelled' && s.cancel_reason_label
       ? `Cancelled · ${s.cancel_reason_label}`
@@ -429,7 +417,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           ? 'Confirmed' : 'Needs a family'
     : stage === 'waiting_for_pics'
       ? waitingStageLabel(s.consented_photo_count)
-      : s.lifecycle_label ?? statusLabel(stage);
+      : s.lifecycle_label ?? statusLabel(stage));
   const accent = statusText === 'Needs a family' ? 'maroon' as const
     : statusText === 'Confirmed' || statusText === 'Completed'
       ? 'green' as const
@@ -673,36 +661,16 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      {hostSubmit ? (<>
+      {hostSubmit ? (
         <Text style={typography.small}>
-          Ready to confirm: {attendees || 'who attended to add'} ·{' '}
-          {meal || 'meal to add'}
-          {meals ? ` · ${meals} meals` : ''}
-          {picsSharedLine(s.consented_photo_count) ? ` · ${picsSharedLine(s.consented_photo_count)}` : ' · no pics yet'}.
-          {prefillSource ? ` ${prefillSource}` : ''}
+          Complete this Signup in one place: review delivery,
+          pics and volunteers. Menu, supplies and invites close
+          with defaults.
+          {picsSharedLine(s.consented_photo_count)
+            ? ` ${picsSharedLine(s.consented_photo_count)}.`
+            : ' No pics yet — add them in the sheet.'}
         </Text>
-        <TextLink
-          title={hostFormOpen || placeholderFamily
-            ? 'Hide host details' : 'Check / edit who attended, meal and meals'}
-          onPress={() => setHostFormOpen(!hostFormOpen)} />
-        {hostFormOpen || placeholderFamily ? (<>
-          <Text style={typography.small}>
-            Prefilled from your family, menu and this Signup — correct
-            anything, add pics, then confirm.
-          </Text>
-          {placeholderFamily ? (<>
-            <Notice message="Add the host family's real name, so the thank-you post does not say 'My family'." tone="error" />
-            <TextField required label="Host family name" value={familyName}
-              onChangeText={setFamilyName} placeholder="e.g. Sharma family" />
-          </>) : null}
-          <TextField required label="Who attended" value={attendees}
-            onChangeText={(v) => { edited.current.attendees = true; setAttendees(v); }} placeholder="Names of everyone who cooked" />
-          <TextField required label="Meal prepared" value={meal}
-            onChangeText={(v) => { edited.current.meal = true; setMeal(v); }} placeholder="e.g. Rajma, rice and salad" />
-          <TextField required label="Number of meals" value={meals}
-            onChangeText={(v) => { edited.current.meals = true; setMeals(v); }} keyboardType="numeric" />
-        </>) : null}
-      </>) : null}
+      ) : null}
       {((canSignUp && !canManage) || offer?.status === 'offered') && openRoles.length > 1 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {openRoles.map((role) => (
@@ -1792,7 +1760,12 @@ export function MenuSuppliesScreen(
   const { isOrganizer } = useAuth();
   const myFamily = useAsync(
     () => api.myFamily().catch(() => undefined), []);
-  const canEditMenu = Boolean(isOrganizer || (myFamily.data?.id
+  const menuClosed = Boolean(shift.data && (
+    String(shift.data.date) < localTodayISO()
+    || ['ready_for_post', 'completed', 'cancelled'].includes(
+      shift.data.lifecycle_stage ?? '')));
+  const canEditMenu = !menuClosed && Boolean(isOrganizer
+    || (myFamily.data?.id
     && shift.data?.cook_family?.id
     && String(myFamily.data.id) === String(shift.data.cook_family.id)));
   const [busy, setBusy] = useState(false);
@@ -1887,8 +1860,12 @@ export function MenuSuppliesScreen(
         <Notice message={`Current menu: ${shift.data.menu_names.join(', ')}`} tone="success" />
       ) : (
         <Text style={typography.small}>
-          No menu chosen yet. Pick items below, or write your own
-          (including a restaurant order), then save.
+          {menuClosed
+            ? 'Handled outside the app. This Signup has passed; '
+              + 'complete it from the Signup page instead of '
+              + 'choosing a menu.'
+            : 'No menu chosen yet. Pick items below, or write '
+              + 'your own (including a restaurant order), then save.'}
         </Text>
       )}
       {notice ? <Notice message={notice} tone="success" /> : null}

@@ -43,7 +43,8 @@ assert.ok(detail.includes("target === 'post'"), 'post subpage');
 
 // Every entry point lands exact, not a filtered list guess.
 const home = read('src/screens/HomeScreens.tsx');
-assert.ok(home.includes("section: 'photos'"), 'home pics exact');
+assert.ok(home.includes("'CompleteSignup'"),
+  'home waiting card opens Complete Signup sheet');
 assert.ok(home.includes("section: 'menu'"), 'home menu exact');
 assert.ok(!home.includes('Reply in Signups'), 'offers exact rows');
 const main = read('src/screens/MainScreens.tsx');

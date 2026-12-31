@@ -27,6 +27,16 @@ export interface OfferGroup {
   statuses: string[];
   /** How many raw offers folded into this row. */
   offerCount: number;
+  /** Lifecycle + attribution from the nested shift (Dec 31 2026),
+   * so history rows can chip auto-completed/auto-cancelled and
+   * offer the server-decided primary action. */
+  lifecycleStage?: string;
+  lifecycleLabel?: string;
+  completionLabel?: string | null;
+  cancellationLabel?: string | null;
+  thankYouNoPics?: boolean;
+  consentedPhotoCount?: number;
+  nextAction?: 'complete_signup' | 'review_thank_you' | null;
 }
 
 export interface ServiceRecordGroup {
@@ -81,6 +91,16 @@ export function groupOffers(offers: Offer[]): OfferGroup[] {
     pushUnique(group.roles, offer.role);
     pushUnique(group.statuses, offer.status);
     if (!shift) continue;
+    // First shift wins: grouped rows share the primary lifecycle.
+    if (group.lifecycleStage === undefined) {
+      group.lifecycleStage = shift.lifecycle_stage;
+      group.lifecycleLabel = shift.lifecycle_label;
+      group.completionLabel = shift.completion_label ?? null;
+      group.cancellationLabel = shift.cancellation_label ?? null;
+      group.thankYouNoPics = shift.thank_you_no_pics;
+      group.consentedPhotoCount = shift.consented_photo_count;
+      group.nextAction = shift.next_action ?? null;
+    }
 
     // First shelter of the grouped Signup, then its linked
     // shelters, then any
@@ -127,6 +147,13 @@ export function groupOffers(offers: Offer[]): OfferGroup[] {
       roles: group.roles,
       statuses: group.statuses,
       offerCount: group.offerCount,
+      lifecycleStage: group.lifecycleStage,
+      lifecycleLabel: group.lifecycleLabel,
+      completionLabel: group.completionLabel,
+      cancellationLabel: group.cancellationLabel,
+      thankYouNoPics: group.thankYouNoPics,
+      consentedPhotoCount: group.consentedPhotoCount,
+      nextAction: group.nextAction,
     };
   });
 }
@@ -167,6 +194,13 @@ export interface HistoryRow {
   /** Credited meals, shown once. Undefined when no credit yet. */
   mealsCredited?: number;
   recordCount: number;
+  lifecycleStage?: string;
+  lifecycleLabel?: string;
+  completionLabel?: string | null;
+  cancellationLabel?: string | null;
+  thankYouNoPics?: boolean;
+  consentedPhotoCount?: number;
+  nextAction?: 'complete_signup' | 'review_thank_you' | null;
 }
 
 export const serviceKindLabel = (kind?: string): string => ({
@@ -210,6 +244,15 @@ export function mergePastHistory(
           row.shelterNames.includes(name))));
     if (match) {
       if (!match.shiftId) match.shiftId = offer.shiftId;
+      if (match.lifecycleStage === undefined) {
+        match.lifecycleStage = offer.lifecycleStage;
+        match.lifecycleLabel = offer.lifecycleLabel;
+        match.completionLabel = offer.completionLabel;
+        match.cancellationLabel = offer.cancellationLabel;
+        match.thankYouNoPics = offer.thankYouNoPics;
+        match.consentedPhotoCount = offer.consentedPhotoCount;
+        match.nextAction = offer.nextAction;
+      }
       for (const name of offer.shelterNames) {
         if (!match.shelterNames.includes(name)) {
           match.shelterNames.push(name);
@@ -227,6 +270,13 @@ export function mergePastHistory(
           + s.slice(1).replace(/_/g, ' ')).join(' · ')
         : 'Past Signup',
       recordCount: 0,
+      lifecycleStage: offer.lifecycleStage,
+      lifecycleLabel: offer.lifecycleLabel,
+      completionLabel: offer.completionLabel,
+      cancellationLabel: offer.cancellationLabel,
+      thankYouNoPics: offer.thankYouNoPics,
+      consentedPhotoCount: offer.consentedPhotoCount,
+      nextAction: offer.nextAction,
     });
   }
   rows.sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
@@ -240,3 +290,41 @@ export const HOW_SERVICE_IS_COUNTED =
   + 'a Signup card is what the shelter asked for, not your credit. '
   + 'Your thank-you level counts Signups served in the last '
   + '12 months.';
+
+export interface HistoryChipInput {
+  lifecycleStage?: string;
+  lifecycleLabel?: string;
+  completionLabel?: string | null;
+  cancellationLabel?: string | null;
+  thankYouNoPics?: boolean;
+  nextAction?: 'complete_signup' | 'review_thank_you' | null;
+}
+
+/**
+ * Status chips for a history row (Dec 31 2026). Auto/host
+ * attribution comes from the server labels; when the server
+ * withholds them (another family's public history) the plain
+ * lifecycle label is all that shows.
+ */
+export function historyChips(row: HistoryChipInput): string[] {
+  const chips: string[] = [];
+  if (row.lifecycleStage === 'cancelled') {
+    chips.push(row.cancellationLabel
+      ?? row.lifecycleLabel ?? 'Cancelled');
+    return chips;
+  }
+  if (row.lifecycleStage === 'ready_for_post') {
+    chips.push(row.nextAction === 'review_thank_you'
+      ? 'Ready for post'
+      : 'Ready for post — organizer will post the thank-you');
+    if (row.completionLabel) chips.push(row.completionLabel);
+    if (row.thankYouNoPics) chips.push('No pics — text thank-you');
+    return chips;
+  }
+  if (row.lifecycleStage === 'completed') {
+    chips.push(row.completionLabel ?? 'Completed');
+    return chips;
+  }
+  if (row.lifecycleLabel) chips.push(row.lifecycleLabel);
+  return chips;
+}

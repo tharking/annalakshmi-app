@@ -275,7 +275,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
         return (
         <Card key={w.shift_id}>
           <Text style={typography.heading}>
-            {shared ? 'Confirm your details' : 'Your pics are needed'}
+            {shared ? 'Complete your Signup' : 'Your pics are needed'}
           </Text>
           <Text style={typography.body}>
             {formatDate(w.date)}
@@ -286,27 +286,12 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             name={w.shelter_name} />
           <Text style={typography.small}>
             {shared
-              ? 'Confirm who attended and the meal so we can make your thank-you post.'
-              : 'Add 2 to 4 pics, then confirm who attended and the meal so we can make your thank-you post.'}
+              ? 'Review delivery, pics and volunteers in one place to complete this Signup.'
+              : 'Add pics and review delivery and volunteers in one place to complete this Signup.'}
           </Text>
-          {shared ? (
-            <Button title="Confirm details"
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: w.shift_id, section: 'photos' })} />
-          ) : (
-            <Button title="Upload pics"
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: w.shift_id, section: 'photos' })} />
-          )}
-          {shared ? (
-            <TextLink title="Add more pics"
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: w.shift_id, section: 'photos' })} />
-          ) : (
-            <TextLink title="Confirm details"
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: w.shift_id, section: 'photos' })} />
-          )}
+          <Button title="Complete Signup"
+            onPress={() => navigation.navigate('CompleteSignup',
+              { shiftId: w.shift_id })} />
         </Card>
         );
       })}

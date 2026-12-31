@@ -109,6 +109,13 @@ class ShiftSerializer(serializers.ModelSerializer):
     open_role_intent = serializers.SerializerMethodField()
     addable_shelters = serializers.SerializerMethodField()
     viewer_cancelled_invite = serializers.SerializerMethodField()
+    completion_source = serializers.SerializerMethodField()
+    completion_at = serializers.SerializerMethodField()
+    completion_label = serializers.SerializerMethodField()
+    cancellation_source = serializers.SerializerMethodField()
+    cancellation_label = serializers.SerializerMethodField()
+    thank_you_no_pics = serializers.SerializerMethodField()
+    next_action = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -133,6 +140,10 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "cancelled_at", "cancel_reason_label",
                   "past_unfilled", "open_role_intent",
                   "addable_shelters", "viewer_cancelled_invite",
+                  "completion_source", "completion_at",
+                  "completion_label", "cancellation_source",
+                  "cancellation_label", "thank_you_no_pics",
+                  "next_action",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -150,6 +161,9 @@ class ShiftSerializer(serializers.ModelSerializer):
         return data
 
     def _request_user(self):
+        # History payloads pass the viewer directly (no request).
+        if self.context.get("user") is not None:
+            return self.context["user"]
         request = self.context.get("request")
         return getattr(request, "user", None)
 
@@ -438,6 +452,62 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_posted_at(self, obj):
         return self._primary(obj).posted_at
+
+    def get_completion_source(self, obj) -> str:
+        return self._primary(obj).completion_source
+
+    def get_completion_at(self, obj):
+        return self._primary(obj).completion_at
+
+    def get_completion_label(self, obj) -> str | None:
+        return obj.completion_label
+
+    def get_cancellation_source(self, obj) -> str:
+        return self._primary(obj).cancellation_source
+
+    def get_cancellation_label(self, obj) -> str | None:
+        return obj.cancellation_label
+
+    def get_thank_you_no_pics(self, obj) -> bool:
+        primary = self._primary(obj)
+        return (primary.lifecycle_stage == "ready_for_post"
+                and not primary.photos.filter(
+                    consent_confirmed=True).exists())
+
+    def get_next_action(self, obj) -> str | None:
+        """History-row primary action for this viewer, or None.
+        No viewer in context = no action (never guess)."""
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return None
+        primary = self._primary(obj)
+        if primary.lifecycle_stage not in (
+                "waiting_for_pics", "confirmed", "ready_for_post"):
+            return None
+        from .services import history_next_action, slot_family
+
+        fam_cache = getattr(self, "_viewer_family_cache", None)
+        if fam_cache is None:
+            fam_cache = self._viewer_family_cache = {}
+        if user.pk not in fam_cache:
+            fam_cache[user.pk] = get_user_family(user)
+        fam = fam_cache[user.pk]
+        cook = slot_family(primary, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        org_cache = getattr(self, "_organizer_cache", None)
+        if org_cache is None:
+            org_cache = self._organizer_cache = {}
+        program_id = primary.shelter.program_id
+        if program_id not in org_cache:
+            from apps.programs.permissions import (
+                can_coordinate_program,
+            )
+
+            org_cache[program_id] = can_coordinate_program(
+                user, primary.shelter.program)
+        return history_next_action(
+            primary, is_host=is_host,
+            is_organizer=org_cache[program_id])
 
     def get_photo_count(self, obj) -> int:
         return self._primary(obj).photos.count()

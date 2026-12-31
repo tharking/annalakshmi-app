@@ -255,7 +255,7 @@ not a user-facing entity.
 | --- | --- | --- | --- |
 | GET | `/delivery-runs/mine` | user | My family's upcoming/past runs |
 | GET | `/delivery-runs/{id}` | assigned/coordinator | Run detail incl. shelter delivery instructions |
-| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled", "meals_delivered"?: int}`. `delivered` is refused before the Signup date (`delivery_before_date`); `meals_delivered` must be a positive whole number at most twice the planned total (grouped shelters summed), unless an organizer/coordinator confirms a larger delivery (`invalid_meals_delivered` / `meals_over_limit`) |
+| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled", "meals_delivered"?: int}`. `delivered` is refused before the Signup date (`delivery_before_date`); `meals_delivered` must be a positive whole number at most twice the planned total (grouped shelters summed), unless an organizer/coordinator confirms a larger delivery (`invalid_meals_delivered` / `meals_over_limit`). On a Signup that is already ready for post or completed, `delivered` keeps that stage |
 
 ### Photos
 
@@ -560,7 +560,7 @@ that collide with another login/volunteer family are `409`.
 | Call | Who | Notes |
 | --- | --- | --- |
 | `GET /me/shelter-mappings/?program=<slug>` | signed in | Caller's family shelter join/mapping state across every actively-joined program: one row per mapping (`shelter_id/name/slug/city/area`, `program_id/slug/name`, `joined`/`is_active`, `eligible`, `source` (`preferred`/`is_main_shelter` deprecated, always false); left shelters included with `joined:false`). No family (supervisor/coordinator-only) → `[]`. Optional `?program=` filter |
-| `GET /me/history/?program=<slug>` | signed in | Own past/future shifts, offers, service records, award standing + counts, grouped per program (all programs the family belongs to; empty for supervisor/coordinator-only users) |
+| `GET /me/history/?program=<slug>` | signed in | Own past/future shifts, offers, service records, award standing + counts, grouped per program (all programs the family belongs to; empty for supervisor/coordinator-only users). History rows (here, family/shelter detail, organizer volunteer history) carry server-decided `next_action` (`complete_signup` host/organizer waiting, `review_thank_you` organizer Ready, else null) plus `completion_label`/`cancellation_label`/`thank_you_no_pics`/`consented_photo_count`; attribution labels are withheld on another family's public history and non-team shelter past service |
 | `POST /me/phone-change/request/` `{new_phone, program_slug?}` | signed in | WhatsApp OTP to the **new** number (console in dev; `dev_code` only when DEBUG). Program resolution: explicit slug, else first volunteer membership, else supervised program, else env/default account. Rate-limited (per number + per account), expiry/attempts as login OTP |
 | `POST /me/phone-change/verify/` `{code, program_slug?}` | signed in | Switches login + linked/primary member phone atomically; keeps family/memberships/assignments/history; revokes outstanding action links; audit log + WhatsApp notice to both numbers; old number no longer signs in to the account. Returns `old_phone`, `phone`, `revoked_action_links`, `user` |
 | `GET /programs/<slug>/claim-conflicts/?status=open\|all` | supervisor/admin | OTP signups that could not safely claim a record in this program (see below) |

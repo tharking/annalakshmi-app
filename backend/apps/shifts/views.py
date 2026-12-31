@@ -947,6 +947,48 @@ class SignupHostSubmitView(APIView):
             shift, context={"request": request}).data)
 
 
+
+class SignupCompleteView(APIView):
+    """POST shifts/<id>/complete/ — one-action completion
+    (Kamal, Dec 30 2026). Host family adult or organizer OKs
+    delivery + pics + volunteers in one sheet; defaults close
+    menu/supplies/invites; Signup -> Ready for post.
+    Body: {absent_member_ids?: [], family_name?: str}.
+    Consented pics required on this human path."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program")
+            .prefetch_related("offers__family", "photos",
+                              "menu_items"),
+            pk=shift_id)
+        shift = services.primary_of(shift)
+        fam = get_user_family(request.user)
+        cook = services.slot_family(shift, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        is_organizer = can_coordinate_program(
+            request.user, shift.shelter.program)
+        if not is_host and not is_organizer:
+            return Response(
+                {"detail": "Only the host family or an organizer "
+                           "can complete this Signup."}, status=403)
+        try:
+            if str(request.data.get("family_name") or "").strip():
+                services._apply_family_name(
+                    shift, request.data.get("family_name"))
+            shift = services.complete_signup(
+                shift, actor=request.user,
+                source="host" if is_host else "organizer",
+                absent_member_ids=request.data.get(
+                    "absent_member_ids") or [])
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response(ShiftSerializer(
+            shift, context={"request": request}).data)
+
+
 class SignupPostView(APIView):
     """Thank-you post editor. Organizer only (program coordinator/
     supervisor/admin); grouped Signups resolve to the primary.
@@ -1043,6 +1085,14 @@ class SignupPostView(APIView):
         shift, err = self._shift(request, shift_id)
         if err:
             return err
+        if request.data.get("action") == "undo_auto_completion":
+            try:
+                services.undo_auto_completion(
+                    shift, actor=request.user)
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=400)
+            return Response(ShiftSerializer(
+                shift, context={"request": request}).data)
         if request.data.get("action") == "mark_ready_without_pics":
             try:
                 services.mark_ready_without_pics(
@@ -1541,8 +1591,32 @@ class ShiftLinkView(APIView):
 
 
 class PhotoDetailView(APIView):
-    """DELETE photos/{id}/ — uploader, host family, or organizer."""
+    """DELETE photos/{id}/ — uploader, host family, or organizer.
+    PATCH {consent_confirmed} — same people confirm/withdraw
+    consent inline in the Complete Signup sheet."""
     permission_classes = [IsAuthenticated]
+
+    def patch(self, request, photo_id):
+        from .models import Photo
+        photo = get_object_or_404(
+            Photo.objects.select_related(
+                "shift__shelter__program", "party__program",
+                "party__host_family"), pk=photo_id)
+        allowed = PhotoSerializer(
+            photo, context={"request": request}).data["can_delete"]
+        if not allowed:
+            return Response(
+                {"detail": "Only the person who uploaded this pic, "
+                           "the host family, or an organizer can "
+                           "change its consent."}, status=403)
+        if "consent_confirmed" not in request.data:
+            return Response(
+                {"detail": "Send consent_confirmed."}, status=400)
+        photo.consent_confirmed = bool(
+            request.data.get("consent_confirmed"))
+        photo.save(update_fields=["consent_confirmed", "updated_at"])
+        return Response(PhotoSerializer(
+            photo, context={"request": request}).data)
 
     def delete(self, request, photo_id):
         from .models import Photo

@@ -103,6 +103,21 @@ class Shift(TimeStampedUUIDModel):
     cancel_reason = models.CharField(
         max_length=30, choices=CancelReason.choices, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
+    # Who closed this Signup (Kamal, Dec 30 2026): completion to
+    # Ready for post by host / organizer / app (day-8 auto-complete),
+    # and cancellation by app / organizer / host. Blank = legacy row
+    # closed before sources were stored; never guess a human.
+    completion_source = models.CharField(
+        max_length=20, blank=True,
+        choices=[("host", "Completed by host"),
+                 ("organizer", "Completed by organizer"),
+                 ("app", "Auto-completed by app")])
+    completion_at = models.DateTimeField(null=True, blank=True)
+    cancellation_source = models.CharField(
+        max_length=20, blank=True,
+        choices=[("app", "Auto-cancelled by app"),
+                 ("organizer", "Cancelled by organizer"),
+                 ("host", "Host withdrew")])
     # Host confirmation after the Signup (pics/details -> Ready).
     host_attendees = models.TextField(blank=True)
     host_meal = models.CharField(max_length=255, blank=True)
@@ -266,6 +281,42 @@ class Shift(TimeStampedUUIDModel):
                    if photo.consent_confirmed)
 
     @property
+    def completion_label(self):
+        """Who completed this Signup to Ready for post, with date
+        for the app path so it never reads as a human action."""
+        primary = self.primary_sunday
+        source = primary.completion_source
+        if not source:
+            return None
+        if source == "app":
+            when = primary.completion_at
+            return ("◷ Auto-completed by app"
+                    + (f" · {when:%b} {when.day}" if when else ""))
+        return ("Completed by host" if source == "host"
+                else "Completed by organizer")
+
+    @property
+    def cancellation_label(self):
+        primary = self.primary_sunday
+        if primary.status != self.Status.CANCELLED:
+            return None
+        source = primary.cancellation_source or (
+            "app" if primary.cancel_reason else "")
+        if source == "app":
+            when = primary.cancelled_at
+            reason = ("No family signed up"
+                      if primary.cancel_reason == "no_host_found"
+                      else "No host/delivery found")
+            return ("⊘ Auto-cancelled by app"
+                    + (f" · {when:%b} {when.day}" if when else "")
+                    + f" · {reason}")
+        if source == "organizer":
+            return "Cancelled by organizer"
+        if source == "host":
+            return "Host withdrew"
+        return "Cancelled"
+
+    @property
     def lifecycle_label(self):
         # #77: the waiting stage covers pics AND host details, so
         # name what is actually missing instead of blaming pics
@@ -374,6 +425,10 @@ class SupplyClaim(TimeStampedUUIDModel):
         CLAIMED = "claimed", "Claimed"
         BROUGHT = "brought", "Brought"
         RELEASED = "released", "Released"
+        # Signup completed with the claim still open: closed as
+        # host provided, claimant neither blamed nor credited.
+        CLOSED_HOST_PROVIDED = "closed_host_provided", \
+            "Closed — host provided"
 
     shift = models.ForeignKey(Shift, on_delete=models.CASCADE,
                               related_name="supply_claims")

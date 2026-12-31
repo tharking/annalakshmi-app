@@ -79,10 +79,42 @@ def _family_ref(family):
     }
 
 
-def _signup_row(offer):
+def _row_action_fields(shift, *, is_host, is_organizer,
+                       show_attribution):
+    """History-row chip/action fields (Kamal, Dec 31 2026).
+
+    Attribution (auto/host/organizer labels) only for own family,
+    organizers and the Signup team; another family's public
+    history and shelter past service get the plain lifecycle chip
+    so a host is not publicly labelled as not having confirmed.
+    next_action is server-decided with endpoint permissions.
+    """
+    from apps.shifts.services import history_next_action
+
+    stage = shift.lifecycle_stage
+    consented = shift.consented_photo_count
+    return {
+        "completion_label": (shift.completion_label
+                             if show_attribution else None),
+        "cancellation_label": (shift.cancellation_label
+                               if show_attribution else None),
+        "cancel_reason": shift.cancel_reason or "",
+        "cancel_reason_label": (
+            shift.CancelReason(shift.cancel_reason).label
+            if shift.cancel_reason else ""),
+        "thank_you_no_pics": bool(
+            stage == "ready_for_post" and not consented),
+        "consented_photo_count": consented,
+        "next_action": history_next_action(
+            shift, is_host=is_host, is_organizer=is_organizer),
+    }
+
+
+def _signup_row(offer, *, viewer="volunteer"):
     shift = offer.shift
     primary_id = shift.primary_shift_id or shift.id
-    return {
+    privileged = viewer in ("self", "organizer")
+    row = {
         "offer_id": str(offer.id),
         "shift_id": str(primary_id),
         "date": shift.date.isoformat(),
@@ -96,6 +128,13 @@ def _signup_row(offer):
         "lifecycle_stage": shift.lifecycle_stage,
         "lifecycle_label": shift.lifecycle_label,
     }
+    row.update(_row_action_fields(
+        shift,
+        is_host=bool(viewer == "self"
+                     and offer.role in ("cook", "cook_delivery")),
+        is_organizer=viewer == "organizer",
+        show_attribution=privileged))
+    return row
 
 
 def _consented_photos(shift_ids, limit=24):
@@ -288,7 +327,12 @@ class FamilyDetailView(APIView):
             offers = list(
                 ShiftOffer.objects.filter(
                     family=family, shift__shelter__program=program)
-                .select_related("shift", "shift__shelter")
+                .select_related("shift", "shift__shelter",
+                                "shift__primary_shift")
+                .prefetch_related("shift__photos",
+                                  "shift__primary_shift__photos",
+                                  "shift__offers",
+                                  "shift__primary_shift__offers")
                 .order_by("-shift__date", "-offered_at"))
         accepted = [o for o in offers
                     if o.status in ("accepted", "completed")]
@@ -342,8 +386,10 @@ class FamilyDetailView(APIView):
             "members": member_rows,
             "shelters": mappings,
             "history": {
-                "upcoming": [_signup_row(o) for o in upcoming],
-                "past": [_signup_row(o) for o in past],
+                "upcoming": [_signup_row(o, viewer=viewer)
+                             for o in upcoming],
+                "past": [_signup_row(o, viewer=viewer)
+                         for o in past],
                 "service_records": record_rows,
                 "photos": _consented_photos(photo_shift_ids),
                 "totals": {
@@ -389,7 +435,7 @@ class FamilyDetailView(APIView):
             for offer in offers:
                 if offer.status == "accepted":
                     continue
-                row = _signup_row(offer)
+                row = _signup_row(offer, viewer=viewer)
                 row.update({
                     "source": offer.source,
                     "reminders_sent": offer.reminders_sent,
@@ -476,7 +522,9 @@ class ShelterDetailView(APIView):
         shifts = list(
             Shift.objects.filter(shelter=shelter)
             .select_related("shelter")
-            .prefetch_related("offers__family", "linked_shifts__shelter")
+            .prefetch_related("offers__family", "linked_shifts__shelter",
+                              "photos", "primary_shift__photos",
+                              "primary_shift__offers")
             .order_by("date"))
         # Grouped Signups where this shelter is linked: the Signup
         # lives on the primary, but it is still this shelter's
@@ -484,7 +532,9 @@ class ShelterDetailView(APIView):
         linked = list(
             Shift.objects.filter(linked_shifts__shelter=shelter)
             .select_related("shelter")
-            .prefetch_related("offers__family", "linked_shifts__shelter")
+            .prefetch_related("offers__family", "linked_shifts__shelter",
+                              "photos", "primary_shift__photos",
+                              "primary_shift__offers")
             .distinct().order_by("date"))
         all_shifts = {s.id: s for s in shifts + linked}
         upcoming_shifts = [s for s in all_shifts.values()
@@ -515,7 +565,7 @@ class ShelterDetailView(APIView):
                     needs.append("host")
                 if not delivery:
                     needs.append("delivery")
-            return {
+            row = {
                 "shift_id": str(primary_id),
                 "date": shift.date.isoformat(),
                 "start_time": (shift.start_time.isoformat()
@@ -531,10 +581,17 @@ class ShelterDetailView(APIView):
                 "contributor_count": contributors,
                 "needs": needs,
                 "cancel_reason": shift.cancel_reason or "",
-                "cancel_reason_label": (
-                    Shift.CancelReason(shift.cancel_reason).label
-                    if shift.cancel_reason else ""),
             }
+            is_host = bool(own_family and host
+                           and own_family.id == host.id)
+            on_team = bool(own_family) and any(
+                offer.family_id == own_family.id
+                and offer.status in ("accepted", "completed")
+                for offer in shift.offers.all())
+            row.update(_row_action_fields(
+                shift, is_host=is_host, is_organizer=is_organizer,
+                show_attribution=bool(is_organizer or on_team)))
+            return row
 
         upcoming_rows = [signup_row(s) for s in upcoming_shifts]
         past_rows = [signup_row(s) for s in past_shifts]
