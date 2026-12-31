@@ -31,6 +31,8 @@ class Command(BaseCommand):
             for reason, count in sorted(report["skipped"].items()))
         self.stdout.write(
             f"Auto-scheduling{' (dry run)' if report['dry_run'] else ''}: "
+            f"auto_completed={report.get('auto_completed', 0)} "
+            f"auto_cancelled={report.get('auto_cancelled', 0)} "
             f"expired={report['expired']} scanned={report['scanned']} "
             f"offered={report['offered']}"
             + (f" skipped: {skipped}" if skipped else ""))

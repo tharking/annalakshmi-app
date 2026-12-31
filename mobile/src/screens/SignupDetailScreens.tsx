@@ -81,7 +81,9 @@ function Header({ s, canManage = false }: { s: Shift; canManage?: boolean }) {
           subtitle={`${g.meals_needed} meals`} />
       )) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label={canManage && s.past_unfilled
+        <Chip label={s.cancellation_label
+          ?? s.completion_label
+          ?? (canManage && s.past_unfilled
           ? s.past_unfilled.label
           : s.lifecycle_stage === 'cancelled' && s.cancel_reason_label
             ? `Cancelled · ${s.cancel_reason_label}`
@@ -93,7 +95,9 @@ function Header({ s, canManage = false }: { s: Shift; canManage?: boolean }) {
               ? `Past · no ${!s.cook_family && !s.delivery_family
                 ? 'host/delivery' : !s.cook_family ? 'host'
                 : 'delivery'} found`
-              : stageLabel(s)} />
+              : stageLabel(s))} />
+        {s.thank_you_no_pics
+          ? <Chip label="No pics — text thank-you" /> : null}
         {s.is_team_member ? <Chip label="Your family is on this Signup" /> : null}
       </View>
       <RoleTiles
@@ -274,6 +278,11 @@ export function SignupDetailScreen({ route }: {
     && (isHost || canManage) && !s.menu_names?.length
     && s.menu_mode !== 'outside_app') {
     next = { title: 'Choose the menu', section: 'menu' };
+  } else if ((stage === 'waiting_for_pics'
+      || stage === 'confirmed')
+      && s.cook_family && (isHost || canManage)
+      && String(s.date) <= localTodayISO()) {
+    next = { title: 'Complete Signup', section: 'photos' };
   } else if (stage === 'waiting_for_pics') {
     next = { title: 'Add pics / confirm details', section: 'photos' };
   } else if (stage === 'ready_for_post' && canManage) {
@@ -287,6 +296,12 @@ export function SignupDetailScreen({ route }: {
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
       <Header s={s} canManage={canManage} />
+      {s.completion_source === 'app' ? (
+        <Notice message={`Auto-completed by the app because 8 days passed. The host did not confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />
+      ) : null}
+      {s.cancellation_source === 'app' ? (
+        <Notice message="Auto-cancelled by the app. No family signed up, so this Signup did not happen." />
+      ) : null}
       {s.viewer_cancelled_invite ? (
         <Notice tone="error" message={s.viewer_cancelled_invite.message} />
       ) : null}
@@ -346,7 +361,10 @@ export function SignupDetailScreen({ route }: {
       {shareNote ? <Notice message={shareNote} /> : null}
       {next && !s.viewer_cancelled_invite ? (
         <Button title={next.title}
-          onPress={() => openSection(next!.section, s)} />
+          onPress={() => next!.title === 'Complete Signup'
+            ? navigation.navigate('CompleteSignup',
+              { shiftId: s.primary_shift_id ?? s.id })
+            : openSection(next!.section, s)} />
       ) : null}
       {canManage && s.past_unfilled ? (
         <Card>
@@ -354,7 +372,11 @@ export function SignupDetailScreen({ route }: {
             {s.past_unfilled.label}
           </Text>
           <Text style={typography.small}>
-            {s.past_unfilled.recorded_service
+            {s.cook_family
+              ? 'A host signed up, so the app auto-completes '
+                + 'this after 8 days. Complete it now to review '
+                + 'pics and volunteers.'
+              : s.past_unfilled.recorded_service
               ? 'Service is recorded, so this will not auto-cancel. '
                 + 'Please review and finish recording it.'
               : 'Record the service or assign the family who '

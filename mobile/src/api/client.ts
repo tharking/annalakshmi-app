@@ -764,6 +764,18 @@ export const api = {
     Promise<ThankYouPost> => normalizeThankYouPost(
       await request<unknown>(`shifts/${id}/post/`,
         { method: 'PATCH', body }), id),
+  completeSignup: (id: Id, body: {
+    absent_member_ids?: string[]; family_name?: string;
+  }) => request<Shift>(`shifts/${id}/complete/`,
+    { method: 'POST', body }),
+  undoAutoCompletion: (id: Id) =>
+    request<Shift>(`shifts/${id}/post/`, {
+      method: 'POST', body: { action: 'undo_auto_completion' },
+    }),
+  setPhotoConsent: (id: Id, consent: boolean) =>
+    request<Photo>(`photos/${id}/`, {
+      method: 'PATCH', body: { consent_confirmed: consent },
+    }),
   markReadyWithoutPics: (id: Id, reason: string, familyName?: string) =>
     request<Shift>(`shifts/${id}/post/`, {
       method: 'POST',

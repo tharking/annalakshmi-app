@@ -118,7 +118,7 @@ class AutoCancelInviteHistoryTests(AnnalakshmiAPITestCase):
         self.assertEqual(rows[-1]["kind"], "auto_cancel")
         self.assertEqual(rows[-1]["cancel_reason"], "no_host_found")
 
-    def test_auto_cancel_no_delivery_grouped(self):
+    def test_host_only_grouped_auto_completes_not_cancels(self):
         near = Shelter.objects.create(
             name="Grace Near Shelter", program=self.program,
             city="Fictional", latitude=47.01, longitude=-122.0,
@@ -135,14 +135,18 @@ class AutoCancelInviteHistoryTests(AnnalakshmiAPITestCase):
         Shift.objects.filter(pk__in=[future.pk, linked.pk]).update(
             date=self.today - timedelta(days=8))
         result = auto_cancel_past_unfilled(today=self.today)
-        self.assertEqual(result["cancelled"], [str(future.id)])
+        self.assertEqual(result["cancelled"], [])
+        from apps.shifts.services import auto_complete_past_signups
+        done = auto_complete_past_signups(today=self.today)
+        self.assertEqual(done["completed"], [str(future.id)])
         for row in Shift.objects.filter(
                 pk__in=[future.pk, linked.pk]):
-            self.assertEqual(row.status, Shift.Status.CANCELLED)
-            self.assertEqual(row.cancel_reason, "no_delivery_found")
+            self.assertEqual(row.status, Shift.Status.READY_FOR_POST)
+            self.assertEqual(row.completion_source, "app")
         run = DeliveryRun.objects.filter(shift=future).first()
-        if run is not None:
-            self.assertEqual(run.status, DeliveryRun.Status.CANCELLED)
+        self.assertIsNotNone(run)
+        self.assertEqual(run.status, DeliveryRun.Status.DELIVERED)
+        self.assertEqual(run.family, self.host)
 
     def test_recorded_service_never_auto_cancels(self):
         cases = []
@@ -171,9 +175,7 @@ class AutoCancelInviteHistoryTests(AnnalakshmiAPITestCase):
         cases.append(ready)
         result = auto_cancel_past_unfilled(today=self.today)
         self.assertEqual(result["cancelled"], [])
-        self.assertEqual(
-            set(result["flagged"]),
-            {str(c.id) for c in cases if c.id != ready.id})
+        self.assertEqual(set(result["flagged"]), {str(credit.id)})
         for case in cases:
             case.refresh_from_db()
             self.assertNotEqual(case.status, Shift.Status.CANCELLED)
