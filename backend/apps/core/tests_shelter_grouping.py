@@ -1287,3 +1287,74 @@ class CombinedUnassignTests(AnnalakshmiAPITestCase):
         self.assertEqual(
             DeliveryRun.objects.get(shift=self.harbor_shift).family,
             self.delivery)
+
+
+class RelinkShelterTests(ShelterGroupingBase, AnnalakshmiAPITestCase):
+    def test_addable_any_same_date_zero_roles_only_and_link_cancels_pending(self):
+        assign_family(self.shifts["Base Shelter"], self.host,
+                      "cook_delivery", notify=False, group_nearby=False)
+        base = Shift.objects.get(pk=self.shifts["Base Shelter"].pk)
+        far = Shift.objects.get(pk=self.shifts["Far Shelter"].pk)
+        near = Shift.objects.get(pk=self.shifts["Near Shelter"].pk)
+        # Pending invite does not hide Far; assigned Near is hidden.
+        ShiftOffer.objects.create(
+            shift=far, family=self.other, status=ShiftOffer.Status.OFFERED,
+            role=ShiftOffer.Role.COOK)
+        assign_family(near, self.other, "contributor", notify=False,
+                      group_nearby=False)
+        request = APIRequestFactory().get("/")
+        request.user = self.host_user
+        data = ShiftSerializer(base, context={"request": request}).data
+        self.assertEqual(
+            [r["shelter_name"] for r in data["addable_shelters"]],
+            ["Far Shelter"])
+        self.auth(self.host_user)
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/link/",
+            {"candidate_shift_id": str(far.id)}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["new_total_meals"], 90)
+        self.assertEqual(resp.data["cancelled_invites"], 1)
+        far.refresh_from_db()
+        self.assertEqual(far.primary_shift_id, base.id)
+        cancelled = far.offers.get(family=self.other)
+        self.assertEqual(cancelled.status, ShiftOffer.Status.CANCELLED)
+        self.assertEqual(cancelled.decline_reason, "shelter_relinked")
+        self.assertFalse(cancelled.terminal_reason)
+        # Cancelled invitee sees cancelled panel data, no live invite.
+        request.user = self.other_user
+        data = ShiftSerializer(far, context={"request": request}).data
+        self.assertEqual(data["viewer_cancelled_invite"]["status"],
+                         "cancelled")
+        self.assertIn("Signup cancelled",
+                      data["viewer_cancelled_invite"]["message"])
+        # Race / assigned candidate refused.
+        resp = self.client.post(
+            f"/api/v1/shifts/{base.id}/link/",
+            {"candidate_shift_id": str(near.id)}, format="json")
+        self.assertEqual(resp.status_code, 409, resp.data)
+
+    def test_unlink_starts_auto_invites(self):
+        assign_family(self.shifts["Base Shelter"], self.host,
+                      "cook_delivery", notify=False)
+        near = Shift.objects.get(pk=self.shifts["Near Shelter"].pk)
+        # Auto-ON mapped family.
+        from apps.communications.models import WhatsAppOptIn
+        from apps.shelters.models import ShelterVolunteer
+        ShelterVolunteer.objects.create(
+            shelter=self.near, family=self.other)
+        WhatsAppOptIn.objects.create(
+            program=self.program, family=self.other,
+            status=WhatsAppOptIn.Status.CONFIRMED,
+            basis="Confirmed on WhatsApp", source="inbound_yes",
+            auto_scheduling_enabled=True)
+        self.auth(self.host_user)
+        resp = self.client.post(
+            f"/api/v1/shifts/{near.id}/unlink/", {}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertGreaterEqual(resp.data["auto_invites_started"], 1)
+        self.assertTrue(near.offers.filter(
+            family=self.other, status=ShiftOffer.Status.OFFERED,
+            source=ShiftOffer.Source.AUTO).exists())
+        self.assertFalse(near.offers.filter(
+            family=self.host, status=ShiftOffer.Status.OFFERED).exists())

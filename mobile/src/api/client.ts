@@ -22,7 +22,7 @@ import type {
   AppNotification, AppNotificationsResponse,
   AutoSchedulingInfo, OfferedSignup, SignupExceptionKind, SignupExceptionResult,
   SimulationLink, SimulationLinkCreate,
-  SupervisorFamily, SupervisorFamilyMember, UnlinkShiftResult, User, VolunteerHistory,
+  SupervisorFamily, SupervisorFamilyMember, LinkShiftResult, UnlinkShiftResult, User, VolunteerHistory,
   WhatsAppOptIn,
   WhatsAppSendBatch,
   ShiftInvitesPayload,
@@ -790,6 +790,9 @@ export const api = {
   unlinkLinkedShift: (linkedShiftId: Id) =>
     request<UnlinkShiftResult>(`shifts/${linkedShiftId}/unlink/`,
       { method: 'POST', body: {} }),
+  linkShift: (shiftId: Id, candidateShiftId: Id) =>
+    request<LinkShiftResult>(`shifts/${shiftId}/link/`,
+      { method: 'POST', body: { candidate_shift_id: candidateShiftId } }),
   /** Instant confirm: first family in gets the open role. */
   applyForShift: (id: Id, role: ShiftRole, message?: string, counts?: SignupEstimates) => {
     trackEvent('signup_started', { role });

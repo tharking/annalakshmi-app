@@ -1483,6 +1483,51 @@ class ShiftUnlinkView(APIView):
 
 
 
+class ShiftLinkView(APIView):
+    """POST shifts/<id>/link/ {candidate_shift_id} host/organizer
+    adds any same-date unassigned shelter with zero roles."""
+    serializer_class = ShiftSerializer
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = get_object_or_404(
+            Shift.objects.select_related("shelter__program"),
+            pk=shift_id)
+        if not can_access_program(request.user, shift.shelter.program):
+            return Response({"detail": "Shift not found."}, status=404)
+        primary = services.primary_of(shift)
+        fam = get_user_family(request.user)
+        cook = services.slot_family(primary, "cook")
+        is_host = bool(fam and cook and fam.id == cook.id)
+        is_organizer = can_coordinate_shelter(
+            request.user, primary.shelter)
+        if not is_host and not is_organizer:
+            return Response(
+                {"detail": "Only the host family or an organizer can "
+                           "add a shelter to this Signup."},
+                status=403)
+        candidate_id = request.data.get("candidate_shift_id")
+        if not candidate_id:
+            return Response(
+                {"detail": "candidate_shift_id is required."},
+                status=400)
+        try:
+            summary = services.link_shift(
+                primary, candidate_id, actor=request.user)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=409)
+        primary.refresh_from_db()
+        return Response({
+            **summary,
+            "detail": (
+                f"{summary['linked_shelter_name']} added. "
+                f"New total to cook is "
+                f"{summary['new_total_meals']} meals."),
+            "shift": ShiftSerializer(
+                primary, context={"request": request}).data,
+        })
+
+
 class PhotoDetailView(APIView):
     """DELETE photos/{id}/ — uploader, host family, or organizer."""
     permission_classes = [IsAuthenticated]

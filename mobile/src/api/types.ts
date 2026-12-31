@@ -828,6 +828,17 @@ export interface Shift {
   } | null;
   open_role_intent?: 'any' | 'host' | 'delivery' | null;
   delivery_details?: DeliveryDetails | null;
+  addable_shelters?: AddableShelter[];
+  viewer_cancelled_invite?: ViewerCancelledInvite | null;
+}
+export interface AddableShelter {
+  shift_id: string; shelter_id: string;
+  shelter_name: string; name: string;
+  meals_needed: number; pending_invites?: number;
+}
+export interface ViewerCancelledInvite {
+  offer_id: string; status: 'cancelled'; reason: string;
+  shelter_name: string; message: string;
 }
 export interface DeliveryDetails {
   pickup: { label: string; host_family?: string | null;
@@ -865,7 +876,14 @@ export interface UnlinkShiftResult {
   meals_removed: number; previous_total_meals: number;
   new_total_meals: number;
   remaining_linked_shift_ids: string[]; organizers_notified: number;
+  auto_invites_started?: number;
   detail?: string; shift: Shift; unlinked_shift: Shift;
+}
+export interface LinkShiftResult {
+  linked_shift_id: string; linked_shelter_name: string;
+  primary_shift_id: string; previous_total_meals: number;
+  new_total_meals: number; cancelled_invites: number;
+  organizers_notified: number; detail?: string; shift: Shift;
 }
 /** One item of GET shifts/queue/ (ready first, then waiting). */
 export interface ShiftQueueItem extends Shift {

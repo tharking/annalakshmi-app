@@ -121,7 +121,9 @@ assert.ok(read('src/screens/ShelterIssuesScreen.tsx')
 
 // Grouped Signup copy: first shelter, never main.
 const main = read('src/screens/MainScreens.tsx');
-assert.ok(main.includes('first shelter in this grouped Signup'));
+assert.ok(main.includes('Shelters on this Signup'));
+assert.ok(main.includes('addable_shelters'));
+assert.ok(main.includes('viewer_cancelled_invite'));
 assert.ok(!main.includes('now the main'));
 
 console.log('nearby-shelters: ok');
