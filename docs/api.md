@@ -255,7 +255,7 @@ not a user-facing entity.
 | --- | --- | --- | --- |
 | GET | `/delivery-runs/mine` | user | My family's upcoming/past runs |
 | GET | `/delivery-runs/{id}` | assigned/coordinator | Run detail incl. shelter delivery instructions |
-| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled", "meals_delivered"?: int}`. `delivered` is refused before the Signup date (`delivery_before_date`); `meals_delivered` must be a positive whole number at most twice the planned total (grouped shelters summed), unless an organizer/coordinator confirms a larger delivery (`invalid_meals_delivered` / `meals_over_limit`) |
+| PATCH | `/delivery-runs/{id}/status` | assigned | Body `{"status": "planned" \| "cooking" \| "en_route" \| "delivered" \| "confirmed" \| "cancelled", "meals_delivered"?: int}`. `delivered` is refused before the Signup date (`delivery_before_date`); `meals_delivered` must be a positive whole number at most twice the planned total (grouped shelters summed), unless an organizer/coordinator confirms a larger delivery (`invalid_meals_delivered` / `meals_over_limit`). On a Signup that is already ready for post or completed, `delivered` keeps that stage |
 
 ### Photos
 
