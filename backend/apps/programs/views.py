@@ -426,7 +426,16 @@ class ProgramMembersView(APIView):
         agreed to WhatsApp coordination; without a basis the opt-in
         stays unknown and no shift messages are sent.
         """
+        from .access import (
+            BLOCKED_CODE,
+            BLOCKED_DETAIL,
+            is_phone_blocked,
+            user_blocked,
+        )
+
         program = _program_or_404(request, slug, manage=True)
+        blocked = Response({"detail": BLOCKED_DETAIL,
+                            "code": BLOCKED_CODE}, status=403)
         family = None
         if request.data.get("family_id"):
             family = get_object_or_404(Family, pk=request.data["family_id"])
@@ -434,6 +443,9 @@ class ProgramMembersView(APIView):
             phone = normalize_phone(request.data["phone"])
             member = FamilyMember.objects.filter(phone=phone) \
                 .select_related("family").first()
+            if member is None and is_phone_blocked(program, phone):
+                # Refused before the family below is created.
+                return blocked
             if member is None:
                 name = (request.data.get("name") or "").strip()
                 if not name:
@@ -457,20 +469,10 @@ class ProgramMembersView(APIView):
         else:
             return Response({"detail": "phone or family_id is required."},
                             status=400)
-        from .access import BLOCKED_CODE, BLOCKED_DETAIL, user_blocked
-
         if user_blocked(program, request.user, family):
-            return Response({"detail": BLOCKED_DETAIL,
-                             "code": BLOCKED_CODE}, status=403)
-        if program.requires_organizer_invite and not (
-                ProgramMembership.objects.filter(
-                    program=program, family=family,
-                    status=ProgramMembership.Status.ACTIVE).exists()):
-            return Response(
-                {"detail": "This program is invite-only. Ask an "
-                           "organizer to invite your number, then "
-                           "open that invite link.",
-                 "code": "organizer_invite_required"}, status=403)
+            return blocked
+        # Invite-only does not apply here: an organizer adding someone
+        # is the invitation.
         membership, created = ProgramMembership.objects.update_or_create(
             program=program, family=family,
             defaults={"status": ProgramMembership.Status.ACTIVE,

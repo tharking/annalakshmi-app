@@ -142,7 +142,8 @@ separately or losing the link still lands on the same confirmation.
 Family invites win over organizer invites, oldest first, one at a
 time; already-joined/already-in-family/established-family invites
 stay dormant. `Program.requires_organizer_invite` (default off) makes a
-program invite-only for new volunteers.
+program invite-only for new volunteers; an organizer adding someone by
+phone counts as the invite.
 `redeemed_by/at`, `revoked_at` make it single-use.
 
 `OnboardingState`: one row per login persisting onboarding progress
