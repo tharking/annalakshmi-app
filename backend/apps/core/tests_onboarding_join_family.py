@@ -29,7 +29,12 @@ from apps.shelters.models import Shelter
 from apps.shifts import invite_links
 from apps.shifts.models import ServiceRecord, Shift, ShiftOffer
 
-from .tests import AnnalakshmiAPITestCase, join_program, make_user
+from .tests import (
+    AnnalakshmiAPITestCase,
+    join_program,
+    make_family,
+    make_user,
+)
 from .tests_roles import auth
 
 
@@ -606,6 +611,51 @@ class Phase2RulesTests(OnboardingBase):
                                 format="json")
         self.assertEqual(resp.status_code, 403, resp.data)
         self.assertEqual(resp.data["code"], "number_blocked")
+
+    def test_organizer_adds_volunteers_to_invite_only_program(self):
+        from apps.programs.models import ProgramMembership
+
+        self.program.requires_organizer_invite = True
+        self.program.blocked_phone_numbers = ["+14255550412"]
+        self.program.save(update_fields=[
+            "requires_organizer_invite", "blocked_phone_numbers"])
+        organizer = make_user("+14255550402", "Organizer One")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=organizer)
+        auth(self.client, organizer)
+        url = f"/api/v1/programs/{self.program.slug}/members/"
+
+        # A brand new number, then a family that is not in yet.
+        resp = self.client.post(url, {
+            "name": "Tara Example", "phone": "(425) 555-0413"},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        make_family("Existing", phone="+14255550414")
+        resp = self.client.post(url, {"phone": "+14255550414"},
+                                format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(ProgramMembership.objects.filter(
+            program=self.program, joined_via="supervisor",
+            status="active").count(), 2)
+
+        # A blocked number is refused and leaves nothing behind.
+        families = Family.objects.count()
+        resp = self.client.post(url, {
+            "name": "Blocked Example", "phone": "+14255550412"},
+            format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "number_blocked")
+        self.assertEqual(Family.objects.count(), families)
+
+        # Joining on your own still needs an invite.
+        joiner = make_user("+14255550415", "Joiner")
+        make_family("Joiner", phone=joiner.phone, user=joiner)
+        auth(self.client, joiner)
+        resp = self.client.post(
+            f"/api/v1/programs/{self.program.slug}/join/", {},
+            format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        self.assertEqual(resp.data["code"], "organizer_invite_required")
 
     def test_approver_marks_minor_on_join_approval(self):
         approver, target = self.make_existing_family()
