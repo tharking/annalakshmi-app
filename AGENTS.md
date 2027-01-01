@@ -89,12 +89,36 @@ Monorepo:
    family; any adult number in the family signs into the same family
    account. Every family has at least one number. Members without
    numbers are fine. Never silently merge families.
-7. **Branch + PR, never push to `main`.** One issue / one idea per
-   PR, small PRs, CI green, maintainer approval before merge. Do not
-   merge your own PR.
-8. **Verify before claiming.** "Done" means: tests/typecheck ran and
+7. **Branch + PR, never push to `main`. Small PRs only.** One
+   issue / one idea per PR, CI green, maintainer approval before
+   merge. Do not merge your own PR. If a change touches several
+   issues, split it into a sequence of small PRs off current
+   `main`, each independently reviewable, testable, and
+   revertible; land and verify them one at a time. Never bundle
+   unrelated fixes, features, migrations, and copy into one large
+   PR: PR #214 (62 files, validation + age + estimates + alerts +
+   invite install + name confirmation) went stale against four
+   merged PRs, could not be reviewed or merged whole, and had to
+   be split and partly dropped (Kamal, Dec 31 2026). A PR a
+   reviewer cannot hold in their head is too big: split it before
+   asking for review, and rebase onto current `main` instead of
+   letting it drift.
+8. **Verify before claiming; close issues only after merge +
+   staging verification.** "Done" means: tests/typecheck ran and
    passed, and for deployed changes the live staging behaviour was
-   checked. Report failures plainly with the actual error.
+   checked. Report failures plainly with the actual error. An
+   issue is done only when its fix has merged to `main`, staging
+   has deployed it, and the live behaviour was verified (health
+   check plus the actual flow/endpoint). Never close an issue
+   because a PR is open, checks are green, or the code looks
+   right: issues #26, #68, #74-#76, #85, #86, and #145 were
+   closed while PR #214 was still unmerged, which hid unfinished
+   work (Kamal, Dec 31 2026). Use "Part of #N" in PR text, not a
+   closing keyword, unless merge + staging verification will
+   truly complete the issue; then close it with a comment citing
+   the merged PR and the staging evidence. If you find an issue
+   closed without that evidence, reopen it or record the missing
+   verification instead of treating it as done.
 
 ## Product decisions already made (do not re-litigate in code)
 
