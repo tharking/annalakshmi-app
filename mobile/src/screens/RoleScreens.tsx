@@ -669,9 +669,9 @@ export function VolunteersScreen({ route }: {
     m.auto_scheduling_on ? null
       : m.is_blocked ? 'Blocked'
         : m.whatsapp_opt_in_status === 'opted_out' ? 'STOP / left'
-          : m.auto_scheduling_requested ? 'Requested'
+          : m.auto_scheduling_requested ? 'Invitations requested'
             : shelterNamesOf(m).length === 0 ? 'No shelter'
-              : 'Off');
+              : 'Invitations off');
   const matchesShow = (m: Member, f: ShowFilter) => (
     f === 'needs_name' ? isUnnamed(memberName(m))
       : f === 'inactive' ? isInactive(m)
@@ -1317,8 +1317,9 @@ export function VolunteersScreen({ route }: {
             </Text>
             <Button title={`Select all ${shownMembers.length} shown`}
               variant="secondary" disabled={busy}
-              onPress={() => setSelected(shownMembers
-                .map(familyIdOf).filter(Boolean))} />
+              onPress={() => setSelected((cur) => [...new Set([
+                ...cur,
+                ...shownMembers.map(familyIdOf).filter(Boolean)])])} />
             {bulkConfirm === 'on' ? (<>
               <Text style={typography.body}>
                 Turn on volunteer invitations for{' '}
@@ -1430,16 +1431,16 @@ export function VolunteersScreen({ route }: {
                   <View style={{ flexDirection: 'row',
                     flexWrap: 'wrap', gap: 14 }}>
                     <IconLabel icon="time-outline"
-                      label={`◷ ${m.fairness?.days_since_last_served !== null
+                      label={`${m.fairness?.days_since_last_served !== null
                         && m.fairness?.days_since_last_served !== undefined
                         ? `${m.fairness.days_since_last_served}d ago`
                         : 'never'}`} />
                     <IconLabel icon="restaurant-outline"
-                      label={`🍽 ${m.fairness?.services_last_12m
+                      label={`${m.fairness?.services_last_12m
                         ?? m.fairness?.services_12m ?? 0} · 12 mo`} />
                     {shelterNamesOf(m).length ? (
                       <IconLabel icon="home-outline"
-                        label={`⌂ ${shelterNamesOf(m).join(', ')}`} />
+                        label={shelterNamesOf(m).join(', ')} />
                     ) : null}
                   </View>
                   <PastCookPhotos photos={m.past_cook_photos} />

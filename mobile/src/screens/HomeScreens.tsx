@@ -824,7 +824,7 @@ export function HomeScreen() {
                     'Volunteers', { filter: 'auto_requested' })}>
                     {att!.auto_scheduling_requests}{' '}
                     {plural(att!.auto_scheduling_requests,
-                      'family requested', 'families requested')}
+                      'family requested', 'families requested')}{' '}
                     volunteer invitations.
                   </AttentionLine>
                 ) : null}
