@@ -536,7 +536,16 @@ class FeedInstrumentationTests(FeedBase):
         services.assign_family(
             demo_shift, demo_family, "cook_delivery",
             actor=demo_user, notify=False, group_nearby=False)
-        self.assertNotIn("host_joined", self.kinds())
+        # #245: the card is emitted but filtered at read time. A
+        # real-number organizer (debug OFF) never sees it; the test
+        # account and a debug-ON organizer do.
+        self.assertIn("host_joined", self.kinds())
+        auth(self.client, self.organizer)
+        resp = self.client.get(f"{self.feed_url}?page_size=50")
+        self.assertNotIn("Demo Feed Family", json.dumps(resp.data))
+        auth(self.client, demo_user)
+        resp = self.client.get(f"{self.feed_url}?page_size=50")
+        self.assertIn("Demo Feed Family", json.dumps(resp.data))
 
 
 class FeedBackfillTests(FeedBase):
@@ -618,7 +627,9 @@ class FeedBackfillTests(FeedBase):
         count = FeedEvent.objects.count()
         resp = self.client.get(f"{self.feed_url}?page_size=50")
         self.assertEqual(FeedEvent.objects.count(), count)
-        self.assertEqual(len(resp.data["results"]), count)
+        # One backfilled card is the demo contributor's: emitted for
+        # test/debug viewers, hidden from this real viewer (#245).
+        self.assertEqual(len(resp.data["results"]), count - 1)
 
     def test_legacy_signup_created_card_never_shows(self):
         legacy = FeedEvent.objects.create(

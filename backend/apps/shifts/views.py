@@ -201,12 +201,21 @@ class ShiftListView(APIView):
                     return 2
                 return order.get(sh.lifecycle_stage, 9)
 
+            from apps.core.test_families import hide_signup_from_lists
+
+            rows = [sh for sh in rows
+                    if not hide_signup_from_lists(sh, request,
+                                                  today=today)]
             rows.sort(key=lambda sh: (rank(sh), sh.date))
             return Response(ShiftSerializer(
                 rows[offset:offset + limit], many=True, context={"request": request}).data)
         if stages is not None:
             # Lifecycle stage filter (derived for past Confirmed).
-            rows = [sh for sh in qs if sh.lifecycle_stage in stages]
+            from apps.core.test_families import hide_signup_from_lists
+
+            rows = [sh for sh in qs if sh.lifecycle_stage in stages
+                    and not hide_signup_from_lists(sh, request,
+                                                  today=today)]
             if set(stages) <= set(QUEUE_STAGES):
                 rows = queue_sort(rows)
             return Response(ShiftSerializer(
@@ -217,6 +226,8 @@ class ShiftListView(APIView):
             # auto-cancel); volunteers stop seeing needing-help.
             # Past cancelled stays for the Past filter, with its
             # reason; waiting/ready/completed past stays.
+            from apps.core.test_families import hide_signup_from_lists
+
             rows = []
             for sh in qs:
                 if sh.date < today and sh.status in (
@@ -224,12 +235,19 @@ class ShiftListView(APIView):
                     if not can_coordinate_shelter(
                             request.user, sh.shelter):
                         continue
+                if hide_signup_from_lists(sh, request, today=today):
+                    continue
                 rows.append(sh)
             return Response(ShiftSerializer(
                 rows[offset:offset + limit], many=True,
                 context={"request": request}).data)
-        return Response(ShiftSerializer(qs[offset:offset + limit], many=True,
-                                        context={"request": request}).data)
+        from apps.core.test_families import hide_signup_from_lists
+
+        rows = [sh for sh in qs
+                if not hide_signup_from_lists(sh, request, today=today)]
+        return Response(ShiftSerializer(
+            rows[offset:offset + limit], many=True,
+            context={"request": request}).data)
 
 
 class ShiftQueueView(APIView):
@@ -310,7 +328,10 @@ class ShiftQueueView(APIView):
                 and offer.role in ("cook", "cook_delivery")
                 for offer in shift.offers.all())
 
-        rows = queue_sort([sh for sh in rows if visible(sh)])
+        from apps.core.test_families import hide_signup_from_lists
+
+        rows = queue_sort([sh for sh in rows if visible(sh)
+                           and not hide_signup_from_lists(sh, request)])
         counts = {
             "ready_for_post": sum(
                 1 for sh in rows if sh.lifecycle_stage == "ready_for_post"),
@@ -334,7 +355,15 @@ class ShiftQueueView(APIView):
             # home-summary's windowed items.
             cook = services.slot_family(shift, "cook")
             nudged = services.last_nudge_at(shift)
-            data["family_name"] = cook.name if cook else None
+            from apps.core.test_families import show_test_data
+
+            host_scrubbed = bool(
+                cook is not None and cook.is_demo
+                and not show_test_data(request)
+                and not (fam is not None and cook.id == fam.id))
+            data["family_name"] = (
+                "Host taken" if host_scrubbed
+                else cook.name if cook else None)
             data["needs_family_name"] = services._placeholder_family(shift)
             data["last_nudged_at"] = (
                 nudged.isoformat() if nudged else None)
@@ -343,8 +372,9 @@ class ShiftQueueView(APIView):
             state = services.thank_you_caption_state(shift)
             # Waiting drafts are editable too, so caption/auto ride
             # both stages (post_caption stays ready/completed only).
-            data["caption"] = state["caption"]
-            data["auto_caption"] = state["auto_caption"]
+            data["caption"] = None if host_scrubbed else state["caption"]
+            data["auto_caption"] = (
+                None if host_scrubbed else state["auto_caption"])
             data["caption_is_edited"] = state["caption_is_edited"]
             data["caption_edited_by"] = state["caption_edited_by"]
             data["caption_edited_at"] = state["caption_edited_at"]
@@ -352,8 +382,8 @@ class ShiftQueueView(APIView):
             # Photo objects for the editor (id/url/consent/
             # can_delete/selected/sort_order); photo_urls keeps the
             # legacy URL list, now only postable pics in post order.
-            data["photos"] = services.post_photo_payloads(
-                shift, user=request.user)
+            data["photos"] = [] if host_scrubbed else \
+                services.post_photo_payloads(shift, user=request.user)
             data["photo_urls"] = services.selected_photo_urls(
                 data["photos"])
             items.append(data)

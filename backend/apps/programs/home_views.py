@@ -65,7 +65,8 @@ def _open_roles(shift):
     return roles
 
 
-def _shift_ref(shift, role=None, offer_id=None):
+def _shift_ref(shift, role=None, offer_id=None, show_test=False,
+               viewer_family_id=None):
     from apps.shifts.services import grouped_shifts, primary_of
 
     shift = primary_of(shift)
@@ -73,6 +74,9 @@ def _shift_ref(shift, role=None, offer_id=None):
     from apps.shifts.services import slot_family
 
     host = slot_family(shift, "cook")
+    host_scrubbed = bool(host is not None and host.is_demo
+                         and not show_test
+                         and host.id != viewer_family_id)
     return {
         "shift_id": str(shift.id),
         "offer_id": str(offer_id) if offer_id else None,
@@ -93,16 +97,23 @@ def _shift_ref(shift, role=None, offer_id=None):
         "contributor_count": sum(
             1 for o in shift.offers.all()
             if o.status == ShiftOffer.Status.ACCEPTED
-            and o.role == ShiftOffer.Role.CONTRIBUTOR),
+            and o.role == ShiftOffer.Role.CONTRIBUTOR
+            and (show_test or not o.family.is_demo
+                 or o.family_id == viewer_family_id)),
         # outside_app means the host handles the menu elsewhere;
         # it is never a missing-menu prompt.
-        "needs_menu": bool(host)
+        "needs_menu": bool(host) and not host_scrubbed
         and shift.menu_mode != "outside_app"
         and not shift.menu_items.all(),
-        "host_family_id": str(host.id) if host else None,
-                "host_family_name": host.name if host else None,
+        "host_family_id": (None if host_scrubbed
+                           else str(host.id) if host else None),
+        "host_family_name": ("Host taken" if host_scrubbed
+                             else host.name if host else None),
         "host_family_avatar_url": (
-            family_avatar_url(host) if host else None),
+            None if host_scrubbed
+            else family_avatar_url(host) if host else None),
+        "host_is_test_family": bool(show_test and host is not None
+                                    and host.is_demo),
     }
 
 
@@ -130,14 +141,15 @@ def _for_shelter(shifts, shelter):
         g.shelter_id == shelter.id for g in s.linked_shifts.all())]
 
 
-def _next_available(shifts):
+def _next_available(shifts, show_test=False):
     for shift in shifts:
         if _open_roles(shift):
-            return _shift_ref(shift)
+            return _shift_ref(shift, show_test=show_test)
     return None
 
 
-def _signup_pending(program, shelter_ids=None, today=None):
+def _signup_pending(program, shelter_ids=None, today=None,
+                    show_test=False):
     """Signup menu/photo actions for organizer shelter issues.
 
     Cook-together folded into instant contributor joining
@@ -161,6 +173,8 @@ def _signup_pending(program, shelter_ids=None, today=None):
     items, need_menu, need_photos = [], 0, 0
     for shift in qs:
         host = slot_family(shift, "cook")
+        if host is not None and host.is_demo and not show_test:
+            continue
         needs_menu = bool(
             host and shift.date >= today
             and shift.menu_mode != "outside_app"
@@ -187,7 +201,8 @@ def _signup_pending(program, shelter_ids=None, today=None):
             "items": items[:10]}
 
 
-def _lifecycle_items(program, shelter_ids=None, user=None):
+def _lifecycle_items(program, shelter_ids=None, user=None,
+                     show_test=False):
     """Ready-for-post + waiting-for-pics Signups (organizer queue).
     Items carry the thank-you editor contract: effective caption
     (edited wins) + auto_caption/edited_by/at/details_changed, and
@@ -219,6 +234,8 @@ def _lifecycle_items(program, shelter_ids=None, user=None):
         # Past Confirmed derives waiting; stored waiting rows only here,
         # derived ones added below via status assigned + past date.
         cook = slot_family(shift, "cook")
+        if cook is not None and cook.is_demo and not show_test:
+            continue
         checklist = waiting_for_pics_checklist(shift)
         nudged = last_nudge_at(shift)
         state = thank_you_caption_state(shift)
@@ -275,6 +292,8 @@ def _lifecycle_items(program, shelter_ids=None, user=None):
             | Q(linked_shifts__shelter_id__in=shelter_ids)).distinct()
     for shift in derived:
         cook = slot_family(shift, "cook")
+        if cook is not None and cook.is_demo and not show_test:
+            continue
         checklist = waiting_for_pics_checklist(shift)
         nudged = last_nudge_at(shift)
         state = thank_you_caption_state(shift)
@@ -307,7 +326,7 @@ def _lifecycle_items(program, shelter_ids=None, user=None):
     return ready, waiting
 
 
-def _volunteer_section(program, family, today):
+def _volunteer_section(program, family, today, show_test=False):
     offers = (ShiftOffer.objects.filter(
         family=family, shift__shelter__program=program,
         shift__date__gte=today,
@@ -322,7 +341,9 @@ def _volunteer_section(program, family, today):
     next_shift = None
     if accepted:
         offer = accepted[0]
-        next_shift = _shift_ref(offer.shift, role=offer.role, offer_id=offer.id)
+        next_shift = _shift_ref(offer.shift, role=offer.role, offer_id=offer.id,
+                       show_test=show_test,
+                       viewer_family_id=family.id)
         next_shift["replacement_requested"] = bool(
             offer.replacement_requested_at)
         next_shift["is_today"] = offer.shift.date == today
@@ -435,7 +456,9 @@ def _volunteer_section(program, family, today):
         "next_shift": next_shift,
         "pending_offers_count": len(pending),
         "pending_offers": [
-            {**_shift_ref(o.shift, role=o.role, offer_id=o.id),
+            {**_shift_ref(o.shift, role=o.role, offer_id=o.id,
+                         show_test=show_test,
+                         viewer_family_id=family.id),
              "source": o.source,
              "expires_at": (o.expires_at.isoformat()
                             if o.expires_at else None)}
@@ -457,7 +480,9 @@ def _volunteer_section(program, family, today):
                                      if last_signup else None),
         },
         "future_signups": {
-            "open_shifts": [_shift_ref(s) for s in open_shifts],
+            "open_shifts": [_shift_ref(s, show_test=show_test,
+                                       viewer_family_id=family.id)
+                            for s in open_shifts],
             # Backward compat for pre-#202 cached OTA bundles:
             # old Home reads these unguarded and crashes if the
             # keys are absent. Asks are gone, so always empty.
@@ -471,8 +496,12 @@ def _volunteer_section(program, family, today):
                           "pending_join_requests": []},
         "whatsapp_messages_enabled": whatsapp_messages_enabled(
             program, family),
-        "help_signups": [_shift_ref(s) for s in help_shifts],
-        "joinable_signups": [_shift_ref(s) for s in joinable_shifts],
+        "help_signups": [_shift_ref(s, show_test=show_test,
+                                        viewer_family_id=family.id)
+                             for s in help_shifts],
+        "joinable_signups": [_shift_ref(s, show_test=show_test,
+                                            viewer_family_id=family.id)
+                                 for s in joinable_shifts],
     }
 
 
@@ -511,14 +540,15 @@ def _coordinator_section(program, shelter_ids, today, user=None,
                         "applications_pending": 0,
                         "party_join_pending": 0}
     ready_items, waiting_items = _lifecycle_items(
-        program, shelter_ids, user=user)
+        program, shelter_ids, user=user, show_test=show_test)
     totals["ready_for_post"] = len(ready_items)
     totals["waiting_for_pics"] = len(waiting_items)
     for shelter in shelters:
         mine = _for_shelter(upcoming, shelter)
         unfilled = [s for s in mine if _open_roles(s)]
         signup_pending = _signup_pending(
-            program, shelter_ids=[shelter.id], today=today)
+            program, shelter_ids=[shelter.id], today=today,
+            show_test=show_test)
         recognition = RecognitionPost.objects.filter(
             shelter=shelter, status=RecognitionPost.Status.DRAFT)
         queue = _shelter_queue(shelter, today, since,
@@ -526,7 +556,8 @@ def _coordinator_section(program, shelter_ids, today, user=None,
         rows.append({
             "shelter": _shelter_ref(shelter),
             **queue,
-            "next_available_slot": _next_available(mine),
+            "next_available_slot": _next_available(
+                mine, show_test=show_test),
             "upcoming_shifts": len(mine),
             "upcoming_unfilled_count": len(unfilled),
             "signup_pending": signup_pending,
@@ -617,7 +648,8 @@ def _supervisor_section(program, today, user=None, show_test=False):
                              for c in coordinators],
             "has_coordinator": bool(coordinators),
             "next_service_date": mine[0].date.isoformat() if mine else None,
-            "next_available_slot": _next_available(mine),
+            "next_available_slot": _next_available(
+                mine, show_test=show_test),
             "upcoming_shifts": len(mine),
             "upcoming_unfilled_count": len(unfilled),
             "filled_upcoming_count": len(mine) - len(unfilled),
@@ -654,7 +686,7 @@ def _supervisor_section(program, today, user=None, show_test=False):
         "party_join_pending": 0,
     }
     ready_items, waiting_items = _lifecycle_items(
-        program, user=user)
+        program, user=user, show_test=show_test)
     pending["ready_for_post"] = len(ready_items)
     pending["waiting_for_pics"] = len(waiting_items)
     pending["pending_actions"] = (
@@ -725,7 +757,8 @@ class ProgramHomeSummaryView(APIView):
         show_test = show_test_data(request)
         family = get_user_family(request.user)
         if roles["is_volunteer"] and family is not None:
-            payload["volunteer"] = _volunteer_section(program, family, today)
+            payload["volunteer"] = _volunteer_section(
+                program, family, today, show_test=show_test)
         if roles["is_coordinator"] or is_admin:
             shelter_ids = (list(Shelter.objects.filter(
                 program=program, is_active=True).values_list("id", flat=True))
@@ -757,7 +790,8 @@ def _attention_counts(program, shelter_ids, today, show_test=False):
     unfilled_14d = sum(
         1 for sh in upcoming
         if sh.date <= today + timedelta(days=14) and _open_roles(sh))
-    ready_items, waiting_items = _lifecycle_items(program, shelter_ids)
+    ready_items, waiting_items = _lifecycle_items(
+        program, shelter_ids, show_test=show_test)
     recog_qs = RecognitionPost.objects.filter(program=program)
     if shelter_ids is not None:
         recog_qs = recog_qs.filter(shelter_id__in=shelter_ids)

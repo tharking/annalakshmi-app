@@ -170,16 +170,16 @@ def emit_event(program, kind, headline, detail="", shift=None,
                count_increment=None):
     """Create (or dedupe/coalesce) one feed card. Best-effort.
 
-    Returns the FeedEvent or None (suppressed, demo actor, or a
-    failure that was logged and swallowed inside a savepoint).
+    Returns the FeedEvent or None (suppressed, or a failure that
+    was logged and swallowed inside a savepoint).
     ``{count}`` in headline/detail is replaced with the coalesced
     total count.
     """
     if program is None or feed_is_suppressed():
         return None
-    if actor_family is not None and getattr(actor_family, "is_demo",
-                                            False):
-        return None
+    # Test-actor cards are emitted and filtered at read time by the
+    # viewer's debug toggle (#245), so test accounts and debug-ON
+    # organizers see them and real volunteers never do.
     if shift is not None:
         shift = _primary(shift) if kind != FeedEvent.Kind.SHELTER_UNLINKED \
             else shift
@@ -610,7 +610,10 @@ def feed_context(user, slug):
     if not roles["roles"]:
         raise Http404("Program not found.")
     family = get_user_family(user)
+    from apps.core.test_families import show_test_data
+
     return {
+        "show_test": show_test_data(user),
         "program": program, "roles": roles,
         "is_organizer": bool(roles["is_organizer"]),
         "family": family,
@@ -826,21 +829,42 @@ def event_payload(event, ctx, heart_count=None, comment_count=None,
                   hearted_by_me=None, hearts_preview=None,
                   comments_preview=None, organizer_cache=None,
                   host_family_id=_HOST_UNSET):
+    show_test = ctx.get("show_test", False)
     if heart_count is None:
-        heart_count = event.hearts.count()
+        hearts_qs = event.hearts.all()
+        if not show_test:
+            hearts_qs = hearts_qs.exclude(family__is_demo=True)
+        heart_count = hearts_qs.count()
     if comment_count is None:
-        comment_count = event.comments.filter(
-            deleted_at__isnull=True).count()
+        comments_qs = event.comments.filter(deleted_at__isnull=True)
+        if not show_test:
+            comments_qs = comments_qs.exclude(
+                author_family__is_demo=True)
+        comment_count = comments_qs.count()
     if hearted_by_me is None:
         hearted_by_me = event.hearts.filter(user=ctx["user"]).exists()
     if hearts_preview is None:
-        hearts_preview = list(event.hearts.select_related(
-            "user", "family").order_by("-created_at", "-id")[:5])
+        hearts_qs = event.hearts.select_related("user", "family")
+        if not show_test:
+            hearts_qs = hearts_qs.exclude(family__is_demo=True)
+        hearts_preview = list(
+            hearts_qs.order_by("-created_at", "-id")[:5])
+    elif not show_test:
+        hearts_preview = [h for h in hearts_preview
+                          if not (h.family and h.family.is_demo)]
     if comments_preview is None:
+        comments_qs = event.comments.filter(
+            deleted_at__isnull=True).select_related(
+            "author_user", "author_family")
+        if not show_test:
+            comments_qs = comments_qs.exclude(
+                author_family__is_demo=True)
         comments_preview = list(reversed(list(
-            event.comments.filter(deleted_at__isnull=True)
-            .select_related("author_user", "author_family")
-            .order_by("-created_at", "-id")[:3])))
+            comments_qs.order_by("-created_at", "-id")[:3])))
+    elif not show_test:
+        comments_preview = [
+            c for c in comments_preview
+            if not (c.author_family and c.author_family.is_demo)]
     actor_name = family_display(event.actor_family) or (
         (event.payload or {}).get("actor_label") or "")
     return {
@@ -881,22 +905,31 @@ def event_payloads(events, ctx):
     if not events:
         return []
     ids = [e.id for e in events]
+    show_test = ctx.get("show_test", False)
+    heart_filter = Q() if show_test else Q(
+        hearts__family__is_demo=False) | Q(
+        hearts__family__isnull=True)
+    comment_filter = Q(comments__deleted_at__isnull=True)
+    if not show_test:
+        comment_filter &= (Q(comments__author_family__is_demo=False)
+                           | Q(comments__author_family__isnull=True))
     annotated = {
         row.id: row for row in FeedEvent.objects.filter(id__in=ids)
         .annotate(
-            _heart_count=Count("hearts", distinct=True),
+            _heart_count=Count("hearts", filter=heart_filter,
+                               distinct=True),
             _comment_count=Count(
-                "comments",
-                filter=Q(comments__deleted_at__isnull=True),
-                distinct=True),
+                "comments", filter=comment_filter, distinct=True),
             _hearted=Exists(FeedHeart.objects.filter(
                 event_id=OuterRef("pk"), user=ctx["user"])))}
     from django.db.models import F, Window
     from django.db.models.functions import RowNumber
 
     hearts_by_event = {}
-    ranked_hearts = FeedHeart.objects.filter(
-        event_id__in=ids).annotate(
+    ranked_hearts = FeedHeart.objects.filter(event_id__in=ids)
+    if not show_test:
+        ranked_hearts = ranked_hearts.exclude(family__is_demo=True)
+    ranked_hearts = ranked_hearts.annotate(
         _rn=Window(RowNumber(), partition_by=F("event_id"),
                    order_by=[F("created_at").desc(),
                              F("id").desc()]))
@@ -907,7 +940,11 @@ def event_payloads(events, ctx):
         hearts_by_event.setdefault(heart.event_id, []).append(heart)
     comments_by_event = {}
     ranked_comments = FeedComment.objects.filter(
-        event_id__in=ids, deleted_at__isnull=True).annotate(
+        event_id__in=ids, deleted_at__isnull=True)
+    if not show_test:
+        ranked_comments = ranked_comments.exclude(
+            author_family__is_demo=True)
+    ranked_comments = ranked_comments.annotate(
         _rn=Window(RowNumber(), partition_by=F("event_id"),
                    order_by=[F("created_at").desc(),
                              F("id").desc()]))
@@ -950,11 +987,14 @@ def event_payloads(events, ctx):
     return out
 
 
-def feed_queryset(program):
+def feed_queryset(program, show_test=False):
     from django.db.models import Prefetch
 
-    return (FeedEvent.objects.filter(
+    qs = FeedEvent.objects.filter(
         program=program, hidden_at__isnull=True)
+    if not show_test:
+        qs = qs.exclude(actor_family__is_demo=True)
+    return (qs
         .exclude(kind="signup_created")
         .select_related("shift__shelter", "actor_family", "actor_user")
         .prefetch_related(
@@ -1011,7 +1051,6 @@ def backfill_feed(program):
         status__in=[ShiftOffer.Status.ACCEPTED,
                     ShiftOffer.Status.COMPLETED],
         shift__date__gte=today - timedelta(days=90))
-        .exclude(family__is_demo=True)
         .select_related("shift__shelter__program", "family")
         .order_by("-responded_at", "-created_at")[:80])
     for offer in offers:
@@ -1045,7 +1084,6 @@ def backfill_feed(program):
         status__in=[SupplyClaim.Status.CLAIMED,
                     SupplyClaim.Status.BROUGHT],
         shift__date__gte=today - timedelta(days=90))
-        .exclude(family__is_demo=True)
         .select_related("shift__shelter__program", "family")
         .order_by("-created_at")[:120])
     claim_groups = {}
@@ -1080,7 +1118,6 @@ def backfill_feed(program):
         status__in=[DeliveryRun.Status.DELIVERED,
                     DeliveryRun.Status.CONFIRMED],
         delivered_at__isnull=False)
-        .exclude(family__is_demo=True)
         .select_related("shift__shelter__program", "family")
         .order_by("-delivered_at")[:40])
     for run in runs:
@@ -1143,8 +1180,6 @@ def _emit_backfill_photos(program, group, occurred):
     first = group[0]
     actor_family = get_user_family(first.uploaded_by) \
         if first.uploaded_by_id else None
-    if actor_family is not None and actor_family.is_demo:
-        return None
     return emit_photos(
         first.shift, group, actor_family=actor_family,
         actor_user=first.uploaded_by, program=program,
