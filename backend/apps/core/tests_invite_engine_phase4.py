@@ -244,8 +244,9 @@ class PublicLandingTests(Phase4Base):
         self.assertEqual(landing.data["total_meals"], 40)
         self.assertEqual(landing.data["open_roles"],
                          ["contributor", "delivery"])
-        self.assertEqual(landing.data["host_family_name"],
-                         "Host Family")
+        # 3-ring privacy: teaser is nameless before sign-in.
+        self.assertIsNone(landing.data["host_family_name"])
+        self.assertNotIn("Host Family", json.dumps(landing.data))
         blob = json.dumps(landing.data)
         for private in PRIVATE_STRINGS + (host_user.phone,):
             self.assertNotIn(private, blob)

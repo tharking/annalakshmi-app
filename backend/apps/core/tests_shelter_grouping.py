@@ -525,8 +525,7 @@ class PrimaryShiftMigrationTests(TransactionTestCase):
                 [("shifts", "0011_primary_shift_grouping")])
         finally:
             executor.loader.build_graph()
-            executor.migrate(
-                [("shifts", "0027_completion_cancellation_source")])
+            executor.migrate(executor.loader.graph.leaf_nodes())
         base = Shift.objects.get(shelter=shelters["Mig Base"], date=date)
         near = Shift.objects.get(shelter=shelters["Mig Near"], date=date)
         self.assertIsNone(base.primary_shift_id)

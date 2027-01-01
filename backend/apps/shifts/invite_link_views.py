@@ -152,8 +152,9 @@ class InviteLinkActionView(APIView):
 class InviteLinkLandingView(APIView):
     """GET invite-links/<token>/ -- public landing, no login.
 
-    Date, shelters + meals, total meals, open roles, host family
-    name if set. Never an address, phone, or payment handle.
+    Date, shelters + meals, total meals, open roles. Nameless
+    teaser (3-ring privacy): never a name, address, phone, or
+    payment handle before sign-in.
     Unknown tokens 404 generically; a known but revoked/expired/
     exhausted link still renders its status so the landing can
     explain, with no team details beyond the safe payload.

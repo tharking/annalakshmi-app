@@ -274,7 +274,7 @@ def open_roles(primary):
     return roles
 
 
-def public_landing_payload(link):
+def public_landing_payload(link, signed_in=False):
     """No-login landing: safe fields only, built one by one.
 
     Date, shelters (name + meals), total meals, roles still
@@ -286,6 +286,18 @@ def public_landing_payload(link):
     primary = services.primary_of(link.shift)
     grouped = services.grouped_shifts(primary)
     host_name = None
+    if signed_in:
+        # Post-auth confirmation card is Ring 1: host family
+        # name visible, as on any Signup card.
+        from apps.core.utils import (
+            display_name,
+            is_placeholder_family_name,
+        )
+
+        host = services.slot_family(primary, "cook")
+        if host is not None and not is_placeholder_family_name(
+                host.name):
+            host_name = display_name(host.name)
     return {
         "date": primary.date.isoformat(),
         "shelters": [{"name": g.shelter.name,
