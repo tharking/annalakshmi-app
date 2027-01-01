@@ -58,6 +58,7 @@ import {
   SignupDetailScreen, SignupPeopleScreen,
 } from '../screens/SignupDetailScreens';
 import { CompleteSignupScreen } from '../screens/CompleteSignupScreen';
+import { ManualSignupScreen } from '../screens/ManualSignupScreen';
 import {
   addPushTapListener, completePushEducation, getInitialPushTap,
   preparePushOnByDefault, type PushTapTarget,
@@ -567,6 +568,7 @@ export function RootNavigator() {
           <MainStack.Screen name="SignupDetail" component={SignupDetailScreen} options={{ title: 'Signup' }} />
           <MainStack.Screen name="SignupPeople" component={SignupPeopleScreen} options={{ title: 'People & roles' }} />
           <MainStack.Screen name="CompleteSignup" component={CompleteSignupScreen} options={{ title: 'Complete Signup' }} />
+          <MainStack.Screen name="ManualSignup" component={ManualSignupScreen} options={{ title: 'Record a Signup' }} />
           <MainStack.Screen name="SignupDelivery" component={SignupDeliveryScreen} options={{ title: 'Delivery' }} />
           <MainStack.Screen name="SignupContributions" component={SignupContributionsScreen} options={{ title: 'Contributions' }} />
           <MainStack.Screen name="FamilyDetail" component={FamilyDetailScreen} options={{ title: 'Family' }} />

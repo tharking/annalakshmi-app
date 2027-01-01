@@ -1702,6 +1702,9 @@ export function ShiftsScreen({ route }: {
             setNeedsSel(['needs_delivery']);
           })}
         {isOrganizer ? (<>
+          {plusRow('Record a Signup manually',
+            'Day, shelters, team and pics in one form',
+            () => { setPlusOpen(false); navigation.navigate('ManualSignup'); })}
           {plusRow('Add a signup', 'Create one Signup for a shelter',
             () => setPlusMode('add'))}
           {plusRow('Generate signups',

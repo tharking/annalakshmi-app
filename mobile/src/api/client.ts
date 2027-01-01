@@ -29,6 +29,7 @@ import type {
   FeedComment, FeedEvent, FeedPage, FeedPerson,
   VolunteerHoursEntry, SignupAttendance, HoursPage, HoursReport,
   FamilyDetail, ShelterDetail, ThankYouPost, ThankYouPostPatch,
+  ManualSignupBody, ManualSignupResult,
 } from './types';
 import { normalizeThankYouPost } from '../utils/thankYouPost';
 import type {
@@ -615,6 +616,10 @@ export const api = {
     request<ClaimEvent>(
       `programs/${enc(slug)}/claim-events/${eventId}/action/`,
       { method: 'POST', body: { action, ...(note ? { note } : {}) } }),
+  recordManualSignup: (slug: string, body: ManualSignupBody) =>
+    request<ManualSignupResult>(
+      `programs/${enc(slug)}/signups/manual/`,
+      { method: 'POST', body }),
   programRoster: (slug: string, query?: {
     from?: string; to?: string; shelter?: Id; status?: string;
   }) => list<RosterRow>(`programs/${enc(slug)}/roster/${qs(query)}`),

@@ -61,6 +61,7 @@ export type MainStackParamList = {
   SignupDetail: { shiftId: Id; section?: SignupSection };
   SignupPeople: { shiftId: Id };
   CompleteSignup: { shiftId: Id };
+  ManualSignup: undefined;
   /** One Family details landing: summary rows to subpages.
    * Every family bubble/name tap lands here; a section deep link
    * (family/<id>?section=history) opens that subpage on top. */
