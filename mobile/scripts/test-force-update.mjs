@@ -4,7 +4,7 @@ import {
   FORCE_UPDATE_DEFAULTS, formatForceUpdateDate, hardBlockStartsAt,
   localDateKey, normalizeForceUpdateConfig,
   parseCachedForceUpdateConfig, resolveForceUpdateDecision,
-  shouldReloadForOta, shouldShowSoftPrompt,
+  shouldCheckForUpdates, shouldReloadForOta, shouldShowSoftPrompt,
 } from '../src/utils/forceUpdateLogic.ts';
 
 const read = (path) => readFileSync(
@@ -164,5 +164,33 @@ assert.match(release, /shouldReloadForOta\(check\.manifest\.id/);
 assert.match(release, /setItemAsync\(OTA_RELOAD_KEY, updateId\)/);
 const main = read('src/screens/MainScreens.tsx');
 assert.match(main, /\(build \$\{NATIVE_BUILD\}\)/);
+
+// Monthly automatic check: never checked / 30+ days = due;
+// within 30 days = skip; below-min near deadline = daily.
+const due = (over) => shouldCheckForUpdates({
+  lastCheckAt: null, platform: 'android', build: 6,
+  cachedConfig: cfg, now: withinGrace, ...over,
+});
+const iso = (d) => d.toISOString();
+assert.equal(due({}), true);
+assert.equal(due({ lastCheckAt: 'junk' }), true);
+assert.equal(due({
+  lastCheckAt: iso(new Date(withinGrace - 29 * 864e5)) }), false);
+assert.equal(due({
+  lastCheckAt: iso(new Date(withinGrace - 30 * 864e5)) }), true);
+// Below minimum, deadline Jan 5 within 30 days of Dec 28:
+// re-check daily, not monthly.
+assert.equal(due({ build: 4,
+  lastCheckAt: iso(new Date(withinGrace - 2 * 864e5)) }), true);
+assert.equal(due({ build: 4,
+  lastCheckAt: iso(new Date(withinGrace - 3600e3)) }), false);
+// Below minimum but deadline far away: monthly still applies.
+const farCfg = { ...cfg, force_update_after: '2027-06-01' };
+assert.equal(due({ build: 4, cachedConfig: farCfg,
+  lastCheckAt: iso(new Date(withinGrace - 2 * 864e5)) }), false);
+assert.match(gate, /shouldCheckForUpdates/);
+assert.match(gate, /applyCachedDecision/);
+assert.match(read('app.config.ts'), /checkAutomatically: 'NEVER'/);
+assert.match(release, /LAST_UPDATE_CHECK_KEY/);
 
 console.log('force update tests passed');

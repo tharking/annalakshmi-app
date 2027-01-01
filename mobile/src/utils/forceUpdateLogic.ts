@@ -231,3 +231,41 @@ export function formatForceUpdateDate(forceUpdateAfter: string): string {
     month: 'long', day: 'numeric', year: 'numeric',
   });
 }
+
+/** Monthly update check (Kamal, Jan 1 2027): automatic OTA +
+ * config checks at most once every 30 days, so launch/resume
+ * open instantly with no spinner. Exceptions: Profile manual
+ * check and hard-block "Check again" always run and reset the
+ * clock; a build below the minimum whose hard-block deadline is
+ * within 30 days re-checks daily so nobody drifts past it. */
+export const LAST_UPDATE_CHECK_KEY =
+  'annalakshmi.lastUpdateCheckAt';
+export const UPDATE_CHECK_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
+const GRACE_RECHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+export function shouldCheckForUpdates(input: {
+  lastCheckAt: string | null;
+  platform: string;
+  build: number | null;
+  cachedConfig: unknown;
+  now?: Date;
+}): boolean {
+  const last = input.lastCheckAt
+    ? Date.parse(input.lastCheckAt) : NaN;
+  if (!Number.isFinite(last)) return true;
+  const now = (input.now ?? new Date()).getTime();
+  if (now - last >= UPDATE_CHECK_INTERVAL_MS) return true;
+  // Grace window: cached config says below minimum and the
+  // hard-block deadline is near (or passed) — daily re-check.
+  const decision = resolveForceUpdateDecision({
+    platform: input.platform, build: input.build,
+    fetchedConfig: null, cachedConfig: input.cachedConfig,
+    now: new Date(now),
+  });
+  if (decision.kind !== 'ok' && decision.belowMin
+    && hardBlockStartsAt(decision.forceUpdateAfter) - now
+      <= UPDATE_CHECK_INTERVAL_MS) {
+    return now - last >= GRACE_RECHECK_INTERVAL_MS;
+  }
+  return false;
+}

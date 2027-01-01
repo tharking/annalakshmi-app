@@ -71,7 +71,7 @@ const config: ExpoConfig = {
   updates: {
     enabled: true,
     url: `https://u.expo.dev/${easProjectId}`,
-    checkAutomatically: 'ON_LOAD',
+    checkAutomatically: 'NEVER',
     fallbackToCacheTimeout: 0,
   },
   web: {

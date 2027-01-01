@@ -3,7 +3,9 @@ import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { API_BASE_URL } from '../api/client';
 import { storage } from './storage';
-import { shouldReloadForOta } from './forceUpdateLogic';
+import {
+  LAST_UPDATE_CHECK_KEY, shouldReloadForOta,
+} from './forceUpdateLogic';
 import type { AppConfig } from './releaseLogic';
 
 export const APP_VERSION: string =
@@ -119,11 +121,13 @@ export type OtaResult =
   | { kind: 'downloaded'; message: string }
   | { kind: 'error'; message: string };
 
-/** Manual OTA check (Profile). Automatic check also runs on
- * load (app.config updates.checkAutomatically). Downloaded
+/** Manual OTA check (Profile): always runs and resets the
+ * monthly automatic-check clock. Downloaded
  * updates apply on next launch unless the person restarts now;
  * we never force a restart mid-task. */
 export async function checkForOtaUpdate(): Promise<OtaResult> {
+  void storage.setItemAsync(
+    LAST_UPDATE_CHECK_KEY, new Date().toISOString());
   if (Platform.OS === 'web') {
     return {
       kind: 'unsupported',
