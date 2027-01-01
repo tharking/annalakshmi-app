@@ -389,6 +389,7 @@ class ShiftOffer(TimeStampedUUIDModel):
     offered_at = models.DateTimeField(auto_now_add=True)
     responded_at = models.DateTimeField(null=True, blank=True)
     decline_reason = models.CharField(max_length=255, blank=True)
+    meals_pledged = models.PositiveIntegerField(null=True, blank=True)
     reminder_1month_sent_at = models.DateTimeField(null=True, blank=True)
     reminder_1week_sent_at = models.DateTimeField(null=True, blank=True)
     replacement_requested_at = models.DateTimeField(null=True, blank=True)

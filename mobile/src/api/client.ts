@@ -27,7 +27,7 @@ import type {
   InviteLink, InviteLinkLanding, InviteLinkRedeemResult,
   InviteLinkRoleIntent, SharedInviteLink, HealthUsage,
   FeedComment, FeedEvent, FeedPage, FeedPerson,
-  VolunteerHoursEntry, SignupAttendance, HoursPage, HoursReport,
+  MealRanking, VolunteerHoursEntry, SignupAttendance, HoursPage, HoursReport,
   FamilyDetail, ShelterDetail, ThankYouPost, ThankYouPostPatch,
 } from './types';
 import { normalizeThankYouPost } from '../utils/thankYouPost';
@@ -329,6 +329,11 @@ export const api = {
     request<void>(`volunteer-hours/${id}/`, { method: 'DELETE' }),
   reviewVolunteerHours: (id: Id, action: 'approve' | 'reject') =>
     request<VolunteerHoursEntry>(`volunteer-hours/${id}/${action}/`, { method: 'POST' }),
+  mealRanking: (shiftId: Id) =>
+    request<MealRanking>(`shifts/${shiftId}/meal-ranking/`),
+  setMeals: (shiftId: Id, meals: string) =>
+    request<MealRanking>(`shifts/${shiftId}/meal-ranking/`,
+      { method: 'POST', body: { meals } }),
   myFamily: () => request<Family>('families/me/'),
   privacyPreview: () =>
     request<PrivacyPreview>('families/me/privacy-preview/'),

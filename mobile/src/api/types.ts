@@ -691,6 +691,12 @@ export interface HoursReport {
     entries: { date: string; hours: number; description: string; source: string }[];
   }[];
 }
+export interface MealRanking {
+  meals_needed: number; meals_total: number;
+  families: {
+    rank: number | null; family_name: string; meals: number | null; is_mine: boolean;
+  }[];
+}
 export interface Family {
   id?: Id; name?: string; needs_family_name?: boolean;
   home_address?: string;

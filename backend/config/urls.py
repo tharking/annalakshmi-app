@@ -175,6 +175,7 @@ from apps.shifts.invite_link_views import (
     ShiftInviteLinksView,
 )
 from apps.shifts.manual_views import ManualSignupRecordView
+from apps.shifts.meal_ranking import MealRankingView
 from apps.shifts.month_views import ShiftMonthsView
 from apps.shifts.role_views import (
     ApplicationActionView,
@@ -530,6 +531,8 @@ api = [
     path("shifts/generate/", ShiftGenerateView.as_view(), name="shift-generate"),
     path("shifts/create/", ShiftCreateView.as_view(), name="shift-create"),
     path("shifts/<uuid:shift_id>/", ShiftDetailView.as_view(), name="shift-detail"),
+    path("shifts/<uuid:shift_id>/meal-ranking/",
+         MealRankingView.as_view()),
     path("shifts/<uuid:shift_id>/invites/",
          ShiftInvitesView.as_view(), name="shift-invites"),
     path("shifts/<uuid:shift_id>/invites/remind/",

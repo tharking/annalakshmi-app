@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { MealRankingCard } from '../components/MealRankingCard';
 import { SignupAttendanceCard } from './VolunteerHoursScreen';
 import { Image, Pressable, Share, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -456,6 +457,7 @@ export function SignupDetailScreen({ route }: {
           ))}
         </View>
       ) : null}
+      <MealRankingCard shiftId={s.primary_shift_id ?? s.id} />
       <SignupAttendanceCard shiftId={s.primary_shift_id ?? s.id} />
     </Screen>
   );
