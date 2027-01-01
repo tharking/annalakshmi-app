@@ -171,11 +171,9 @@ export function InviteLandingScreen(
               <Text style={typography.body}>
                 {data.total_meals} meals in total
               </Text>
-              {data.host_family_name ? (
-                <Text style={typography.small}>
-                  Hosted by {data.host_family_name}
-                </Text>
-              ) : null}
+              <Text style={typography.small}>
+                Sign in to see details and join.
+              </Text>
               {data.label ? (
                 <Text style={typography.small}>{data.label}</Text>
               ) : null}

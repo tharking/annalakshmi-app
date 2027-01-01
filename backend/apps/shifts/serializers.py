@@ -116,6 +116,7 @@ class ShiftSerializer(serializers.ModelSerializer):
     cancellation_label = serializers.SerializerMethodField()
     thank_you_no_pics = serializers.SerializerMethodField()
     next_action = serializers.SerializerMethodField()
+    pending_invite_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -143,7 +144,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "completion_source", "completion_at",
                   "completion_label", "cancellation_source",
                   "cancellation_label", "thank_you_no_pics",
-                  "next_action",
+                  "next_action", "pending_invite_count",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -411,7 +412,12 @@ class ShiftSerializer(serializers.ModelSerializer):
                 "shelter_id": str(g.shelter_id),
                 "name": g.shelter.name,
                 "address": g.shelter.address,
-                "notes": g.shelter.notes or "",
+                # Ring 2 drop-off instructions; "notes" key kept
+                # for older clients, now carrying Ring 2 text only
+                # inside this team-only payload.
+                "notes": g.shelter.dropoff_instructions or "",
+                "dropoff_instructions":
+                    g.shelter.dropoff_instructions or "",
                 "city": g.shelter.city,
                 "area": g.shelter.area,
                 "contact_name": g.shelter.contact_name,
@@ -438,8 +444,26 @@ class ShiftSerializer(serializers.ModelSerializer):
             return []
         return MenuItemSerializer(primary.menu_items.all(), many=True).data
 
+    def get_pending_invite_count(self, obj) -> int:
+        """Ring 1: how many invites are pending, never who
+        (3-ring privacy, Kamal Dec 31 2026)."""
+        from .services import pending_invite_count
+
+        return pending_invite_count(self._primary(obj))
+
     def get_host_attendees(self, obj) -> str:
-        return self._primary(obj).host_attendees
+        """Ring 2 (Signup team + organizers) only: attendee text
+        can name children, so browsing volunteers never see it."""
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return ""
+        primary = self._primary(obj)
+        from .services import is_team_member
+
+        if is_team_member(user, primary) or is_coordinator(
+                user, program=primary.shelter.program):
+            return primary.host_attendees
+        return ""
 
     def get_host_meal(self, obj) -> str:
         return self._primary(obj).host_meal
@@ -523,7 +547,10 @@ class ShiftSerializer(serializers.ModelSerializer):
         from apps.core.utils import public_media_url
 
         urls = []
-        for photo in self._primary(obj).photos.all():
+        # Consented pics only, same rule as photo list/Feed: a
+        # withdrawn-consent pic must not thumbnail for Ring 1.
+        for photo in self._primary(obj).photos.filter(
+                consent_confirmed=True):
             url = (public_media_url(photo.image.url)
                    if photo.image else photo.image_url)
             if url:

@@ -67,7 +67,8 @@ export interface User {
 export interface Shelter {
   id: Id; name: string; slug?: string; address?: string; city?: string; area?: string;
   latitude?: number | null; longitude?: number | null;
-  meals_needed?: number; notes?: string; is_active?: boolean;
+  meals_needed?: number; notes?: string; dropoff_instructions?: string;
+  is_active?: boolean;
   address_missing?: boolean;
   contact_name?: string; contact_phone?: string;
   program?: Id; program_slug?: string; program_name?: string;
@@ -770,6 +771,8 @@ export interface Shift {
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
   lifecycle_stage?: SignupStage; lifecycle_label?: string;
   host_attendees?: string; host_meal?: string;
+  /** Ring 1: pending invite count only, never who. */
+  pending_invite_count?: number;
   host_meals_count?: number | null; host_submitted_at?: string | null;
   posted_at?: string | null; photo_count?: number;
   /** Photos shared with consent; the count the waiting stage
@@ -1596,4 +1599,27 @@ export interface BulkRemoveResult {
   skipped: BulkSkip[];
   removed_count: number; skipped_count: number;
   invites_cancelled: number;
+}
+
+export interface PrivacyPreview {
+  promise: string;
+  choices: { hide_phone: boolean; no_tagging: boolean;
+    hide_profile_picture: boolean };
+  rings: {
+    volunteers: { label: string; adult_names: string[];
+      profile_picture_visible: boolean; phone: null;
+      pickup_address: null; payment_handles: null;
+      attendees: null; children: null };
+    team_and_family: { label: string; family_name: string;
+      adult_names: string[]; phone: string | null;
+      phone_hidden_by_choice: boolean;
+      pickup_address: string | null;
+      payment_handles_present: boolean; attendees: string;
+      children_names: string };
+    organizers: { label: string; family_name: string;
+      adult_names: string[]; phone: string | null;
+      pickup_address: string | null;
+      payment_handles_present: boolean; invite_history: string;
+      children_names: string };
+  };
 }

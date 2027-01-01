@@ -278,17 +278,14 @@ def public_landing_payload(link):
     """No-login landing: safe fields only, built one by one.
 
     Date, shelters (name + meals), total meals, roles still
-    open, host family name if set, role intent, link status.
-    Never an address, phone, contact, or payment handle.
+    open, role intent, link status. No personal data before
+    sign-in (3-ring privacy, Kamal Dec 31 2026): never a name,
+    address, phone, contact, or payment handle. The host
+    family name appears right after sign-in (Ring 1).
     """
-    from apps.core.utils import display_name, is_placeholder_family_name
-
     primary = services.primary_of(link.shift)
     grouped = services.grouped_shifts(primary)
-    host = services.slot_family(primary, "cook")
     host_name = None
-    if host is not None and not is_placeholder_family_name(host.name):
-        host_name = display_name(host.name)
     return {
         "date": primary.date.isoformat(),
         "shelters": [{"name": g.shelter.name,

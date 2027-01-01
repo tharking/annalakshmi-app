@@ -21,12 +21,24 @@ public launch.
    it for the task at hand (table below).
 3. **Minors are protected by default.** No direct contact, no public
    naming/photos without guardian consent, no accounts for minors.
-4. **Privacy choices are opt-outs.** Phone is visible to the Signup
-   team and organizers, and tagging in thank-you posts is allowed,
-   unless the member turns on "Hide my number from other volunteers
-   in my Signups" or "Do not tag me in thank-you posts" (both OFF by
-   default). There is no standing photo setting: each upload needs
-   the uploader to confirm everyone pictured consented to sharing.
+4. **Privacy choices are opt-outs, in one place.** Profile >
+   "Who can see my information" holds every choice, in plain
+   language, with a "Preview as…" (Volunteer / Signup team /
+   Organizer) built from the same serializers as the real
+   payloads, so preview = truth. Defaults favor coordination:
+   phone visible to the Signup team and family, profile picture
+   visible to signed-in volunteers, tagging in thank-you posts
+   allowed. Opt-outs (all OFF by default, own choice only —
+   nobody, organizer or spouse, changes another adult's):
+   "My phone: organizers only" (`hide_phone`), "My picture:
+   initials only" (`hide_profile_picture`), "Do not tag me in
+   thank-you posts" (`no_tagging`). Organizers always see adult
+   phones to coordinate, and the screen says so. No silent
+   widening: any future widening needs explicit opt-in. There
+   is no standing photo setting: each upload needs the uploader
+   to confirm everyone pictured consented to sharing, and
+   withdrawing consent removes the pic everywhere, thumbnails
+   and Feed included.
 5. **No surprises.** Volunteers can see what is stored about their
    family, correct it, and ask for deletion.
 
@@ -49,23 +61,72 @@ We do **not** collect: passwords (none exist), precise location
 tracking, contacts from the phone, or data about shelter guests.
 Delivery notes must never identify shelter residents.
 
-## Who sees what
+## Who sees what — the 3-ring model (Kamal, Dec 31 2026)
 
-| Data | Public / social | Other volunteers | Signup team | Own family | Coordinators |
-| --- | --- | --- | --- | --- | --- |
-| Shelter name, meal date | ✅ (recognition) | ✅ | ✅ | ✅ | ✅ |
-| Family display name in recognition | ✅ with consent | ✅ | ✅ | ✅ | ✅ |
-| Host family name on Signup | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Host home address | ❌ | ❌ | ✅ after instant contributor join | ✅ | ✅ |
-| Phone numbers | ❌ | ❌ | Host number to that Signup's delivery family by default, unless host hid it | ✅ | ✅ always, to coordinate |
-| Tagging in thank-you posts | Allowed by default, unless member turned on do-not-tag | — | — | ✅ controls opt-out | Honors opt-out |
-| Minors' names/photos | Only with guardian consent, first name only | ❌ | ❌ | ✅ | ✅ |
-| Service history / award tier | Tier + family name with consent | Tier lists per shelter | — | ✅ full own history | ✅ |
-| Shelter delivery instructions/contact | ❌ | ❌ | Assigned delivery family | Assigned only | ✅ |
+One promise a volunteer can predict:
 
-Backend serializers must enforce this table; the mobile app hiding a
-field is not enforcement. Add permission tests for every row when
-touching serializers.
+> Signed-in volunteers see your family name and profile picture
+> so they can choose who to cook with. Only your Signup team and
+> your own family see coordination details like attendees
+> (including children's names), phone, pickup address, and
+> payment handles. Only organizers see who was invited,
+> declined, or let an invite expire. Nothing personal is
+> visible before sign-in.
+
+| Ring | Who | Why |
+| --- | --- | --- |
+| 1. Volunteers | Signed-in program volunteers, not on this Signup | Choose a Signup to join |
+| 2. Signup team & family | Host, contributors, delivery on this Signup + adults in your own family | Do the work together; manage your family |
+| 3. Organizers | Program coordinators | Coordinate across Signups, keep people safe, thank publicly |
+
+Before sign-in there is no ring: the invite-link teaser is a
+fixed safe payload (date, shelters + meals, total meals, open
+roles, "Sign in to see details and join") with **no names** —
+the host family name appears right after sign-in. Joining a
+Signup is the Ring 1 → Ring 2 unlock, and the join button says
+so ("Joining shares your phone number with this Signup's
+team").
+
+Ring 2 is one ring in the explanation, two scopes in server
+rules: *Signup coordination* data goes to the whole ring;
+*family admin* data (members list, ZIP, mapped shelters, hours
+detail, privacy choices) stays with the owning family plus
+organizers. A contributor from another family is team-not-
+family (needs pickup/host phone/payment/attendees, not your
+ZIP or choices); a spouse who has not joined is family-not-
+team (manages members/hours/choices, no need for another
+family's payment handles).
+
+Organizers deliberately carry less: routine coordination lives
+in Ring 2 so hosts/contributors run their Signup without an
+organizer relay. Ring 3 keeps only what would embarrass or
+pressure people if shared — named invite/decline/expiry
+history — plus consent state, audit, bulk actions, and
+thank-you posting. Everyone else sees the **number** of
+pending invites (`pending_invite_count`), never who.
+
+| Data class | Examples | Ring |
+| --- | --- | --- |
+| Signup facts | Shelter, date, meals, status, open roles | Teaser + 1 |
+| Shelter facility | Shelter address, notes for volunteers | 1 |
+| Identity for choosing | Family name, adult names, profile pictures, member count | 1 (decisions: host name visible browsing; picture visible signed-in, opt-out to initials) |
+| Signup content | Menu, supplies, claims, consented pics, caption | 1 (pics consented only, thumbnails included) |
+| Pending invites | Count for open roles | 1 (count only, never names) |
+| Attendees | Who is coming, including children's names | 2 (never browsing; never auto-published in captions) |
+| Coordination contact | Host phone, shelter contact, drop-off instructions | 2 (phone subject to organizers-only choice) |
+| Home location | Host home / pickup address | 2 (never browsing, teaser, or Feed) |
+| Money | Zelle/Venmo/PayPal handles + display name | 2 (browsing sees contribute CTA only; never share/WhatsApp/public) |
+| Family admin | Members, ZIP, mapped shelters, hours detail, privacy choices | Own family only (+3) |
+| Invite history | Who was invited, declined, expired, reminder state | 3 |
+| Operations | Consent state, audit log, bulk actions | 3 |
+| Recognition | Award tier, thank-you post | 1 / public once posted (selected + consented pics; tagging honored) |
+
+Backend serializers must enforce this table (null fields, not
+app hiding); the mobile app hiding a field is not enforcement.
+The role-matrix test
+(`backend/apps/core/tests_privacy_rings.py`) asserts this
+table for organizer / team / browsing / teaser; update it in
+the same PR as any ring change.
 
 ### Finding and joining an existing family
 
@@ -94,11 +155,25 @@ change nothing.
 
 - Minors do not get accounts, OTP codes, or WhatsApp messages. All
   communication goes to a parent/guardian or the family's primary
-  contact.
+  contact. No phone number is stored for a minor (stripped
+  server-side), no profile picture, no messages.
+- **Minor names** are visible in Ring 2 (Signup team & family —
+  a host planning a cooking party needs to know which kids are
+  coming) and Ring 3 (organizers), decision Dec 31 2026. Never
+  Ring 1 browsing, never the teaser, never Feed/search/
+  suggestions. Attendee text is Ring 2 for this reason and is
+  never auto-published in a thank-you caption; an organizer
+  adding names to a post does so deliberately.
+- **Minor numbers:** none are stored today. If a contact
+  number for a minor ever exists (e.g. a parent-provided
+  emergency contact), it is visible only to organizers, the
+  minor's own family, and the host family — never other team
+  families, never browsing.
 - A member flagged as a minor (child-under-18 flag) is excluded
   from public recognition naming/photos unless a guardian has given
   explicit consent for that use; first name only, never school or
-  contact details.
+  contact details. A child turning 18 gets their own account
+  and choices; nothing auto-publishes from their minor record.
 - Adult members verify their own phone before it is used for offers or
   reminders; nobody can register another adult's number as verified.
 
@@ -142,10 +217,11 @@ change nothing.
   per Signup, reused on every tap, 365-day expiry, unlimited
   uses, revocable (next tap mints a fresh one). It is scoped to
   that one dated Signup, so the long expiry only ever reaches
-  that Signup's landing. The public landing shows only date, shelter
-  names + meals, total meals, open roles, and host family
-  name: never a home or shelter address, phone, contact, or
-  payment handle. Blocked numbers are refused on redeem, and
+  that Signup's landing. The public landing is a nameless
+  teaser (3-ring model): only date, shelter names + meals,
+  total meals, and open roles — never a family or person name,
+  home or shelter address, phone, contact, or payment handle.
+  Names appear after sign-in (Ring 1). Blocked numbers are refused on redeem, and
   every signed-in redemption attempt is audited for
   organizers.
 - Invite history (who was invited, source, reminders, outcome)
@@ -178,10 +254,13 @@ change nothing.
   before upload: the picture is the bubble beside the adult's
   name/family for signed-in volunteers (Signups host/delivery/
   contributor circles, Sewa Feed hearts/comments, onboarding
-  family bubbles, volunteer/family lists, Home needing-help).
+  family bubbles, volunteer/family lists, Home needing-help),
+  unless the member chose "My picture: initials only"
+  (`hide_profile_picture`), which removes it everywhere.
   Family bubble prefers the primary adult's upload, else any
-  adult member's. It is never on public/unauthenticated pages
-  (invite landing shows host family name only), share cards,
+  adult member's (skipping initials-only members). It is never
+  on public/unauthenticated pages (the invite teaser shows no
+  names at all), share cards,
   WhatsApp, or thank-you posts. Change/remove deletes the old
   file and the character returns everywhere. Minors have no
   login, cannot have a profile picture, and are never listed by

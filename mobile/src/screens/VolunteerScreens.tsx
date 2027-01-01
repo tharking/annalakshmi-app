@@ -893,6 +893,59 @@ export function PhoneChangeScreen() {
  * render next to the button that was tapped (never off-screen).
  * Children under 18 get no username fields and no tagging choices.
  */
+/** Preview as each privacy ring sees your family (server-built
+ * from the same serializers, so preview = truth). */
+function PrivacyPreviewCard() {
+  const preview = useAsync(() => api.privacyPreview());
+  const [ring, setRing] = useState<
+    'volunteers' | 'team_and_family' | 'organizers'>('volunteers');
+  if (preview.loading && !preview.data) return null;
+  const data = preview.data;
+  if (!data) return null;
+  const rows: Record<typeof ring, string[]> = {
+    volunteers: [
+      `Family name and adult names: ${
+        data.rings.volunteers.adult_names.join(', ') || 'your family'}`,
+      data.rings.volunteers.profile_picture_visible
+        ? 'Your profile picture'
+        : 'Initials only, no profile picture',
+      'No phone number, pickup address, payment details, '
+        + 'attendees, or children',
+    ],
+    team_and_family: [
+      data.rings.team_and_family.phone
+        ? `Your phone: ${data.rings.team_and_family.phone}`
+        : 'Your phone is hidden from the team by your choice',
+      'Pickup address and payment details for that Signup',
+      "Who is coming, including children's names",
+    ],
+    organizers: [
+      `Your phone: ${data.rings.organizers.phone ?? ''} `
+        + '(organizers always, to coordinate)',
+      'Invite history: who was invited or declined',
+      "Children's names for coordination",
+    ],
+  };
+  return (
+    <Card>
+      <Text style={typography.heading}>Preview as…</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {([
+          ['volunteers', 'Volunteer'],
+          ['team_and_family', 'Signup team'],
+          ['organizers', 'Organizer'],
+        ] as const).map(([key, label]) => (
+          <Chip key={key} label={label} selected={ring === key}
+            onPress={() => setRing(key)} />
+        ))}
+      </View>
+      {rows[ring].map((line) => (
+        <Text key={line} style={typography.body}>• {line}</Text>
+      ))}
+    </Card>
+  );
+}
+
 export function FamilyProfileScreen() {
   const navigation = useNav();
   const route = useRoute<RouteProp<MainStackParamList,
@@ -919,6 +972,7 @@ export function FamilyProfileScreen() {
   }>>({});
   const [consent, setConsent] = useState({
     hide_phone: false, no_tagging: false, diagnostics_off: false,
+    hide_profile_picture: false,
   });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
@@ -978,6 +1032,7 @@ export function FamilyProfileScreen() {
     if (consentMember) {
       const next = {
         hide_phone: false, no_tagging: false, diagnostics_off: false,
+    hide_profile_picture: false,
       };
       for (const c of consentMember.consents ?? []) {
         if (c.kind in next) next[c.kind as keyof typeof next] = c.granted;
@@ -1278,22 +1333,24 @@ export function FamilyProfileScreen() {
       {show('privacy') ? (
         consentMember?.id ? (
         <Card>
-          <Text style={typography.heading}>My privacy choices</Text>
+          <Text style={typography.heading}>
+            Who can see my information
+          </Text>
           <Text style={typography.small}>
-            All choices are off by default: your number is visible
-            to your Signup team and organizers, and tagging in
-            thank-you posts is allowed. Turn a choice on to opt
-            out, then tap Save. Only you can change your choices.
-            Children under 18 are kept private and have no choices
-            here. No photo setting: when pics are uploaded, the
-            uploader confirms everyone pictured consented to
-            sharing. Pickup address is shared only for that Signup
-            with the Signup team (host, contributors and delivery)
-            and organizers.
+            Signed-in volunteers see your family name and profile
+            picture so they can choose who to cook with. Only
+            your Signup team and your own family see coordination
+            details like phone, pickup address, and payment.
+            Only organizers see who was invited or declined.
+            Nothing personal is visible before sign-in. Only you
+            can change your choices. Children are never shown to
+            browsing volunteers.
           </Text>
           {([
-            ['hide_phone', 'Hide my number from other volunteers in my Signups',
-              'Off: the Signup team can see the number. Organizers can always see it to coordinate.'],
+            ['hide_phone', 'My phone: organizers only',
+              'Off: your Signup team and family can see the number. Organizers can always see it to coordinate.'],
+            ['hide_profile_picture', 'My picture: initials only',
+              'Off: signed-in volunteers see your profile picture. On: initials only, everywhere.'],
             ['no_tagging', 'Do not tag me in thank-you posts',
               'Off: tagging is allowed. Facebook / Instagram usernames are never collected.'],
             ['diagnostics_off', 'Do not send app diagnostics',
@@ -1329,7 +1386,9 @@ export function FamilyProfileScreen() {
         </Card>
         ) : (
           <Card>
-            <Text style={typography.heading}>My privacy choices</Text>
+            <Text style={typography.heading}>
+              Who can see my information
+            </Text>
             <Text style={typography.small}>
               Sign in with your own number to change your privacy
               choices. Children under 18 are kept private.
@@ -1337,6 +1396,7 @@ export function FamilyProfileScreen() {
           </Card>
         )
       ) : null}
+      {show('privacy') ? <PrivacyPreviewCard /> : null}
       {/* History / shelters / phone live in Profile sections. */}
     </Screen>
   );

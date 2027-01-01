@@ -121,6 +121,11 @@ class Consent(TimeStampedUUIDModel):
         # Telemetry Phase A: granted=True means diagnostics OFF.
         # Server drops client errors/events for this member's family.
         DIAGNOSTICS_OFF = "diagnostics_off", "Do not send app diagnostics"
+        # 3-ring privacy (Kamal, Dec 31 2026): granted=True means
+        # initials/character only, no uploaded picture shown to
+        # signed-in volunteers (Ring 1 default shows it).
+        HIDE_PROFILE_PICTURE = ("hide_profile_picture",
+                                "Show initials instead of my profile picture")
 
     member = models.ForeignKey(FamilyMember, on_delete=models.CASCADE, related_name="consents")
     kind = models.CharField(max_length=30, choices=Kind.choices)

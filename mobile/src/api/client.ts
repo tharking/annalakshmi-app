@@ -4,7 +4,7 @@ import type {
   AccessSettings, BulkInvitationsResult, BulkRemoveResult,
   Award, ChannelConfig, ChannelTestResult, ClaimEvent,
   ClaimEventAction, CoordinatorAssignment,
-  DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family,
+  DeliveryRun, DuplicatePhoneReview, DuplicateReviewAction, Family, PrivacyPreview,
   FamilyJoinRequest, FamilyMember, FamilyMergeResult,
   FamilySearchResult, HistoryImportBatch, Id,
   IncomingFamilyJoinRequest,
@@ -330,6 +330,8 @@ export const api = {
   reviewVolunteerHours: (id: Id, action: 'approve' | 'reject') =>
     request<VolunteerHoursEntry>(`volunteer-hours/${id}/${action}/`, { method: 'POST' }),
   myFamily: () => request<Family>('families/me/'),
+  privacyPreview: () =>
+    request<PrivacyPreview>('families/me/privacy-preview/'),
   /** One Family details landing, server-gated by viewer
    * (self / organizer / other volunteer public view). */
   familyDetail: (familyId: Id, programSlug?: string) =>

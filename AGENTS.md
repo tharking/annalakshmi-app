@@ -51,14 +51,40 @@ Monorepo:
    cloud provider configured. Production never returns a test code.
 4. **WhatsApp code only.** Sign-in is a one-time code over WhatsApp.
    No passwords, no email login, no SMS fallback. Do not add them.
-5. **Privacy is a feature.** Minors are never contacted or displayed
-   directly, never carry a phone, and never appear in posts without
-   guardian consent. A host's home address is shared only with that
-   Signup's team (host, contributors, delivery) and organizers.
-   Joining as a contributor is instant and unlimited (Dec 28 2026);
-   there is no host approval or guest/contributor cap. Other
-   volunteers see name/family/shelter/date only. Do not widen any
-   of this without maintainer approval.
+5. **Privacy is a feature — the 3-ring model (Kamal, Dec 31
+   2026; full contract in docs/privacy.md, agents must follow
+   it).** Ring 1 Volunteers (signed in, not on the Signup) see
+   family/adult names, profile pictures, menu/supplies, shelter
+   address + volunteer notes, consented pics, and the pending
+   invite **count**. Ring 2 Signup team & family (host,
+   contributors, delivery + own family adults) see attendees
+   including children's names, host phone, pickup/home address,
+   shelter contact + drop-off instructions, and payment
+   handles; family admin (members, ZIP, mapped shelters, hours
+   detail, privacy choices) stays own-family + organizers.
+   Ring 3 Organizers keep named invite/decline/expiry history,
+   consent state, audit, bulk, thank-you posting — routine
+   coordination lives in Ring 2, do not push it back to
+   organizers. Before sign-in only a nameless invite teaser
+   (date, shelters, meals, open roles): no names, ever.
+   Decisions recorded: host name visible while browsing (#26
+   closed), profile picture visible to signed-in volunteers
+   with initials-only opt-out, attendees team/organizers only,
+   minor names OK in Rings 2-3, minor numbers (none stored;
+   if ever) only organizers + minor's family + host family.
+   Minors are never contacted, never carry a phone/account/
+   picture, and never appear in posts without guardian
+   consent; attendee text never auto-publishes in captions.
+   Choices live in Profile > "Who can see my information"
+   with Preview as Volunteer/Team/Organizer; own choice only,
+   defaults favor coordination, no silent widening. Joining
+   discloses the Ring 1 to Ring 2 unlock on the button.
+   Joining as a contributor is instant and unlimited (Dec 28
+   2026); no host approval or cap. Serializers enforce rings
+   (null fields); `tests_privacy_rings.py` is the role-matrix
+   spec — update docs/privacy.md + that test in the same PR
+   as any visibility change. Do not widen any of this without
+   maintainer approval.
 6. **One number, one family.** A phone number belongs to exactly one
    family; any adult number in the family signs into the same family
    account. Every family has at least one number. Members without
@@ -147,9 +173,10 @@ Monorepo:
 - **Generic invite link (Phase 4):** organizer share link per
   Signup, role intent any/host/contributor/delivery, defaults
   7-day expiry (or Signup date) and 10 uses, hashed token,
-  revoke/rotate, redemption audit. Public landing shows date,
-  shelters, total meals, open roles, host family name only:
-  never address/phone/payment. Redeem joins the team via
+  revoke/rotate, redemption audit. Public landing is a
+  nameless teaser (3-ring privacy, Dec 31 2026): date,
+  shelters, total meals, open roles only — never names,
+  address, phone, or payment. Redeem joins the team via
   instant confirmation (source=link); a non-member family
   joins the program on redeem; blocked refused; filled role
   offers contributor/alternate, never a waitlist.

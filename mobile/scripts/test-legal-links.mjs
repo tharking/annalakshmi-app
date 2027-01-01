@@ -33,6 +33,6 @@ for (const s of ['Sign in or create', 'No WhatsApp?', 'How we use your number'])
 const main = read('src/screens/MainScreens.tsx');
 assert.ok(main.includes('<LegalProfileRows />'), 'profile rows');
 assert.ok(
-  main.indexOf('My privacy choices') < main.indexOf('<LegalProfileRows />'),
-  'profile rows under My privacy choices');
+  main.indexOf('Who can see my information') < main.indexOf('<LegalProfileRows />'),
+  'profile rows under Who can see my information');
 console.log('legal-links ok');
