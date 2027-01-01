@@ -686,7 +686,10 @@ function ConfirmHost() {
   const titleRef = React.useRef<Text>(null);
   React.useEffect(() => {
     if (!request || !isActiveHost) return;
-    const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
+    // findNodeHandle throws on web, which crashed every confirm
+    // there. The web Modal already moves focus into the dialog.
+    const tag = Platform.OS !== 'web' && titleRef.current
+      ? findNodeHandle(titleRef.current) : null;
     if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
     AccessibilityInfo.announceForAccessibility(
       `${request.title}. ${request.message}`);
