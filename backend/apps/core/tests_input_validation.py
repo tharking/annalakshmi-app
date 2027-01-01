@@ -53,6 +53,14 @@ class InputValidationTests(AnnalakshmiAPITestCase):
             self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(Shift.objects.filter(shelter=self.shelter).exists())
 
+    def test_past_signup_dates_are_refused(self):
+        today = timezone.localdate()
+        for day, status in ((today - timedelta(days=1), 400), (today, 201)):
+            resp = self.client.post("/api/v1/shifts/create/", {
+                "shelter_id": str(self.shelter.pk),
+                "date": day.isoformat()}, format="json")
+            self.assertEqual(resp.status_code, status, resp.data)
+        self.assertEqual(Shift.objects.get(shelter=self.shelter).date, today)
 
     def test_caps_are_realistic(self):
         body = {"shelter_id": str(self.shelter.pk),
