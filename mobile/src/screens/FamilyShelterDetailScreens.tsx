@@ -34,7 +34,7 @@ import {
   formatDate, formatTime, nextFreeSunday, signupDateError, signupDateHint,
 } from '../utils/format';
 import { relationshipLabel, statusLabel } from '../utils/labels';
-import { nearbyMappingNote } from '../utils/nearbyShelters';
+import { nearbyMappingNote, parseCoordinates } from '../utils/nearbyShelters';
 import { setDiagnosticsOptedOut } from '../utils/telemetry';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -1296,7 +1296,7 @@ export function ShelterDetailScreen({ route }: {
         onPress={() => open('menus')} />
       {data.permissions.can_edit ? (
         <ListRow icon="create" title="Edit shelter"
-          subtitle="Name, address, meals, notes, contact"
+          subtitle="Name, address, meals, map location, contact"
           onPress={() => open('edit')} />
       ) : null}
       <PhotoStrip photos={data.photos} />
@@ -1656,6 +1656,16 @@ function ShelterEditSection({ data, reload }: {
         keyboardType="number-pad"
         onChangeText={(v) => set('meals_needed',
           v.replace(/[^0-9]/g, ''))} />
+      <TextField label="Latitude (approximate, for nearby mapping)"
+        value={value('latitude', shelter.latitude)}
+        onChangeText={(v) => set('latitude', v)}
+        keyboardType="numbers-and-punctuation"
+        placeholder="e.g. 47.5810" />
+      <TextField label="Longitude (approximate, for nearby mapping)"
+        value={value('longitude', shelter.longitude)}
+        onChangeText={(v) => set('longitude', v)}
+        keyboardType="numbers-and-punctuation"
+        placeholder="e.g. -122.1582" />
       <TextField label="Notes for volunteers"
         value={value('notes', shelter.notes)}
         onChangeText={(v) => set('notes', v)} />
@@ -1672,15 +1682,27 @@ function ShelterEditSection({ data, reload }: {
         onChangeText={(v) => set('contact_phone', v)} />
       <Button title="Save shelter" loading={busy}
         onPress={async () => {
-          setBusy(true); setError(undefined); setNotice(undefined);
+          setError(undefined); setNotice(undefined);
+          const coords = parseCoordinates(
+            value('latitude', shelter.latitude),
+            value('longitude', shelter.longitude));
+          if (coords.error !== undefined) {
+            setError(coords.error); return;
+          }
+          const meals = value('meals_needed', shelter.meals_needed);
+          if (!meals) {
+            setError('Enter how many meals are needed.'); return;
+          }
+          setBusy(true);
           try {
             await api.updateShelter(data.shelter_id, {
               name: value('name', shelter.name).trim(),
               address: value('address', shelter.address).trim(),
               city: value('city', shelter.city).trim(),
               area: value('area', shelter.area).trim(),
-              meals_needed: Number(
-                value('meals_needed', shelter.meals_needed)) || 0,
+              meals_needed: Number(meals),
+              latitude: coords.latitude,
+              longitude: coords.longitude,
               notes: value('notes', shelter.notes).trim(),
               dropoff_instructions: value(
                 'dropoff_instructions',
