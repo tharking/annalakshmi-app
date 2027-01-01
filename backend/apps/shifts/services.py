@@ -4803,10 +4803,15 @@ EXCEPTION_KINDS = ("host_cancel", "no_show", "shelter_closure")
 
 
 def _append_note(obj, kind, note, actor):
+    """Add a dated line to the notes. Volunteers read shelter notes,
+    so who did it goes to the server log instead."""
     stamp = timezone.localdate().isoformat()
-    who = f" by {actor.phone}" if actor is not None else ""
-    line = f"[{stamp} {kind}{who}] {str(note or '').strip()}".strip()
+    line = f"[{stamp} {kind}] {str(note or '').strip()}".strip()
     obj.notes = (obj.notes + "\n" + line).strip() if obj.notes else line
+    if actor is not None:
+        # Warning level: the server does not output info lines.
+        logger.warning("%s on %s %s by user %s", kind,
+                       obj._meta.model_name, obj.pk, actor.pk)
 
 
 def _cancel_party_and_run(shift):
