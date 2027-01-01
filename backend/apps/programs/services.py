@@ -420,6 +420,7 @@ def supervisor_family_payload(family, program):
             "profile_details_source": m.profile_details_source,
         } for m in family.members.all().order_by(
             "-is_primary", "name")],
+        "is_demo": family.is_demo,
         "membership_status": membership.status if membership else None,
         "joined_via": membership.joined_via if membership else None,
         "is_active": family.is_active,

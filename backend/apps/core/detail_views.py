@@ -376,6 +376,10 @@ class FamilyDetailView(APIView):
             "membership_status": (membership.status
                                   if membership else None),
             "is_active": family.is_active,
+            # Test-family flag (#245): only self/organizer payloads
+            # carry it; browsing volunteers never learn it here.
+            "is_test_family": bool(family.is_demo) if privileged
+            else False,
             "since": since,
             "stats": {
                 "signups": len(past) + len(record_rows),
@@ -408,6 +412,7 @@ class FamilyDetailView(APIView):
                 "can_edit_invites": bool(
                     viewer == "self" or can_manage),
                 "can_merge_remove_delete": bool(can_manage),
+                "can_flip_test_flag": bool(can_manage),
                 "can_view_notifications_privacy": viewer == "self",
             },
         }

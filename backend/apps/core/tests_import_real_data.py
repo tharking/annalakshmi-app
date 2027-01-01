@@ -224,8 +224,15 @@ class ImportRealDataTests(AnnalakshmiAPITestCase):
         make_user("+14255550199", "Fictional Staff", staff=True)
         out = self.run_import(volunteers=volunteers, organizers=organizers,
                               services=services, replace_demo=True)
-        self.assertIn("demo_families_removed=18", out)
-        self.assertFalse(Family.objects.filter(is_demo=True).exists())
+        # 18 seed families + 2 seed organizer families, now flagged
+        # test at creation because their phones are fictional (#245).
+        self.assertIn("demo_families_removed=20", out)
+        # The imported fictional volunteer survives (below) and is
+        # flagged test; no seed demo family remains.
+        self.assertFalse(Family.objects.filter(
+            is_demo=True).exclude(
+            members__phone__in=[VOL_PHONE, ORG_PHONE, NONAME_PHONE,
+                                SERVICE_ONLY_PHONE]).exists())
         self.assertFalse(Family.objects.filter(
             name__regex=r"^Demo Family \d+$").exists())
         self.assertFalse(User.objects.filter(

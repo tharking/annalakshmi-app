@@ -27,6 +27,7 @@ from django.utils import timezone
 from apps.core.permissions import get_user_family
 from apps.core.utils import (
     display_name,
+    is_fictional_phone,
     is_placeholder_family_name,
     is_placeholder_person_name,
     normalize_phone,
@@ -206,10 +207,17 @@ def _searchable_families(user):
         family=OuterRef("pk")).exclude(phone="").filter(
         Q(is_minor_override__isnull=True)
         | Q(is_minor_override=False))
-    qs = Family.objects.filter(is_active=True, is_demo=False).annotate(
+    qs = Family.objects.filter(is_active=True).annotate(
         _has_approver=Exists(adult_with_phone)).filter(
         _has_approver=True)
     own = get_user_family(user)
+    # Test families (#245) are searchable only by a test account
+    # (fictional login phone or own family flagged test); real
+    # volunteers never find them. PR2 generalizes this with the
+    # per-user debug toggle.
+    if not (is_fictional_phone(getattr(user, "phone", ""))
+            or (own is not None and own.is_demo)):
+        qs = qs.filter(is_demo=False)
     if own is not None:
         qs = qs.exclude(pk=own.pk)
     return qs

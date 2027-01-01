@@ -72,7 +72,7 @@ class OnboardingBase(AnnalakshmiAPITestCase):
         return resp.data
 
     def make_existing_family(self, name="Sharma family",
-                             approver_phone="+14255550101",
+                             approver_phone="+14255550201",
                              approver_name="Ananya Sharma",
                              extra_members=()):
         approver = make_user(approver_phone, approver_name)
@@ -203,7 +203,7 @@ class SuggestionsAndJoinTests(OnboardingBase):
     def setUp(self):
         super().setUp()
         self.approver, self.target = self.make_existing_family(
-            extra_members=[("Rohan Sharma", "+14255550102", False),
+            extra_members=[("Rohan Sharma", "+14255550202", False),
                            ("Kabir Sharma", "", True)])
 
     def test_suggestions_and_search_privacy(self):
@@ -213,7 +213,7 @@ class SuggestionsAndJoinTests(OnboardingBase):
         self.assertEqual([s["id"] for s in suggestions],
                          [str(self.target.id)])
         blob = json.dumps(suggestions)
-        for leaked in ("+14255550101", "+14255550102", "5550101",
+        for leaked in ("+14255550201", "+14255550202", "5550201",
                        "Private Lane", "Kabir"):
             self.assertNotIn(leaked, blob)
         self.assertEqual(suggestions[0]["adult_first_names"],
@@ -274,9 +274,9 @@ class SuggestionsAndJoinTests(OnboardingBase):
         self.assertIsNotNone(data["pending_join_request"])
         # Existing adults notified on WhatsApp (family_join_request).
         self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255550101").exists())
+            phone="+14255550201").exists())
         self.assertTrue(NotificationLog.objects.filter(
-            phone="+14255550102").exists())
+            phone="+14255550202").exists())
 
         auth(self.client, self.approver)
         resp = self.client.post(
@@ -332,7 +332,7 @@ class SuggestionsAndJoinTests(OnboardingBase):
         resp = self.client.post("/api/v1/onboarding/family/", {
             "last_name": "Verma",
             "members": [{"name": "Ananya Sharma",
-                         "phone": "+14255550101"}]}, format="json")
+                         "phone": "+14255550201"}]}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"], "prompt_join_existing")
         self.assertEqual(resp.data["existing_family"]["id"],
@@ -370,7 +370,7 @@ class InviteTests(OnboardingBase):
             f"/api/v1/onboarding/invites/{invite['token']}/")
         self.assertEqual(resp.status_code, 200, resp.data)
         blob = json.dumps(resp.data)
-        for leaked in ("+14255550101", "+14255550271", "Private Lane",
+        for leaked in ("+14255550201", "+14255550271", "Private Lane",
                        "Kabir"):
             self.assertNotIn(leaked, blob)
         self.assertEqual(resp.data["family"]["name"], "Sharma family")
@@ -497,10 +497,10 @@ class InviteTests(OnboardingBase):
 class ExistingNumberAndEstablishedTests(OnboardingBase):
     def test_existing_number_signs_straight_into_family(self):
         _approver, target = self.make_existing_family(
-            extra_members=[("Rohan Sharma", "+14255550102", False),
+            extra_members=[("Rohan Sharma", "+14255550202", False),
                            ("Kabir Sharma", "", True)])
         # Rohan's number is on the record, no login yet.
-        login = self.otp_login("+14255550102")
+        login = self.otp_login("+14255550202")
         self.assertTrue(login["claimed_volunteer_record"])
         self.assertEqual(login["family_id"], str(target.id))
         # Already named by the family, but confirms it once (#215).
@@ -519,13 +519,13 @@ class ExistingNumberAndEstablishedTests(OnboardingBase):
 
     def test_add_member_from_established_family_blocked(self):
         _approver, target = self.make_existing_family(
-            extra_members=[("Rohan Sharma", "+14255550102", False)])
+            extra_members=[("Rohan Sharma", "+14255550202", False)])
         self.otp_login("+14255550311")
         self.submit_name("Asha", "Verma")
         self.client.post("/api/v1/onboarding/family/skip/", {},
                          format="json")
         resp = self.client.post("/api/v1/families/me/members/", {
-            "name": "Rohan Sharma", "phone": "+14255550102",
+            "name": "Rohan Sharma", "phone": "+14255550202",
             "confirm_merge": True}, format="json")
         self.assertEqual(resp.status_code, 409, resp.data)
         self.assertEqual(resp.data["code"], "prompt_join_existing")
@@ -534,7 +534,7 @@ class ExistingNumberAndEstablishedTests(OnboardingBase):
                          str(target.id))
         # Nothing merged: Rohan still only in the target family.
         self.assertEqual(FamilyMember.objects.filter(
-            phone="+14255550102").count(), 1)
+            phone="+14255550202").count(), 1)
         self.assertTrue(Family.objects.filter(pk=target.id).exists())
 
     def test_family_invite_into_established_own_family_blocked(self):
