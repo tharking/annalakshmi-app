@@ -1,6 +1,6 @@
 """3-ring privacy role matrix (Kamal, Dec 31 2026).
 
-Spec: docs/privacy.md. Rings: 1 Volunteers (signed in, not on
+Spec: docs/privacy.md (3-ring contract). Rings: 1 Volunteers (signed in, not on
 the Signup), 2 Signup team & family, 3 Organizers; before
 sign-in only a nameless invite teaser. Fictional data only.
 """
