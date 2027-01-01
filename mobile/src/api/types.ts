@@ -781,6 +781,8 @@ export interface Shift {
   host_attendees?: string; host_meal?: string;
   /** Ring 1: pending invite count only, never who. */
   pending_invite_count?: number;
+  host_is_test_family?: boolean;
+  is_test_family?: boolean;
   host_meals_count?: number | null; host_submitted_at?: string | null;
   posted_at?: string | null; photo_count?: number;
   /** Photos shared with consent; the count the waiting stage
