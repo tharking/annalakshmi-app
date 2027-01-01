@@ -156,8 +156,10 @@ class ImportRealDataTests(AnnalakshmiAPITestCase):
         self.assertEqual(history["counts"]["service_records"], 2)
         self.assertEqual(history["counts"]["meals_served"], 95)
         self.assertEqual(history["counts"]["past"], 2)
-        ranking = {r["family_id"]: r
-                   for r in award_rankings(program=self.program)}
+        # Imported fixture phones are fictional, so the family is
+        # flagged test (#245) and rankings need include_test here.
+        ranking = {r["family_id"]: r for r in award_rankings(
+            program=self.program, include_test=True)}
         self.assertEqual(ranking[str(family.id)]["services_last_12m"], 2)
         self.assertEqual(ranking[str(family.id)]["meals_served"], 95)
         # Service-only and name-only people got records too.
