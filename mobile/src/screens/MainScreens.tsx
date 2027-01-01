@@ -38,6 +38,7 @@ import {
 import { useShelters } from './OnboardingScreens';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { AutoSchedulingStatusCard } from '../components/guardrails';
+import { LegalProfileRows } from '../components/LegalLinks';
 import {
   FamilyInviteShareCard, OnboardingResumeCard,
 } from './OnboardingWizardScreens';
@@ -2344,6 +2345,7 @@ export function ProfilePrivacyScreen() {
             : navigation.navigate('FamilyProfile',
               { section: 'privacy' }))} />
       ) : null}
+      <LegalProfileRows />
       <ListRow icon="call" title="Change phone number"
         subtitle="Verified with a WhatsApp code to the new number"
         onPress={() => navigation.navigate('PhoneChange')} />

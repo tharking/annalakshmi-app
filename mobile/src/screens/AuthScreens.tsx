@@ -12,6 +12,7 @@ import type { Program } from '../api/types';
 import type { AuthScreenProps } from '../navigation/types';
 import { colors, fonts, radius, typography } from '../theme';
 import { signupFromWebUrl } from '../utils/signupLink';
+import { LegalFooterLinks } from '../components/LegalLinks';
 
 /**
  * US numbers only (Kamal, Dec 25): volunteers type the 10 digits and
@@ -220,6 +221,7 @@ function PhoneEntry({ busy, error, onSubmit }: {
           </Text>
         </View>
         <View style={{ flex: 0.65 }} />
+        <LegalFooterLinks fontSize={Math.max(13, L.whatsapp)} />
       </View>
       </ScrollView>
     </SafeAreaView>
