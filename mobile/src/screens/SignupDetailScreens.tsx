@@ -99,6 +99,7 @@ function Header({ s, canManage = false }: { s: Shift; canManage?: boolean }) {
         {s.thank_you_no_pics
           ? <Chip label="No pics — text thank-you" /> : null}
         {s.is_team_member ? <Chip label="Your family is on this Signup" /> : null}
+        {s.host_is_test_family ? <Chip label="Test family" /> : null}
       </View>
       <RoleTiles
         cook={{

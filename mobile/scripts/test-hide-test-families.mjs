@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const main = read('src/screens/MainScreens.tsx');
+assert.match(main, /Debug options/);
+assert.match(main, /Show test families and their Signups/);
+assert.match(main, /show_test_families_effective/);
+assert.match(main, /updateMe\(\{ show_test_families: value \}\)/);
+const family = read('src/screens/FamilyShelterDetailScreens.tsx');
+assert.match(family, /label="Test family"/);
+assert.match(family, /can_flip_test_flag/);
+assert.match(family, /is_demo: value/);
+const signup = read('src/screens/SignupDetailScreens.tsx');
+assert.match(signup, /host_is_test_family/);
+console.log('hide test families mobile guards ok');

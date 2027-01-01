@@ -241,7 +241,7 @@ export const api = {
       method: 'POST',
       body: { expo_push_token: expoPushToken, platform },
     }),
-  updateMe: (body: { name: string }) =>
+  updateMe: (body: { name?: string; show_test_families?: boolean | null }) =>
     request<User>('auth/me/', { method: 'PATCH', body }),
   uploadProfilePicture: (formData: FormData) =>
     request<User>('me/profile-picture/', { method: 'POST', formData }),
@@ -462,6 +462,7 @@ export const api = {
   updateProgramMember: (slug: string, familyId: Id, body: Partial<{
     name: string;
     primary_name: string; primary_phone: string;
+    is_demo: boolean;
   }>) => request<SupervisorFamily>(
     `programs/${enc(slug)}/members/${familyId}/`, { method: 'PATCH', body }),
   /** Organizer family-members section: add/edit/remove members.
