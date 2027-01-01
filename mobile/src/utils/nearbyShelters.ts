@@ -25,6 +25,24 @@ export function hasCoordinates(
     && Number.isFinite(shelter.longitude);
 }
 
+/** Latitude/longitude typed on a shelter form. Both blank clears
+ * them; one alone cannot place the shelter, so it is refused. */
+export function parseCoordinates(latitudeText: string, longitudeText: string):
+  { latitude: number | null; longitude: number | null; error?: undefined }
+  | { error: string } {
+  const [lat, lng] = [latitudeText.trim(), longitudeText.trim()];
+  if (!lat && !lng) return { latitude: null, longitude: null };
+  if (!lat || !lng) {
+    return { error: 'Add both latitude and longitude, or leave both blank.' };
+  }
+  const [latitude, longitude] = [Number(lat), Number(lng)];
+  if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) {
+    return {
+      error: 'Latitude/longitude look wrong. Leave blank if unsure.' };
+  }
+  return { latitude, longitude };
+}
+
 /** Great-circle distance in miles, or undefined without coords. */
 export function distanceMiles(
   a?: NearbyShelterLike | null,
