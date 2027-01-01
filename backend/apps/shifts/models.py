@@ -90,6 +90,7 @@ class Shift(TimeStampedUUIDModel):
     class CancelReason(models.TextChoices):
         NO_HOST_FOUND = "no_host_found", "No host found"
         NO_DELIVERY_FOUND = "no_delivery_found", "No delivery found"
+        SHELTER_CLOSED = "shelter_closed", "Shelter closed"
 
     shelter = models.ForeignKey("shelters.Shelter", on_delete=models.CASCADE,
                                 related_name="shifts")
@@ -99,7 +100,8 @@ class Shift(TimeStampedUUIDModel):
     status = models.CharField(max_length=20, choices=Status.choices,
                               default=Status.OPEN, db_index=True)
     # Auto-cancel (grace week): why/when a past unfilled Signup was
-    # cancelled by the daily cron. Blank for every other cancel.
+    # cancelled by the daily cron, or cancelled with its whole
+    # shelter (close_shelter). Blank for every other cancel.
     cancel_reason = models.CharField(
         max_length=30, choices=CancelReason.choices, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)

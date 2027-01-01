@@ -108,20 +108,34 @@ class ShiftCreateView(APIView):
             shift_date = upcoming_date(request.data.get("date", ""))
         except ValueError:
             return Response({"detail": "date must be YYYY-MM-DD."}, status=400)
-        if Shift.objects.filter(shelter=shelter, date=shift_date).exists():
+        # A date holds one shift, so a cancelled upcoming one is
+        # reopened with the new values instead of blocking the date.
+        cancelled = Shift.objects.filter(
+            shelter=shelter, date=shift_date, shelter__is_active=True,
+            status=Shift.Status.CANCELLED,
+            date__gt=timezone.localdate()).first()
+        if cancelled is None and Shift.objects.filter(
+                shelter=shelter, date=shift_date).exists():
             return Response(
                 {"detail": "A shift already exists for this shelter/date."},
                 status=409)
         items = menu_selection(request.data, shelter.program)
-        start_time = TimeField(allow_null=True).run_validation(
-            request.data.get("start_time") or None)
-        shift = Shift.objects.create(
-            shelter=shelter, date=shift_date,
-            start_time=start_time,
-            meals_needed=whole_number(
+        values = {
+            "start_time": TimeField(allow_null=True).run_validation(
+                request.data.get("start_time") or None),
+            "meals_needed": whole_number(
                 request.data.get("meals_needed", shelter.meals_needed),
                 "meals_needed", maximum=MAX_MEALS_NEEDED),
-            notes=request.data.get("notes", ""))
+            "notes": request.data.get("notes", "")}
+        if cancelled is not None and \
+                services.reopen_cancelled_signup(cancelled):
+            shift = cancelled
+            for field, value in values.items():
+                setattr(shift, field, value)
+            shift.save(update_fields=[*values, "updated_at"])
+        else:
+            shift = Shift.objects.create(
+                shelter=shelter, date=shift_date, **values)
         if items:
             # Explicit menu = in_app. No auto-default menu from the
             # shelter selection until the host chooses in_app.

@@ -181,7 +181,7 @@ One Signup cook-and-delivery slot at one shelter.
 | `menu` | FK, nullable until chosen |
 | `notes` | Coordinator notes |
 
-Shift auto-cancel fields: `cancel_reason` (`no_host_found`/`no_delivery_found`, blank otherwise) + `cancelled_at`, set by the daily cron on the whole grouped Signup after the 7-day grace week; invite rows are retained (cancel, never delete).
+Shift auto-cancel fields: `cancel_reason` (`no_host_found`/`no_delivery_found`, blank otherwise) + `cancelled_at`, set by the daily cron on the whole grouped Signup after the 7-day grace week; invite rows are retained (cancel, never delete). Closing a whole shelter sets `shelter_closed` on the Signups it cancels, and `/shifts/generate` puts those back, open and with no team, once the shelter is active again.
 
 ### ShiftOffer
 
