@@ -414,7 +414,7 @@ export function IconLabel({ icon, label }: {
   return (
     <View style={styles.iconLabel} accessibilityRole="text" accessibilityLabel={label}>
       <AppIcon name={icon} size={18} color={colors.purple} />
-      <Text style={typography.small}>{label}</Text>
+      <Text style={[typography.small, { flexShrink: 1 }]}>{label}</Text>
     </View>
   );
 }
@@ -860,7 +860,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.purpleTint, alignItems: 'center', justifyContent: 'center' },
   avatar: { backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#fff', fontFamily: fonts.bold, fontSize: 15 },
-  iconLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  iconLabel: { flexDirection: 'row', alignItems: 'center', gap: 6,
+    maxWidth: '100%' },
   listRowTitle: { fontFamily: fonts.semibold, fontSize: 16, color: colors.text },
   badge: { minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 8,
     backgroundColor: colors.maroon, alignItems: 'center', justifyContent: 'center' },
@@ -950,6 +951,10 @@ export function WidgetCard({ title, body, pill, tone = 'plain', icon, onPress }:
 export function StatTiles({ tiles }: {
   tiles: { value: string | number; label: string; onPress?: () => void }[];
 }) {
+  const { width } = useWindowDimensions();
+  // Four across leaves no room for "82.35%" on a phone: two by two.
+  const tileStyle = [widgetStyles.tile,
+    tiles.length === 4 && width < 600 && widgetStyles.tileHalf];
   return (
     <View style={widgetStyles.tiles}>
       {tiles.map((t) => {
@@ -963,11 +968,11 @@ export function StatTiles({ tiles }: {
           <Pressable key={t.label} onPress={t.onPress}
             accessibilityRole="button"
             accessibilityLabel={`${t.value} ${t.label}`}
-            style={({ pressed }) => [widgetStyles.tile, pressed && styles.pressed]}>
+            style={({ pressed }) => [tileStyle, pressed && styles.pressed]}>
             {inner}
           </Pressable>
         ) : (
-          <View key={t.label} style={widgetStyles.tile}
+          <View key={t.label} style={tileStyle}
             accessibilityRole="text"
             accessibilityLabel={`${t.value} ${t.label}`}>{inner}</View>
         );
@@ -989,7 +994,8 @@ const widgetStyles = StyleSheet.create({
   widgetIcon: { width: 44, height: 44, borderRadius: 14,
     backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   widgetText: { flex: 1, gap: 2 },
-  tiles: { flexDirection: 'row', gap: spacing.sm },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  tileHalf: { flexBasis: '45%' },
   tile: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.lg,
     borderWidth: 1, borderColor: colors.hairline, paddingVertical: spacing.md,
     paddingHorizontal: spacing.sm, alignItems: 'center', gap: 2, ...shadow },

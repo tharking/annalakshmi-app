@@ -1766,6 +1766,8 @@ export function RecognitionQueueScreen(
   const waitingItems = queueItems.filter(
     (i) => i.stage === 'waiting_for_pics');
   const [readyNotice, setReadyNotice] = useState<string | undefined>();
+  const [undoError, setUndoError] = useState<
+    { shiftId: Id; message: string } | undefined>();
 
   const posts = queue.data ?? [];
   const draftPosts = posts.filter(
@@ -1834,11 +1836,19 @@ export function RecognitionQueueScreen(
               + 'Signup goes back to needing details.',
               'Undo auto-completion');
             if (!ok) return;
-            await api.undoAutoCompletion(item.shift_id);
-            setReadyNotice('Auto-completion undone.');
-            await home.reload();
+            setReadyNotice(undefined); setUndoError(undefined);
+            try {
+              await api.undoAutoCompletion(item.shift_id);
+              setReadyNotice('Auto-completion undone.');
+              await home.reload();
+            } catch (e) {
+              setUndoError({ shiftId: item.shift_id,
+                message: errText(e, 'Auto-completion was not undone.') });
+            }
           })()} />
       ) : null}
+      {undoError?.shiftId === item.shift_id
+        ? <Notice message={undoError.message} tone="error" /> : null}
       <ThankYouPostEditor key={item.shift_id} shiftId={item.shift_id}
         onCompleted={async () => {
           setReadyNotice('Marked completed. Thank you!');

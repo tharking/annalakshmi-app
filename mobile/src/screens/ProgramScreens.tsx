@@ -79,20 +79,27 @@ function AccessSettingsCard({ slug }: { slug: string }) {
   const [blockPhone, setBlockPhone] = useState('');
   const [betaPhone, setBetaPhone] = useState('');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
+  // The result shows in the card whose button was pressed.
+  const [result, setResult] = useState<
+    { card: string; ok: boolean; message: string } | undefined>();
   const act = async (
-    action: string,
+    card: 'organizers' | 'joining' | 'blocked' | 'beta', action: string,
     phone: string, done: string, name?: string) => {
-    setBusy(true); setError(undefined); setNotice(undefined);
+    setBusy(true); setResult(undefined);
     try {
       await api.updateAccessSettings(slug, { action, phone, name });
-      setNotice(done);
+      setResult({ card, ok: true, message: done });
       await access.reload();
+      return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'That did not go through.');
+      setResult({ card, ok: false, message: e instanceof Error
+        ? e.message : 'That did not go through.' });
+      return false;
     } finally { setBusy(false); }
   };
+  const resultIn = (card: string) => (result?.card === card
+    ? <Notice message={result.message}
+        tone={result.ok ? 'success' : 'error'} /> : null);
   const data: AccessSettings | undefined = access.data;
   return (<>
     <Card>
@@ -119,7 +126,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
                     `${o.name || o.phone} will become volunteer only. `
                       + 'Their family and history stay.',
                     'Remove access')) {
-                    await act('remove_organizer', o.phone,
+                    await act('organizers', 'remove_organizer', o.phone,
                       'Organizer access removed.');
                   }
                 })()} />
@@ -132,11 +139,15 @@ function AccessSettingsCard({ slug }: { slug: string }) {
         onChangeText={setOrgPhone} keyboardType="phone-pad"
         placeholder="Mobile number" />
       <Button title="Add organizer" loading={busy}
-        onPress={() => void act('add_organizer', orgPhone.trim(),
+        onPress={() => void act(
+          'organizers', 'add_organizer', orgPhone.trim(),
           'Organizer added. They see the organizer view when '
             + 'they sign in from that number.',
           orgName.trim() || undefined)
-          .then(() => { setOrgName(''); setOrgPhone(''); })} />
+          .then((ok) => {
+            if (ok) { setOrgName(''); setOrgPhone(''); }
+          })} />
+      {resultIn('organizers')}
     </Card>
     <Card>
       <Text style={typography.heading}>Who can join</Text>
@@ -148,9 +159,10 @@ function AccessSettingsCard({ slug }: { slug: string }) {
         value={Boolean(data?.requires_organizer_invite)}
         disabled={busy || access.loading}
         onChange={(v) => void act(
-          v ? 'require_invite_on' : 'require_invite_off', '',
+          'joining', v ? 'require_invite_on' : 'require_invite_off', '',
           v ? 'Program is now invite-only.'
             : 'Anyone can join this program now.')} />
+      {resultIn('joining')}
     </Card>
     <Card>
       <Text style={typography.heading}>Blocked numbers</Text>
@@ -166,7 +178,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
             <Text style={typography.body}>{b.phone}</Text>
             <Button title={`Unblock ${b.phone}`} variant="ghost"
               disabled={busy}
-              onPress={() => void act('unblock', b.phone,
+              onPress={() => void act('blocked', 'unblock', b.phone,
                 'Number unblocked.')} />
           </View>
         ))}
@@ -178,11 +190,11 @@ function AccessSettingsCard({ slug }: { slug: string }) {
           if (await confirmAction('Block this number?',
             'It cannot host, join, or deliver signups, and will '
               + 'not be invited automatically.',
-            'Block number')) {
-            await act('block', blockPhone.trim(), 'Number blocked.');
-            setBlockPhone('');
-          }
+            'Block number')
+            && await act('blocked', 'block', blockPhone.trim(),
+              'Number blocked.')) setBlockPhone('');
         })()} />
+      {resultIn('blocked')}
     </Card>
     <Card>
       <Text style={typography.heading}>Beta invite list</Text>
@@ -198,7 +210,7 @@ function AccessSettingsCard({ slug }: { slug: string }) {
             <Text style={typography.body}>{b.phone}</Text>
             <Button title={`Remove ${b.phone} from beta`} variant="ghost"
               disabled={busy}
-              onPress={() => void act('beta_remove', b.phone,
+              onPress={() => void act('beta', 'beta_remove', b.phone,
                 'Removed from the beta list.')} />
           </View>
         ))}
@@ -206,12 +218,11 @@ function AccessSettingsCard({ slug }: { slug: string }) {
         onChangeText={setBetaPhone} keyboardType="phone-pad"
         placeholder="Mobile number" />
       <Button title="Add to beta list" loading={busy}
-        onPress={() => void act('beta_add', betaPhone.trim(),
+        onPress={() => void act('beta', 'beta_add', betaPhone.trim(),
           'Added to the beta list. They can sign in on the beta '
             + 'release now.')
-          .then(() => setBetaPhone(''))} />
-      {notice ? <Notice message={notice} tone="success" /> : null}
-      {error ? <Notice message={error} tone="error" /> : null}
+          .then((ok) => { if (ok) setBetaPhone(''); })} />
+      {resultIn('beta')}
       {(data?.audit ?? []).length ? (<>
         <Text style={typography.heading}>Recent changes</Text>
         {(data?.audit ?? []).slice(0, 5).map((a, i) => (

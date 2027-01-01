@@ -21,4 +21,15 @@ for (const t of ['Organizer actions',
   'This family agreed to volunteer invitations',
   'Remove family from program', 'No Signup or invite yet'])
   assert.ok(family.includes(t), t);
+// One icon per line, and Select all keeps families already ticked.
+for (const glyph of ['◷', '🍽', '⌂']) assert.ok(!role.includes(glyph), glyph);
+assert.ok(role.includes('setSelected((cur) => [...new Set(['));
+// Program settings: each result shows in its own card, and a number
+// that was refused stays in the box.
+const settings = read('../src/screens/ProgramScreens.tsx');
+for (const card of ['organizers', 'joining', 'blocked', 'beta'])
+  assert.ok(settings.includes(`{resultIn('${card}')}`), card);
+for (const clear of ["if (ok) { setOrgName(''); setOrgPhone(''); }",
+  "if (ok) setBetaPhone('')", "'Number blocked.')) setBlockPhone('')"])
+  assert.ok(settings.includes(clear), clear);
 console.log('manage volunteers invites tests passed');

@@ -500,7 +500,9 @@ export function ObservationNotice({ batch, onUnlock }: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gate.locked, unlockMs, now]);
-  if (!gate.locked && !gate.unlocksAt) return null;
+  // Unlocked early means there is nothing left to send, or an
+  // override, which is listed on its own.
+  if (!gate.locked && (!unlockMs || unlockMs > now.getTime())) return null;
   if (!gate.locked) {
     return (
       <Text style={typography.small}>
