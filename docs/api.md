@@ -28,6 +28,7 @@ is wrong in the same PR.
   (`"09:30"`). Malformed IDs, invalid menu selections, and
   out-of-range numbers return 400 (meals_needed 1-1000, generate
   weeks 1-52, custom_serves 1-1000, list offset up to 100000).
+  A date before today is also refused with 400.
   An unknown shelter UUID returns 404. Omit the shelter filter
   for authorized bulk generation; an empty shelter ID is invalid
   and never generates for every shelter.
@@ -480,7 +481,7 @@ volunteer, capability matrix, documented behaviors).
 | `POST /shelters/<id>/join/` , `/leave/` | volunteer member | Self-service nearby-shelter pick/leave. Join maps the family to this shelter plus every active shelter within a direct 10-mile radius (not transitive; distance only, no city fallback) and returns `mapped_shelter_ids`/`mapped_shelter_names`, `added_shelter_*`, `coordinates_missing`. Leave is per-shelter and sticky; offers continue for remaining mapped shelters |
 | `GET/POST /shelters/<id>/menus/` | member read; coordinator/supervisor add | Shelter menu selection from global library (`serves_override`, order, notes) |
 | `PATCH/DELETE /shelters/<id>/menus/<selection_id>/` | coordinator/supervisor | Edit/deactivate selection |
-| `POST /shifts/create/` | coordinator/supervisor | Single shift; no auto-default menu (host decides `menu_mode`); duplicate shelter/date `409` |
+| `POST /shifts/create/` | coordinator/supervisor | Single shift; no auto-default menu (host decides `menu_mode`); duplicate shelter/date `409`; a cancelled upcoming date at an open shelter reopens with no team |
 | `GET /shifts/<id>/` | program member | Cook/delivery families; no pending-application count. List + detail also carry `contributors` (adult host/delivery/contributor people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 **consented** photo URLs, empty when none consented), `pending_invite_count` (Ring 1 count only, never who), and `host_attendees` (Ring 2 team/organizers only, `""` for browsing volunteers) for the Signups card people/photo strip |
 | `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |

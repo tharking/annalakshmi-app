@@ -24,6 +24,7 @@ import { NearbyShelterPicker } from '../components/NearbyShelterPicker';
 import {
   addedFamiliesText, mappedNamesFromResponse,
   missingCoordinatesText, nearbyMappingNote, nearbyShelters,
+  parseCoordinates,
 } from '../utils/nearbyShelters';
 import {
   AppIcon, Avatar, Button, Card, CheckboxRow, Chip, confirmAction, EmptyState, ErrorState, IconLabel, ListRow,
@@ -407,15 +408,9 @@ export function ShelterEditScreen({ route }: { route: { params?: { shelterId?: I
     if (meals !== undefined && (!Number.isFinite(meals) || meals < 0)) {
       setError('Meals needed must be a number.'); return;
     }
-    const latitude = form.latitude.trim() ? Number(form.latitude) : null;
-    const longitude = form.longitude.trim() ? Number(form.longitude) : null;
-    if ((latitude !== null && (!Number.isFinite(latitude)
-          || latitude < -90 || latitude > 90))
-        || (longitude !== null && (!Number.isFinite(longitude)
-          || longitude < -180 || longitude > 180))) {
-      setError('Latitude/longitude look wrong. Leave blank if unsure.');
-      return;
-    }
+    const coords = parseCoordinates(form.latitude, form.longitude);
+    if (coords.error !== undefined) { setError(coords.error); return; }
+    const { latitude, longitude } = coords;
     setBusy(true); setError(undefined); setNotice(undefined);
     const body: Partial<Shelter> = {
       name: form.name.trim(), city: form.city.trim(), area: form.area.trim(),

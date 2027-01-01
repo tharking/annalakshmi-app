@@ -23,7 +23,10 @@ import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
 import type { MainStackParamList } from '../navigation/types';
 import { colors, fonts, typography } from '../theme';
-import { formatDate, formatTime, localTodayISO } from '../utils/format';
+import {
+  formatDate, formatTime, localTodayISO, nextFreeSunday, signupDateError,
+  signupDateHint,
+} from '../utils/format';
 import { sundayActions } from '../utils/sundayActions';
 import { displayName } from '../utils/displayName';
 import { groupOffers } from '../utils/historyGroups';
@@ -1400,14 +1403,14 @@ export function ShiftsScreen({ route }: {
     </Pressable>
   );
   const addSignup = async () => {
+    setAddNotice(undefined);
     if (!addShelter) { setAddError('Pick a shelter first.'); return; }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(addDate.trim())) {
-      setAddError('Enter the Signup date as YYYY-MM-DD.'); return;
-    }
+    const dateError = signupDateError(addDate);
+    if (dateError) { setAddError(dateError); return; }
     if (startTime.trim() && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(startTime.trim())) {
       setAddError('Enter a time like 14:30 or leave it blank.'); return;
     }
-    setAddBusy(true); setAddError(undefined); setAddNotice(undefined);
+    setAddBusy(true); setAddError(undefined);
     try {
       const shift = await api.createShift({
         shelter_id: addShelter.id, date: addDate.trim(),
@@ -1712,7 +1715,8 @@ export function ShiftsScreen({ route }: {
             onSelect={setAddShelter} />
           <TextField required label="Date (YYYY-MM-DD)" value={addDate}
             onChangeText={setAddDate} autoCapitalize="none"
-            placeholder="2026-12-27" />
+            hint={signupDateHint(addDate)}
+            placeholder={nextFreeSunday([])} />
           <TextField label="Start time (optional, 24-hour HH:MM)" value={startTime}
             onChangeText={setStartTime} placeholder="14:30" />
           <TextField label="Meals needed (optional, defaults to shelter)"

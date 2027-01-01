@@ -1,4 +1,7 @@
+from datetime import date
+
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.core.validation import uuid_value
@@ -20,3 +23,12 @@ def menu_selection(data, program):
     if len(items) != len(ids):
         raise ValidationError({"detail": "One menu item was not found."})
     return items
+
+
+def upcoming_date(value):
+    """Date for a new signup. ValueError when it is not a date."""
+    parsed = date.fromisoformat(str(value))
+    if parsed < timezone.localdate():
+        raise ValidationError(
+            {"detail": "That date has passed. Pick today or later."})
+    return parsed

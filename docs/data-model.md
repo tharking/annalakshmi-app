@@ -142,7 +142,8 @@ separately or losing the link still lands on the same confirmation.
 Family invites win over organizer invites, oldest first, one at a
 time; already-joined/already-in-family/established-family invites
 stay dormant. `Program.requires_organizer_invite` (default off) makes a
-program invite-only for new volunteers.
+program invite-only for new volunteers; an organizer adding someone by
+phone counts as the invite.
 `redeemed_by/at`, `revoked_at` make it single-use.
 
 `OnboardingState`: one row per login persisting onboarding progress
@@ -180,7 +181,7 @@ One Signup cook-and-delivery slot at one shelter.
 | `menu` | FK, nullable until chosen |
 | `notes` | Coordinator notes |
 
-Shift auto-cancel fields: `cancel_reason` (`no_host_found`/`no_delivery_found`, blank otherwise) + `cancelled_at`, set by the daily cron on the whole grouped Signup after the 7-day grace week; invite rows are retained (cancel, never delete).
+Shift auto-cancel fields: `cancel_reason` (`no_host_found`/`no_delivery_found`, blank otherwise) + `cancelled_at`, set by the daily cron on the whole grouped Signup after the 7-day grace week; invite rows are retained (cancel, never delete). Closing a whole shelter sets `shelter_closed` on the Signups it cancels, and `/shifts/generate` puts those back, open and with no team, once the shelter is active again.
 
 ### ShiftOffer
 
