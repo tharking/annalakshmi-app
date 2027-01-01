@@ -4191,8 +4191,9 @@ def sunday_post_caption(shift, family_name=""):
     menu = ", ".join(m.name for m in shift.menu_items.all())
     if menu and not shift.host_meal:
         lines += ["", f"Menu: {menu}"]
-    if shift.host_attendees:
-        lines += ["", f"Cooking together: {shift.host_attendees}"]
+    # Attendee text is Ring 2 and may name children: never
+    # auto-publish it in a thank-you caption. The organizer can
+    # add names deliberately in the editor.
     lines += ["", "Together We Serve Better.",
               "#Annalakshmi #SewaSeattle #FoodService"]
     return "\n".join(lines)

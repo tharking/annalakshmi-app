@@ -63,7 +63,10 @@ class Shelter(TimeStampedUUIDModel):
     meals_needed = models.PositiveIntegerField(default=50)
     contact_name = models.CharField(max_length=120, blank=True)
     contact_phone = models.CharField(max_length=20, blank=True)
+    # Ring 1 (signed-in volunteers): notes for volunteers.
     notes = models.TextField(blank=True)
+    # Ring 2 (Signup team + organizers): drop-off instructions.
+    dropoff_instructions = models.TextField(blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
 
     class Meta:

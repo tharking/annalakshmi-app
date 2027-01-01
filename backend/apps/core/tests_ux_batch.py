@@ -454,7 +454,8 @@ class ContributorsThumbnailsTests(UxBatchBase):
         # No uploaded pics: empty strip, app shows nothing.
         self.assertEqual(resp.data["photo_thumbnails"], [])
         Photo.objects.create(
-            shift=shift, image_url="https://example.org/cooking.jpg")
+            shift=shift, consent_confirmed=True,
+            image_url="https://example.org/cooking.jpg")
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
         self.assertEqual(resp.data["photo_thumbnails"],
                          ["https://example.org/cooking.jpg"])

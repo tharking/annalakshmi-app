@@ -603,3 +603,93 @@ class MemberConsentView(APIView):
         FamilyMemberListCreateView._save_consents(member, request.data)
         return Response(ConsentSerializer(member.consents.all(), many=True).data)
 
+
+
+class PrivacyPreviewView(APIView):
+    """GET families/me/privacy-preview/ — "Preview as…" for the
+    3-ring privacy model (Kamal, Dec 31 2026; docs/privacy.md).
+
+    Shows the signed-in adult exactly what each ring sees of
+    their own family, built from the same serializers/rules the
+    real payloads use, so preview = truth:
+    Ring 1 Volunteers (PublicFamilySerializer, no phone/address/
+    payment/attendees), Ring 2 Signup team & family (host phone
+    unless hidden, pickup address, payment handles present),
+    Ring 3 Organizers (phones always, invite history).
+    Own family only; nobody previews another family.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        fam = _own_family_or_404(request)
+        if fam is None:
+            return Response({"detail": "No family yet."}, status=404)
+        from apps.core.utils import adult_avatar_url, display_name
+
+        from .serializers import PublicFamilySerializer
+
+        members = list(fam.members.all())
+        own = next(
+            (m for m in members if m.user_id == request.user.id), None)
+        choices = {}
+        if own is not None:
+            choices = {c.kind: c.granted for c in own.consents.all()}
+        hide_phone = bool(choices.get(Consent.Kind.HIDE_PHONE))
+        hide_picture = bool(
+            choices.get(Consent.Kind.HIDE_PROFILE_PICTURE))
+        adult_names = [display_name(m.name, "") for m in members
+                       if not m.is_minor and display_name(m.name, "")]
+        own_phone = (own.phone if own is not None and own.phone
+                     else request.user.phone)
+        payment_present = bool(
+            fam.zelle_handle or fam.venmo_handle or fam.paypal_handle)
+        return Response({
+            "promise": (
+                "Signed-in volunteers see your family name and "
+                "profile picture so they can choose who to cook "
+                "with. Only your Signup team and your own family "
+                "see coordination details. Only organizers see "
+                "who was invited or declined. Nothing personal "
+                "is visible before sign-in."),
+            "choices": {
+                "hide_phone": hide_phone,
+                "no_tagging": bool(choices.get(Consent.Kind.NO_TAGGING)),
+                "hide_profile_picture": hide_picture,
+            },
+            "rings": {
+                "volunteers": {
+                    "label": "Volunteers (signed in)",
+                    "family": PublicFamilySerializer(fam).data,
+                    "adult_names": adult_names,
+                    "profile_picture_visible": bool(
+                        adult_avatar_url(request.user)),
+                    "phone": None,
+                    "pickup_address": None,
+                    "payment_handles": None,
+                    "attendees": None,
+                    "children": None,
+                },
+                "team_and_family": {
+                    "label": "Signup team & family",
+                    "family_name": display_name(fam.name),
+                    "adult_names": adult_names,
+                    "phone": None if hide_phone else own_phone,
+                    "phone_hidden_by_choice": hide_phone,
+                    "pickup_address": fam.home_address or None,
+                    "payment_handles_present": payment_present,
+                    "attendees": "Visible to the Signup team",
+                    "children_names": "Visible to the Signup team",
+                },
+                "organizers": {
+                    "label": "Organizers",
+                    "family_name": display_name(fam.name),
+                    "adult_names": adult_names,
+                    "phone": own_phone,
+                    "pickup_address": fam.home_address or None,
+                    "payment_handles_present": payment_present,
+                    "invite_history": "Organizers only",
+                    "children_names": "Visible for coordination",
+                },
+            },
+        })

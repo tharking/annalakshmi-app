@@ -81,6 +81,7 @@ from apps.families.views import (
     FamilyMemberListCreateView,
     MemberConsentView,
     MyFamilyView,
+    PrivacyPreviewView,
 )
 from apps.imports.views import ImportApproveView, ImportCreateView, ImportPreviewView
 from apps.programs.home_views import ProgramHomeSummaryView
@@ -487,6 +488,8 @@ api = [
     path("families/<uuid:family_id>/detail/",
          FamilyDetailLandingView.as_view(), name="family-detail"),
     path("families/me/", MyFamilyView.as_view(), name="family-me"),
+    path("families/me/privacy-preview/", PrivacyPreviewView.as_view(),
+         name="family-privacy-preview"),
     path("families/me/members/", FamilyMemberListCreateView.as_view(), name="member-create"),
     path("families/me/members/<uuid:member_id>/", FamilyMemberDetailView.as_view(),
          name="member-detail"),

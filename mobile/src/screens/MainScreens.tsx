@@ -685,6 +685,19 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         </View>
       ) : null}
       {s.viewer_cancelled_invite ? null : primary}
+      {(canSignUp || offer?.status === 'offered') && primary ? (
+        <Text style={typography.small}>
+          Joining shares your phone number with this Signup's
+          team. You can hide it in Profile, Who can see my
+          information.
+        </Text>
+      ) : null}
+      {s.pending_invite_count ? (
+        <Text style={typography.small}>
+          {s.pending_invite_count} invite
+          {s.pending_invite_count === 1 ? '' : 's'} pending
+        </Text>
+      ) : null}
       {offer?.status === 'offered' && actions.signUp ? (
         <TextLink danger title="Skip this invite" disabled={busy}
           onPress={() => void confirmThen("Skip this invite?",
@@ -2337,8 +2350,9 @@ export function ProfilePrivacyScreen() {
           + 'Sign-in codes always arrive.'}
         onPress={() => navigation.navigate('NotificationSettings')} />
       {hasFamily ? (
-        <ListRow icon="lock-closed" title="My privacy choices"
-          subtitle="Hide my number, do not tag me. Only you can change these."
+        <ListRow icon="lock-closed"
+          title="Who can see my information"
+          subtitle="Your phone, picture, and tagging. Only you can change these."
           onPress={() => (user?.family_id
             ? navigation.navigate('FamilyDetail', {
               familyId: user.family_id, section: 'notifications' })

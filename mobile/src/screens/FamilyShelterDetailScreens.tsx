@@ -1067,8 +1067,10 @@ function FamilyNotificationsSection({ data, reload }: {
           });
         }} />
       {([
-        ['hide_phone', 'Hide my number from other volunteers',
-          'Off: your Signup team can see the number. Organizers can always see it to coordinate.'],
+        ['hide_phone', 'My phone: organizers only',
+          'Off: your Signup team and family can see the number. Organizers can always see it to coordinate.'],
+        ['hide_profile_picture', 'My picture: initials only',
+          'Off: signed-in volunteers see your profile picture so they can choose who to cook with.'],
         ['no_tagging', 'Do not tag me in thank-you posts',
           'Off: tagging is allowed. Social usernames are never collected.'],
         ['diagnostics_off', 'Do not send app diagnostics',
@@ -1655,6 +1657,10 @@ function ShelterEditSection({ data, reload }: {
       <TextField label="Notes for volunteers"
         value={value('notes', shelter.notes)}
         onChangeText={(v) => set('notes', v)} />
+      <TextField label="Drop-off instructions (Signup team only)"
+        value={value('dropoff_instructions',
+          shelter.dropoff_instructions)}
+        onChangeText={(v) => set('dropoff_instructions', v)} />
       <TextField label="Contact name"
         value={value('contact_name', shelter.contact_name)}
         onChangeText={(v) => set('contact_name', v)} />
@@ -1674,6 +1680,9 @@ function ShelterEditSection({ data, reload }: {
               meals_needed: Number(
                 value('meals_needed', shelter.meals_needed)) || 0,
               notes: value('notes', shelter.notes).trim(),
+              dropoff_instructions: value(
+                'dropoff_instructions',
+                shelter.dropoff_instructions).trim(),
               contact_name: value(
                 'contact_name', shelter.contact_name).trim(),
               contact_phone: value(

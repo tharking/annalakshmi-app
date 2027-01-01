@@ -22,7 +22,7 @@ assert.ok(profile.includes('Organizer view'));
 // Rows with live summaries.
 for (const t of ['Family members', 'Family details',
   'Invite a family member', 'My shelters', 'Invite me to serve',
-  'Service history', 'Notifications', 'My privacy choices',
+  'Service history', 'Notifications', 'Who can see my information',
   'Change phone number', 'Sign out'])
   assert.ok(profile.includes(`title="${t}"`), t);
 assert.ok(profile.includes("navigate('NotificationSettings')"));

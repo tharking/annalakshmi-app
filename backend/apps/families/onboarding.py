@@ -224,7 +224,7 @@ def _confirmation(state, user, family):
 
         link = state.context_signup_invite
         program = program or link.program
-        landing = public_landing_payload(link)
+        landing = public_landing_payload(link, signed_in=True)
         signup = {
             "shift_id": str(link.shift_id),
             "date": landing["date"],

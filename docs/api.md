@@ -124,7 +124,8 @@ Rules:
 | POST | `/families/` | user | Register family (optional but recommended) |
 | PATCH | `/families/me` | user | Update family name, primary contact (no main/preferred shelter; `mapped_shelter_ids`/`mapped_shelter_names` are read-only, `main_shelter_id`/`preferred_shelter` deprecated nulls) |
 | POST | `/families/me/members/{id}/invite` | user | Invite adult member to verify own phone |
-| POST | `/families/me/members/{id}/consents` | user | Set privacy opt-outs: `hide_phone`, `no_tagging` (both default off; old kinds ignored) |
+| POST | `/families/me/members/{id}/consents` | user | Set own privacy opt-outs: `hide_phone`, `hide_profile_picture`, `no_tagging`, `diagnostics_off` (all default off; old kinds ignored; own record only, 403 `privacy_own_only` otherwise) |
+| GET | `/families/me/privacy-preview/` | user | 3-ring "Preview as…" for own family: promise, choices, and what Volunteers / Signup team & family / Organizers each see (same serializers as real payloads) |
 | POST | `/families/me/members` | user | Add member (name, relationship, phone, child-under-18 flag) |
 | PATCH | `/families/me/members/{id}` | user | Update member; adults verify their own phone |
 | DELETE | `/families/me/members/{id}` | user | Remove member |
@@ -480,7 +481,7 @@ volunteer, capability matrix, documented behaviors).
 | `GET/POST /shelters/<id>/menus/` | member read; coordinator/supervisor add | Shelter menu selection from global library (`serves_override`, order, notes) |
 | `PATCH/DELETE /shelters/<id>/menus/<selection_id>/` | coordinator/supervisor | Edit/deactivate selection |
 | `POST /shifts/create/` | coordinator/supervisor | Single shift; no auto-default menu (host decides `menu_mode`); duplicate shelter/date `409` |
-| `GET /shifts/<id>/` | program member | Cook/delivery families; no pending-application count. List + detail also carry `contributors` (adult host/delivery/contributor people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 uploaded photo URLs, empty when none uploaded) for the Signups card people/photo strip |
+| `GET /shifts/<id>/` | program member | Cook/delivery families; no pending-application count. List + detail also carry `contributors` (adult host/delivery/contributor people with avatar URLs, minors never included, capped at 12) + `contributor_count`, and `photo_thumbnails` (up to 4 **consented** photo URLs, empty when none consented), `pending_invite_count` (Ring 1 count only, never who), and `host_attendees` (Ring 2 team/organizers only, `""` for browsing volunteers) for the Signups card people/photo strip |
 | `DELETE /shifts/<id>/` | coordinator/supervisor | Confirmed assignments → `409` unless `?force=true` (cancels + notifies) |
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
 | `POST /shifts/<id>/unassign/` `{role}` | coordinator/supervisor | Frees slot(s) |

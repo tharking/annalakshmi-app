@@ -26,6 +26,9 @@ def adult_avatar_url(user):
     member = getattr(user, "family_member", None)
     if member is not None and getattr(member, "is_minor", False):
         return None
+    if member is not None and member.consents.filter(
+            kind="hide_profile_picture", granted=True).exists():
+        return None
     return public_media_url(user.profile_picture.url)
 
 

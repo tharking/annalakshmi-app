@@ -118,7 +118,8 @@ class ShelterSerializer(VolunteerCountMixin, serializers.ModelSerializer):
         fields = ["id", "program", "program_slug", "program_name", "name",
                   "slug", "address", "city", "area", "latitude", "longitude",
                   "meals_needed",
-                  "contact_name", "contact_phone", "notes", "is_active",
+                  "contact_name", "contact_phone", "notes",
+                  "dropoff_instructions", "is_active",
                   "address_missing", "coordinates_missing",
                   "volunteer_count", "volunteer_count_visible",
                   "created_at", "updated_at"]

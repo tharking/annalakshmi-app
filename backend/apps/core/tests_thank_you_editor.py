@@ -523,7 +523,7 @@ class ThankYouEditorMigrationTests(TransactionTestCase):
             executor.migrate([("shifts", "0024_thank_you_post_editor")])
         finally:
             executor.loader.build_graph()
-            executor.migrate([("shifts", "0024_thank_you_post_editor")])
+            executor.migrate(executor.loader.graph.leaf_nodes())
         first = Photo.objects.get(pk=ids["first"])
         second = Photo.objects.get(pk=ids["second"])
         locked = Photo.objects.get(pk=ids["locked"])

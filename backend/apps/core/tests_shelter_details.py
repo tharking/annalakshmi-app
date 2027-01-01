@@ -73,9 +73,12 @@ class ShelterDetailsTests(Dec23Base):
         drop = resp.data["delivery_details"]["dropoffs"][0]
         self.assertEqual(drop["notes"], "")
         self.assertEqual(drop["contact_phone"], "+14255550999")
-        self.shelter.notes = "Ring bell twice."
-        self.shelter.save(update_fields=["notes"])
+        # Drop-off instructions are Ring 2, separate from
+        # volunteer notes (Ring 1).
+        self.shelter.dropoff_instructions = "Ring bell twice."
+        self.shelter.save(update_fields=["dropoff_instructions"])
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
-        self.assertEqual(
-            resp.data["delivery_details"]["dropoffs"][0]["notes"],
-            "Ring bell twice.")
+        drop = resp.data["delivery_details"]["dropoffs"][0]
+        self.assertEqual(drop["dropoff_instructions"],
+                         "Ring bell twice.")
+        self.assertEqual(drop["notes"], "Ring bell twice.")
