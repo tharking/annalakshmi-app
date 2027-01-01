@@ -45,9 +45,27 @@ contributor you must:
   and their details are visible only where [docs/privacy.md](docs/privacy.md)
   says so. If a feature would expose a minor's name, photo, or contact
   details, stop and ask a maintainer before building it.
-- **Addresses are shared on a need-to-know basis.** A cooking-party
-  host's address is shared only after the host accepts a join request,
-  and only with that party. Don't add features that widen that.
+- **Follow the 3-ring privacy model.** Who sees what is decided
+  (Kamal, Dec 31 2026) and written as a contract in
+  [docs/privacy.md](docs/privacy.md); [AGENTS.md](AGENTS.md) hard
+  rule 5 is the short form every contributor and AI assistant must
+  follow. Ring 1 Volunteers (signed in, not on the Signup) see
+  family/adult names, profile pictures, menu/supplies, shelter
+  address + volunteer notes, consented pics, and the pending invite
+  count. Ring 2 Signup team & family see attendees including
+  children's names, host phone, pickup/home address, shelter
+  contact + drop-off instructions, and payment handles. Ring 3
+  Organizers keep named invite/decline/expiry history, consent
+  state, audit, and thank-you posting. Before sign-in, only a
+  nameless invite teaser. Any visibility change updates
+  docs/privacy.md and the role-matrix test
+  (`tests_privacy_rings.py`) in the same PR, and never widens a
+  ring without maintainer approval.
+- **Addresses are shared on a need-to-know basis.** A host's
+  pickup/home address is Ring 2 only: the Signup team (host,
+  contributors, delivery) and organizers. Browsing volunteers and
+  the public invite teaser never see it. Don't add features that
+  widen that.
 - **When in doubt, ask.** Privacy questions are welcome in issues; nobody
   will be annoyed that you checked.
 
