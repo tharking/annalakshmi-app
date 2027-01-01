@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import {
   addedFamiliesText, distanceMiles, mappedNamesFromResponse,
   missingCoordinatesText, nearbyMappingNote, nearbyShelters,
+  parseCoordinates,
 } from '../src/utils/nearbyShelters.ts';
 
 const read = (path) => readFileSync(
@@ -118,6 +119,22 @@ assert.ok(role.includes(
   'Add coordinates to auto-map nearby families.'));
 assert.ok(read('src/screens/ShelterIssuesScreen.tsx')
   .includes('Add coordinates to auto-map nearby families'));
+// That issue opens the shelter edit section, so it needs the fields.
+const detail = read('src/screens/FamilyShelterDetailScreens.tsx');
+const editForm = detail.slice(detail.indexOf('function ShelterEditSection'),
+  detail.indexOf('function ShelterClosureSection'));
+for (const field of ['latitude', 'longitude']) {
+  assert.ok(editForm.includes(`set('${field}', v)`), `${field} field`);
+  assert.ok(editForm.includes(`${field}: coords.${field}`), `${field} saved`);
+}
+assert.deepEqual(parseCoordinates(' 47.5810 ', '-122.1582'),
+  { latitude: 47.581, longitude: -122.1582 });
+assert.deepEqual(parseCoordinates('', ' '),
+  { latitude: null, longitude: null });
+assert.match(parseCoordinates('47.58', '').error, /both/);
+for (const [lat, lng] of [['91', '0'], ['0', '-181'], ['north', '0']]) {
+  assert.match(parseCoordinates(lat, lng).error, /look wrong/);
+}
 
 // Grouped Signup copy: first shelter, never main.
 const main = read('src/screens/MainScreens.tsx');
