@@ -10,18 +10,25 @@ import {
   fetchAppConfig,
 } from '../utils/release';
 import {
-  formatForceUpdateDate, localDateKey,
+  LAST_UPDATE_CHECK_KEY, formatForceUpdateDate, localDateKey,
   parseCachedForceUpdateConfig, resolveForceUpdateDecision,
-  shouldShowSoftPrompt, type ForceUpdateDecision,
+  shouldCheckForUpdates, shouldShowSoftPrompt,
+  type ForceUpdateDecision,
 } from '../utils/forceUpdateLogic';
 import { colors, radius, shadow, spacing, typography } from '../theme';
 
 /**
  * Native force-update gate, before sign-in/Home.
  *
- * Launch order: OTA check/download/reload first (once per update
- * id, before the app is in use), then the app-config decision.
- * Below the latest build: a soft prompt at most once a day.
+ * Automatic checks run at most once a month (Kamal, Jan 1
+ * 2027): within 30 days of the last check, launch/resume skip
+ * the OTA + config fetch and open instantly; the cached config
+ * decision still applies (a cached hard block stays blocked).
+ * Below-minimum builds near the hard-block deadline re-check
+ * daily; Profile manual check and hard-block Check again
+ * always run. When a check does run: OTA first (once per
+ * update id), then the app-config decision; the soft prompt
+ * shows only right after such a check (effectively monthly).
  * Below the minimum build after force_update_after: a hard block
  * with Update now (link from config) and Check again.
  * Resume re-checks config only — an OTA reload never interrupts
@@ -88,6 +95,8 @@ export function ForceUpdateGate(
         void storage.setItemAsync(CONFIG_CACHE_KEY, JSON.stringify({
           fetched_at: new Date().toISOString(), config: fetched,
         }));
+        void storage.setItemAsync(
+          LAST_UPDATE_CHECK_KEY, new Date().toISOString());
       }
       const cached = fetched ? null : parseCachedForceUpdateConfig(
         await storage.getItemAsync(CONFIG_CACHE_KEY));
@@ -101,6 +110,31 @@ export function ForceUpdateGate(
       return decision;
     }, [applyDecision]);
 
+  // Monthly gate: is an automatic check due? Reads only local
+  // storage, so a not-due launch opens with no network/spinner
+  // wait beyond the storage read.
+  const checkDue = React.useCallback(async (): Promise<boolean> => {
+    const [lastCheckAt, cachedText] = await Promise.all([
+      storage.getItemAsync(LAST_UPDATE_CHECK_KEY),
+      storage.getItemAsync(CONFIG_CACHE_KEY),
+    ]);
+    return shouldCheckForUpdates({
+      lastCheckAt, platform: Platform.OS, build: NATIVE_BUILD,
+      cachedConfig: parseCachedForceUpdateConfig(cachedText),
+    });
+  }, []);
+
+  // Not due: apply the cached decision only (hard stays hard,
+  // no soft prompt without a fresh check).
+  const applyCachedDecision = React.useCallback(async () => {
+    const cached = parseCachedForceUpdateConfig(
+      await storage.getItemAsync(CONFIG_CACHE_KEY));
+    await applyDecision(resolveForceUpdateDecision({
+      platform: Platform.OS, build: NATIVE_BUILD,
+      fetchedConfig: null, cachedConfig: cached,
+    }), false);
+  }, [applyDecision]);
+
   // Launch: OTA first, before sign-in/Home mounts. If an update
   // reloads, this component remounts in the new bundle and the
   // once-per-id guard stops a second reload for the same update.
@@ -110,6 +144,10 @@ export function ForceUpdateGate(
     void (async () => {
       running.current = true;
       try {
+        if (!(await checkDue())) {
+          await applyCachedDecision();
+          return;
+        }
         // Normally the reload restarts the app and this never
         // continues; if it returns without restarting, evaluate
         // anyway rather than trapping launch on the spinner.
@@ -127,23 +165,24 @@ export function ForceUpdateGate(
       }
     })();
     return () => { mounted.current = false; };
-  }, [evaluateConfig]);
+  }, [applyCachedDecision, checkDue, evaluateConfig]);
 
-  // Resume: re-check config (kill switch, grace expiry, a store
-  // update just installed, returning from the store link). No
-  // OTA reload here — the person may be mid-task.
+  // Resume: same monthly gate; when due, re-check config only.
+  // No OTA reload here — the person may be mid-task.
   React.useEffect(() => {
     if (!GATE_ENABLED) return;
     const subscription = AppState.addEventListener(
       'change', (next) => {
         if (next !== 'active' || running.current) return;
         running.current = true;
-        void evaluateConfig(true)
+        void (async () => {
+          if (await checkDue()) await evaluateConfig(true);
+        })()
           .catch(() => { /* keep the current screen on error */ })
           .finally(() => { running.current = false; });
       });
     return () => subscription.remove();
-  }, [evaluateConfig]);
+  }, [checkDue, evaluateConfig]);
 
   const openUpdateLink = React.useCallback(
     async (decision: GateDecision) => {
