@@ -676,6 +676,13 @@ class ReplacementActionView(APIView):
             claimant = req.claimed_by_family
             req.status = ReplacementRequest.Status.CANCELLED
             req.save(update_fields=["status", "updated_at"])
+            # Clear the Home chip flag too (Kamal, Jan 1 2027):
+            # cancelling returns the family to fully serving.
+            ShiftOffer.objects.filter(
+                shift=req.shift, family=req.requested_by_family,
+                role=req.role).update(
+                replacement_requested_at=None,
+                updated_at=timezone.now())
             actor_family = get_user_family(request.user)
             for fam in {req.requested_by_family_id:
                         req.requested_by_family,

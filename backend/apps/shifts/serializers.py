@@ -116,6 +116,8 @@ class ShiftSerializer(serializers.ModelSerializer):
     cancellation_label = serializers.SerializerMethodField()
     thank_you_no_pics = serializers.SerializerMethodField()
     next_action = serializers.SerializerMethodField()
+    replacement = serializers.SerializerMethodField()
+    action_items = serializers.SerializerMethodField()
     pending_invite_count = serializers.SerializerMethodField()
     is_test_family = serializers.SerializerMethodField()
     host_is_test_family = serializers.SerializerMethodField()
@@ -146,7 +148,8 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "completion_source", "completion_at",
                   "completion_label", "cancellation_source",
                   "cancellation_label", "thank_you_no_pics",
-                  "next_action", "pending_invite_count",
+                  "next_action", "replacement", "action_items",
+                  "pending_invite_count",
                   "is_test_family", "host_is_test_family",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
@@ -576,6 +579,55 @@ class ShiftSerializer(serializers.ModelSerializer):
         return (primary.lifecycle_stage == "ready_for_post"
                 and not primary.photos.filter(
                     consent_confirmed=True).exists())
+
+
+    def _viewer_family(self):
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return None
+        cache = getattr(self, "_viewer_family_cache", None)
+        if cache is None:
+            cache = self._viewer_family_cache = {}
+        if user.pk not in cache:
+            cache[user.pk] = get_user_family(user)
+        return cache[user.pk]
+
+    def _viewer_is_organizer(self, primary):
+        user = self._request_user()
+        if not user or not getattr(user, "is_authenticated", False):
+            return False
+        cache = getattr(self, "_organizer_cache", None)
+        if cache is None:
+            cache = self._organizer_cache = {}
+        program_id = primary.shelter.program_id
+        if program_id not in cache:
+            from apps.programs.permissions import (
+                can_coordinate_program,
+            )
+
+            cache[program_id] = can_coordinate_program(
+                user, primary.shelter.program)
+        return cache[program_id]
+
+    def get_replacement(self, obj) -> dict | None:
+        """Substitute summary, Ring 2/3 only (services scopes)."""
+        from .services import replacement_summary
+
+        primary = self._primary(obj)
+        return replacement_summary(
+            primary, viewer_family=self._viewer_family(),
+            is_organizer=self._viewer_is_organizer(primary),
+            show_test=self._show_test())
+
+    def get_action_items(self, obj) -> list:
+        """Needs-attention flags, same list as Home hero."""
+        from .services import signup_action_items
+
+        primary = self._primary(obj)
+        return signup_action_items(
+            primary, viewer_family=self._viewer_family(),
+            is_organizer=self._viewer_is_organizer(primary),
+            show_test=self._show_test())
 
     def get_next_action(self, obj) -> str | None:
         """History-row primary action for this viewer, or None.

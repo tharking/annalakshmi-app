@@ -347,6 +347,16 @@ def _volunteer_section(program, family, today, show_test=False):
         next_shift["replacement_requested"] = bool(
             offer.replacement_requested_at)
         next_shift["is_today"] = offer.shift.date == today
+        from apps.shifts.services import (
+            replacement_summary, signup_action_items,
+        )
+
+        next_shift["replacement"] = replacement_summary(
+            offer.shift, viewer_family=family,
+            show_test=show_test)
+        next_shift["action_items"] = signup_action_items(
+            offer.shift, viewer_family=family, today=today,
+            show_test=show_test)
 
     since = today - timedelta(days=365)
     records = ServiceRecord.objects.filter(
