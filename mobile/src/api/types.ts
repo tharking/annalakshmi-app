@@ -174,6 +174,7 @@ export interface SupervisorFamily {
   members?: SupervisorFamilyMember[];
   membership_status?: string | null; joined_via?: string | null;
   is_active?: boolean;
+  is_demo?: boolean;
   whatsapp_opt_in?: WhatsAppOptIn;
   auto_scheduling?: AutoSchedulingInfo | null;
   mapped_shelter_ids?: Id[]; mapped_shelter_names?: string[];
@@ -1636,4 +1637,24 @@ export interface PrivacyPreview {
       payment_handles_present: boolean; invite_history: string;
       children_names: string };
   };
+}
+
+export interface ManualSignupBody {
+  date: string;
+  shelters: { id: string; meals_needed: number }[];
+  host_family_id?: string;
+  delivery_family_id?: string;
+  contributor_family_ids?: string[];
+  new_host_family?: { name: string; phone?: string };
+  new_delivery_family?: { name: string; phone?: string };
+  new_contributor_families?: { name: string; phone?: string }[];
+  menu_text?: string; note?: string; notify?: boolean;
+  photo_ids?: string[];
+}
+export interface ManualSignupResult {
+  shift_id: Id; date: string; status: string;
+  lifecycle_stage: string; derived_status: string;
+  reused_existing: boolean; warnings: string[];
+  credited_family_ids: string[]; total_meals: number;
+  shelter_ids: string[];
 }
