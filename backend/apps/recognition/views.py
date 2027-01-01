@@ -27,6 +27,8 @@ class RecognitionListView(APIView):
 
     def get(self, request):
         qs = RecognitionPost.objects.select_related("family", "shelter", "program")
+        if not show_test_data(request):
+            qs = qs.exclude(family__is_demo=True)
         if request.query_params.get("program"):
             qs = qs.filter(program__slug=request.query_params["program"])
         if is_coordinator(request.user):
@@ -146,6 +148,8 @@ class RecognitionQueueView(APIView):
         qs = RecognitionPost.objects.select_related(
             "family", "shelter__program", "program").exclude(
             status=RecognitionPost.Status.PUBLISHED)
+        if not show_test_data(request):
+            qs = qs.exclude(family__is_demo=True)
         if request.query_params.get("status"):
             qs = qs.filter(status=request.query_params["status"])
         if request.query_params.get("shelter"):

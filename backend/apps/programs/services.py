@@ -493,7 +493,7 @@ def family_history_blockers(family, program):
 
 
 def program_roster(program, date_from=None, date_to=None, shelter_id=None,
-                   status=None):
+                   status=None, user=None):
     """All shifts in the program with cook/delivery assignment."""
     from apps.shifts.models import Shift
     from apps.shifts.serializers import ShiftSerializer
@@ -513,9 +513,13 @@ def program_roster(program, date_from=None, date_to=None, shelter_id=None,
                        | Q(linked_shifts__shelter_id=shelter_id)).distinct()
     if status:
         qs = qs.filter(status=status)
+    from apps.core.test_families import hide_signup_from_lists
+
     rows = []
     for shift in qs.order_by("date", "shelter__name")[:500]:
-        data = ShiftSerializer(shift).data
+        if hide_signup_from_lists(shift, user):
+            continue
+        data = ShiftSerializer(shift, context={"user": user}).data
         run = getattr(shift, "delivery_run", None)
         rows.append({
             "shift_id": data["id"], "date": data["date"],

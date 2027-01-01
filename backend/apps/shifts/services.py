@@ -1419,11 +1419,27 @@ def notify_team_families(shift, body, actor=None, exclude_family_ids=(),
     actor_fam = _actor_family_id(actor)
     if actor_fam:
         excluded.add(str(actor_fam))
+    # Test-team changes never notify real volunteers (#245); test
+    # families still get their own, and a real family whose member
+    # explicitly turned the debug toggle on opted in to test data.
+    actor_is_test = False
+    if actor_fam:
+        from apps.families.models import Family as _Family
+
+        actor_is_test = _Family.objects.filter(
+            pk=actor_fam, is_demo=True).exists()
     sent = 0
     seen = set()
     for fam in team_families(primary):
         if str(fam.id) in excluded or fam.id in seen:
             continue
+        if actor_is_test and not fam.is_demo:
+            from apps.core.test_families import show_test_data
+
+            member_users = [m.user for m in fam.members.all()
+                            if m.user_id]
+            if not any(show_test_data(u) for u in member_users):
+                continue
         seen.add(fam.id)
         try:
             notify_family(
@@ -1467,10 +1483,22 @@ def notify_organizers(program, body, actor=None, shelters=(),
     from apps.communications.app_notifications import _deep_link
     from apps.communications.providers import template_param_text
 
+    actor_is_test = False
+    actor_fam = _actor_family_id(actor)
+    if actor_fam:
+        from apps.families.models import Family as _Family
+
+        actor_is_test = _Family.objects.filter(
+            pk=actor_fam, is_demo=True).exists()
     sent = 0
     for user in organizer_recipients(program, shelters):
         if actor is not None and user.id == actor.id:
             continue
+        if actor_is_test:
+            from apps.core.test_families import show_test_data
+
+            if not show_test_data(user):
+                continue
         try:
             send_whatsapp(
                 user.phone or "", "", body=body,
@@ -1812,6 +1840,7 @@ def supply_claim_rows(primary):
         "family_id": str(c.family_id),
         "family_name": display_name(c.family.name),
         "quantity": c.quantity_text, "status": c.status,
+        "_family_is_demo": bool(c.family.is_demo),
         "created_at": c.created_at.isoformat() if c.created_at else None,
     } for c in primary.supply_claims.filter(
         status__in=["claimed", "brought"])
@@ -2282,11 +2311,16 @@ def invite_families(shift, families, source, invited_by=None,
     return created, skipped
 
 
-def pending_invite_count(shift):
+def pending_invite_count(shift, include_test=True):
     primary = primary_of(shift)
-    return ShiftOffer.objects.filter(
+    qs = ShiftOffer.objects.filter(
         shift__in=grouped_shifts(primary),
-        status=ShiftOffer.Status.OFFERED).count()
+        status=ShiftOffer.Status.OFFERED)
+    if not include_test:
+        # Ring 1 count for a debug-OFF viewer excludes test invites
+        # (#245). Internal invite-engine callers keep the true count.
+        qs = qs.exclude(family__is_demo=True)
+    return qs.count()
 
 
 def remind_pending_invites(shift, now=None):
@@ -2432,7 +2466,7 @@ def _auto_cancel_event(shift):
     }
 
 
-def invite_status_rows(shift):
+def invite_status_rows(shift, include_test=True):
     """Invite history for the grouped Signup, chronological
     (oldest first), ending with the auto-cancel event when the
     Signup was auto-cancelled. Retained on cancelled Signups."""
@@ -2441,6 +2475,8 @@ def invite_status_rows(shift):
               .select_related("family", "invited_by", "shift",
                               "shift__shelter")
               .order_by("offered_at", "created_at"))
+    if not include_test:
+        offers = offers.exclude(family__is_demo=True)
     rows = [_invite_row(offer) for offer in offers]
     event = _auto_cancel_event(primary)
     if event is not None:

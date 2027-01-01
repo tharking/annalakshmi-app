@@ -288,7 +288,12 @@ class PendingVolunteerHoursView(APIView):
         rows = VolunteerHours.objects.filter(
             status__in=[self.status] if not self.signup
             else [APPROVED, REJECTED],
-        ).filter(
+        )
+        from apps.core.test_families import show_test_data
+
+        if not show_test_data(request):
+            rows = rows.exclude(member__family__is_demo=True)
+        rows = rows.filter(
             Q(shift__isnull=False) | Q(service_record__isnull=False)
             if self.signup else
             Q(shift__isnull=True, service_record__isnull=True)
@@ -399,8 +404,14 @@ class SignupHoursView(APIView):
             Q(shift__in=ids) | Q(service_record__in=ids)).select_related(
             "member", "shift__shelter", "service_record__shelter"
         ).order_by("-date", "member__name")
+        from apps.core.test_families import show_test_data
+
+        show_test = show_test_data(request)
         for row in rows:
             own = row.member.family_id == family.pk
+            if (not own and not show_test
+                    and row.member.family.is_demo):
+                continue
             key = row.shift_id or row.service_record_id
             if key not in hosting:
                 hosting[key] = bool(row.shift_id) and is_host(

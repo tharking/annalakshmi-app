@@ -338,3 +338,127 @@ class HealthStatsToggleTests(AnnalakshmiAPITestCase):
         on = dashboard_payload(days=7, show_test=True)
         self.assertEqual(
             on["signup_fill_by_shelter"][0]["contributors"], 2)
+
+
+class SignupScrubbingTests(AnnalakshmiAPITestCase):
+    def setUp(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from apps.shelters.models import Shelter
+        from apps.shifts.models import Shift, ShiftOffer
+
+        self.Shift = Shift
+        self.ShiftOffer = ShiftOffer
+        self.today = timezone.localdate()
+        self.program = Program.objects.create(
+            name="Scrub Program", slug="scrub-program",
+            brand_name="Annalakshmi")
+        self.shelter = Shelter.objects.create(
+            program=self.program, name="Scrub Shelter",
+            meals_needed=50)
+        self.organizer = make_user(REAL2, name="Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=self.organizer)
+        self.real_user = make_user(REAL, name="Real Viewer")
+        self.real_family, _ = make_family(
+            "Real Viewer Family", phone=REAL, user=self.real_user)
+        self.test_family, _ = make_family(
+            "Secret Test Family", phone=FICTIONAL)
+        self.test_contributor, _ = make_family(
+            "Secret Test Contributor", phone=FICTIONAL2)
+        for fam in (self.real_family, self.test_family,
+                    self.test_contributor):
+            ProgramMembership.objects.create(
+                program=self.program, family=fam)
+        # Future Signup: test host + test contributor, delivery open.
+        self.future = Shift.objects.create(
+            shelter=self.shelter,
+            date=self.today + timedelta(days=7), meals_needed=50)
+        ShiftOffer.objects.create(
+            shift=self.future, family=self.test_family, role="cook",
+            status=ShiftOffer.Status.ACCEPTED)
+        ShiftOffer.objects.create(
+            shift=self.future, family=self.test_contributor,
+            role="contributor", status=ShiftOffer.Status.ACCEPTED)
+        ShiftOffer.objects.create(
+            shift=self.future, family=self.test_contributor,
+            role="delivery", status=ShiftOffer.Status.OFFERED)
+        # Past all-test Signup.
+        self.past = Shift.objects.create(
+            shelter=self.shelter,
+            date=self.today - timedelta(days=7), meals_needed=50,
+            status=Shift.Status.READY_FOR_POST)
+        ShiftOffer.objects.create(
+            shift=self.past, family=self.test_family,
+            role="cook_delivery", status=ShiftOffer.Status.COMPLETED)
+        self.client.force_authenticate(self.real_user)
+
+    def test_future_row_visible_host_taken_contributor_omitted(self):
+        resp = self.client.get(f"/api/v1/shifts/{self.future.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["cook_family"]["name"], "Host taken")
+        self.assertIsNone(resp.data["cook_family"]["id"])
+        self.assertIsNone(resp.data["delivery_family"])
+        self.assertEqual(resp.data["contributors"], [])
+        self.assertEqual(resp.data["contributor_count"], 0)
+        self.assertEqual(resp.data["pending_invite_count"], 0)
+        self.assertFalse(resp.data["is_test_family"])
+        self.assertNotIn("Secret Test", str(resp.data))
+
+    def test_debug_on_sees_names_and_badge_flag(self):
+        self.real_user.show_test_families = True
+        self.real_user.save(update_fields=["show_test_families"])
+        resp = self.client.get(f"/api/v1/shifts/{self.future.id}/")
+        self.assertEqual(
+            resp.data["cook_family"]["name"], "Secret Test Family")
+        self.assertTrue(resp.data["is_test_family"])
+        self.assertTrue(resp.data["host_is_test_family"])
+        self.assertEqual(resp.data["pending_invite_count"], 1)
+
+    def test_past_all_test_hidden_from_list_and_queue_detail_opens(self):
+        resp = self.client.get("/api/v1/shifts/", {
+            "program": self.program.slug, "view": "all",
+            "from": (self.today.replace(day=1)).isoformat()})
+        ids = [row["id"] for row in resp.data]
+        self.assertIn(str(self.future.id), ids)
+        self.assertNotIn(str(self.past.id), ids)
+        self.client.force_authenticate(self.organizer)
+        resp = self.client.get("/api/v1/shifts/queue/", {
+            "program": self.program.slug})
+        self.assertEqual(resp.status_code, 200, resp.data)
+        queue_ids = [row["id"] for row in resp.data["items"]]
+        self.assertNotIn(str(self.past.id), queue_ids)
+        # Direct link still opens, scrubbed.
+        resp = self.client.get(f"/api/v1/shifts/{self.past.id}/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["cook_family"]["name"], "Host taken")
+
+    def test_home_card_host_taken(self):
+        resp = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/home-summary/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertNotIn("Secret Test", str(resp.data))
+
+    def test_test_actor_notification_skips_real_team(self):
+        from unittest.mock import patch
+
+        from apps.shifts import services
+
+        test_user = make_user("+14255550103", name="Test Actor")
+        _fam, member = make_family(
+            "Actor Test Family", phone="+14255550103",
+            user=test_user)
+        self.ShiftOffer.objects.create(
+            shift=self.future, family=self.real_family,
+            role="contributor", status=self.ShiftOffer.Status.ACCEPTED)
+        self.ShiftOffer.objects.create(
+            shift=self.future, family=_fam, role="contributor",
+            status=self.ShiftOffer.Status.ACCEPTED)
+        with patch.object(services, "notify_family") as notify:
+            services.notify_team_families(
+                self.future, "Menu changed", actor=test_user)
+        notified = {call.args[0].id for call in notify.call_args_list}
+        self.assertNotIn(self.real_family.id, notified)
+        self.assertIn(self.test_family.id, notified)

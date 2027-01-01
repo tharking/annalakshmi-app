@@ -107,7 +107,7 @@ class ShiftMonthsView(APIView):
 
         shifts = (Shift.objects.filter(primary_shift__isnull=True)
                   .select_related("shelter", "shelter__program")
-                  .prefetch_related("offers", "menu_items",
+                  .prefetch_related("offers__family", "menu_items",
                                     "linked_shifts__shelter"))
         if program_ids is not None:
             shifts = shifts.filter(shelter__program_id__in=program_ids)
@@ -119,6 +119,11 @@ class ShiftMonthsView(APIView):
             sh.date < today and sh.status in (
                 Shift.Status.OPEN, Shift.Status.OFFERED)
             and not can_coordinate_shelter(request.user, sh.shelter))]
+        from apps.core.test_families import hide_signup_from_lists
+
+        shifts = [sh for sh in shifts
+                  if not hide_signup_from_lists(sh, request,
+                                                today=today)]
         
         # Mine extras, keyed exactly like the mobile maps: pending
         # application / offered offer by their own shift id, live

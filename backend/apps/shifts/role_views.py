@@ -180,12 +180,18 @@ class ShiftDetailView(APIView):
         if can_coordinate_shelter(request.user, shift.shelter):
             data["open_replacements"] = shift.replacement_requests.filter(
                 status__in=["open", "claimed"]).count()
+            from apps.core.test_families import exclude_test_families, show_test_data
+
             from .serializers import ShiftOfferSerializer
+
             data["offers"] = ShiftOfferSerializer(
-                shift.offers.filter(status="offered")
-                .select_related("family").order_by("offered_at"),
+                exclude_test_families(
+                    shift.offers.filter(status="offered")
+                    .select_related("family").order_by("offered_at"),
+                    request),
                 many=True, context={"request": request}).data
-            data["invites"] = services.invite_status_rows(shift)
+            data["invites"] = services.invite_status_rows(
+                shift, include_test=show_test_data(request))
             data["invite_history"] = data["invites"]
         return Response(data)
 
@@ -249,9 +255,13 @@ class ShiftInvitesView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def _payload(self, shift):
+    def _payload(self, shift, request=None):
+        from apps.core.test_families import show_test_data
+
+        show_test = show_test_data(request)
         primary = services.primary_of(shift)
-        pending = services.pending_invite_count(primary)
+        pending = services.pending_invite_count(
+            primary, include_test=show_test)
 
         def row(cand):
             fam = cand["family"]
@@ -284,8 +294,10 @@ class ShiftInvitesView(APIView):
             "shelter_name": primary.shelter.name,
             "open_role_intent": intent,
             "auto_invite_role": invite_role,
-            "invites": services.invite_status_rows(primary),
-            "invite_history": services.invite_status_rows(primary),
+            "invites": services.invite_status_rows(
+                primary, include_test=show_test),
+            "invite_history": services.invite_status_rows(
+                primary, include_test=show_test),
             "suggestions": suggestions,
             "next_auto_candidates": next_auto,
             "pending_count": pending,
@@ -299,7 +311,7 @@ class ShiftInvitesView(APIView):
         err = require_coordinator(request, shift.shelter)
         if err:
             return err
-        return Response(self._payload(shift))
+        return Response(self._payload(shift, request))
 
     def post(self, request, shift_id):
         shift = shift_or_404(request, shift_id)
@@ -337,7 +349,7 @@ class ShiftInvitesView(APIView):
             # and auto invites still never do.
             override_terminal=bool(
                 request.data.get("override_terminal")))
-        payload = self._payload(primary)
+        payload = self._payload(primary, request)
         payload["created"] = [str(o.id) for o in created]
         payload["created_count"] = len(created)
         payload["skipped"] = skipped + invite_skipped

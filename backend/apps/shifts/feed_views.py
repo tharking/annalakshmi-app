@@ -41,7 +41,8 @@ class _FeedBase(APIView):
         return None
 
     def event(self, ctx, event_id, include_hidden=False):
-        qs = feed.feed_queryset(ctx["program"])
+        qs = feed.feed_queryset(ctx["program"],
+                                show_test=ctx.get("show_test", False))
         if include_hidden:
             qs = (FeedEvent.objects.filter(program=ctx["program"])
                   .exclude(kind="signup_created")
@@ -74,7 +75,8 @@ class FeedListView(_FeedBase):
         # very first fetch; a no-op once any card exists.
         feed.backfill_feed(ctx["program"])
         rows, next_cursor, err = self.page(
-            request, feed.feed_queryset(ctx["program"]),
+            request, feed.feed_queryset(
+                ctx["program"], show_test=ctx.get("show_test", False)),
             "last_activity_at")
         if err:
             return err
@@ -151,6 +153,8 @@ class FeedHeartsView(_FeedBase):
         event = self.event(ctx, event_id)
         qs = (FeedHeart.objects.filter(event=event)
               .select_related("user", "family"))
+        if not ctx.get("show_test"):
+            qs = qs.exclude(family__is_demo=True)
         rows, next_cursor, err = self.page(request, qs, "created_at")
         if err:
             return err
@@ -174,6 +178,8 @@ class FeedCommentsView(_FeedBase):
         qs = (FeedComment.objects.filter(
             event=event, deleted_at__isnull=True)
             .select_related("author_user", "author_family"))
+        if not ctx.get("show_test"):
+            qs = qs.exclude(author_family__is_demo=True)
         rows, next_cursor, err = self.page(
             request, qs, "created_at", descending=False)
         if err:

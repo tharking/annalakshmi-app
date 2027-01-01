@@ -313,8 +313,17 @@ real phone is added. A listed organizer test number (e.g.
 a family is flagged only by an organizer flip on family detail,
 which is audit-logged (`TestFamilyFlagAudit`, no phone stored).
 Test families are hidden from real volunteers by default (lists,
-counts, search, awards, Feed, thank-you queue; Signup rows stay with
-the host scrubbed to "Host taken"). The per-user Profile > Debug
+counts, search, awards, Feed, thank-you queue, hours review).
+Signup rows stay visible so open roles remain accurate and joinable,
+with a test host scrubbed to "Host taken" (test delivery "Delivery
+taken", test contributor names and supply claims omitted, payment
+handles, pickup details, photos and captions withheld, pending-invite
+count excluding test invites). Past Signups whose whole team is test
+are hidden from lists, history, Feed and the thank-you queue; a
+direct link still opens, scrubbed. Test-actor Feed cards are emitted
+and filtered at read time, including test hearts/comments, so debug
+viewers see the real testing picture. A test actor's team/organizer
+notifications skip real families unless the recipient has debug ON. The per-user Profile > Debug
 options toggle ("Show test families and their Signups",
 `User.show_test_families`, nullable) is server-enforced via
 `apps/core/test_families.py`: an explicit choice wins; unset resolves

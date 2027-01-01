@@ -578,7 +578,8 @@ class ProgramRosterView(APIView):
         return Response(services.program_roster(
             program, date_from=parsed.get("from"), date_to=parsed.get("to"),
             shelter_id=request.query_params.get("shelter"),
-            status=request.query_params.get("status")))
+            status=request.query_params.get("status"),
+            user=request.user))
 
 
 class VolunteerHistoryView(APIView):

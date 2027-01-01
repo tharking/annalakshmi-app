@@ -117,6 +117,8 @@ class ShiftSerializer(serializers.ModelSerializer):
     thank_you_no_pics = serializers.SerializerMethodField()
     next_action = serializers.SerializerMethodField()
     pending_invite_count = serializers.SerializerMethodField()
+    is_test_family = serializers.SerializerMethodField()
+    host_is_test_family = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -145,6 +147,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "completion_label", "cancellation_source",
                   "cancellation_label", "thank_you_no_pics",
                   "next_action", "pending_invite_count",
+                  "is_test_family", "host_is_test_family",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
                             "host_attendees", "host_meal",
@@ -168,6 +171,53 @@ class ShiftSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         return getattr(request, "user", None)
 
+    def _show_test(self):
+        cached = getattr(self, "_show_test_cache", None)
+        if cached is None:
+            if "show_test" in self.context:
+                cached = bool(self.context["show_test"])
+            else:
+                from apps.core.test_families import show_test_data
+
+                cached = show_test_data(
+                    self.context.get("request")
+                    or self._request_user())
+            self._show_test_cache = cached
+        return cached
+
+    def _viewer_family_id(self):
+        cached = getattr(self, "_viewer_family_id_cache", "unset")
+        if cached == "unset":
+            user = self._request_user()
+            fam = get_user_family(user) if user else None
+            cached = fam.id if fam else None
+            self._viewer_family_id_cache = cached
+        return cached
+
+    def _scrubbed(self, family):
+        """Test family this viewer may not see (own never scrubbed)."""
+        return bool(family is not None and family.is_demo
+                    and not self._show_test()
+                    and family.id != self._viewer_family_id())
+
+    def get_is_test_family(self, obj) -> bool:
+        # Badge data only when debug is ON (#245); OFF viewers learn
+        # nothing about which families are test.
+        if not self._show_test():
+            return False
+        from apps.core.test_families import signup_team_families
+
+        return any(f.is_demo
+                   for f in signup_team_families(self._primary(obj)))
+
+    def get_host_is_test_family(self, obj) -> bool:
+        if not self._show_test():
+            return False
+        from .services import slot_family
+
+        host = slot_family(self._primary(obj), "cook")
+        return bool(host is not None and host.is_demo)
+
     def get_menu_mode(self, obj) -> str:
         return self._primary(obj).menu_mode
 
@@ -177,12 +227,23 @@ class ShiftSerializer(serializers.ModelSerializer):
             return []
         from .services import supply_claim_rows
 
-        return supply_claim_rows(primary)
+        rows = supply_claim_rows(primary)
+        if not self._show_test():
+            rows = [r for r in rows
+                    if not r.pop("_family_is_demo", False)
+                    or r["family_id"] == str(self._viewer_family_id())]
+        else:
+            for r in rows:
+                r.pop("_family_is_demo", None)
+        return rows
 
     def get_payment_handles(self, obj) -> dict | None:
         """Host Zelle/Venmo/PayPal: Signup team + organizers only."""
-        from .services import payment_handles_payload
+        from .services import payment_handles_payload, slot_family
 
+        host = slot_family(self._primary(obj), "cook")
+        if self._scrubbed(host):
+            return None
         return payment_handles_payload(self._request_user(), obj)
 
     def get_contribute_cta(self, obj) -> dict | None:
@@ -221,7 +282,18 @@ class ShiftSerializer(serializers.ModelSerializer):
             for offer in obj.offers.all():
                 if offer.status in ("accepted", "completed") and (
                         offer.role == "cook_delivery" or offer.role == slot):
-                    result = PublicFamilySerializer(offer.family).data
+                    if self._scrubbed(offer.family):
+                        # Row stays, role stays taken/open-accurate,
+                        # test name omitted (#245).
+                        result = {
+                            "id": None,
+                            "name": ("Host taken" if slot == "cook"
+                                     else "Delivery taken"),
+                            "member_count": 0, "avatar_url": None,
+                            "is_test_family": False}
+                    else:
+                        result = PublicFamilySerializer(
+                            offer.family).data
                     break
             cache[key] = result
         return cache[key]
@@ -387,10 +459,12 @@ class ShiftSerializer(serializers.ModelSerializer):
         if not allowed or (cook is None and delivery is None):
             return None
         party = self._group_party(obj)
-        pickup_address = (party.address if party and party.address
-                          else (cook.home_address if cook else ""))
+        cook_scrubbed = self._scrubbed(cook)
+        pickup_address = ("" if cook_scrubbed else
+                          (party.address if party and party.address
+                           else (cook.home_address if cook else "")))
         host_contact = None
-        if cook is not None:
+        if cook is not None and not cook_scrubbed:
             member = cook.members.exclude(phone="").exclude(
                 consents__kind="hide_phone",
                 consents__granted=True).order_by(
@@ -401,8 +475,10 @@ class ShiftSerializer(serializers.ModelSerializer):
         return {
             "pickup": {
                 "label": "Host family's place",
-                "host_family": cook.name if cook else None,
-                "host_family_id": str(cook.id) if cook else None,
+                "host_family": ("Host taken" if cook_scrubbed
+                                else cook.name if cook else None),
+                "host_family_id": (None if cook_scrubbed
+                                   else str(cook.id) if cook else None),
                 "address": pickup_address or None,
                 "time": (primary.start_time.isoformat()
                          if primary.start_time else None),
@@ -449,7 +525,8 @@ class ShiftSerializer(serializers.ModelSerializer):
         (3-ring privacy, Kamal Dec 31 2026)."""
         from .services import pending_invite_count
 
-        return pending_invite_count(self._primary(obj))
+        return pending_invite_count(
+            self._primary(obj), include_test=self._show_test())
 
     def get_host_attendees(self, obj) -> str:
         """Ring 2 (Signup team + organizers) only: attendee text
@@ -458,8 +535,10 @@ class ShiftSerializer(serializers.ModelSerializer):
         if not user or not getattr(user, "is_authenticated", False):
             return ""
         primary = self._primary(obj)
-        from .services import is_team_member
+        from .services import is_team_member, slot_family
 
+        if self._scrubbed(slot_family(primary, "cook")):
+            return ""
         if is_team_member(user, primary) or is_coordinator(
                 user, program=primary.shelter.program):
             return primary.host_attendees
@@ -533,10 +612,19 @@ class ShiftSerializer(serializers.ModelSerializer):
             primary, is_host=is_host,
             is_organizer=org_cache[program_id])
 
+    def _host_scrubbed(self, obj):
+        from .services import slot_family
+
+        return self._scrubbed(slot_family(self._primary(obj), "cook"))
+
     def get_photo_count(self, obj) -> int:
+        if self._host_scrubbed(obj):
+            return 0
         return self._primary(obj).photos.count()
 
     def get_consented_photo_count(self, obj) -> int:
+        if self._host_scrubbed(obj):
+            return 0
         return obj.consented_photo_count
 
     def get_photo_thumbnails(self, obj) -> list:
@@ -546,6 +634,8 @@ class ShiftSerializer(serializers.ModelSerializer):
         at all rather than placeholders."""
         from apps.core.utils import public_media_url
 
+        if self._host_scrubbed(obj):
+            return []
         urls = []
         # Consented pics only, same rule as photo list/Feed: a
         # withdrawn-consent pic must not thumbnail for Ring 1.
@@ -587,6 +677,8 @@ class ShiftSerializer(serializers.ModelSerializer):
         seen_members = set()
         seen_families = set()
         for fam, role in families:
+            if self._scrubbed(fam):
+                continue
             adults = []
             for member in fam.members.all():
                 if member.is_minor or member.pk in seen_members:
@@ -627,10 +719,13 @@ class ShiftSerializer(serializers.ModelSerializer):
         from .services import contributor_families
 
         return [str(fam.pk)
-                for fam in contributor_families(self._primary(obj))]
+                for fam in contributor_families(self._primary(obj))
+                if not self._scrubbed(fam)]
 
     def get_post_caption(self, obj) -> str | None:
         if obj.lifecycle_stage not in ("ready_for_post", "completed"):
+            return None
+        if self._host_scrubbed(obj):
             return None
         # Edited caption wins; after posting this is the frozen
         # final text. Auto caption only when never edited.
@@ -675,12 +770,14 @@ class ShiftSerializer(serializers.ModelSerializer):
                 or (fam and fam.id == host.id)
                 or (fam and fam.id in {
                     f.id for f in contributor_families(primary)})))
+            host_scrubbed = self._scrubbed(host)
             pickup = {
                 "label": "Host family's place",
-                "host_family": host.name,
+                "host_family": ("Host taken" if host_scrubbed
+                                else host.name),
                 "address": ((party.address if party and party.address
                              else host.home_address)
-                            if allowed else None),
+                            if allowed and not host_scrubbed else None),
             }
         linked = [self._shelter_entry(primary, g) for g in grouped[1:]]
         return {

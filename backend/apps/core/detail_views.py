@@ -520,6 +520,9 @@ class ShelterDetailView(APIView):
         from apps.shifts.models import Shift, ShiftOffer
 
         today = timezone.localdate()
+        from apps.core.test_families import hide_signup_from_lists, show_test_data
+
+        show_test = show_test_data(request)
         is_organizer = can_coordinate_shelter(request.user, shelter)
         can_edit = can_manage_program(request.user, program)
         own_family = get_user_family(request.user)
@@ -562,7 +565,10 @@ class ShelterDetailView(APIView):
                 if offer.role in ("delivery", "cook_delivery") \
                         and not delivery:
                     delivery = offer.family
-                if offer.role == "contributor":
+                if offer.role == "contributor" and (
+                        show_test or not offer.family.is_demo
+                        or (own_family
+                            and offer.family_id == own_family.id)):
                     contributors += 1
             needs = []
             if shift.date >= today and shift.status != "cancelled":
@@ -580,9 +586,23 @@ class ShelterDetailView(APIView):
                 "status": shift.status,
                 "lifecycle_stage": shift.lifecycle_stage,
                 "lifecycle_label": shift.lifecycle_label,
-                "host_family": _family_ref(host) if host else None,
-                "delivery_family": (_family_ref(delivery)
-                                    if delivery else None),
+                "host_family": (
+                    {"id": None, "name": "Host taken",
+                     "avatar_url": None}
+                    if host is not None and host.is_demo
+                    and not show_test
+                    and not (own_family and host.id == own_family.id)
+                    else _family_ref(host) if host else None),
+                "delivery_family": (
+                    {"id": None, "name": "Delivery taken",
+                     "avatar_url": None}
+                    if delivery is not None and delivery.is_demo
+                    and not show_test
+                    and not (own_family
+                             and delivery.id == own_family.id)
+                    else _family_ref(delivery) if delivery else None),
+                "host_is_test_family": bool(
+                    show_test and host is not None and host.is_demo),
                 "contributor_count": contributors,
                 "needs": needs,
                 "cancel_reason": shift.cancel_reason or "",
@@ -599,6 +619,9 @@ class ShelterDetailView(APIView):
             return row
 
         upcoming_rows = [signup_row(s) for s in upcoming_shifts]
+        past_shifts = [s for s in past_shifts
+                       if not hide_signup_from_lists(
+                           s, request, today=today)]
         past_rows = [signup_row(s) for s in past_shifts]
         next_row = upcoming_rows[0] if upcoming_rows else None
 
@@ -611,8 +634,18 @@ class ShelterDetailView(APIView):
                 status__in=("accepted", "completed")).exists()
 
         rotation = []
-        for mapping in (shelter.volunteer_mappings
-                        .filter(is_active=True)
+        rotation_qs = shelter.volunteer_mappings.filter(is_active=True)
+        if not show_test:
+            rotation_qs = rotation_qs.exclude(
+                family__is_demo=True)
+            if own_family is not None:
+                from django.db.models import Q
+
+                rotation_qs = shelter.volunteer_mappings.filter(
+                    is_active=True).filter(
+                    Q(family__is_demo=False)
+                    | Q(family_id=own_family.id))
+        for mapping in (rotation_qs
                         .select_related("family")
                         .prefetch_related("family__members__user")
                         .order_by("family__name")):
