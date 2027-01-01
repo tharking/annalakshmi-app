@@ -19,6 +19,7 @@ import { SewaFeed, type SewaFeedHandle } from '../components/SewaFeed';
 import { OnboardingResumeCard } from './OnboardingWizardScreens';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
+import { ActionItemsList } from '../components/ActionItems';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -322,11 +323,20 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                 fontSize: layout.eyebrow, letterSpacing: 1,
                 color: colors.purpleDeep }}>NEXT SIGNUP</Text>
             </View>
-            <Text style={{ fontFamily: fonts.bold,
-              fontSize: layout.heroTitle,
-              lineHeight: layout.heroTitle * 1.2, color: '#FFFFFF' }}>
-              {longDate(next.date)}{next.is_today ? ' · Today' : ''}
-            </Text>
+            <Pressable accessibilityRole="button"
+              accessibilityLabel="View Signup details"
+              onPress={() => navigation.navigate('SignupDetail',
+                { shiftId: next.shift_id })}
+              style={({ pressed }) => [styles.rowBetween,
+                pressed && styles.pressed]}>
+              <Text style={{ fontFamily: fonts.bold,
+                fontSize: layout.heroTitle,
+                lineHeight: layout.heroTitle * 1.2, color: '#FFFFFF' }}>
+                {longDate(next.date)}{next.is_today ? ' · Today' : ''}
+              </Text>
+              <Text style={{ color: '#FFFFFF',
+                fontSize: layout.heroTitle }}>›</Text>
+            </Pressable>
             <Text style={{ fontFamily: fonts.semibold,
               fontSize: layout.body, lineHeight: layout.body * 1.4,
               color: '#F3EAFB' }}>
@@ -345,14 +355,16 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                 : 'Menu not chosen yet — tap Menu below to choose.'}
             </Text>
             <ShelterLink shelterId={next.shelter.id}
-              name={next.shelter.name}
+              name={`${next.shelter.name} shelter`}
               textStyle={{ fontFamily: fonts.semibold,
-                color: '#FFFFFF', fontSize: layout.body }} />
+                color: '#FFFFFF', fontSize: layout.body,
+                textDecorationLine: 'underline' }} />
             {(next.linked_shifts ?? []).map((g) => (
               <ShelterLink key={g.shelter_id} shelterId={g.shelter_id}
-                name={g.name}
+                name={`${g.name} shelter`}
                 textStyle={{ fontFamily: fonts.semibold,
-                  color: '#FFFFFF', fontSize: layout.body }} />
+                  color: '#FFFFFF', fontSize: layout.body,
+                  textDecorationLine: 'underline' }} />
             ))}
             {next.host_family_name ? (
               <FamilyLink familyId={next.host_family_id}
@@ -363,29 +375,21 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                   color: '#FFFFFF', fontSize: layout.body }} />
             ) : null}
             {next.host_is_test_family ? <Chip label="Test family" /> : null}
-            {openLabel(next.open_roles)
-              ? <Chip label={openLabel(next.open_roles)} /> : null}
-            {next.replacement_requested
-              ? <Chip label="Looking for a substitute" /> : null}
+            <ActionItemsList items={next.action_items}
+              shiftId={next.shift_id} dark />
             <View style={[styles.heroActions, { gap: layout.gap }]}>
-              <HeroAction layout={layout} title="Menu" variant="light"
+              <HeroAction layout={layout} title="View Signup details"
+                variant="light"
+                onPress={() => navigation.navigate('SignupDetail',
+                  { shiftId: next.shift_id })} />
+              <HeroAction layout={layout} title="Menu"
+                variant="outline"
                 onPress={() => navigation.navigate('SignupDetail',
                   { shiftId: next.shift_id, section: 'menu' })} />
               <HeroAction layout={layout} title="Invite others"
                 variant="outline"
                 onPress={() => navigation.navigate('SignupDetail',
                   { shiftId: next.shift_id, section: 'invites' })} />
-              {next.role?.includes('delivery') ? (
-                <HeroAction layout={layout} title="Delivery"
-                  variant="outline"
-                  onPress={() => navigation.navigate('SignupDetail',
-                    { shiftId: next.shift_id, section: 'delivery' })} />
-              ) : (
-                <HeroAction layout={layout} title="View Signup"
-                  variant="outline"
-                  onPress={() => navigation.navigate('SignupDetail',
-                    { shiftId: next.shift_id })} />
-              )}
             </View>
           </HeroCard>
           {/* Home cleanup (Kamal, Dec 25/28): no Coming up section,

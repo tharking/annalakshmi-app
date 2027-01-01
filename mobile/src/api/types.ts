@@ -775,6 +775,20 @@ export interface ContributeCta {
   can_contribute_supplies: boolean; can_pay_for_supplies: boolean;
   message: string;
 }
+/** Server-computed Needs-attention flag (Kamal, Jan 1 2027). */
+export interface SignupActionItem {
+  kind: string; label: string; section: string;
+  severity: 'urgent' | 'normal';
+}
+/** Substitute state, Ring 2/3 only; claimant name only for the
+ * requesting family and organizers. */
+export interface ReplacementSummary {
+  id: Id; status: string; role: string;
+  requested_by_family_id: string;
+  requested_by_family_name: string;
+  claimant_family_name?: string | null;
+  asked_count: number; requested_at: string; is_mine: boolean;
+}
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
@@ -843,6 +857,8 @@ export interface Shift {
   thank_you_no_pics?: boolean;
   /** Server-decided history-row primary action for this viewer. */
   next_action?: 'complete_signup' | 'review_thank_you' | null;
+  replacement?: ReplacementSummary | null;
+  action_items?: SignupActionItem[];
   /** Organizer-only grace-week state for a past unfilled Signup. */
   past_unfilled?: {
     missing_roles: string[]; open_role_intent?: string;
@@ -1070,6 +1086,8 @@ export interface HomeShiftRef {
   status?: string;
   menu?: string[];
   open_roles?: string[]; replacement_requested?: boolean; is_today?: boolean;
+  replacement?: ReplacementSummary | null;
+  action_items?: SignupActionItem[];
   needs_menu?: boolean; host_family_id?: string | null;
   host_family_name?: string | null;
   host_family_avatar_url?: string | null;
@@ -1503,6 +1521,8 @@ export interface DetailSignupRow {
   thank_you_no_pics?: boolean;
   consented_photo_count?: number;
   next_action?: 'complete_signup' | 'review_thank_you' | null;
+  replacement?: ReplacementSummary | null;
+  action_items?: SignupActionItem[];
 }
 export interface DetailPhoto {
   id: string; url: string; caption?: string;
