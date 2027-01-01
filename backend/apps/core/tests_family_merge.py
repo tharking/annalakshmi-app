@@ -3,7 +3,9 @@ number that already exists (volunteer / user / another family)
 merges into ONE family after explicit confirm_merge (never
 silently); history and awards combine; re-adding is idempotent. Fictional 555 numbers only."""
 from datetime import timedelta
+from importlib import import_module
 
+from django.apps import apps
 from django.utils import timezone
 
 from apps.communications.models import NotificationLog
@@ -68,6 +70,7 @@ class FamilyMergeTests(AnnalakshmiAPITestCase):
         self.assertTrue(member.consents.get(kind="hide_phone").granted)
         self.my_family.refresh_from_db()
         self.assertIn("Merged family 'Other Family'", self.my_family.notes)
+        self.assertNotIn("+14255554001", self.my_family.notes)
         self.assertTrue(NotificationLog.objects.filter(
             phone="+14255554002").exists())
         # Idempotent re-add: no duplicate member/family.
@@ -138,3 +141,19 @@ class FamilyMergeTests(AnnalakshmiAPITestCase):
         self.my_family.refresh_from_db()
         self.assertEqual(self.my_family.venmo_handle, "@priya")
         self.assertEqual(self.my_family.home_zip, "98004")
+
+    def test_saved_merge_notes_are_scrubbed(self):
+        typed = "Merged family 'Typed' (x) into this family by hand."
+        old = ("Merged family 'Old Family' "
+               "(123e4567-e89b-12d3-a456-426614174000) into this "
+               "family by +14255554001.")
+        Family.objects.filter(pk=self.my_family.pk).update(
+            notes=f"{typed}\n{old}")
+        import_module(
+            "apps.families.migrations.0018_family_merge_note_format"
+        ).rewrite(apps, None)
+        self.my_family.refresh_from_db()
+        self.assertEqual(
+            self.my_family.notes,
+            f"{typed}\nMerged family 'Old Family' "
+            "(123e4567-e89b-12d3-a456-426614174000) into this family.")

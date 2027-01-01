@@ -13,10 +13,14 @@ move with the member unchanged (never widened), and no PII beyond
 the family is exposed. DOB/social verification flags are preserved
 as-is; nobody's details become "verified" by merging.
 """
+import logging
+
 from django.apps import apps
 from django.db import IntegrityError, transaction
 
 from .models import Consent, Family, FamilyMember
+
+logger = logging.getLogger(__name__)
 
 _FILL_FIELDS = ("home_address", "home_zip", "zelle_handle",
                 "venmo_handle", "paypal_handle",
@@ -113,9 +117,14 @@ def merge_families(surviving, absorbed, actor=None):
         for field in _FILL_FIELDS:
             if not getattr(surviving, field) and getattr(absorbed, field):
                 setattr(surviving, field, getattr(absorbed, field))
+        # Family notes are read by the family and organizers; who
+        # merged goes to the server log by user id, never a phone
+        # number in the note (docs/privacy.md, PR #241 follow-up).
         note = (f"Merged family '{absorbed.name}' "
-                f"({absorbed.pk}) into this family"
-                + (f" by {actor.phone}" if actor else "") + ".")
+                f"({absorbed.pk}) into this family.")
+        if actor is not None:
+            logger.warning("family_merge absorbed %s into %s by user %s",
+                           absorbed.pk, surviving.pk, actor.pk)
         surviving.notes = (surviving.notes + "\n" + note).strip()
         surviving.save()
 
