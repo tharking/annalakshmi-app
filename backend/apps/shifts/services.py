@@ -18,6 +18,7 @@ cancel is terminal for that family + Signup (never re-invited).
 """
 import logging
 import math
+import re
 from datetime import timedelta
 
 from django.conf import settings
@@ -435,16 +436,66 @@ def next_sundays(start, count):
 
 
 def generate_shifts(shelter, weeks=12, start=None):
-    """Create missing signups for a shelter. Idempotent."""
+    """Create missing signups for a shelter. Idempotent.
+
+    Once a closed shelter is open again, the signups its closure
+    cancelled come back empty. Any other cancelled signup stays
+    cancelled."""
     start = start or timezone.localdate()
     created = []
     for sunday in next_sundays(start, weeks):
         shift, was_created = Shift.objects.get_or_create(
             shelter=shelter, date=sunday,
             defaults={"meals_needed": shelter.meals_needed})
+        if not was_created and shelter.is_active \
+                and shift.cancel_reason == Shift.CancelReason.SHELTER_CLOSED:
+            was_created = reopen_cancelled_signup(shift)
         if was_created:
             created.append(shift)
     return created
+
+
+@transaction.atomic
+def reopen_cancelled_signup(shift):
+    """Put an upcoming cancelled signup back to open with no team.
+
+    The old team was told it is cancelled, so nothing of theirs
+    carries over: they sign up again like anyone else. Date, time
+    and meals stay. Returns False when there is nothing to reopen.
+    """
+    locked = Shift.objects.select_for_update().get(pk=shift.pk)
+    if (locked.status != Shift.Status.CANCELLED
+            or locked.date < timezone.localdate()):
+        return False
+    now = timezone.now()
+    # A new delivery family reuses the signup's run, so a cancelled
+    # one left here would keep their delivery cancelled too.
+    DeliveryRun.objects.filter(
+        shift=locked, status=DeliveryRun.Status.CANCELLED).delete()
+    locked.replacement_requests.filter(status__in=[
+        ReplacementRequest.Status.OPEN,
+        ReplacementRequest.Status.CLAIMED]).update(
+        status=ReplacementRequest.Status.CANCELLED, updated_at=now)
+    locked.supply_claims.filter(
+        status=SupplyClaim.Status.CLAIMED).update(
+        status=SupplyClaim.Status.RELEASED, released_at=now,
+        updated_at=now)
+    locked.menu_items.clear()
+    _clear_host_details(locked)
+    locked.menu_mode = Shift.MenuMode.UNSET
+    locked.supply_checks, locked.supply_list = {}, []
+    locked.status = Shift.Status.OPEN
+    locked.cancel_reason = ""
+    locked.cancelled_at = None
+    locked.cancellation_source = ""
+    # The closure line is for organizers; an open signup's notes are
+    # read by volunteers.
+    locked.notes = "\n".join(
+        line for line in locked.notes.splitlines()
+        if not CLOSURE_NOTE.match(line))
+    locked.save()
+    shift.refresh_from_db()
+    return True
 
 
 def fix_non_sunday_shifts(shelters, today=None):
@@ -2365,7 +2416,8 @@ def _invite_row(offer):
 
 def _auto_cancel_event(shift):
     primary = primary_of(shift)
-    if not primary.cancel_reason or not primary.cancelled_at:
+    if (not primary.cancel_reason or not primary.cancelled_at
+            or primary.cancel_reason == Shift.CancelReason.SHELTER_CLOSED):
         return None
     return {
         "id": f"auto-cancel-{primary.id}",
@@ -4802,6 +4854,9 @@ def nudge_waiting_for_pics(shift, actor=None, force=False):
 EXCEPTION_KINDS = ("host_cancel", "no_show", "shelter_closure")
 
 
+CLOSURE_NOTE = re.compile(r"\[\d{4}-\d{2}-\d{2} shelter_closure\b")
+
+
 def _append_note(obj, kind, note, actor):
     stamp = timezone.localdate().isoformat()
     who = f" by {actor.phone}" if actor is not None else ""
@@ -5000,6 +5055,10 @@ def close_shelter(shelter, actor=None, note="", cancel_upcoming=True,
             apply_shift_exception(shift, "shelter_closure",
                                   actor=actor, note=note)
             cancelled.append(str(shift.id))
+        # Marks these apart from a single cancelled date, so that
+        # Generate can bring them back once the shelter reopens.
+        Shift.objects.filter(pk__in=cancelled).update(
+            cancel_reason=Shift.CancelReason.SHELTER_CLOSED)
     if deactivate and shelter.is_active:
         shelter.is_active = False
     _append_note(shelter, "shelter_closure",
