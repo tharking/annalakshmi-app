@@ -699,3 +699,26 @@ never appear), `supply_claimed` / `supply_contributed` (coalesced),
 read), `delivered`, `thank_you_ready`, `thank_you_posted` (the
 posted/completed transition). Emission is best-effort inside a
 savepoint and suppressed for simulation links and seed/demo runs.
+
+### Record a Signup manually
+
+`POST /programs/<slug>/signups/manual/` — organizer only
+(coordinator of each picked shelter, program supervisor, or
+global admin; plain volunteer `403`, no program role `404`).
+Body: `{date, shelters: [{id, meals_needed}], host_family_id?,
+delivery_family_id?, contributor_family_ids?, new_host_family?,
+new_delivery_family?, new_contributor_families?, menu_text?,
+note?, notify?, photo_ids?}`. Inline new families are
+`{name, phone?}` and need setup access; a phone that already
+belongs to a family reuses that family. Test families are
+refused unless the organizer's Profile debug is ON. Existing
+same-day shelter Signups are reused/grouped, never duplicated;
+a different existing host/delivery is `409`. Past + host +
+consented pics → Ready for post; past + host, no pics → Pics
+needed with credit/hours recorded; past without host `400`;
+future/today + host → Confirmed; future without host → Needs a
+family. `notify` defaults ON future/today, OFF past. Repeat
+saves return the same Signup without double credit. Response
+`201 {shift_id, date, status, lifecycle_stage, derived_status,
+reused_existing, warnings, credited_family_ids, total_meals,
+shelter_ids}`.
