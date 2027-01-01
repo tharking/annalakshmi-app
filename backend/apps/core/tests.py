@@ -826,3 +826,22 @@ class PublicLegalPagesTests(TestCase):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200)
             self.assertContains(response, text)
+
+    def test_about_lists_team_and_organizers(self):
+        response = self.client.get("/about/")
+        self.assertEqual(response.status_code, 200)
+        for text in [
+            "Team behind the Annalakshmi app",
+            "Nakul",
+            "rio.nakul@gmail.com",
+            "Rehaan",
+            "Pradyun",
+            "Parth",
+            "zorro.parth@gmail.com",
+            "Mentors:",
+            "Raman and Kamal",
+            "Preeti ji, Meenakshi ji, Kavita ji, Hemant ji, and Srinivas ji",
+            "Food Bank organizers:",
+            "Nakul, Kanak, Rehan, and Siddhant",
+        ]:
+            self.assertContains(response, text)
