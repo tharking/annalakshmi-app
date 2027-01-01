@@ -174,6 +174,7 @@ from apps.shifts.invite_link_views import (
     ShiftInviteLinkShareView,
     ShiftInviteLinksView,
 )
+from apps.shifts.manual_views import ManualSignupRecordView
 from apps.shifts.month_views import ShiftMonthsView
 from apps.shifts.role_views import (
     ApplicationActionView,
@@ -345,6 +346,9 @@ api = [
          name="program-send-batch-cleanup"),
     path("webhooks/whatsapp/", WhatsAppWebhookView.as_view(),
          name="whatsapp-webhook"),
+    path("programs/<slug:slug>/signups/manual/",
+         ManualSignupRecordView.as_view(),
+         name="program-signup-manual-record"),
     path("programs/<slug:slug>/roster/",
          ProgramRosterView.as_view(), name="program-roster"),
     path("programs/<slug:slug>/supervisors/",
