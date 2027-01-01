@@ -83,6 +83,10 @@ def terms_of_use(request):
     return render(request, "core/terms.html")
 
 
+def about(request):
+    return render(request, "core/about.html")
+
+
 def app_config(request):
     """Public release/compatibility config (no user data): track,
     beta invite-only, min/latest app version, feature flags.

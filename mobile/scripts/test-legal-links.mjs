@@ -6,7 +6,7 @@ const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
 const legal = read('src/components/LegalLinks.tsx');
 for (const s of [
-  "legalUrl(page: 'privacy' | 'terms')",
+  "legalUrl(page: LegalPage)",
   "replace(/\\/api\\/v1\\/?$/, '')",
   'LegalFooterLinks',
   'LegalProfileRows',
@@ -16,8 +16,7 @@ for (const s of [
   "'Terms of use'",
   'minHeight: 44',
   'maxFontSizeMultiplier={2}',
-  'Could not open the Privacy page',
-  'Could not open the Terms page',
+  'Could not open the ${page ===',
 ]) assert.ok(legal.includes(s), `legal links ${s}`);
 
 const auth = read('src/screens/AuthScreens.tsx');

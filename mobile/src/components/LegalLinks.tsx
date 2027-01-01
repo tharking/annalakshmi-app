@@ -9,20 +9,21 @@ import { ListRow, Notice } from './ui';
  * Derive from the API base so staging, local, and production each
  * link to their own pages (#21).
  */
-export function legalUrl(page: 'privacy' | 'terms'): string {
+export type LegalPage = 'privacy' | 'terms' | 'about';
+
+export function legalUrl(page: LegalPage): string {
   return `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}/${page}/`;
 }
 
 async function openLegal(
-  page: 'privacy' | 'terms',
+  page: LegalPage,
   onError: (message: string) => void,
 ): Promise<void> {
   try {
     await Linking.openURL(legalUrl(page));
   } catch {
-    onError(page === 'privacy'
-      ? 'Could not open the Privacy page. Please try again.'
-      : 'Could not open the Terms page. Please try again.');
+    onError(`Could not open the ${page === 'privacy' ? 'Privacy'
+      : page === 'terms' ? 'Terms' : 'About'} page. Please try again.`);
   }
 }
 
@@ -35,11 +36,12 @@ async function openLegal(
  */
 export function LegalFooterLinks({ fontSize }: { fontSize: number }) {
   const [error, setError] = useState<string | undefined>();
-  const link = (page: 'privacy' | 'terms', label: string) => (
+  const link = (page: LegalPage, label: string) => (
     <Pressable
       onPress={() => { setError(undefined); void openLegal(page, setError); }}
       accessibilityRole="link"
-      accessibilityLabel={page === 'privacy' ? 'Privacy policy' : 'Terms of use'}
+      accessibilityLabel={page === 'privacy' ? 'Privacy policy'
+        : page === 'terms' ? 'Terms of use' : 'About Annalakshmi'}
       hitSlop={4}
       style={({ pressed }) => [styles.footerLink, pressed && styles.pressed]}>
       <Text maxFontSizeMultiplier={2}
@@ -54,6 +56,10 @@ export function LegalFooterLinks({ fontSize }: { fontSize: number }) {
           importantForAccessibility="no-hide-descendants"
           style={[styles.footerText, styles.footerDot, { fontSize }]}>·</Text>
         {link('terms', 'Terms')}
+        <Text maxFontSizeMultiplier={2} accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[styles.footerText, styles.footerDot, { fontSize }]}>·</Text>
+        {link('about', 'About')}
       </View>
       {error ? <Notice message={error} tone="error" /> : null}
     </View>
@@ -63,7 +69,7 @@ export function LegalFooterLinks({ fontSize }: { fontSize: number }) {
 /** Same two links as Profile rows, under My privacy choices (#21). */
 export function LegalProfileRows() {
   const [error, setError] = useState<string | undefined>();
-  const row = (page: 'privacy' | 'terms', title: string, subtitle: string) => (
+  const row = (page: LegalPage, title: string, subtitle: string) => (
     <ListRow icon="document-text" title={title} subtitle={subtitle}
       onPress={() => { setError(undefined); void openLegal(page, setError); }} />
   );
@@ -71,6 +77,7 @@ export function LegalProfileRows() {
     <>
       {row('privacy', 'Privacy policy', 'How we use your number and information')}
       {row('terms', 'Terms of use', 'Terms for using Annalakshmi')}
+      {row('about', 'About Annalakshmi', 'Our program, Sewa Seattle, and the Food Bank')}
       {error ? <Notice message={error} tone="error" /> : null}
     </>
   );
