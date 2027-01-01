@@ -736,7 +736,8 @@ def my_history(family, program_slug=None, user=None):
             totals[key] += counts[key]
         # Own award standing in this program (rolling 12 months);
         # null until the family has verified service there.
-        award = next((row for row in award_rankings(program=program)
+        award = next((row for row in award_rankings(
+            program=program, include_test=bool(family.is_demo))
                       if row["family_id"] == str(family.id)), None)
         membership = memberships.get(program.id)
         entries.append({

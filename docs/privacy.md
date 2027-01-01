@@ -314,8 +314,13 @@ a family is flagged only by an organizer flip on family detail,
 which is audit-logged (`TestFamilyFlagAudit`, no phone stored).
 Test families are hidden from real volunteers by default (lists,
 counts, search, awards, Feed, thank-you queue; Signup rows stay with
-the host scrubbed to "Host taken"); a per-user Profile debug toggle
-controls this, auto-on for test accounts. Detail in the #245 PRs.
+the host scrubbed to "Host taken"). The per-user Profile > Debug
+options toggle ("Show test families and their Signups",
+`User.show_test_families`, nullable) is server-enforced via
+`apps/core/test_families.py`: an explicit choice wins; unset resolves
+ON only for a test-account login (fictional phone or own family
+flagged test) and OFF for every real number, organizers included.
+Detail in the #245 PRs.
 
 ## Sewa Feed
 

@@ -19,7 +19,8 @@ from .models import RecognitionPost
 PLATINUM_COUNT, GOLD_COUNT = 5, 10
 
 
-def award_rankings(shelter=None, today=None, program=None):
+def award_rankings(shelter=None, today=None, program=None,
+                   include_test=False):
     today = today or timezone.localdate()
     since = today - timedelta(days=365)
     qs = ServiceRecord.objects.filter(verified=True, service_date__gte=since,
@@ -30,6 +31,12 @@ def award_rankings(shelter=None, today=None, program=None):
     if program is not None:
         # Awards are per program: only service at its shelters counts.
         qs = qs.filter(shelter__program=program)
+    if not include_test:
+        # Test families never rank for real viewers (#245); callers
+        # pass include_test only for a debug-ON viewer or the test
+        # family's own standing. Recognition posts are public and
+        # always exclude them.
+        qs = qs.exclude(family__is_demo=True)
     rows = (qs.values("family_id", "family__name")
             .annotate(services=Count("id"), meals=Sum("meals_served"),
                       last_served=Max("service_date"))

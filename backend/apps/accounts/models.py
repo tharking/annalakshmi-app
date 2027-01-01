@@ -47,6 +47,11 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedUUIDModel):
     # Adults only; minors have no login and no profile picture.
     profile_picture = models.ImageField(
         upload_to=profile_picture_upload_to, null=True, blank=True)
+    # Profile > Debug options (#245): show test families and their
+    # Signups. Null = auto (ON for a test-account/fictional-phone
+    # login, OFF for a real number, organizers included); explicit
+    # true/false overrides. See apps/core/test_families.py.
+    show_test_families = models.BooleanField(null=True, blank=True)
     last_login = models.DateTimeField(null=True, blank=True)
 
     objects = UserManager()

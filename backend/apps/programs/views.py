@@ -307,6 +307,9 @@ class ProgramMembersView(APIView):
             raise Http404("Program not found.")
         qs = program.memberships.filter(
             status=ProgramMembership.Status.ACTIVE)
+        from apps.core.test_families import exclude_test_families
+
+        qs = exclude_test_families(qs, request)
         q = (request.query_params.get("q") or "").strip()
         if q:
             # Volunteer search: family name, member name, or a

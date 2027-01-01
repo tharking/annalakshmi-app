@@ -136,3 +136,205 @@ class OrganizerFlipTests(AnnalakshmiAPITestCase):
         resp = self._patch({"is_demo": True})
         self.assertIn(resp.status_code, (403, 404))
         self.assertFalse(refresh(self.family).is_demo)
+
+
+class ShowTestDataResolutionTests(AnnalakshmiAPITestCase):
+    def test_real_number_default_off(self):
+        from apps.core.test_families import show_test_data
+
+        user = make_user(REAL, name="Real")
+        make_family("Real fam", phone=REAL, user=user)
+        self.assertFalse(show_test_data(user))
+
+    def test_fictional_login_default_on(self):
+        from apps.core.test_families import show_test_data
+
+        user = make_user(FICTIONAL, name="Test login")
+        self.assertTrue(show_test_data(user))
+
+    def test_listed_number_default_off(self):
+        from apps.core.test_families import show_test_data
+
+        user = make_user(LISTED, name="Listed organizer")
+        make_family("Listed fam", phone=LISTED, user=user)
+        self.assertFalse(show_test_data(user))
+
+    def test_own_test_family_default_on(self):
+        from apps.core.test_families import show_test_data
+
+        user = make_user(LISTED, name="Flagged listed")
+        fam, _ = make_family("Flagged fam", phone=LISTED, user=user)
+        fam.is_demo = True
+        fam.save(update_fields=["is_demo"])
+        self.assertTrue(show_test_data(user))
+
+    def test_explicit_toggle_wins_both_ways(self):
+        from apps.core.test_families import show_test_data
+
+        real = make_user(REAL, name="Real")
+        real.show_test_families = True
+        self.assertTrue(show_test_data(real))
+        test = make_user(FICTIONAL, name="Test")
+        test.show_test_families = False
+        self.assertFalse(show_test_data(test))
+
+    def test_anonymous_off(self):
+        from apps.core.test_families import show_test_data
+
+        self.assertFalse(show_test_data(None))
+
+    def test_me_patch_toggle_and_effective(self):
+        user = make_user(REAL, name="Real")
+        self.client.force_authenticate(user)
+        resp = self.client.get("/api/v1/auth/me/")
+        self.assertIsNone(resp.data["show_test_families"])
+        self.assertFalse(resp.data["show_test_families_effective"])
+        resp = self.client.patch(
+            "/api/v1/auth/me/", {"show_test_families": True},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["show_test_families"])
+        self.assertTrue(resp.data["show_test_families_effective"])
+        resp = self.client.patch(
+            "/api/v1/auth/me/", {"show_test_families": None},
+            format="json")
+        self.assertIsNone(resp.data["show_test_families"])
+        resp = self.client.patch(
+            "/api/v1/auth/me/", {"show_test_families": "yes"},
+            format="json")
+        self.assertEqual(resp.status_code, 400)
+
+
+class ToggleListsCountsTests(AnnalakshmiAPITestCase):
+    def setUp(self):
+        from django.utils import timezone
+
+        from apps.shelters.models import Shelter, ShelterVolunteer
+        from apps.shifts.models import ServiceRecord
+
+        self.program = Program.objects.create(
+            name="Toggle Program", slug="toggle-program",
+            brand_name="Annalakshmi")
+        self.organizer = make_user(REAL2, name="Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=self.organizer)
+        self.shelter = Shelter.objects.create(
+            program=self.program, name="Toggle Shelter",
+            meals_needed=50)
+        self.real_family, _ = make_family("Real Volunteers",
+                                          phone=REAL)
+        self.test_family, _ = make_family("Test Volunteers",
+                                          phone=FICTIONAL)
+        self.assertTrue(refresh(self.test_family).is_demo)
+        for fam in (self.real_family, self.test_family):
+            ProgramMembership.objects.create(
+                program=self.program, family=fam)
+            ShelterVolunteer.objects.create(
+                shelter=self.shelter, family=fam, is_active=True,
+                eligible=True)
+            ServiceRecord.objects.create(
+                family=fam, shelter=self.shelter,
+                service_date=timezone.localdate(), meals_served=50,
+                verified=True)
+        self.client.force_authenticate(self.organizer)
+
+    def _names(self, resp):
+        return [row["family_name"] if "family_name" in row
+                else row.get("name") for row in resp.data]
+
+    def test_manage_volunteers_hidden_then_shown(self):
+        url = f"/api/v1/programs/{self.program.slug}/members/"
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        blob = str(resp.data)
+        self.assertIn("Real Volunteers", blob)
+        self.assertNotIn("Test Volunteers", blob)
+        self.organizer.show_test_families = True
+        self.organizer.save(update_fields=["show_test_families"])
+        resp = self.client.get(url)
+        self.assertIn("Test Volunteers", str(resp.data))
+
+    def test_shelter_volunteers_and_count(self):
+        resp = self.client.get(
+            f"/api/v1/shelters/{self.shelter.id}/volunteers/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertNotIn("Test Volunteers", str(resp.data))
+        resp = self.client.get(
+            "/api/v1/shelters/", {"program": self.program.slug})
+        self.assertEqual(resp.status_code, 200, resp.data)
+        row = [r for r in resp.data
+               if r["id"] == str(self.shelter.id)][0]
+        if row.get("volunteer_count") is not None:
+            self.assertEqual(row["volunteer_count"], 1)
+
+    def test_awards_exclude_test(self):
+        resp = self.client.get(
+            "/api/v1/awards/", {"program": self.program.slug})
+        self.assertEqual(resp.status_code, 200, resp.data)
+        names = [a["family_name"] for a in resp.data["awards"]]
+        self.assertIn("Real Volunteers", names)
+        self.assertNotIn("Test Volunteers", names)
+        self.organizer.show_test_families = True
+        self.organizer.save(update_fields=["show_test_families"])
+        resp = self.client.get(
+            "/api/v1/awards/", {"program": self.program.slug})
+        names = [a["family_name"] for a in resp.data["awards"]]
+        self.assertIn("Test Volunteers", names)
+
+    def test_home_supervisor_totals_exclude_test(self):
+        resp = self.client.get(
+            f"/api/v1/programs/{self.program.slug}/home-summary/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        totals = resp.data["supervisor"]["totals"]
+        self.assertEqual(totals["active_volunteers"], 1)
+        self.assertEqual(totals["meals_served_all_time"], 50)
+        self.assertEqual(totals["services_all_time"], 1)
+        self.assertNotIn(
+            "Test Volunteers",
+            str(resp.data["supervisor"]["recent_service"]))
+
+    def test_family_search_hidden_for_real_shown_for_test(self):
+        from apps.families.join_requests import search_families
+
+        real_user = make_user("+14255550202", name="Searcher")
+        make_family("Searcher fam", phone="+14255550202",
+                    user=real_user)
+        results = search_families(real_user, "Test Volunteers")
+        self.assertEqual(results, [])
+        test_user = make_user(FICTIONAL2, name="Test searcher")
+        results = search_families(test_user, "Test Volunteers")
+        self.assertEqual(len(results), 1)
+
+
+class HealthStatsToggleTests(AnnalakshmiAPITestCase):
+    def test_dashboard_excludes_test_offers(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from apps.core.telemetry import dashboard_payload
+        from apps.shelters.models import Shelter
+        from apps.shifts.models import Shift, ShiftOffer
+
+        program = Program.objects.create(
+            name="Health Program", slug="health-program",
+            brand_name="Annalakshmi")
+        shelter = Shelter.objects.create(
+            program=program, name="Health Shelter", meals_needed=50)
+        shift = Shift.objects.create(
+            shelter=shelter, date=timezone.localdate(),
+            meals_needed=50)
+        real_family, _ = make_family("Health Real", phone=REAL)
+        test_family, _ = make_family("Health Test", phone=FICTIONAL)
+        for fam in (real_family, test_family):
+            ShiftOffer.objects.create(
+                shift=shift, family=fam, role="contributor",
+                status=ShiftOffer.Status.ACCEPTED,
+                offered_at=timezone.now() - timedelta(hours=1),
+                responded_at=timezone.now())
+        off = dashboard_payload(days=7)
+        self.assertEqual(
+            off["signup_fill_by_shelter"][0]["contributors"], 1)
+        on = dashboard_payload(days=7, show_test=True)
+        self.assertEqual(
+            on["signup_fill_by_shelter"][0]["contributors"], 2)
