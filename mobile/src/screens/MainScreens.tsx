@@ -16,6 +16,7 @@ import {
   FilterRow, ListRow, Loading, Notice, RecipeDetails, RoleTiles, Screen,
   type ScreenHandle,
   ResultCount, ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
+  ToggleRow,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
@@ -2180,6 +2181,18 @@ export function ProfilePrivacyScreen() {
     refreshSession, setCurrentProgram,
   } = useAuth();
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [debugBusy, setDebugBusy] = useState(false);
+  const [debugError, setDebugError] = useState<string | null>(null);
+  const showTest = Boolean(user?.show_test_families_effective);
+  const toggleShowTest = async (value: boolean) => {
+    setDebugBusy(true); setDebugError(null);
+    try {
+      await api.updateMe({ show_test_families: value });
+      await refreshSession();
+    } catch {
+      setDebugError('Debug option was not changed. Try again.');
+    } finally { setDebugBusy(false); }
+  };
   const family = useAsync(
     () => (hasFamily ? api.myFamily() : Promise.resolve(undefined)),
     [hasFamily]);
@@ -2367,6 +2380,17 @@ export function ProfilePrivacyScreen() {
       <ListRow icon="call" title="Change phone number"
         subtitle="Verified with a WhatsApp code to the new number"
         onPress={() => navigation.navigate('PhoneChange')} />
+
+      <Eyebrow>Debug options</Eyebrow>
+      <Card>
+        <ToggleRow label="Show test families and their Signups"
+          description={showTest
+            ? 'On. Test families appear in lists, counts and Signups, marked Test family.'
+            : 'Off. Test families are hidden from lists, counts and Signups. Test accounts see them by default.'}
+          value={showTest} disabled={debugBusy}
+          onChange={(v) => void toggleShowTest(v)} />
+        {debugError ? <Notice message={debugError} tone="error" /> : null}
+      </Card>
 
       <ReleaseCard />
       <Button title="Sign out" variant="secondary" onPress={async () => {

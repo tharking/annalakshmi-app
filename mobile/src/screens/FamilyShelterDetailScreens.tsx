@@ -291,6 +291,21 @@ export function FamilyDetailScreen({ route }: {
     } finally { setBusy(false); }
   };
 
+  const toggleTestFlag = async (value: boolean) => {
+    if (!slug) return;
+    setBusy(true); setError(undefined); setNotice(undefined);
+    try {
+      await api.updateProgramMember(slug, data.family_id,
+        { is_demo: value });
+      setNotice(value
+        ? 'Marked as a test family. Hidden unless debug is on.'
+        : 'No longer a test family. Visible to everyone.');
+      await detail.reload();
+    } catch (e) {
+      setError(errText(e, 'Test family flag was not changed.'));
+    } finally { setBusy(false); }
+  };
+
   const toggleInvitations = async () => {
     if (!slug) return;
     if (!autoOn && !attested) return;
@@ -327,6 +342,7 @@ export function FamilyDetailScreen({ route }: {
               <Chip label={data.viewer === 'self' ? 'Your family'
                 : data.viewer === 'organizer' ? 'Organizer'
                   : 'Volunteer'} />
+              {data.is_test_family ? <Chip label="Test family" /> : null}
               {data.membership_status
                 && data.membership_status !== 'active' ? (
                   <Chip label={statusLabel(data.membership_status)} />
@@ -365,6 +381,7 @@ export function FamilyDetailScreen({ route }: {
       ) : null}
       {data.viewer === 'organizer'
         && (data.permissions.can_edit_auto
+          || data.permissions.can_flip_test_flag
           || data.permissions.can_merge_remove_delete) ? (
           <Card>
             <Text style={typography.heading}>Organizer actions</Text>
@@ -393,6 +410,14 @@ export function FamilyDetailScreen({ route }: {
                 disabled={!autoOn && (!attested
                   || joinedShelters.length === 0)}
                 onPress={() => void toggleInvitations()} />
+            ) : null}
+            {data.permissions.can_flip_test_flag ? (
+              <ToggleRow label="Test family"
+                description={data.is_test_family
+                  ? 'Hidden from volunteers unless Profile debug is on.'
+                  : 'Mark only for testing accounts, not real volunteers.'}
+                value={Boolean(data.is_test_family)} disabled={busy}
+                onChange={(v) => void toggleTestFlag(v)} />
             ) : null}
             {data.permissions.can_merge_remove_delete ? (
               <Button title="Remove family from program"

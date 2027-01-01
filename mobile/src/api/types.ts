@@ -62,6 +62,10 @@ export interface User {
   volunteer_program_slugs?: string[];
   /** Optional upload shown in in-app bubbles; null = character. */
   profile_picture_url?: string | null;
+  /** Debug: explicit choice; null = auto (ON only for test-account
+   * logins, OFF for real numbers). Effective is server-resolved. */
+  show_test_families?: boolean | null;
+  show_test_families_effective?: boolean;
 }
 
 export interface Shelter {
@@ -82,7 +86,8 @@ export interface Shelter {
 
 /** Privacy-safe family view used in lists (no phone/address/DOB). */
 export interface PublicFamily {
-  id: Id; name: string; member_count?: number;
+  id: Id | null; name: string; member_count?: number;
+  is_test_family?: boolean;
   /** Primary adult's profile picture; null = character placeholder. */
   avatar_url?: string | null;
 }
@@ -137,6 +142,9 @@ export interface ProgramMembership {
   auto_scheduling_requested?: boolean;
   /** Live Signup invites (any source) waiting on this family. */
   pending_invite_count?: number;
+  /** Debug viewers only: host is a test family. */
+  host_is_test_family?: boolean;
+  is_test_family?: boolean;
   is_blocked?: boolean;
   past_cook_photos?: PastCookPhoto[];
   services_last_12m?: number; total_services?: number;
@@ -1062,6 +1070,7 @@ export interface HomeShiftRef {
   needs_menu?: boolean; host_family_id?: string | null;
   host_family_name?: string | null;
   host_family_avatar_url?: string | null;
+  host_is_test_family?: boolean;
   contributor_open?: boolean; contributor_count?: number;
   source?: string; expires_at?: string | null;
 }
@@ -1508,6 +1517,8 @@ export interface FamilyDetail {
   program?: { id: string; slug: string; name: string;
     brand_name?: string } | null;
   membership_status?: string | null; is_active?: boolean;
+  /** Self/organizer payloads only; false for browsing volunteers. */
+  is_test_family?: boolean;
   since?: string | null;
   stats: { signups: number; upcoming: number;
     meals_credited: number; services: number };
@@ -1528,6 +1539,7 @@ export interface FamilyDetail {
     can_edit_shelters: boolean; can_edit_auto: boolean;
     can_edit_invites: boolean; can_merge_remove_delete: boolean;
     can_view_notifications_privacy: boolean;
+    can_flip_test_flag?: boolean;
   };
   /** Self + organizer only; absent for other volunteers. */
   details?: {

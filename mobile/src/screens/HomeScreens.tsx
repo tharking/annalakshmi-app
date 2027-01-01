@@ -362,6 +362,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
                 textStyle={{ fontFamily: fonts.semibold,
                   color: '#FFFFFF', fontSize: layout.body }} />
             ) : null}
+            {next.host_is_test_family ? <Chip label="Test family" /> : null}
             {openLabel(next.open_roles)
               ? <Chip label={openLabel(next.open_roles)} /> : null}
             {next.replacement_requested
