@@ -11,7 +11,6 @@ Permission shape (program-first):
   numbers are refused before confirmation.
 - Replacement confirm: original family or coordinator/supervisor.
 """
-from datetime import date as date_cls
 
 from django.db import IntegrityError
 from django.http import Http404
@@ -47,7 +46,7 @@ from .serializers import (
     ShiftApplicationSerializer,
     ShiftSerializer,
 )
-from .validation import menu_selection
+from .validation import menu_selection, upcoming_date
 
 
 def shift_or_404(request, shift_id):
@@ -106,7 +105,7 @@ class ShiftCreateView(APIView):
         if err:
             return err
         try:
-            shift_date = date_cls.fromisoformat(str(request.data.get("date", "")))
+            shift_date = upcoming_date(request.data.get("date", ""))
         except ValueError:
             return Response({"detail": "date must be YYYY-MM-DD."}, status=400)
         # A date holds one shift, so a cancelled upcoming one is

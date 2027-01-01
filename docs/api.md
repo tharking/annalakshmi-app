@@ -28,6 +28,7 @@ is wrong in the same PR.
   (`"09:30"`). Malformed IDs, invalid menu selections, and
   out-of-range numbers return 400 (meals_needed 1-1000, generate
   weeks 1-52, custom_serves 1-1000, list offset up to 100000).
+  A date before today is also refused with 400.
   An unknown shelter UUID returns 404. Omit the shelter filter
   for authorized bulk generation; an empty shelter ID is invalid
   and never generates for every shelter.

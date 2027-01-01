@@ -29,6 +29,39 @@ export function formatDate(value?: string): string {
   return Number.isNaN(d.getTime()) ? value
     : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
+/** Why a typed Signup date cannot be added, or undefined. */
+export function signupDateError(
+  value: string, now = new Date(),
+): string | undefined {
+  const date = value.trim();
+  // The round trip refuses days that do not exist, like 2027-02-30.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || localTodayISO(parseApiDate(date)) !== date) {
+    return 'Enter the Signup date as YYYY-MM-DD, like 2027-01-10.';
+  }
+  return date < localTodayISO(now)
+    ? 'That date has passed. Pick today or later.' : undefined;
+}
+
+/** The typed date in words, so a wrong weekday shows before saving.
+ * Another weekday is allowed: a shelter can have a special day. */
+export function signupDateHint(
+  value: string, now = new Date(),
+): string | undefined {
+  if (signupDateError(value, now)) return undefined;
+  const shown = formatDate(value.trim());
+  return parseApiDate(value.trim()).getDay() === 0 ? shown
+    : `${shown}. Signups are usually on Sundays.`;
+}
+
+/** The next Sunday after today that has no Signup yet. */
+export function nextFreeSunday(taken: string[], now = new Date()): string {
+  const day = new Date(now.getFullYear(), now.getMonth(),
+    now.getDate() + 7 - now.getDay());
+  while (taken.includes(localTodayISO(day))) day.setDate(day.getDate() + 7);
+  return localTodayISO(day);
+}
+
 export function formatTime(value?: string): string {
   if (!value) return '';
   // Accept "17:30:00" or a full ISO datetime.

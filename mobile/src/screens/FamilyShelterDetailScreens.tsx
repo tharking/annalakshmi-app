@@ -30,9 +30,11 @@ import type {
 } from '../navigation/types';
 import { typography } from '../theme';
 import { displayName } from '../utils/displayName';
-import { formatDate, formatTime } from '../utils/format';
+import {
+  formatDate, formatTime, nextFreeSunday, signupDateError, signupDateHint,
+} from '../utils/format';
 import { relationshipLabel, statusLabel } from '../utils/labels';
-import { nearbyMappingNote } from '../utils/nearbyShelters';
+import { nearbyMappingNote, parseCoordinates } from '../utils/nearbyShelters';
 import { setDiagnosticsOptedOut } from '../utils/telemetry';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -1294,7 +1296,7 @@ export function ShelterDetailScreen({ route }: {
         onPress={() => open('menus')} />
       {data.permissions.can_edit ? (
         <ListRow icon="create" title="Edit shelter"
-          subtitle="Name, address, meals, notes, contact"
+          subtitle="Name, address, meals, map location, contact"
           onPress={() => open('edit')} />
       ) : null}
       <PhotoStrip photos={data.photos} />
@@ -1344,10 +1346,10 @@ function ShelterSignupsSection({ data, reload }: {
   const [error, setError] = useState<string | undefined>();
   const slug = data.program?.slug;
   const [newTime, setNewTime] = useState('');
-  const [newDate, setNewDate] = useState(() => {
-    const d = new Date(); d.setDate(d.getDate() + 7);
-    return d.toISOString().slice(0, 10);
-  });
+  // Until a date is typed, suggest the first Sunday still missing.
+  const [typedDate, setTypedDate] = useState<string | undefined>();
+  const newDate = typedDate
+    ?? nextFreeSunday(data.upcoming.map((r) => r.date));
   const needing = data.upcoming.filter((r) => (r.needs ?? []).length);
   const filled = data.upcoming.filter((r) => !(r.needs ?? []).length);
   return (
@@ -1357,16 +1359,16 @@ function ShelterSignupsSection({ data, reload }: {
       {data.permissions.can_manage_signups ? (
         <Card>
           <TextField required label="New Signup date (YYYY-MM-DD)"
-            value={newDate} onChangeText={setNewDate}
+            value={newDate} onChangeText={setTypedDate}
+            hint={signupDateHint(newDate)}
             autoCapitalize="none" />
           <TextField label="Start time (optional, 24-hour HH:MM)"
             value={newTime} onChangeText={setNewTime} placeholder="14:30" />
           <Button title="Add a Signup" loading={busy}
             onPress={async () => {
-              if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate.trim())) {
-                setError('Use a date like 2027-01-10.');
-                return;
-              }
+              setNotice(undefined);
+              const dateError = signupDateError(newDate);
+              if (dateError) { setError(dateError); return; }
               if (newTime.trim() && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(newTime.trim())) {
                 setError('Enter a time like 14:30 or leave it blank.');
                 return;
@@ -1379,8 +1381,8 @@ function ShelterSignupsSection({ data, reload }: {
                   date: newDate.trim(),
                   meals_needed: data.meals_needed || undefined,
                 });
-                setNewTime('');
-                setNotice('Signup added.');
+                setNewTime(''); setTypedDate(undefined);
+                setNotice(`Signup added for ${formatDate(newDate.trim())}.`);
                 await reload();
               } catch (e) {
                 setError(errText(e, 'Signup was not added.'));
@@ -1390,7 +1392,7 @@ function ShelterSignupsSection({ data, reload }: {
             loading={busy}
             onPress={async () => {
               if (!slug) return;
-              setBusy(true); setError(undefined);
+              setBusy(true); setError(undefined); setNotice(undefined);
               try {
                 const result = await api.generateSignups(
                   data.shelter_id);
@@ -1654,6 +1656,16 @@ function ShelterEditSection({ data, reload }: {
         keyboardType="number-pad"
         onChangeText={(v) => set('meals_needed',
           v.replace(/[^0-9]/g, ''))} />
+      <TextField label="Latitude (approximate, for nearby mapping)"
+        value={value('latitude', shelter.latitude)}
+        onChangeText={(v) => set('latitude', v)}
+        keyboardType="numbers-and-punctuation"
+        placeholder="e.g. 47.5810" />
+      <TextField label="Longitude (approximate, for nearby mapping)"
+        value={value('longitude', shelter.longitude)}
+        onChangeText={(v) => set('longitude', v)}
+        keyboardType="numbers-and-punctuation"
+        placeholder="e.g. -122.1582" />
       <TextField label="Notes for volunteers"
         value={value('notes', shelter.notes)}
         onChangeText={(v) => set('notes', v)} />
@@ -1670,15 +1682,27 @@ function ShelterEditSection({ data, reload }: {
         onChangeText={(v) => set('contact_phone', v)} />
       <Button title="Save shelter" loading={busy}
         onPress={async () => {
-          setBusy(true); setError(undefined); setNotice(undefined);
+          setError(undefined); setNotice(undefined);
+          const coords = parseCoordinates(
+            value('latitude', shelter.latitude),
+            value('longitude', shelter.longitude));
+          if (coords.error !== undefined) {
+            setError(coords.error); return;
+          }
+          const meals = value('meals_needed', shelter.meals_needed);
+          if (!meals) {
+            setError('Enter how many meals are needed.'); return;
+          }
+          setBusy(true);
           try {
             await api.updateShelter(data.shelter_id, {
               name: value('name', shelter.name).trim(),
               address: value('address', shelter.address).trim(),
               city: value('city', shelter.city).trim(),
               area: value('area', shelter.area).trim(),
-              meals_needed: Number(
-                value('meals_needed', shelter.meals_needed)) || 0,
+              meals_needed: Number(meals),
+              latitude: coords.latitude,
+              longitude: coords.longitude,
               notes: value('notes', shelter.notes).trim(),
               dropoff_instructions: value(
                 'dropoff_instructions',

@@ -32,3 +32,24 @@ test('sign-in, Home and Signups render', async ({ page }) => {
   await page.getByLabel('Signups', { exact: true }).last().click();
   await expect(page.getByText('Signups').first()).toBeVisible();
 });
+
+// Every confirm dialog shares one host, so Sign out covers them all.
+// A second seeded number keeps clear of the code resend cooldown.
+test('confirm dialogs open, cancel and confirm', async ({ page }) => {
+  await page.goto('/');
+  await page.getByPlaceholder('Your mobile number').fill('5550100002');
+  await page.getByLabel('Send WhatsApp code').click();
+  await page.getByText('Verify and continue').click();
+  await page.getByLabel('Profile', { exact: true }).last().click();
+
+  const signOut = page.getByLabel('Sign out', { exact: true });
+  await signOut.click();
+  await expect(page.getByText('Sign out?')).toBeVisible();
+  await page.getByLabel('Cancel', { exact: true }).last().click();
+  await expect(page.getByText('Sign out?')).toHaveCount(0);
+
+  await signOut.click();
+  await expect(page.getByText('Sign out?')).toBeVisible();
+  await signOut.last().click();
+  await expect(page.getByPlaceholder('Your mobile number')).toBeVisible();
+});
