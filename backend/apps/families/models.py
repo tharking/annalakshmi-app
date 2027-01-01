@@ -25,6 +25,13 @@ class Family(TimeStampedUUIDModel):
     preferred_shelter = models.ForeignKey("shelters.Shelter", null=True, blank=True,
                                           on_delete=models.SET_NULL, related_name="preferred_by")
     target_services_per_year = models.PositiveSmallIntegerField(default=3)
+    # Test/demo family (#245): hidden from real volunteers unless
+    # their Profile debug toggle is on. Set automatically when the
+    # family's only phones are fictional 555-01XX numbers (see
+    # FamilyMember.save), by seed_demo, or by an organizer flip;
+    # cleared when a real phone is added. Never guessed from names,
+    # and listed test numbers (e.g. +1 555-555-5555) do not count:
+    # a real family can be on the organizer test list.
     is_demo = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True, db_index=True)
     notes = models.TextField(blank=True)
@@ -99,7 +106,46 @@ class FamilyMember(TimeStampedUUIDModel):
         if self.phone:
             from apps.core.utils import normalize_phone
             self.phone = normalize_phone(self.phone)
+        # Test-family flag follows the phone roster (#245): a newly
+        # added/changed phone decides. Only fictional phones -> the
+        # family is a test family (is_demo=True), however it was
+        # created (fictional login, onboarding, organizer add, CSV).
+        # A real phone added to a flagged family clears the flag: it
+        # became real. Name-only edits never touch the flag, so an
+        # organizer flip (e.g. flagging a listed-number family)
+        # sticks until the roster changes.
+        update_fields = kwargs.get("update_fields")
+        phone_written = update_fields is None or "phone" in update_fields
+        old_phone = None
+        if self.pk and phone_written:
+            old_phone = (FamilyMember.objects.filter(pk=self.pk)
+                         .values_list("phone", flat=True).first())
         super().save(*args, **kwargs)
+        if not phone_written or not self.phone \
+                or self.phone == (old_phone or ""):
+            return
+        from apps.core.utils import is_fictional_phone
+
+        family = Family.objects.filter(pk=self.family_id).first()
+        if family is None:
+            return
+        if is_fictional_phone(self.phone):
+            others = (FamilyMember.objects.filter(family_id=self.family_id)
+                      .exclude(pk=self.pk).exclude(phone="")
+                      .values_list("phone", flat=True))
+            if not family.is_demo and all(
+                    is_fictional_phone(p) for p in others):
+                family.is_demo = True
+                family.save(update_fields=["is_demo", "updated_at"])
+                TestFamilyFlagAudit.objects.create(
+                    family=family, is_demo=True,
+                    source=TestFamilyFlagAudit.Source.AUTO_FICTIONAL)
+        elif family.is_demo:
+            family.is_demo = False
+            family.save(update_fields=["is_demo", "updated_at"])
+            TestFamilyFlagAudit.objects.create(
+                family=family, is_demo=False,
+                source=TestFamilyFlagAudit.Source.REAL_PHONE_ADDED)
 
     @property
     def profile_complete(self) -> bool:
@@ -107,6 +153,33 @@ class FamilyMember(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.name} ({self.family.name})"
+
+
+class TestFamilyFlagAudit(TimeStampedUUIDModel):
+    """Append-only record of Family.is_demo changes (#245): who
+    flipped it (organizer) or what rule did (auto). No phone stored:
+    the family row is the subject, phones stay where they belong."""
+
+    class Source(models.TextChoices):
+        ORGANIZER_FLIP = "organizer_flip", "Organizer flip"
+        AUTO_FICTIONAL = "auto_fictional", "Only fictional phones"
+        REAL_PHONE_ADDED = "real_phone_added", "Real phone added"
+        BACKFILL = "backfill", "Backfill migration"
+
+    family = models.ForeignKey(
+        Family, on_delete=models.CASCADE,
+        related_name="test_flag_audit")
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="test_flag_changes")
+    is_demo = models.BooleanField()
+    source = models.CharField(max_length=30, choices=Source.choices)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.family.name}: is_demo={self.is_demo} ({self.source})"
 
 
 class Consent(TimeStampedUUIDModel):

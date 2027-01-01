@@ -29,7 +29,7 @@ from .serializers import (
 from .views import _program_or_404
 
 EDITABLE_FIELDS = {"name", "nearby_shelter_id", "primary_name",
-                   "primary_phone"}
+                   "primary_phone", "is_demo"}
 # Deprecated alias for nearby_shelter_id, one release.
 LEGACY_NEARBY_ALIASES = {"preferred_shelter_id", "main_shelter_id"}
 # Removed family fields old clients may still send on PATCH:
@@ -201,7 +201,25 @@ class ProgramMemberDetailView(APIView):
                          "code": "phone_taken_by_user"}, status=409)
                 primary.phone = phone
                 primary.phone_verified = False
+        # Organizer flip of the test-family flag (#245), audit-logged.
+        # This is the edge-case path for a listed-number test family
+        # the fictional-phone rule cannot see, or unflagging one.
+        flip_demo = None
+        if "is_demo" in request.data:
+            if not isinstance(request.data["is_demo"], bool):
+                return Response(
+                    {"detail": "is_demo must be true or false."},
+                    status=400)
+            if request.data["is_demo"] != family.is_demo:
+                flip_demo = request.data["is_demo"]
+                family.is_demo = flip_demo
         family.save()
+        if flip_demo is not None:
+            from apps.families.models import TestFamilyFlagAudit
+
+            TestFamilyFlagAudit.objects.create(
+                family=family, actor=request.user, is_demo=flip_demo,
+                source=TestFamilyFlagAudit.Source.ORGANIZER_FLIP)
         if primary is not None:
             primary.save()
         if nearby_shelter is not None:

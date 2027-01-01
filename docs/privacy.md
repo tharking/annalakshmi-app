@@ -300,6 +300,23 @@ change nothing.
 - Webhook signatures verified; admin accounts use strong, unique
   credentials with 2FA where the platform supports it.
 
+## Test families
+
+A family whose only phone numbers are fictional (555-01XX / seed
+555-010-xxxx, which can never belong to a real person) is a test
+family (`Family.is_demo`, #245). The flag is set automatically at
+creation however the family arrives (fictional login, onboarding,
+organizer add, CSV import), backfilled for existing families by the
+same phone rule only — never guessed from names — and cleared when a
+real phone is added. A listed organizer test number (e.g.
++1 555-555-5555) is not fictional: a real family can hold it, so such
+a family is flagged only by an organizer flip on family detail,
+which is audit-logged (`TestFamilyFlagAudit`, no phone stored).
+Test families are hidden from real volunteers by default (lists,
+counts, search, awards, Feed, thank-you queue; Signup rows stay with
+the host scrubbed to "Host taken"); a per-user Profile debug toggle
+controls this, auto-on for test accounts. Detail in the #245 PRs.
+
 ## Sewa Feed
 
 - The feed is program-internal: only a signed-in volunteer member,
