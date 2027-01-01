@@ -836,7 +836,7 @@ class PublicLegalPagesTests(TestCase):
             "rio.nakul@gmail.com",
             "Rehaan Khadarin",
             "Pradyun Vancha",
-            "vanchapradyun@gmail.com",
+            "pradyvancha@icloud.com",
             "Parth Choudhary",
             "zorro.parth@gmail.com",
             "Mentors:",
@@ -850,8 +850,11 @@ class PublicLegalPagesTests(TestCase):
             "Kavita ji",
             "Hemant Tanwar ji",
             "hemanttanwar@gmail.com",
-            "Srinivas ji",
+            "Srinivasa Sadana Venkatram ji",
+            "Srinisadana@gmail.com",
             "Food Bank organizers:",
-            "Kanak Aggarwal, Rehan Palagiri, and Siddhant",
+            "Kanak Aggarwal",
+            "irehan29@icloud.com",
+            "Siddhant",
         ]:
             self.assertContains(response, text)
