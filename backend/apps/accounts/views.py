@@ -185,6 +185,15 @@ class MeView(APIView):
                     status=400)
             request.user.name = str(name).strip()[:120]
             request.user.save(update_fields=["name", "updated_at"])
+        if "show_test_families" in request.data:
+            value = request.data["show_test_families"]
+            if value is not None and not isinstance(value, bool):
+                return Response(
+                    {"detail": "show_test_families must be true, "
+                               "false, or null (auto)."}, status=400)
+            request.user.show_test_families = value
+            request.user.save(
+                update_fields=["show_test_families", "updated_at"])
         return Response(UserSerializer(request.user,
                            context={"request": request}).data)
 

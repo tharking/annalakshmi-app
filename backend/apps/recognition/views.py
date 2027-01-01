@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.permissions import is_coordinator
+from apps.core.test_families import show_test_data
 from apps.core.validation import shelter_from_id
 from apps.programs.models import Program, get_default_program
 from apps.programs.permissions import (
@@ -96,7 +97,9 @@ class AwardsView(APIView):
             "shelter": shelter.name if shelter else None,
             "program": program.slug if program else None,
             "window": "rolling last 12 months",
-            "awards": services.award_rankings(shelter=shelter, program=program),
+            "awards": services.award_rankings(
+                shelter=shelter, program=program,
+                include_test=show_test_data(request)),
         })
 
 

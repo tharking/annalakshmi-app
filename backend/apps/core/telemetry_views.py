@@ -88,5 +88,8 @@ class OrganizerHealthUsageView(APIView):
         except ValueError:
             days = 7
         shelter_id = request.query_params.get("shelter_id") or None
-        return Response(dashboard_payload(days=days,
-                                          shelter_id=shelter_id))
+        from apps.core.test_families import show_test_data
+
+        return Response(dashboard_payload(
+            days=days, shelter_id=shelter_id,
+            show_test=show_test_data(request)))

@@ -17,6 +17,7 @@ class UserSerializer(serializers.ModelSerializer):
     program_roles = serializers.SerializerMethodField()
     volunteer_program_slugs = serializers.SerializerMethodField()
     profile_picture_url = serializers.SerializerMethodField()
+    show_test_families_effective = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -26,8 +27,14 @@ class UserSerializer(serializers.ModelSerializer):
                   "profile_setup_reasons", "programs",
                   "supervised_program_slugs", "program_roles",
                   "volunteer_program_slugs", "profile_picture_url",
+                  "show_test_families", "show_test_families_effective",
                   "phone_verified_at", "created_at"]
         read_only_fields = fields
+
+    def get_show_test_families_effective(self, obj) -> bool:
+        from apps.core.test_families import show_test_data
+
+        return show_test_data(obj)
 
     def get_profile_picture_url(self, obj) -> str | None:
         # Only ever serialized for the signed-in user themself

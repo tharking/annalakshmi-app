@@ -58,11 +58,17 @@ class ShelterListCreateView(APIView):
         # VolunteerCountMixin own/hidden rule).
         from django.db.models import Count, Q
 
+        from apps.core.test_families import show_test_data
+
+        count_filter = Q(volunteer_mappings__is_active=True,
+                         volunteer_mappings__eligible=True)
+        if not show_test_data(request):
+            count_filter &= Q(
+                volunteer_mappings__family__is_demo=False)
         counts = {row["id"]: row["n"] for row in Shelter.objects.filter(
             id__in=[r.id for r in rows]).annotate(n=Count(
                 "volunteer_mappings",
-                filter=Q(volunteer_mappings__is_active=True,
-                         volunteer_mappings__eligible=True))).values("id", "n")}
+                filter=count_filter)).values("id", "n")}
         return Response(serializer(
             rows, many=True,
             context={"request": request, "volunteer_counts": counts}).data)

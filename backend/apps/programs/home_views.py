@@ -370,7 +370,8 @@ def _volunteer_section(program, family, today):
             pending_meals += s.host_meals_count or s.meals_needed or 0
     pending_last = max((s.date for s in pending_shifts), default=None)
     tier = None
-    for row in award_rankings(program=program, today=today):
+    for row in award_rankings(program=program, today=today,
+                              include_test=bool(family.is_demo)):
         if row["family_id"] == str(family.id):
             tier = row["tier"]
             break
@@ -475,11 +476,16 @@ def _volunteer_section(program, family, today):
     }
 
 
-def _shelter_queue(shelter, today, since):
-    mapped = shelter.volunteer_mappings.filter(
-        is_active=True, eligible=True).count()
-    served = ServiceRecord.objects.filter(
-        shelter=shelter, verified=True, service_date__gte=since).aggregate(
+def _shelter_queue(shelter, today, since, show_test=False):
+    mapped_qs = shelter.volunteer_mappings.filter(
+        is_active=True, eligible=True)
+    served_qs = ServiceRecord.objects.filter(
+        shelter=shelter, verified=True, service_date__gte=since)
+    if not show_test:
+        mapped_qs = mapped_qs.exclude(family__is_demo=True)
+        served_qs = served_qs.exclude(family__is_demo=True)
+    mapped = mapped_qs.count()
+    served = served_qs.aggregate(
         families=Count("family", distinct=True), services=Count("id"),
         meals=Sum("meals_served"))
     return {
@@ -492,7 +498,8 @@ def _shelter_queue(shelter, today, since):
     }
 
 
-def _coordinator_section(program, shelter_ids, today, user=None):
+def _coordinator_section(program, shelter_ids, today, user=None,
+                         show_test=False):
     since = today - timedelta(days=365)
     shelters = Shelter.objects.filter(
         id__in=shelter_ids, program=program, is_active=True).order_by("name")
@@ -514,7 +521,8 @@ def _coordinator_section(program, shelter_ids, today, user=None):
             program, shelter_ids=[shelter.id], today=today)
         recognition = RecognitionPost.objects.filter(
             shelter=shelter, status=RecognitionPost.Status.DRAFT)
-        queue = _shelter_queue(shelter, today, since)
+        queue = _shelter_queue(shelter, today, since,
+                               show_test=show_test)
         rows.append({
             "shelter": _shelter_ref(shelter),
             **queue,
@@ -540,13 +548,15 @@ def _coordinator_section(program, shelter_ids, today, user=None):
             "waiting_for_pics_items": waiting_items}
 
 
-def _supervisor_section(program, today, user=None):
+def _supervisor_section(program, today, user=None, show_test=False):
     since = today - timedelta(days=365)
     shelters = list(Shelter.objects.filter(program=program, is_active=True)
                     .order_by("name"))
     upcoming = _upcoming_shifts(program, today=today)
     records = ServiceRecord.objects.filter(
         verified=True, shelter__program=program)
+    if not show_test:
+        records = records.exclude(family__is_demo=True)
     totals_agg = records.aggregate(
         services=Count("id"), meals=Sum("meals_served"),
         families=Count("family", distinct=True), last=Max("service_date"))
@@ -555,17 +565,24 @@ def _supervisor_section(program, today, user=None):
         families=Count("family", distinct=True))
     # Engaged = active member families who served in the last 12
     # months OR hold a future accepted signup.
-    active_family_ids = set(ProgramMembership.objects.filter(
+    active_qs = ProgramMembership.objects.filter(
         program=program, status=ProgramMembership.Status.ACTIVE)
-        .values_list("family_id", flat=True))
+    if not show_test:
+        active_qs = active_qs.exclude(family__is_demo=True)
+    active_family_ids = set(active_qs.values_list("family_id", flat=True))
     engaged_ids = set(records.filter(service_date__gte=since)
                       .values_list("family_id", flat=True))
-    engaged_ids |= set(ShiftOffer.objects.filter(
+    engaged_offers = ShiftOffer.objects.filter(
         shift__shelter__program=program, shift__date__gte=today,
-        status=ShiftOffer.Status.ACCEPTED).values_list("family_id", flat=True))
+        status=ShiftOffer.Status.ACCEPTED)
+    if not show_test:
+        engaged_offers = engaged_offers.exclude(family__is_demo=True)
+    engaged_ids |= set(engaged_offers.values_list("family_id", flat=True))
     engaged = len(active_family_ids & engaged_ids)
 
     optins = WhatsAppOptIn.objects.filter(program=program)
+    if not show_test:
+        optins = optins.exclude(family__is_demo=True)
     whatsapp = {status: optins.filter(status=status).count()
                 for status in WhatsAppOptIn.Status.values}
     # Volunteer invitations off (default, organizer has not enabled it,
@@ -580,7 +597,8 @@ def _supervisor_section(program, today, user=None):
         unfilled = [s for s in mine if _open_roles(s)]
         coordinators = shelter.coordinator_assignments.filter(
             is_active=True).select_related("user")
-        queue = _shelter_queue(shelter, today, since)
+        queue = _shelter_queue(shelter, today, since,
+                               show_test=show_test)
         last_service = records.filter(shelter=shelter).aggregate(
             last=Max("service_date"), meals=Sum("meals_served"))["last"]
         meals_all = records.filter(shelter=shelter).aggregate(
@@ -702,6 +720,9 @@ class ProgramHomeSummaryView(APIView):
             "date": today.isoformat(),
             "volunteer": None, "coordinator": None, "supervisor": None,
         }
+        from apps.core.test_families import show_test_data
+
+        show_test = show_test_data(request)
         family = get_user_family(request.user)
         if roles["is_volunteer"] and family is not None:
             payload["volunteer"] = _volunteer_section(program, family, today)
@@ -710,21 +731,22 @@ class ProgramHomeSummaryView(APIView):
                 program=program, is_active=True).values_list("id", flat=True))
                 if is_admin else coordinator_shelter_ids(request.user, program))
             payload["coordinator"] = _coordinator_section(
-                program, shelter_ids, today, user=request.user)
+                program, shelter_ids, today, user=request.user,
+                show_test=show_test)
         if roles["is_supervisor"] or is_admin:
             payload["supervisor"] = _supervisor_section(
-                program, today, user=request.user)
+                program, today, user=request.user, show_test=show_test)
         if roles["is_organizer"] or is_admin:
             scoped = None if (roles["is_supervisor"] or is_admin) \
                 else coordinator_shelter_ids(request.user, program)
             payload["attention"] = _attention_counts(
-                program, scoped, today)
+                program, scoped, today, show_test=show_test)
         else:
             payload["attention"] = None
         return Response(payload)
 
 
-def _attention_counts(program, shelter_ids, today):
+def _attention_counts(program, shelter_ids, today, show_test=False):
     """One exact count set for organizer attention lines and
     Manage/Setup badges. shelter_ids None = whole program
     (setup access); otherwise scoped to the organizer's shelters,
@@ -760,29 +782,40 @@ def _attention_counts(program, shelter_ids, today):
         "party_join_pending": 0,
     }
     if shelter_ids is None:
-        counts["auto_scheduling_requests"] = WhatsAppOptIn.objects.filter(
+        auto_qs = WhatsAppOptIn.objects.filter(
             program=program,
             auto_scheduling_requested_at__isnull=False,
-            auto_scheduling_enabled=False).count()
+            auto_scheduling_enabled=False)
         memberships = ProgramMembership.objects.filter(
             program=program, status=ProgramMembership.Status.ACTIVE
         ).select_related("family")
-        counts["welcome_waiting"] = WhatsAppSendBatchItem.objects.filter(
+        welcome_qs = WhatsAppSendBatchItem.objects.filter(
             batch__program=program,
-            status=WhatsAppSendBatchItem.Status.QUEUED).count()
+            status=WhatsAppSendBatchItem.Status.QUEUED)
+        if not show_test:
+            auto_qs = auto_qs.exclude(family__is_demo=True)
+            memberships = memberships.exclude(family__is_demo=True)
+            welcome_qs = welcome_qs.exclude(family__is_demo=True)
+        counts["auto_scheduling_requests"] = auto_qs.count()
+        counts["welcome_waiting"] = welcome_qs.count()
         counts["needs_name"] = sum(
             1 for m in memberships
             if is_placeholder_family_name(m.family.name))
         # Inactive matches the Volunteers screen: no Signup held
         # ahead and none served in the last 3 months.
         since = today - timedelta(days=90)
-        active_ids = set(ServiceRecord.objects.filter(
+        active_records = ServiceRecord.objects.filter(
             shelter__program=program, verified=True,
-            service_date__gte=since).values_list("family_id", flat=True))
-        active_ids |= set(ShiftOffer.objects.filter(
+            service_date__gte=since)
+        active_offers = ShiftOffer.objects.filter(
             shift__shelter__program=program, shift__date__gte=today,
-            status=ShiftOffer.Status.ACCEPTED).values_list(
-                "family_id", flat=True))
+            status=ShiftOffer.Status.ACCEPTED)
+        if not show_test:
+            active_records = active_records.exclude(family__is_demo=True)
+            active_offers = active_offers.exclude(family__is_demo=True)
+        active_ids = set(active_records.values_list("family_id", flat=True))
+        active_ids |= set(active_offers.values_list(
+            "family_id", flat=True))
         counts["inactive"] = sum(
             1 for m in memberships if m.family_id not in active_ids)
         try:

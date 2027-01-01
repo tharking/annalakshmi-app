@@ -74,6 +74,9 @@ class ShelterVolunteersView(APIView):
         ).prefetch_related("family__members")
         if request.query_params.get("active", "true") != "false":
             qs = qs.filter(is_active=True)
+        from apps.core.test_families import exclude_test_families
+
+        qs = exclude_test_families(qs, request)
         rows = list(qs)
         from apps.shifts.fairness import fairness_for_families
 

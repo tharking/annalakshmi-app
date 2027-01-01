@@ -241,7 +241,21 @@ def _rate(numerator, denominator):
 
 # --- Organizer dashboard aggregation ------------------------------------
 
-def dashboard_payload(days=7, shelter_id=None):
+def _weekly_active(w_since, w_until, show_test):
+    qs = (TelemetryEvent.objects.filter(
+        created_at__gte=w_since, created_at__lt=w_until)
+        .exclude(hashed_family_id=""))
+    if not show_test:
+        from apps.families.models import Family
+
+        test_hashes = [hashed_family_id(f) for f in
+                       Family.objects.filter(is_demo=True)]
+        if test_hashes:
+            qs = qs.exclude(hashed_family_id__in=test_hashes)
+    return qs.values("hashed_family_id").distinct().count()
+
+
+def dashboard_payload(days=7, shelter_id=None, show_test=False):
     """Aggregates only; no per-person rows. Reconciles against the
     invite (ShiftOffer), Signup (Shift), NotificationLog, and
     OTPChallenge tables for the same window."""
@@ -255,6 +269,10 @@ def dashboard_payload(days=7, shelter_id=None):
     start_date = timezone.localdate() - timedelta(days=days - 1)
 
     offers = ShiftOffer.objects.filter(offered_at__gte=since)
+    if not show_test:
+        # Health stats exclude test families (#245) unless the
+        # organizer's debug toggle is on.
+        offers = offers.exclude(family__is_demo=True)
     shifts = Shift.objects.filter(
         date__gte=start_date, date__lte=timezone.localdate(),
         primary_shift__isnull=True).exclude(status=Shift.Status.CANCELLED)
@@ -292,9 +310,10 @@ def dashboard_payload(days=7, shelter_id=None):
     # Signup fill by shelter (host / contributor / delivery).
     fill_by_shelter = []
     host_filled = delivery_filled = 0
-    for shift in shifts.select_related("shelter").prefetch_related("offers"):
+    for shift in shifts.select_related("shelter").prefetch_related("offers__family"):
         accepted = [o for o in shift.offers.all()
-                    if o.status in ("accepted", "completed")]
+                    if o.status in ("accepted", "completed")
+                    and (show_test or not o.family.is_demo)]
         host = any(o.role in ("cook", "cook_delivery") for o in accepted)
         delivery = any(o.role in ("delivery", "cook_delivery")
                        for o in accepted)
@@ -321,6 +340,8 @@ def dashboard_payload(days=7, shelter_id=None):
 
     redemptions = SignupInviteLinkRedemption.objects.filter(
         created_at__gte=since)
+    if not show_test:
+        redemptions = redemptions.exclude(family__is_demo=True)
     if shelter_id:
         redemptions = redemptions.filter(link__shift__shelter_id=shelter_id)
     redemption_total = redemptions.count()
@@ -328,6 +349,16 @@ def dashboard_payload(days=7, shelter_id=None):
     # Client health + adoption.
     errors = ClientError.objects.filter(created_at__gte=since)
     events = TelemetryEvent.objects.filter(created_at__gte=since)
+    if not show_test:
+        # Telemetry rows carry only a hashed family id; recompute
+        # the test families' hashes server-side and exclude them.
+        from apps.families.models import Family
+
+        test_hashes = [hashed_family_id(f) for f in
+                       Family.objects.filter(is_demo=True)]
+        if test_hashes:
+            errors = errors.exclude(hashed_family_id__in=test_hashes)
+            events = events.exclude(hashed_family_id__in=test_hashes)
     app_opens = events.filter(event="app_open").count()
     error_count = errors.count()
     top_errors = list(errors.values(
@@ -351,10 +382,8 @@ def dashboard_payload(days=7, shelter_id=None):
         w_until = now - timedelta(days=7 * week)
         weekly_active.append({
             "week_start": w_since.date().isoformat(),
-            "active_families": TelemetryEvent.objects.filter(
-                created_at__gte=w_since, created_at__lt=w_until)
-            .exclude(hashed_family_id="")
-            .values("hashed_family_id").distinct().count()})
+            "active_families": _weekly_active(
+                w_since, w_until, show_test)})
 
     # API stats from aggregated request rows.
     stats = list(RequestStat.objects.filter(bucket_start__gte=since))
@@ -363,15 +392,28 @@ def dashboard_payload(days=7, shelter_id=None):
 
     # WhatsApp + OTP health (aggregates; bodies/phones never read).
     whatsapp = {}
-    for row in NotificationLog.objects.filter(created_at__gte=since).values(
+    notif_qs = NotificationLog.objects.filter(created_at__gte=since)
+    if not show_test:
+        from apps.core.utils import is_fictional_phone
+
+        notif_ids = [row_id for row_id, phone in notif_qs.values_list(
+            "id", "phone") if not is_fictional_phone(phone)]
+        notif_qs = notif_qs.filter(id__in=notif_ids)
+    for row in notif_qs.values(
             "template", "status").annotate(count=Count("id")):
         bucket = whatsapp.setdefault(row["template"], {
             "sent": 0, "failed": 0, "blocked": 0, "queued": 0, "dev": 0})
         if row["status"] in bucket:
             bucket[row["status"]] += row["count"]
-    otp_requested = OTPChallenge.objects.filter(created_at__gte=since).count()
-    otp_verified = OTPChallenge.objects.filter(
-        created_at__gte=since, consumed_at__isnull=False).count()
+    otp_qs = OTPChallenge.objects.filter(created_at__gte=since)
+    if not show_test:
+        from apps.core.utils import is_fictional_phone
+
+        otp_ids = [row_id for row_id, phone in otp_qs.values_list(
+            "id", "phone") if not is_fictional_phone(phone)]
+        otp_qs = otp_qs.filter(id__in=otp_ids)
+    otp_requested = otp_qs.count()
+    otp_verified = otp_qs.filter(consumed_at__isnull=False).count()
 
     return {
         "range_days": days,
