@@ -1206,3 +1206,43 @@ class FeedComment(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"comment {self.id} on {self.event_id}"
+
+
+class ShiftActivity(TimeStampedUUIDModel):
+    """Team-visible activity log for one Signup (Ring 2).
+
+    Material changes only: host plan, team invites (count, never
+    names or declines), message-team presets, handed over, and
+    organizer change requests. Summaries are server-generated
+    plain words; never payment handles, addresses, phones, minor
+    names, or invite decline history.
+    """
+
+    class Kind(models.TextChoices):
+        HOST_PLAN = "host_plan", "Host plan"
+        TEAM_INVITE = "team_invite", "Team invite"
+        MESSAGE_TEAM = "message_team", "Message team"
+        HANDED_OVER = "handed_over", "Handed over"
+        CHANGE_REQUEST = "change_request", "Change request"
+        THANK_YOU_FLAG = "thank_you_flag", "Thank-you flag"
+
+    shift = models.ForeignKey(
+        Shift, on_delete=models.CASCADE, related_name="activities")
+    actor_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="shift_activities")
+    actor_family = models.ForeignKey(
+        "families.Family", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="shift_activities")
+    kind = models.CharField(max_length=30, choices=Kind.choices,
+                            db_index=True)
+    summary = models.CharField(max_length=500)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(
+            fields=["shift", "kind", "-created_at"],
+            name="shift_activity_idx")]
+
+    def __str__(self):
+        return f"{self.kind}: {self.summary}"

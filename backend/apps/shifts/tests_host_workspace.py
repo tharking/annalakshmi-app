@@ -211,3 +211,58 @@ class TeamInviteTests(HostPlanTests):
         self.assertIn("may choose", bodies)
         self.assertIn("Nothing is assigned unless you accept",
                       bodies)
+
+
+class MessageTeamTests(HostPlanTests):
+    def test_preset_rate_limit_and_activity_ring(self):
+        assign_family(self.shift, self.other, "contributor",
+                      notify=False, group_nearby=False)
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/message-team/",
+            {"preset": "menu_ready"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["messages_remaining_today"], 2)
+        self.assertTrue(any(
+            a["kind"] == "message_team"
+            for a in resp.data["activity"]))
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/message-team/",
+            {"preset": "free text please"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        for preset in ("running_late", "thank_you"):
+            self.client.post(
+                f"/api/v1/shifts/{self.shift.id}/message-team/",
+                {"preset": preset}, format="json")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/message-team/",
+            {"preset": "thank_you"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("limited", resp.data["detail"])
+        # Team member can read activity, browsing cannot.
+        token, _ = Token.objects.get_or_create(user=self.other_user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.get(
+            f"/api/v1/shifts/{self.shift.id}/activity/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.data["can_message_team"])
+        third_user = User.objects.create_user(
+            phone="+14255550921", name="Msg Third")
+        third, _ = make_family(
+            "Msg Third Family", phone=third_user.phone,
+            user=third_user)
+        join_program(third, self.program)
+        token, _ = Token.objects.get_or_create(user=third_user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.get(
+            f"/api/v1/shifts/{self.shift.id}/activity/")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_host_plan_change_logged(self):
+        self.client.patch(
+            f"/api/v1/shifts/{self.shift.id}/host-plan/",
+            {"pickup_note": "Side door"}, format="json")
+        resp = self.client.get(
+            f"/api/v1/shifts/{self.shift.id}/activity/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(any(
+            a["kind"] == "host_plan" for a in resp.data["activity"]))

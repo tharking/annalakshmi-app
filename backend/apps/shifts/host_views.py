@@ -84,3 +84,50 @@ class HandedOverView(APIView):
                 "handed_over", True)))
         return Response(ShiftSerializer(
             primary, context={"request": request}).data)
+
+
+class MessageTeamView(APIView):
+    """POST shifts/{id}/message-team/ {preset} — host/organizer
+    preset update to the team, rate-limited."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        if not host_workspace.can_edit_plan(request.user, shift):
+            return Response(
+                {"detail": "Only the host family or an organizer "
+                           "can message the team."}, status=403)
+        try:
+            sent = host_workspace.message_team(
+                shift, request.user,
+                (request.data or {}).get("preset") or "")
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        payload = host_workspace.activity_payload(
+            request.user, shift)
+        payload["sent_count"] = sent
+        return Response(payload, status=201)
+
+
+class ActivityLogView(APIView):
+    """GET shifts/{id}/activity/ — team + organizers (Ring 2)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, shift_id):
+        from apps.core.permissions import is_coordinator
+
+        from . import services
+
+        shift = shift_or_404(request, shift_id)
+        primary = services.primary_of(shift)
+        if not (services.is_team_member(request.user, primary)
+                or is_coordinator(
+                    request.user,
+                    program=primary.shelter.program)):
+            return Response(
+                {"detail": "Activity is for the Signup team and "
+                           "organizers only."}, status=403)
+        return Response(host_workspace.activity_payload(
+            request.user, shift))

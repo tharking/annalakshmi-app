@@ -168,8 +168,10 @@ from apps.shifts.feed_views import (
     FeedListView,
 )
 from apps.shifts.host_views import (
+    ActivityLogView,
     HandedOverView,
     HostPlanView,
+    MessageTeamView,
     TeamInvitesView,
 )
 from apps.shifts.invite_link_views import (
@@ -571,6 +573,10 @@ api = [
          HostPlanView.as_view(), name="shift-host-plan"),
     path("shifts/<uuid:shift_id>/team-invites/",
          TeamInvitesView.as_view(), name="shift-team-invites"),
+    path("shifts/<uuid:shift_id>/message-team/",
+         MessageTeamView.as_view(), name="shift-message-team"),
+    path("shifts/<uuid:shift_id>/activity/",
+         ActivityLogView.as_view(), name="shift-activity"),
     path("shifts/<uuid:shift_id>/handed-over/",
          HandedOverView.as_view(), name="shift-handed-over"),
     path("shifts/<uuid:shift_id>/menu/",
