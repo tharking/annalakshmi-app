@@ -131,3 +131,105 @@ class ActivityLogView(APIView):
                            "organizers only."}, status=403)
         return Response(host_workspace.activity_payload(
             request.user, shift))
+
+
+class ThankYouPreviewView(APIView):
+    """GET shifts/{id}/thank-you-preview/ — host/organizer
+    preview; organizer still posts."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        if not host_workspace.can_edit_plan(request.user, shift):
+            return Response(
+                {"detail": "Thank-you preview is for the host "
+                           "family and organizers only."},
+                status=403)
+        return Response(host_workspace.thank_you_preview(
+            request.user, shift))
+
+
+class ThankYouFlagPicView(APIView):
+    """POST shifts/{id}/thank-you-preview/flag-pic/
+    {photo_id, reason?} — host flags, organizer decides."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        if not host_workspace.is_host(request.user, shift):
+            return Response(
+                {"detail": "Only the host family can flag a "
+                           "thank-you pic."}, status=403)
+        try:
+            host_workspace.flag_thank_you_pic(
+                shift, request.user,
+                (request.data or {}).get("photo_id"),
+                (request.data or {}).get("reason") or "")
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response(host_workspace.thank_you_preview(
+            request.user, shift))
+
+
+class ChangeRequestsView(APIView):
+    """GET/POST shifts/{id}/change-requests/ — host requests,
+    organizer sees and decides."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        if not host_workspace.can_edit_plan(request.user, shift):
+            return Response(
+                {"detail": "Change requests are for the host "
+                           "family and organizers only."},
+                status=403)
+        return Response(host_workspace.change_requests_payload(
+            request.user, shift))
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        if not host_workspace.is_host(request.user, shift):
+            return Response(
+                {"detail": "Only the host family can request an "
+                           "organizer change."}, status=403)
+        try:
+            host_workspace.create_change_request(
+                shift, request.user, request.data or {})
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response(host_workspace.change_requests_payload(
+            request.user, shift), status=201)
+
+
+class ChangeRequestDecideView(APIView):
+    """POST shifts/{id}/change-requests/{request_id}/decide/
+    {decision: approve|decline, note?} — organizer only."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id, request_id):
+        from apps.core.permissions import is_coordinator
+
+        from . import services
+
+        shift = shift_or_404(request, shift_id)
+        primary = services.primary_of(shift)
+        if not is_coordinator(
+                request.user, program=primary.shelter.program):
+            return Response(
+                {"detail": "Only an organizer can decide a "
+                           "change request."}, status=403)
+        try:
+            row = host_workspace.decide_change_request(
+                shift, request.user, request_id,
+                (request.data or {}).get("decision") or "",
+                (request.data or {}).get("note") or "")
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        payload = host_workspace.change_requests_payload(
+            request.user, shift)
+        payload["decided"] = row
+        return Response(payload)

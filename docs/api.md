@@ -775,3 +775,24 @@ organizers only (Ring 2): material changes (host plan, team
 invite counts, message-team presets, handed over) with actor
 family and time. No payment handles, addresses, phones, minor
 names, or invite decline history in the log.
+
+### Wrap up: thank-you preview and change requests
+
+`GET /shifts/<id>/thank-you-preview/` — host family or
+organizer: effective caption and selected consented pics.
+Preview only; an organizer still selects, edits and posts.
+`POST /shifts/<id>/thank-you-preview/flag-pic/` `{photo_id,
+reason?}` — host flags a pic for removal; the flag shows in the
+organizer post editor and does not deselect the pic.
+`GET/POST /shifts/<id>/change-requests/` — host requests an
+organizer change (`date` with `proposed_date`, `meals` with
+`proposed_meals`, `cancel`, `remove_contributor` with
+`target_family_id`, `shelters`, plus optional `detail`); one
+pending request per kind. Removing a contributor is a request,
+never a direct host removal.
+`POST /shifts/<id>/change-requests/<request_id>/decide/`
+`{decision: approve|decline, note?}` — organizer only. Approved
+date/meals/remove-contributor apply at once (date conflicts
+refuse); approved cancel/shelters return a `next_step` for the
+existing organizer cancel/unlink controls instead of
+auto-applying a destructive change. Host is notified either way.

@@ -744,6 +744,41 @@ export const api = {
     sent_count: number;
   }>(`shifts/${id}/message-team/`,
     { method: 'POST', body: { preset } }),
+  thankYouPreview: (id: Id) => request<{
+    caption: string; can_flag_pic: boolean; note: string;
+    photos: { id: string; url?: string | null;
+      flagged_for_removal?: boolean }[];
+  }>(`shifts/${id}/thank-you-preview/`),
+  flagThankYouPic: (id: Id, photoId: Id, reason = '') =>
+    request<{ caption: string; can_flag_pic: boolean;
+      note: string; photos: { id: string; url?: string | null;
+        flagged_for_removal?: boolean }[] }>(
+      `shifts/${id}/thank-you-preview/flag-pic/`,
+      { method: 'POST', body: { photo_id: photoId, reason } }),
+  changeRequests: (id: Id) => request<{
+    can_request: boolean; can_decide: boolean;
+    change_requests: { id: string; kind: string; status: string;
+      detail: string; applied: boolean;
+      target_family?: string | null }[];
+    decided?: { next_step?: string };
+  }>(`shifts/${id}/change-requests/`),
+  createChangeRequest: (id: Id, body: Record<string, unknown>) =>
+    request<{ can_request: boolean; can_decide: boolean;
+      change_requests: { id: string; kind: string; status: string;
+        detail: string; applied: boolean;
+        target_family?: string | null }[];
+      decided?: { next_step?: string } }>(
+      `shifts/${id}/change-requests/`,
+      { method: 'POST', body }),
+  decideChangeRequest: (id: Id, requestId: Id,
+    decision: 'approve' | 'decline') =>
+    request<{ can_request: boolean; can_decide: boolean;
+      change_requests: { id: string; kind: string; status: string;
+        detail: string; applied: boolean;
+        target_family?: string | null }[];
+      decided?: { next_step?: string } }>(
+      `shifts/${id}/change-requests/${requestId}/decide/`,
+      { method: 'POST', body: { decision } }),
   setHandedOver: (id: Id, handedOver = true) =>
     request<Shift>(`shifts/${id}/handed-over/`,
       { method: 'POST', body: { handed_over: handedOver } }),
