@@ -20,7 +20,8 @@ test('sign-in, Home and Signups render', async ({ page }) => {
   });
   // Sewa Feed timeline sits on Home below history; the shelter
   // list and recent service are gone from Home.
-  await expect(page.getByText('Sewa Feed')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sewa Feed' }))
+    .toBeVisible();
   await expect(page.getByText('Recent service')).toHaveCount(0);
   // Manage Shelters row lands on shelter issues.
   await page.getByLabel('Manage', { exact: true }).last().click();

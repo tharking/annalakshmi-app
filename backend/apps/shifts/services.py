@@ -3762,6 +3762,31 @@ def _emit_assignment_feed(primary, family, slots_before, actor=None):
 
 
 @transaction.atomic
+
+def _close_satisfied_replacements(shift, family, role, actor=None):
+    """Organizer assign-directly closes a live substitute request
+    for the slot just filled (Kamal, Jan 1 2027)."""
+    primary = primary_of(shift)
+    for req in ReplacementRequest.objects.filter(
+            shift__in=grouped_shifts(primary),
+            status__in=[ReplacementRequest.Status.OPEN,
+                        ReplacementRequest.Status.CLAIMED]).exclude(
+            requested_by_family=family):
+        if role_covers(role, req.role) or role_covers(req.role, role):
+            if req.claimed_by_family_id is None:
+                req.claimed_by_family = family
+            req.status = ReplacementRequest.Status.CONFIRMED
+            req.confirmed_by = actor
+            req.confirmed_at = timezone.now()
+            req.save(update_fields=[
+                "claimed_by_family", "status", "confirmed_by",
+                "confirmed_at", "updated_at"])
+            ShiftOffer.objects.filter(
+                shift__in=grouped_shifts(primary),
+                family=req.requested_by_family, role=req.role,
+            ).update(replacement_requested_at=None,
+                     updated_at=timezone.now())
+
 def assign_family(shift, family, role, actor=None, notify=True,
                   group_nearby=True, source=None):
     """Assign a role, then link nearby unassigned shelters when
@@ -3792,6 +3817,7 @@ def assign_family(shift, family, role, actor=None, notify=True,
             offer = _assign_family(grouped, family, role, actor=actor,
                                    notify=notify and grouped.pk == primary.pk,
                                    source=source)
+        _close_satisfied_replacements(primary, family, role, actor)
         _sync_delivery_run(primary)
         _refresh_group(primary)
         _emit_assignment_feed(primary, family, slots_before,
@@ -3806,6 +3832,7 @@ def assign_family(shift, family, role, actor=None, notify=True,
             current = primary_of(current)
     offer = _assign_family(current, family, role, actor=actor,
                            notify=notify, source=source)
+    _close_satisfied_replacements(current, family, role, actor)
     if group_nearby and (first_team_join
                          or role == ShiftOffer.Role.COOK_DELIVERY):
         group_nearby_shifts(current, family, actor=actor, notify=notify)
@@ -5253,6 +5280,128 @@ def history_next_action(shift, *, is_host=False, is_organizer=False,
             and slot_family(primary, "cook") is not None):
         return "complete_signup"
     return None
+
+
+def live_replacement_request(shift):
+    """Open/claimed substitute request on the primary, or None."""
+    primary = primary_of(shift)
+    return (ReplacementRequest.objects.filter(
+        shift__in=grouped_shifts(primary),
+        status__in=[ReplacementRequest.Status.OPEN,
+                    ReplacementRequest.Status.CLAIMED])
+        .select_related("requested_by_family", "claimed_by_family")
+        .order_by("-created_at").first())
+
+
+def replacement_summary(shift, *, viewer_family=None,
+                        is_organizer=False, show_test=False):
+    """Substitute state for Ring 2/3 viewers (Kamal, Jan 1 2027).
+
+    Browsing volunteers (Ring 1) get None: who is looking and who
+    offered is team coordination. Claimant name only for the
+    requesting family and organizers. Test families scrubbed
+    unless debug ON or it is the viewer's own family.
+    """
+    req = live_replacement_request(shift)
+    if req is None:
+        return None
+    primary = primary_of(shift)
+    viewer_id = viewer_family.id if viewer_family else None
+    is_requester = viewer_id == req.requested_by_family_id
+    is_team = viewer_id in {f.id for f in team_families(primary)}
+    if not (is_requester or is_team or is_organizer):
+        return None
+    if (req.requested_by_family.is_demo and not show_test
+            and not is_requester):
+        return None
+    claimant = req.claimed_by_family
+    claimant_name = None
+    if claimant is not None and (is_requester or is_organizer) \
+            and not (claimant.is_demo and not show_test
+                     and claimant.id != viewer_id):
+        claimant_name = claimant.name
+    return {
+        "id": str(req.id),
+        "status": req.status,
+        "role": req.role,
+        "requested_by_family_id": str(req.requested_by_family_id),
+        "requested_by_family_name": req.requested_by_family.name,
+        "claimant_family_name": claimant_name,
+        "asked_count": len(req.candidate_family_ids or []),
+        "requested_at": req.created_at.isoformat(),
+        "is_mine": bool(is_requester),
+    }
+
+
+def signup_action_items(shift, *, viewer_family=None,
+                        is_organizer=False, today=None,
+                        show_test=False):
+    """Needs-attention flags for Home hero + detail landing.
+
+    Server-computed, role-scoped, one vocabulary everywhere
+    (Kamal, Jan 1 2027): open roles, substitute, menu, supplies,
+    pics/complete, thank-you post. Each item deep-links via its
+    section key. Urgent first.
+    """
+    primary = primary_of(shift)
+    if primary.status == Shift.Status.CANCELLED:
+        return []
+    today = today or timezone.localdate()
+    viewer_id = viewer_family.id if viewer_family else None
+    cook = slot_family(primary, "cook")
+    delivery = slot_family(primary, "delivery")
+    is_host = bool(viewer_id and cook and viewer_id == cook.id)
+    is_team = viewer_id in {f.id for f in team_families(primary)}
+    items = []
+
+    def add(kind, label, section, severity="normal"):
+        items.append({"kind": kind, "label": label,
+                      "section": section, "severity": severity})
+
+    summary = replacement_summary(
+        primary, viewer_family=viewer_family,
+        is_organizer=is_organizer, show_test=show_test)
+    if summary and primary.date >= today:
+        if summary["status"] == "claimed" and (
+                summary["is_mine"] or is_organizer):
+            name = summary["claimant_family_name"] or "A family"
+            add("substitute_offer",
+                f"{name} offered — confirm substitute",
+                "substitute", "urgent")
+        elif summary["is_mine"]:
+            add("substitute_looking",
+                "Looking for a substitute", "substitute", "urgent")
+        elif is_organizer:
+            add("substitute_looking",
+                f"{summary['requested_by_family_name']} is looking "
+                "for a substitute", "substitute", "urgent")
+    stage = primary.lifecycle_stage
+    if primary.date <= today and stage == Shift.Stage.WAITING_FOR_PICS \
+            and (is_host or is_organizer):
+        add("pics", "Complete your Signup — pics needed",
+            "complete", "urgent")
+    if stage == Shift.Stage.READY_FOR_POST and is_organizer:
+        add("post", "Thank-you post ready", "post", "urgent")
+    if primary.date >= today and (is_team or is_organizer):
+        if cook is None:
+            add("open_role", "Host needed", "people")
+        if delivery is None and cook is not None:
+            add("open_role", "Delivery needed", "people")
+        if cook is not None and (is_host or is_organizer) \
+                and primary.menu_mode != "outside_app" \
+                and not primary.menu_items.all():
+            add("menu", "Menu not chosen yet", "menu")
+        if primary.menu_mode == "in_app" or primary.supply_list:
+            lines = supplies_checklist(primary)
+            unclaimed = [ln for ln in lines
+                         if not ln.get("claims")
+                         and not ln.get("checked")]
+            if lines and unclaimed:
+                add("supplies",
+                    f"Supplies: {len(unclaimed)} of {len(lines)} "
+                    "still unclaimed", "menu")
+    items.sort(key=lambda i: 0 if i["severity"] == "urgent" else 1)
+    return items
 
 
 @transaction.atomic
