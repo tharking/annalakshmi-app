@@ -1155,9 +1155,12 @@ class SignupPostView(APIView):
 
 
 class SignupMenuView(APIView):
-    """POST shifts/<id>/menu/ {menu_item_ids:[], custom_menu?:str}
-    Host family or organizer selects Signup menu; invite card syncs.
-    Custom/restaurant text creates/reuses a library item."""
+    """POST shifts/<id>/menu/ {menu_text:str} (simplify, Kamal
+    Jan 1 2027): host/organizer types the menu in one text box,
+    anytime except a cancelled Signup; empty clears it (host
+    arranging outside the app). Legacy {menu_mode} /
+    {menu_item_ids:[], custom_menu?:str} catalog payloads keep
+    their old gates until the mobile catalog UI is deleted."""
     serializer_class = ShiftSerializer
     permission_classes = [IsAuthenticated]
 
@@ -1176,6 +1179,45 @@ class SignupMenuView(APIView):
             return Response(
                 {"detail": "Only the host family or an organizer can "
                            "choose the menu for this Signup."}, status=403)
+        if "menu_text" in request.data:
+            if (request.data.get("menu_item_ids")
+                    or request.data.get("custom_menu")
+                    or request.data.get("menu_mode") is not None):
+                return Response(
+                    {"detail": "Send menu_text on its own, not with "
+                               "menu items or menu_mode."}, status=400)
+            if shift.status == Shift.Status.CANCELLED:
+                return Response(
+                    {"detail": "This Signup is cancelled."},
+                    status=400)
+            raw = request.data.get("menu_text")
+            if raw is not None and not isinstance(raw, str):
+                return Response(
+                    {"detail": "menu_text must be text."}, status=400)
+            menu_text = (raw or "").strip()
+            if len(menu_text) > 2000:
+                return Response(
+                    {"detail": "Menu text is too long "
+                               "(2000 characters max)."}, status=400)
+            before_text = shift.menu_text or ""
+            before_names = ([before_text] if before_text.strip()
+                            else [m.name
+                                  for m in shift.menu_items.all()])
+            before_mode = shift.menu_mode
+            if menu_text != before_text:
+                shift.menu_text = menu_text
+                shift.save(update_fields=["menu_text", "updated_at"])
+                services.notify_menu_changed(
+                    shift, request.user,
+                    f"menu is {menu_text[:200]}." if menu_text else
+                    "the host will plan the menu outside the app.")
+                from . import feed
+
+                feed.emit_menu(shift, actor=request.user,
+                               before_names=before_names,
+                               before_mode=before_mode)
+            return Response(ShiftSerializer(
+                shift, context={"request": request}).data)
         if shift.lifecycle_stage in ("completed", "cancelled"):
             return Response({"detail": "This Signup is already completed."},
                             status=400)
@@ -1202,7 +1244,9 @@ class SignupMenuView(APIView):
                 # Host decision only: outside the app, or back to
                 # undecided. Stored menu items are kept but hidden.
                 shift.menu_mode = menu_mode
-                shift.save(update_fields=["menu_mode", "updated_at"])
+                shift.menu_text = ""
+                shift.save(update_fields=["menu_mode", "menu_text",
+                                          "updated_at"])
                 services._sync_party(shift)
                 services.notify_menu_changed(
                     shift, request.user,
@@ -1224,6 +1268,10 @@ class SignupMenuView(APIView):
                 shift.menu_mode = "in_app"
                 shift.save(update_fields=["menu_mode", "updated_at"])
                 services.ensure_default_menu(shift)
+                # Legacy catalog choice supersedes typed text, so
+                # menu_names keeps returning the item list.
+                shift.menu_text = ""
+                shift.save(update_fields=["menu_text", "updated_at"])
                 services._sync_party(shift)
                 names = ", ".join(
                     m.name for m in shift.menu_items.all())
@@ -1267,7 +1315,9 @@ class SignupMenuView(APIView):
                 status=400)
         shift.menu_items.set(items)
         shift.menu_mode = "in_app"
-        shift.save(update_fields=["menu_mode", "updated_at"])
+        shift.menu_text = ""  # legacy catalog supersedes text
+        shift.save(update_fields=["menu_mode", "menu_text",
+                                  "updated_at"])
         services._sync_party(shift)
         services.notify_menu_changed(
             shift, request.user,
@@ -1428,9 +1478,11 @@ class SignupSupplyClaimActionView(APIView):
 
 class SignupSuppliesView(APIView):
     """POST shifts/<id>/supplies/ {key, checked} or {lines:[...]}
-    Host simply populates supplies list, one item per line.
-    Host family or organizer ticks a supplies-checklist line; the
-    checkoff persists on the primary Signup."""
+    Host simply populates supplies list, one item per line,
+    editable anytime except a cancelled Signup (Kamal, Jan 1
+    2027: before, on, or after service day). Host family or
+    organizer ticks a supplies-checklist line; the checkoff
+    persists on the primary Signup."""
     serializer_class = ShiftSerializer
     permission_classes = [IsAuthenticated]
 
@@ -1448,9 +1500,9 @@ class SignupSuppliesView(APIView):
             return Response(
                 {"detail": "Only the host family or an organizer can "
                            "tick the supplies list."}, status=403)
-        if shift.date < timezone.localdate():
+        if shift.status == Shift.Status.CANCELLED:
             return Response(
-                {"detail": "That Signup has passed."}, status=409)
+                {"detail": "This Signup is cancelled."}, status=400)
         if "lines" in request.data:
             raw = request.data.get("lines") or []
             if isinstance(raw, str):

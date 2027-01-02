@@ -483,6 +483,7 @@ def reopen_cancelled_signup(shift):
     locked.menu_items.clear()
     _clear_host_details(locked)
     locked.menu_mode = Shift.MenuMode.UNSET
+    locked.menu_text = ""
     locked.supply_checks, locked.supply_list = {}, []
     locked.status = Shift.Status.OPEN
     locked.cancel_reason = ""
@@ -2785,6 +2786,7 @@ def detach_shift(shift):
         shift.primary_shift = None
         shift.group_basis = ""
         shift.menu_mode = "unset"
+        shift.menu_text = ""
         _clear_host_details(shift)
         shift.save()
         shift.menu_items.clear()
@@ -2810,6 +2812,8 @@ def detach_shift(shift):
     promoted.posted_by = shift.posted_by
     promoted.status = shift.status
     promoted.menu_mode = shift.menu_mode
+    promoted.menu_text = shift.menu_text
+    promoted.supply_list = shift.supply_list
     promoted.supply_checks = shift.supply_checks
     promoted.save()
     shift.supply_claims.update(shift=promoted)
@@ -2838,6 +2842,8 @@ def detach_shift(shift):
         run.save(update_fields=["shift", "updated_at"])
     _clear_host_details(shift)
     shift.menu_mode = "unset"
+    shift.menu_text = ""
+    shift.supply_list = []
     shift.supply_checks = {}
     shift.save()
     shift.menu_items.clear()
@@ -2855,6 +2861,7 @@ def _dissolve_group(primary):
         other.primary_shift = None
         other.group_basis = ""
         other.menu_mode = "unset"
+        other.menu_text = ""
         _clear_host_details(other)
         other.save()
         other.menu_items.clear()
@@ -3256,6 +3263,7 @@ def group_nearby_shifts(primary, family, actor=None, notify=True):
         candidate.primary_shift = primary
         candidate.group_basis = basis
         candidate.menu_mode = "unset"
+        candidate.menu_text = ""
         _clear_host_details(candidate)
         candidate.save()
         candidate.menu_items.clear()
@@ -3442,6 +3450,7 @@ def link_shift(shift, candidate_id, actor=None):
     candidate.primary_shift = primary
     candidate.group_basis = "manual_add"
     candidate.menu_mode = "unset"
+    candidate.menu_text = ""
     _clear_host_details(candidate)
     candidate.save()
     candidate.menu_items.clear()
@@ -5471,6 +5480,7 @@ def signup_action_items(shift, *, viewer_family=None,
             add("open_role", "Delivery needed", "people")
         if cook is not None and (is_host or is_organizer) \
                 and primary.menu_mode != "outside_app" \
+                and not (primary.menu_text or "").strip() \
                 and not primary.menu_items.all():
             add("menu", "Menu not chosen yet", "menu")
         if primary.menu_mode == "in_app" or primary.supply_list:
@@ -5484,6 +5494,188 @@ def signup_action_items(shift, *, viewer_family=None,
                     "still unclaimed", "menu")
     items.sort(key=lambda i: 0 if i["severity"] == "urgent" else 1)
     return items
+
+
+ROW_AREAS = ("people", "shelters", "menu_supplies", "cooking",
+             "delivery", "pics", "wrap_up")
+
+
+def signup_row_status(shift, *, viewer_family=None,
+                      is_organizer=False, today=None,
+                      show_test=False):
+    """One status per Signup detail row (Kamal, Jan 1 2027 v2/v3).
+
+    Only a host and a shelter are required. An optional area the
+    host never opted into is ``ok`` with the assumption stated
+    ("Host delivering", "Host arranging outside the app", "No
+    pics — host's choice"); ``attention``/``blocking`` mean only
+    the host is missing or an opt-in is unfinished (substitute
+    search, delivery help opened and unfilled, supplies list
+    posted and unclaimed, pickup others depend on unset). Pics
+    never block. ``not_yet`` is the grey clock for areas whose
+    time has not come (pics/wrap-up before service, cancelled).
+    Viewer-scoped like signup_action_items: substitute detail is
+    Ring 2/3, summaries carry no addresses, handles, phones, or
+    family names (shelter names are Ring 1).
+    """
+    primary = primary_of(shift)
+    today = today or timezone.localdate()
+    days_until = (primary.date - today).days
+    if primary.status == Shift.Status.CANCELLED:
+        return {area: {"status": "not_yet", "summary": "Cancelled"}
+                for area in ROW_AREAS}
+    cook = slot_family(primary, "cook")
+    delivery = slot_family(primary, "delivery")
+    contributors = contributor_families(primary)
+    grouped = grouped_shifts(primary)
+    total_meals = sum(g.meals_needed for g in grouped)
+    rows = {}
+
+    def row(area, status, summary):
+        rows[area] = {"status": status, "summary": summary}
+
+    # People & roles: missing host is the one always-blocking row.
+    summary = replacement_summary(
+        primary, viewer_family=viewer_family,
+        is_organizer=is_organizer, show_test=show_test)
+    if cook is None:
+        row("people", "blocking", "No host yet")
+    elif summary and days_until >= 0:
+        urgent = days_until <= 2
+        if summary["status"] == "claimed" and (
+                summary["is_mine"] or is_organizer):
+            row("people", "blocking" if urgent else "attention",
+                "Substitute offered — confirm")
+        else:
+            row("people", "blocking" if urgent else "attention",
+                "Looking for a substitute")
+    else:
+        parts = ["Host + delivery set"
+                 if delivery is not None and delivery.id != cook.id
+                 else "Host set"]
+        if contributors:
+            parts.append(
+                f"{len(contributors)} contributor"
+                + ("s" if len(contributors) != 1 else ""))
+        row("people", "ok", " · ".join(parts))
+
+    # Shelters: required, and present by construction.
+    if len(grouped) == 1:
+        row("shelters", "ok",
+            f"{primary.shelter.name} · {total_meals} meals")
+    else:
+        row("shelters", "ok",
+            f"{len(grouped)} shelters · {total_meals} meals total")
+
+    # Menu & supplies: text box + host supply lines, both
+    # optional. Unset = host arranging outside the app.
+    menu_text = (primary.menu_text or "").strip()
+    menu_label = menu_text.splitlines()[0].strip() if menu_text else ""
+    if not menu_label and primary.menu_mode == "in_app":
+        menu_label = ", ".join(
+            m.name for m in primary.menu_items.all())
+    supply_labels = [str(x).strip() for x in (primary.supply_list or [])
+                     if str(x).strip()]
+    if supply_labels:
+        lines = [ln for ln in supplies_checklist(primary)
+                 if ln.get("kind") == "custom"]
+    elif not menu_text and primary.menu_mode == "in_app":
+        # Legacy catalog Signup: recipe lines are the posted list
+        # (packing lines are generated, never a host opt-in).
+        lines = [ln for ln in supplies_checklist(primary)
+                 if ln.get("kind") in ("ingredient", "supply")]
+    else:
+        lines = []
+    claimed = [ln for ln in lines
+               if ln.get("claims") or ln.get("checked")]
+    if lines and len(claimed) < len(lines) and days_until >= 0:
+        supplies_label = (f"supplies {len(claimed)} of "
+                          f"{len(lines)} claimed")
+        blocking = not claimed and days_until <= 1
+        row("menu_supplies",
+            "blocking" if blocking else "attention",
+            f"{menu_label} · {supplies_label}" if menu_label
+            else supplies_label.capitalize())
+    elif menu_label:
+        label = menu_label
+        if lines:
+            label += (f" · supplies {len(claimed)} of "
+                      f"{len(lines)} claimed")
+        row("menu_supplies", "ok", label)
+    elif lines:
+        row("menu_supplies", "ok",
+            f"Supplies {len(claimed)} of {len(lines)} claimed")
+    else:
+        row("menu_supplies", "ok", "Host arranging outside the app")
+
+    # Cooking: at host home unless the host said otherwise. Only
+    # a separate delivery family depending on an unset pickup
+    # time makes this an opt-in to-do; place/time stay Ring 2.
+    cooking_label = ("At host home"
+                     if primary.cooking_location_type != "other"
+                     else "Cooking at another place")
+    if (cook is not None and delivery is not None
+            and delivery.id != cook.id
+            and not primary.pickup_time and days_until >= 0):
+        row("cooking", "attention", "Pickup time not set")
+    else:
+        row("cooking", "ok", cooking_label)
+
+    # Delivery: host delivers unless delivery help was opened
+    # (help needed + role open) and nobody has taken it; the
+    # fallback is stated, never silent.
+    if delivery is not None and cook is not None \
+            and delivery.id == cook.id:
+        row("delivery", "ok", "Host delivering")
+    elif delivery is not None:
+        row("delivery", "ok", "Delivery set")
+    elif cook is None:
+        row("delivery", "not_yet", "Waiting for a host")
+    elif (primary.delivery_help_needed and primary.delivery_open
+            and days_until >= 0):
+        if days_until <= 2:
+            row("delivery", "blocking",
+                "Delivery help needed — host delivers if "
+                "nobody joins")
+        else:
+            row("delivery", "attention", "Delivery help open")
+    else:
+        row("delivery", "ok", "Host delivering")
+
+    # Pics: a choice, not a debt. Never attention/blocking.
+    photos = list(primary.photos.all())
+    consented = sum(1 for p in photos if p.consent_confirmed)
+    if photos:
+        row("pics", "ok",
+            f"{len(photos)} pic{'s' if len(photos) != 1 else ''} · "
+            f"{consented} with consent")
+    elif days_until > 0:
+        row("pics", "not_yet", "Optional — add after service")
+    else:
+        row("pics", "ok", "No pics — host's choice")
+
+    # Wrap up: auto-closes after service when a host served;
+    # thank-you posting is the organizer's opt-in queue.
+    stage = primary.lifecycle_stage
+    if stage == Shift.Stage.COMPLETED:
+        row("wrap_up", "ok", "Completed")
+    elif stage == Shift.Stage.READY_FOR_POST:
+        row("wrap_up",
+            "attention" if is_organizer else "ok",
+            "Ready for thank-you post")
+    elif cook is None:
+        if days_until >= 0:
+            row("wrap_up", "not_yet", "Waiting for a host")
+        else:
+            row("wrap_up", "blocking", "No host — cannot close")
+    elif days_until > 0:
+        row("wrap_up", "not_yet",
+            f"Auto-closes after {primary.date:%b} {primary.date.day}")
+    elif days_until == 0:
+        row("wrap_up", "not_yet", "Auto-closes after service")
+    else:
+        row("wrap_up", "attention", "Ready to wrap up")
+    return {area: rows[area] for area in ROW_AREAS}
 
 
 @transaction.atomic

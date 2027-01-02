@@ -222,6 +222,20 @@ Monorepo:
   decides; remove-contributor is never direct. Approved
   date/meals/remove apply; cancel/shelters approved returns a
   next step for existing organizer controls.
+- **Simplify Signup (Kamal, Jan 1 2027 v2-v4):** one standard
+  detail page, 7 rows (people/shelters/menu+supplies/cooking/
+  delivery/pics/wrap-up); only host + shelter are required, an
+  unset optional area is green with the assumption stated
+  (host delivering, arranging outside the app, no pics is the
+  host's choice), yellow/red only for missing host or an
+  unfinished opt-in, pics never block. Server `row_status`
+  per area (`ok`/`attention`/`blocking`/`not_yet` + summary)
+  is the one vocabulary. Menu is one host-typed text box
+  (`menu_text`, Ring 1, blank = outside the app; catalog stays
+  for history/imports, not the Signup flow); supply lines are
+  editable anytime except a cancelled Signup. Follow-up PRs
+  delete the workspace/host-plan/wrap-up cards, preset
+  Message team, and change requests; do not re-add them.
 - **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
   unset/in_app/outside_app; no auto-default menu until in_app.
   Team families claim supplies first-come with partial

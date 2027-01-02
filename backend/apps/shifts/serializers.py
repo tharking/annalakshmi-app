@@ -91,6 +91,8 @@ class ShiftSerializer(serializers.ModelSerializer):
     post_caption = serializers.SerializerMethodField()
     menu_items_detail = serializers.SerializerMethodField()
     menu_names = serializers.SerializerMethodField()
+    menu_text = serializers.SerializerMethodField()
+    row_status = serializers.SerializerMethodField()
     supplies_checklist = serializers.SerializerMethodField()
     delivery_details = serializers.SerializerMethodField()
     contributors = serializers.SerializerMethodField()
@@ -133,6 +135,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "consented_photo_count",
                   "post_caption",
                   "menu_mode", "menu_items", "menu_items_detail", "menu_names",
+                  "menu_text", "row_status",
                   "supplies_checklist", "supply_claims", "supply_list",
                   "payment_handles", "contribute_cta", "is_team_member",
                   "notes",
@@ -227,7 +230,7 @@ class ShiftSerializer(serializers.ModelSerializer):
 
     def get_supply_claims(self, obj) -> list:
         primary = self._primary(obj)
-        if primary.menu_mode != "in_app":
+        if primary.menu_mode != "in_app" and not primary.supply_list:
             return []
         from .services import supply_claim_rows
 
@@ -517,11 +520,30 @@ class ShiftSerializer(serializers.ModelSerializer):
             "total_meals": sum(g.meals_needed for g in grouped),
         }
 
+    def get_menu_text(self, obj) -> str:
+        """Host-typed menu (Ring 1); blank = arranging outside
+        the app. Lives on the primary Signup."""
+        return self._primary(obj).menu_text or ""
+
     def get_menu_names(self, obj) -> list:
+        # Simplify: menu_text wins when set, so cards/captions
+        # reading menu_names keep working with the text box.
         primary = self._primary(obj)
+        if (primary.menu_text or "").strip():
+            return [primary.menu_text]
         if primary.menu_mode != "in_app":
             return []
         return [m.name for m in primary.menu_items.all()]
+
+    def get_row_status(self, obj) -> dict:
+        """Per-area status for the standard detail rows."""
+        from .services import signup_row_status
+
+        primary = self._primary(obj)
+        return signup_row_status(
+            primary, viewer_family=self._viewer_family(),
+            is_organizer=self._viewer_is_organizer(primary),
+            show_test=self._show_test())
 
     def get_supplies_checklist(self, obj) -> list:
         from .services import supplies_checklist

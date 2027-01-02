@@ -417,7 +417,10 @@ def emit_menu(shift, actor=None, before_names=(), before_mode="",
     by the host for the team; it is shown like any menu name.
     """
     primary = _primary(shift)
-    names = [m.name for m in primary.menu_items.all()]
+    # Simplify: host-typed menu_text is the menu name when set.
+    names = ([primary.menu_text]
+             if (primary.menu_text or "").strip()
+             else [m.name for m in primary.menu_items.all()])
     before = list(before_names or ())
     mode = primary.menu_mode
     if names == before and mode == before_mode:
@@ -430,7 +433,7 @@ def emit_menu(shift, actor=None, before_names=(), before_mode="",
                    f"{primary.shelter.name}"
         detail = _date_label(primary.date)
         kind = FeedEvent.Kind.MENU_UPDATED
-    elif mode == "unset":
+    elif mode == "unset" and not names:
         headline = f"Menu choice reset for {primary.shelter.name}"
         detail = _date_label(primary.date)
         kind = FeedEvent.Kind.MENU_UPDATED
