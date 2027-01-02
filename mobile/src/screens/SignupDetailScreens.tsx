@@ -302,7 +302,7 @@ export function SignupDetailScreen({ route }: {
           : s.is_team_member ? ' · Your family is on this Signup' : ''}
       </Text>
       {s.completion_source === 'app' ? (
-        <Notice message={`Auto-completed by the app because 8 days passed. The host did not confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />
+        <Notice message={`Auto-closed by the app after the service day. The host did not need to confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />
       ) : null}
       {s.cancellation_source === 'app' ? (
         <Notice message="Auto-cancelled by the app. No family signed up, so this Signup did not happen." />
@@ -324,7 +324,7 @@ export function SignupDetailScreen({ route }: {
           <Text style={typography.heading}>{s.past_unfilled.label}</Text>
           <Text style={typography.small}>
             {s.cook_family
-              ? 'A host signed up, so the app auto-completes this after 8 days. Complete it now to review pics and volunteers.'
+              ? 'A host signed up, so the app auto-closes this after the service day. Complete it now only if you want to review pics and volunteers.'
               : s.past_unfilled.recorded_service
               ? 'Service is recorded, so this will not auto-cancel. Please review and finish recording it.'
               : 'Record the service or assign the family who served before it auto-cancels.'}

@@ -365,3 +365,75 @@ class HostPriorityTests(AnnalakshmiAPITestCase):
         self.assertFalse(slot_open(self.shift, "contributor"))
         resp = self.apply("contributor")
         self.assertEqual(resp.status_code, 409, resp.data)
+
+
+class AutoCloseTests(AnnalakshmiAPITestCase):
+    """Pics never block; auto-close day after service."""
+
+    def setUp(self):
+        self.program = get_default_program()
+        self.shelter = Shelter.objects.create(
+            name="Close Shelter", program=self.program,
+            meals_needed=40)
+        self.today = timezone.localdate()
+        self.host_user = User.objects.create_user(
+            phone="+14255550921", name="Close Host")
+        self.host, _ = make_family(
+            "Close Host Family", phone=self.host_user.phone,
+            user=self.host_user)
+        join_program(self.host, self.program)
+
+    def past_shift(self, days=1, host=True):
+        shift = Shift.objects.create(
+            shelter=self.shelter,
+            date=self.today - timedelta(days=days), meals_needed=40)
+        if host:
+            assign_family(shift, self.host, "cook_delivery",
+                          notify=False, group_nearby=False)
+        shift.refresh_from_db()
+        return shift
+
+    def test_manual_complete_no_pics_closes_completed(self):
+        from .services import complete_signup
+        shift = self.past_shift(days=0)
+        done = complete_signup(shift, actor=self.host_user,
+                               source="host", today=self.today)
+        self.assertEqual(done.status, Shift.Status.COMPLETED)
+
+    def test_auto_close_next_day_no_pics_idempotent(self):
+        from .services import auto_complete_past_signups
+        shift = self.past_shift(days=1)
+        report = auto_complete_past_signups(today=self.today)
+        self.assertIn(str(shift.id), report["completed"])
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, Shift.Status.COMPLETED)
+        self.assertEqual(shift.completion_source, "app")
+        again = auto_complete_past_signups(today=self.today)
+        self.assertNotIn(str(shift.id), again["completed"])
+
+    def test_auto_close_with_pics_queues_thank_you(self):
+        from .services import auto_complete_past_signups
+        shift = self.past_shift(days=1)
+        Photo.objects.create(shift=shift, consent_confirmed=True)
+        auto_complete_past_signups(today=self.today)
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, Shift.Status.READY_FOR_POST)
+
+    def test_no_host_and_today_not_auto_closed(self):
+        from .services import auto_complete_past_signups
+        no_host = self.past_shift(days=2, host=False)
+        today_shift = self.past_shift(days=0)
+        report = auto_complete_past_signups(today=self.today)
+        self.assertNotIn(str(no_host.id), report["completed"])
+        self.assertNotIn(str(today_shift.id), report["completed"])
+
+    def test_substitute_open_closes_with_auto_close(self):
+        from .services import auto_complete_past_signups
+        shift = self.past_shift(days=1)
+        offer = shift.offers.get(status="accepted")
+        request_replacement(offer)
+        auto_complete_past_signups(today=self.today)
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, Shift.Status.COMPLETED)
+        self.assertFalse(shift.replacement_requests.filter(
+            status__in=["open", "claimed"]).exists())

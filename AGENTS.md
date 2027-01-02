@@ -179,17 +179,20 @@ Monorepo:
   on cancelled Signups. No
   gap/cap/cooldown/ranking boosts; only the program kill switch.
   Signup, login, and joining a shelter never enable it.
-- **Complete Signup (Kamal, Dec 30 2026):** one sheet, host OKs
-  delivery + pics (consented pics required) + volunteers inline;
-  completion -> Ready for post, organizer thank-you last. Defaults:
-  menu outside app, supplies closed host-provided, no delivery =
-  host delivered, pending invites cancelled, money never touched.
-  After 8 days the app auto-completes a host-signed-up Signup to
-  Ready for post even with no pics (text thank-you, family names +
-  shelter), labelled "Auto-completed by app"; no-host Signups
-  auto-cancel labelled "Auto-cancelled by app". Completion/
-  cancellation source stored; organizer can undo an auto-completion
-  before posting.
+- **Complete Signup / auto-close (Kamal, Dec 30 2026; pics
+  Jan 1 2027):** one sheet, host OKs delivery + pics +
+  volunteers inline. Pics never block: consented pics ->
+  Ready for post (organizer thank-you queue); no pics ->
+  Completed with no queue and no pics chase. Defaults: menu
+  outside app, supplies closed host-provided, no delivery =
+  host delivered, pending invites cancelled, money never
+  touched. The day after service a host-served Signup
+  auto-closes itself (no host tap required; a still-open
+  substitute search closes with it), labelled as an app
+  action; no-host Signups auto-cancel labelled
+  "Auto-cancelled by app". Credit/hours recorded once
+  (idempotent). Organizer can undo an auto-close before
+  posting.
 - **Host plan (Kamal, Jan 1 2027):** host/organizer edits
   cooking location (home/other), pickup time/place/note (Ring
   2), delivery help needed, delivery/contributor open-close

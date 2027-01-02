@@ -86,8 +86,9 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
     ...(shift.linked_shifts ?? []).map((g) => g.name)].join(' + ');
   const alreadyDone = stage === 'ready_for_post'
     || stage === 'completed';
+  // Pics never block completion (Kamal, Jan 1 2027).
   const canComplete = !alreadyDone && stage !== 'cancelled'
-    && consented.length > 0 && hostChecked > 0
+    && hostChecked > 0
     && (!placeholder || familyName.trim().length > 0);
 
   const toggle = (set: Set<string>, id: string,
@@ -186,7 +187,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
       {shift.completion_label
         ? <Chip label={shift.completion_label} /> : null}
       {shift.completion_source === 'app' ? (
-        <Notice message="Auto-completed by the app because 8 days passed. The host did not confirm this Signup." />
+        <Notice message="Auto-closed by the app after the service day. The host did not need to confirm this Signup." />
       ) : null}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
@@ -223,7 +224,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
           <Text style={typography.heading}>2 · Pics reviewed</Text>
           {photos.length === 0 ? (
             <EmptyState title="No pics yet"
-              message="Add pics with consent to complete. After 8 days the app completes without pics, with a text thank-you." />
+              message="Pics are optional and never block completion. With consented pics, an organizer makes the thank-you post; without pics the Signup simply closes." />
           ) : (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap',
               gap: 10 }}>
@@ -265,9 +266,9 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
             <TextLink title="Undo delete"
               onPress={() => setDeleted(new Set())} />
           ) : null}
-          <OkRow ok={consented.length > 0} text={consented.length
-            ? `${consented.length} pic${consented.length === 1 ? '' : 's'} with consent`
-            : 'At least one pic with consent is needed'} />
+          <OkRow ok text={consented.length
+            ? `${consented.length} pic${consented.length === 1 ? '' : 's'} with consent — thank-you post will be queued`
+            : 'No pics — that is fine, completion is not blocked'} />
           <Button title="Add pics" variant="secondary"
             loading={busy} onPress={() => void addPics(false)} />
           <Button title="Take photo" variant="secondary"
