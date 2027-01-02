@@ -161,6 +161,12 @@ class Shift(TimeStampedUUIDModel):
         max_length=20, choices=MenuMode.choices, default=MenuMode.UNSET,
         db_index=True)
     menu_items = models.ManyToManyField(MenuItem, blank=True, related_name="shifts")
+    # Simplify (Kamal, Jan 1 2027): the menu is one free-text box
+    # the host types, Ring 1 like menu names. Blank = host is
+    # arranging outside the app (assumed, never nagged). The
+    # MenuItem library/selections stay for history/imports; the
+    # Signup flow no longer picks from the catalog.
+    menu_text = models.TextField(blank=True, default="")
     # Supplies checklist checkoff, keyed by checklist line key.
     # Host/organizer ticks persist across devices; menu changes keep
     # ticks for lines that still exist.
