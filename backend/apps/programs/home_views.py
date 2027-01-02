@@ -348,7 +348,8 @@ def _volunteer_section(program, family, today, show_test=False):
             offer.replacement_requested_at)
         next_shift["is_today"] = offer.shift.date == today
         from apps.shifts.services import (
-            replacement_summary, signup_action_items,
+            replacement_summary,
+            signup_action_items,
         )
 
         next_shift["replacement"] = replacement_summary(

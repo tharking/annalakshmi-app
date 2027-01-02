@@ -11,13 +11,15 @@ from rest_framework.authtoken.models import Token
 
 from apps.accounts.models import User
 from apps.core.tests import AnnalakshmiAPITestCase, join_program, make_family
-from apps.programs.models import ProgramSupervisor, get_default_program
+from apps.programs.models import get_default_program
 from apps.shelters.models import Shelter
 
 from .models import ReplacementRequest, Shift, ShiftOffer
 from .serializers import ShiftSerializer
 from .services import (
-    assign_family, replacement_summary, request_replacement,
+    assign_family,
+    replacement_summary,
+    request_replacement,
     signup_action_items,
 )
 
