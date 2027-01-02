@@ -12,6 +12,7 @@ import {
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { InviteHistory } from '../components/InviteHistory';
+import { ActionItemsList } from '../components/ActionItems';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -230,7 +231,8 @@ export function SignupDetailScreen({ route }: {
   // Deep link to a specific action: open it once, on top of the
   // landing, after the exact Signup (primary) is known.
   useEffect(() => {
-    if (!s || !section || section === 'overview') return;
+    if (!s || !section || section === 'overview'
+      || section === 'substitute') return;
     if (s.primary_shift_id
       && String(s.primary_shift_id) !== String(shiftId)) return;
     const key = `${shiftId}:${section}`;
@@ -297,6 +299,13 @@ export function SignupDetailScreen({ route }: {
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
       <Header s={s} canManage={canManage} />
+      {(s.action_items?.length ?? 0) > 0
+        && !s.viewer_cancelled_invite ? (
+        <Card>
+          <ActionItemsList items={s.action_items}
+            shiftId={s.primary_shift_id ?? s.id} max={6} />
+        </Card>
+      ) : null}
       {s.completion_source === 'app' ? (
         <Notice message={`Auto-completed by the app because 8 days passed. The host did not confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />
       ) : null}

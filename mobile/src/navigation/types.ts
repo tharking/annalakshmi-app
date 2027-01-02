@@ -16,7 +16,7 @@ export type VolunteerFilter = 'needs_name' | 'inactive'
  * opens the matching subpage; back returns to the landing. */
 export type SignupSection = 'overview' | 'people' | 'menu'
   | 'supplies' | 'contributions' | 'invites' | 'delivery'
-  | 'photos' | 'post';
+  | 'photos' | 'post' | 'substitute';
 export type FamilySection = 'overview' | 'members' | 'details'
   | 'shelters' | 'auto' | 'history' | 'invites' | 'notifications';
 export type ShelterSection = 'overview' | 'address' | 'signups'
