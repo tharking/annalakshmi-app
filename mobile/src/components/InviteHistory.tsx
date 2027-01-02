@@ -9,6 +9,7 @@ import { displayName } from '../utils/displayName';
 import { formatDate } from '../utils/format';
 import { FamilyLink } from './EntityLinks';
 import { Card, Chip, TextLink } from './ui';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 type Filter = 'all' | 'pending' | 'accepted' | 'declined' | 'expired';
@@ -117,9 +118,7 @@ export function InviteHistory({ rows, showSignup = false,
           {showSignup && row.shift_id ? (
             <Pressable accessibilityRole="button"
               accessibilityLabel={`Open Signup ${row.shelter_name ?? ''} ${row.date ?? ''}`}
-              onPress={() => navigation.navigate('SignupDetail', {
-                shiftId: row.shift_id!,
-              })}
+              onPress={() => openSignup(navigation, row.shift_id)}
               style={{ minHeight: 44, justifyContent: 'center' }}>
               <Text style={typography.small}>
                 {row.shelter_name ?? 'Signup'}

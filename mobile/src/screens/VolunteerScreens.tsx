@@ -393,12 +393,13 @@ export function PhotoUploadScreen(
     },
   ] : [];
   const missing = checklist.filter((item) => !item.done);
-  // Add pics from the thank-you editor returns to that editor,
-  // where the new consented pics join the post selection.
-  const goToMine = () => returnToPost && navigation.canGoBack()
+  // Done here returns to the Signup detail below this action
+  // page (or the thank-you editor, when pics were added from
+  // there); only a stack with nothing below pushes the detail.
+  const goToMine = () => navigation.canGoBack()
     ? navigation.goBack()
     : shiftId
-    ? navigation.navigate('SignupDetail', { shiftId })
+    ? openSignup(navigation, shiftId)
     : navigation.navigate('Tabs',
       { screen: 'Shifts', params: { filter: 'mine', resetAt: Date.now() } });
 

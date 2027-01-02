@@ -215,8 +215,15 @@ export function SignupDetailScreen({ route }: {
       if (canManage) navigation.navigate('ShiftManage', { shiftId: id });
       else if (isHost) void shareInvite(data);
       else navigation.navigate('SignupPeople', { shiftId: id });
-    } else if (target === 'delivery') {
+    } else if (target === 'shelters' || target === 'substitute') {
+      // Shelters (add/unlink) and substitute live on this detail
+      // page itself; landing here is the action page.
+    } else if (target === 'cooking' || target === 'delivery') {
+      // Cooking/pickup facts ride the Delivery page (pickup
+      // card + route); editing pickup stays in Host plan here.
       navigation.navigate('SignupDelivery', { shiftId: id });
+    } else if (target === 'wrapup') {
+      navigation.navigate('CompleteSignup', { shiftId: id });
     } else if (target === 'photos') {
       navigation.navigate('PhotoUpload', {
         shiftId: id,
@@ -238,14 +245,16 @@ export function SignupDetailScreen({ route }: {
   // Deep link to a specific action: open it once, on top of the
   // landing, after the exact Signup (primary) is known.
   useEffect(() => {
-    if (!s || !section || section === 'overview'
-      || section === 'substitute') return;
+    if (!s || !section || section === 'overview') return;
     if (s.primary_shift_id
       && String(s.primary_shift_id) !== String(shiftId)) return;
     const key = `${shiftId}:${section}`;
     if (openedSection.current === key) return;
     openedSection.current = key;
     openSection(section, s);
+    // Clear the section so Back lands on a plain detail and a
+    // repeat action tap (same section) opens it again.
+    navigation.setParams({ section: undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s, section, shiftId, canManage]);
 
@@ -335,8 +344,9 @@ export function SignupDetailScreen({ route }: {
       {s.viewer_cancelled_invite ? (
         <Notice tone="error" message={s.viewer_cancelled_invite.message} />
       ) : null}
-      {!isPast && stage === 'confirmed'
-        && (isHost || canManage || (s.addable_shelters?.length ?? 0) > 0) ? (
+      {/* Shelters row target (section=shelters): always on the
+          detail, read-only when past; add/unlink stay gated. */}
+      {stage !== 'cancelled' ? (
         <Card>
           <Text style={typography.heading}>Shelters on this Signup</Text>
           {[{ shift_id: String(s.id), name: s.shelter?.name ?? 'Shelter',
@@ -347,7 +357,7 @@ export function SignupDetailScreen({ route }: {
               <Text style={typography.small}>
                 {g.name} · {g.meals_needed} meals
               </Text>
-              {(s.linked_shifts?.length ?? 0) > 0
+              {!isPast && (s.linked_shifts?.length ?? 0) > 0
                 && (isHost || canManage) ? (
                 <Pressable accessibilityRole="button"
                   accessibilityLabel={`Unlink ${g.name}`}
@@ -369,7 +379,9 @@ export function SignupDetailScreen({ route }: {
               ) : null}
             </View>
           ))}
-          {(s.addable_shelters ?? []).map((g) => (
+          {(!isPast && stage === 'confirmed'
+            && (isHost || canManage)
+            ? (s.addable_shelters ?? []) : []).map((g) => (
             <View key={g.shift_id} style={{ flexDirection: 'row',
               alignItems: 'center', justifyContent: 'space-between' }}>
               <Text style={typography.small}>
@@ -395,7 +407,7 @@ export function SignupDetailScreen({ route }: {
             String(o.primary_shift_id ?? o.shift?.id)
               === String(s.primary_shift_id ?? s.id)
             && o.status === 'accepted')?.id}
-          replacement={s.replacement} canManage={canManage}
+          replacement={s.replacement} canManage={canManage} onDetail
           onChanged={() => { void shift.reload();
             void myOffers.reload(); }} />
       ) : null}
@@ -513,7 +525,7 @@ export function SignupPeopleScreen({ route }: {
       ) : null}
       <SubstituteCard shiftId={s.primary_shift_id ?? s.id}
         offerId={myOffer?.id} replacement={s.replacement}
-        canManage={canManage}
+        canManage={canManage} onDetail
         onChanged={() => { void shift.reload();
           void offers.reload(); }} />
       {myOffer ? (

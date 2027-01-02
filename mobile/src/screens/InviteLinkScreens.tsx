@@ -14,6 +14,7 @@ import { useAsync } from '../hooks/useAsync';
 import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 import { inviteRoleLabel } from '../utils/inviteLink';
+import { openSignup } from '../utils/openSignup';
 
 /** This screen lives in the auth, onboarding and main stacks
  * (deep link must land wherever the visitor currently is), so
@@ -141,8 +142,7 @@ export function InviteLandingScreen(
             with your Signup.
           </Text>
           <Button title="View this Signup" onPress={() =>
-            navigation.navigate('SignupDetail',
-              { shiftId: result.shift_id })} />
+            openSignup(navigation, result.shift_id)} />
         </Card>
       </Screen>
     );
@@ -246,9 +246,8 @@ export function InviteLandingScreen(
           {filled.alternates.map((alt) => (
             <Pressable key={alt.shift_id}
               accessibilityRole="button"
-              onPress={() => user && navigation.navigate('SignupDetail', {
-                shiftId: alt.shift_id, section: 'invites',
-              })}
+              onPress={() => user && openSignup(
+                navigation, alt.shift_id, 'invites')}
               style={{ paddingVertical: 6, gap: 2 }}>
               <Text style={typography.body}>
                 {formatDate(alt.date)} · {alt.shelter_name}

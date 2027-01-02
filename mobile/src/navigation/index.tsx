@@ -127,7 +127,9 @@ const linking: LinkingOptions<ParamListBase> = {
       InviteLanding: 'invite/:token',
       PublicSignup: 'signup/:programSlug?/:shelterSlug?',
       SignupDetail: 'signup-detail/:shiftId/:section?',
-      ThankYouPostEditor: 'thank-you-post/:shiftId',
+      // No thank-you-post path: that legacy action link resolves
+      // via parseSignupDetailLink to detail + section=post, so
+      // Back returns to the Signup detail, never out of it.
       // Detail landings. Family invite above wins first, so
       // invite/family/<token> never reads as family/<id>.
       FamilyDetail: 'family/:familyId/:section?',
@@ -277,7 +279,7 @@ export function RootNavigator() {
     if (Platform.OS !== 'web' || !user) return;
     const path = (globalThis as { location?: { pathname: string } })
       .location?.pathname ?? '';
-    if (/^\/(verify|signin|signup|signup-detail|invite|family|shelter)(\/|$)/.test(path)) replaceWebUrl('/');
+    if (/^\/(verify|signin|signup|signup-detail|thank-you-post|invite|family|shelter)(\/|$)/.test(path)) replaceWebUrl('/');
     else stripSensitiveWebUrl();
   }, [user]);
   // Linking rewrites the URL from state after mount; strip again

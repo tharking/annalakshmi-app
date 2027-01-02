@@ -7,12 +7,13 @@ import type {
   MainStackParamList, SignupSection,
 } from '../navigation/types';
 import { colors, fonts, typography } from '../theme';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
-/** Server action-item section -> detail subpage. Substitute and
- * complete live on the landing itself (SubstituteCard / Complete
- * button), so those flags land on the overview. */
+/** Server action-item section -> detail subpage. Substitute
+ * lives on the landing itself (SubstituteCard); complete opens
+ * Wrap up (CompleteSignup) on top of the detail. */
 export function actionItemSection(
   item: SignupActionItem): SignupSection | undefined {
   switch (item.section) {
@@ -20,7 +21,7 @@ export function actionItemSection(
     case 'menu': return 'menu';
     case 'post': return 'post';
     case 'substitute': return 'substitute';
-    case 'complete': return 'photos';
+    case 'complete': return 'wrapup';
     default: return undefined;
   }
 }
@@ -58,15 +59,8 @@ export function ActionItemsList({ items, shiftId, dark = false,
         <Pressable key={`${item.kind}-${item.label}`}
           accessibilityRole="button"
           accessibilityLabel={item.label}
-          onPress={() => {
-            if (item.kind === 'pics') {
-              navigation.navigate('CompleteSignup', { shiftId });
-              return;
-            }
-            const section = actionItemSection(item);
-            navigation.navigate('SignupDetail',
-              { shiftId, ...(section ? { section } : {}) });
-          }}
+          onPress={() => openSignup(
+            navigation, shiftId, actionItemSection(item))}
           style={({ pressed }) => [styles.line,
             pressed && styles.pressed]}>
           <Text style={[styles.flag,
@@ -83,8 +77,7 @@ export function ActionItemsList({ items, shiftId, dark = false,
       {extra > 0 ? (
         <Pressable accessibilityRole="button"
           accessibilityLabel={`${extra} more in Signup details`}
-          onPress={() => navigation.navigate('SignupDetail',
-            { shiftId })}
+          onPress={() => openSignup(navigation, shiftId)}
           style={({ pressed }) => [styles.line,
             pressed && styles.pressed]}>
           <Text style={[typography.small, styles.flex,

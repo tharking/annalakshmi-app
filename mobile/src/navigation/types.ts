@@ -14,9 +14,9 @@ export type VolunteerFilter = 'needs_name' | 'inactive'
   | 'marked_cleanup';
 /** Exact Signup action a deep link lands on. The landing page
  * opens the matching subpage; back returns to the landing. */
-export type SignupSection = 'overview' | 'people' | 'menu'
-  | 'supplies' | 'contributions' | 'invites' | 'delivery'
-  | 'photos' | 'post' | 'substitute';
+export type SignupSection = 'overview' | 'people' | 'shelters'
+  | 'menu' | 'supplies' | 'contributions' | 'invites' | 'cooking'
+  | 'delivery' | 'photos' | 'post' | 'wrapup' | 'substitute';
 export type FamilySection = 'overview' | 'members' | 'details'
   | 'shelters' | 'auto' | 'history' | 'invites' | 'notifications';
 export type ShelterSection = 'overview' | 'address' | 'signups'

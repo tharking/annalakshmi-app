@@ -36,6 +36,7 @@ import {
 import { relationshipLabel, statusLabel } from '../utils/labels';
 import { nearbyMappingNote, parseCoordinates } from '../utils/nearbyShelters';
 import { setDiagnosticsOptedOut } from '../utils/telemetry';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const errText = (e: unknown, fallback: string) =>
@@ -1262,11 +1263,8 @@ export function ShelterDetailScreen({ route }: {
             accessibilityLabel={`${issue.label}. Open details.`}
             onPress={() => {
               if (issue.shift_id) {
-                navigation.navigate('SignupDetail', {
-                  shiftId: issue.shift_id,
-                  ...(issue.key === 'pics'
-                    ? { section: 'photos' as const } : {}),
-                });
+                openSignup(navigation, issue.shift_id,
+                  issue.key === 'pics' ? 'photos' : undefined);
               } else {
                 open((issue.section as ShelterSection) ?? 'overview');
               }

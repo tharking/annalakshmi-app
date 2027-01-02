@@ -120,8 +120,21 @@ def _actions_from_payload(payload):
 
 
 SIGNUP_SECTIONS = {
-    "overview", "people", "menu", "supplies", "contributions",
-    "invites", "delivery", "photos", "post",
+    "overview", "people", "shelters", "menu", "supplies",
+    "contributions", "invites", "cooking", "delivery", "photos",
+    "post", "wrapup", "substitute",
+}
+# Plain action words a link may name -> canonical section. The
+# mobile landing resolves the same aliases in section params
+# (signupDetailLink.ts), so a link naming an action always
+# lands on the Signup detail with that action page on top and
+# Back returns to the detail (Kamal, Jan 1 2027).
+SIGNUP_SECTION_ALIASES = {
+    "host": "people", "team": "people", "roles": "people",
+    "shelter": "shelters", "invite": "invites",
+    "pickup": "cooking", "pics": "photos", "pictures": "photos",
+    "thankyou": "post", "thank-you": "post", "thank_you": "post",
+    "complete": "wrapup", "wrap-up": "wrapup",
 }
 
 
@@ -129,6 +142,7 @@ def signup_deep_link(shift_id, section="overview"):
     """Exact Signup landing (never a filtered list guess)."""
     if not shift_id:
         return None
+    section = SIGNUP_SECTION_ALIASES.get(section, section)
     if section not in SIGNUP_SECTIONS:
         section = "overview"
     return {"route": "signup_detail",
@@ -172,6 +186,10 @@ def _section_for(kind, reference_type):
         return "menu"
     if reference_type == "shift_supplies":
         return "supplies"
+    if reference_type in ("shift_unlinked", "shift_relinked"):
+        return "shelters"
+    if reference_type == "shift_thank_you_flag":
+        return "post"
     if reference_type in ("shift_photo", "waiting_for_pics_nudge") \
             or kind == "signup_pics_needed":
         return "photos"
@@ -183,7 +201,10 @@ def _section_for(kind, reference_type):
         return "invites"
     if kind == "service_completed":
         return "post"
-    if kind in ("replacement", "confirmed", "signup_confirmed",
+    if kind == "replacement" \
+            or reference_type == "replacement_request":
+        return "substitute"
+    if kind in ("confirmed", "signup_confirmed",
                 "reminder_1month", "reminder_1week"):
         return "people"
     return "overview"
@@ -218,7 +239,8 @@ def _resolve_shift_id(reference_type, reference_id):
 
         if reference_type in (
                 "shift", "shift_menu", "shift_supplies", "shift_photo",
-                "shift_unlinked", "waiting_for_pics_nudge",
+                "shift_unlinked", "shift_relinked",
+                "shift_thank_you_flag", "waiting_for_pics_nudge",
                 "sunday_exception", "organizer_alert"):
             shift = Shift.objects.filter(pk=reference_id).first()
             return primary(shift)

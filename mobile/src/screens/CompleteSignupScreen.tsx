@@ -19,6 +19,7 @@ import { colors, typography } from '../theme';
 import type { MainStackParamList } from '../navigation/types';
 import { formatDate } from '../utils/format';
 import { isPlaceholderFamilyName } from '../utils/displayName';
+import { openSignup } from '../utils/openSignup';
 
 const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong.';
@@ -164,7 +165,9 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
   return (
     <Screen footer={alreadyDone
       ? <Button title="Back to Signup"
-          onPress={() => navigation.goBack()} />
+          onPress={() => navigation.canGoBack()
+            ? navigation.goBack()
+            : openSignup(navigation, shiftId)} />
       : (
         <Button title="Complete Signup" loading={busy}
           disabled={!canComplete}
@@ -198,8 +201,9 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
               : 'The organizer thank-you post is the last step.'}
           </Text>
           <Button title="View Signup"
-            onPress={() => navigation.navigate('SignupDetail',
-              { shiftId })} />
+            onPress={() => navigation.canGoBack()
+              ? navigation.goBack()
+              : openSignup(navigation, shiftId)} />
         </Card>
       ) : (<>
         <Card>

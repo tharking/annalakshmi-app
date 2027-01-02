@@ -19,11 +19,13 @@ assert.ok(!home.includes('label="Looking for a substitute"'));
 const detail = read('src/screens/SignupDetailScreens.tsx');
 assert.match(detail, /<SignupWorkspace s=\{s\}/); // workspace renders ActionItemsList
 
-// Flag component: All set, +N more, pics -> Complete Signup.
+// Flag component: All set, +N more, pics/complete -> Wrap up
+// section on the detail (openSignup), never the sheet directly.
 const flags = read('src/components/ActionItems.tsx');
 assert.match(flags, /All set ✓/);
 assert.match(flags, /more in details/);
-assert.match(flags, /CompleteSignup/);
+assert.match(flags, /'wrapup'/);
+assert.ok(!flags.includes("navigate('CompleteSignup'"));
 assert.match(flags, /NEEDS ATTENTION/);
 
 console.log('next signup flags tests passed');

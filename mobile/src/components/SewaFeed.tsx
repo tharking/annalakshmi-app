@@ -21,6 +21,7 @@ import {
   Notice, confirmAction,
 } from './ui';
 import { FamilyLink, ShelterLink } from './EntityLinks';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -262,15 +263,16 @@ export const FeedCard = React.memo(function FeedCard({
           accessibilityLabel={`View Signup, ${formatDate(signup.date)}, ${
             [signup.shelter_name,
               ...(signup.linked_shelter_names ?? [])].join(' and ')}`}
-          onPress={() => navigation.navigate('SignupDetail', {
-            shiftId: signup.shift_id,
-            section: /photo|pic/.test(event.kind) ? 'photos'
+          onPress={() => openSignup(
+            navigation, signup.shift_id,
+            /photo|pic/.test(event.kind) ? 'photos'
               : /menu/.test(event.kind) ? 'menu'
               : /suppl|contribut/.test(event.kind) ? 'supplies'
               : /deliver/.test(event.kind) ? 'delivery'
               : /thank|post/.test(event.kind) ? 'post'
-              : 'overview',
-          })}
+              : /substitut/.test(event.kind) ? 'substitute'
+              : /host|join|invite|people|role/.test(event.kind)
+                ? 'people' : undefined)}
           style={({ pressed }) => [{
             flexDirection: 'row', alignItems: 'center',
             gap: layout.gap, minHeight: layout.tap,

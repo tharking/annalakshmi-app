@@ -1145,7 +1145,7 @@ export function ShiftManageScreen(
             s.menu_names?.length
               ? `Menu: ${s.menu_names.join(', ')} — change`
               : 'Choose menu',
-            () => navigation.navigate('MenuSupplies', { shiftId }))
+            () => openSignup(navigation, shiftId, 'menu'))
             : overflowItem(s.menu_names?.length
               ? `Menu: ${s.menu_names.join(', ')}`
               : 'Menu: assign a host first, then choose together')}
@@ -1662,8 +1662,8 @@ function WaitingForPicsCard({ item, onDone }: {
         </Text>
       ) : null}
       <Button title="Upload pics for them" variant="secondary"
-        onPress={() => navigation.navigate('SignupDetail',
-          { shiftId: item.shift_id, section: 'photos' })} />
+        onPress={() => openSignup(
+          navigation, item.shift_id, 'photos')} />
       <Button title={forceNext ? 'Message host again anyway' : 'Message host'}
         loading={busy} onPress={() => void nudge()} />
       {item.needs_family_name ? (
@@ -1693,8 +1693,7 @@ function WaitingForPicsCard({ item, onDone }: {
           } finally { setBusy(false); }
         })()} />
       <Button title="View Signup" variant="ghost"
-        onPress={() => navigation.navigate('SignupDetail',
-          { shiftId: item.shift_id })} />
+        onPress={() => openSignup(navigation, item.shift_id)} />
     </Card>
   );
 }

@@ -8,6 +8,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { formatDate } from '../utils/format';
 import { Button, Card, Notice, TextLink, confirmAction } from './ui';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -17,13 +18,18 @@ type Nav = NativeStackNavigationProp<MainStackParamList>;
  * The requesting family keeps the Signup until a substitute
  * confirms, so the shelter is never left without food. */
 export function SubstituteCard({ shiftId, offerId, replacement,
-  canManage = false, onChanged }: {
+  canManage = false, onChanged, onDetail = false }: {
   shiftId: Id;
+  /** True only on the Signup detail / People page itself, where
+   * the action page opens directly on top of the detail. From a
+   * listing (Home, Signups) taps route via openSignup so the
+   * detail lands first and Back returns to it. */
   /** Viewer's accepted offer, when they hold a role. */
   offerId?: Id | null;
   replacement?: ReplacementSummary | null;
   canManage?: boolean;
   onChanged?: () => void;
+  onDetail?: boolean;
 }) {
   const navigation = useNavigation<Nav>();
   const [busy, setBusy] = useState(false);
@@ -87,8 +93,9 @@ export function SubstituteCard({ shiftId, offerId, replacement,
             Signup until another family confirms.
           </Text>
           <Button title="Find a substitute" loading={busy}
-            onPress={() => navigation.navigate('SignupPeople',
-              { shiftId })} />
+            onPress={() => onDetail
+              ? navigation.navigate('SignupPeople', { shiftId })
+              : openSignup(navigation, shiftId, 'people')} />
           <TextLink title="Ask all volunteers" disabled={busy}
             onPress={() => void askAll()} />
         </>
@@ -132,14 +139,16 @@ export function SubstituteCard({ shiftId, offerId, replacement,
           {replacement.is_mine ? (
             <Button title="Ask more families" variant="secondary"
               loading={busy}
-              onPress={() => navigation.navigate('SignupPeople',
-                { shiftId })} />
+              onPress={() => onDetail
+                ? navigation.navigate('SignupPeople', { shiftId })
+                : openSignup(navigation, shiftId, 'people')} />
           ) : null}
           {canManage ? (
             <Button title="Assign someone else"
               variant="secondary" loading={busy}
-              onPress={() => navigation.navigate('ShiftManage',
-                { shiftId })} />
+              onPress={() => onDetail
+                ? navigation.navigate('ShiftManage', { shiftId })
+                : openSignup(navigation, shiftId, 'invites')} />
           ) : null}
           {(replacement.is_mine || canManage) ? (
             <TextLink danger disabled={busy}

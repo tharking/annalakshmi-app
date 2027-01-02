@@ -43,13 +43,13 @@ assert.ok(detail.includes("target === 'post'"), 'post subpage');
 
 // Every entry point lands exact, not a filtered list guess.
 const home = read('src/screens/HomeScreens.tsx');
-assert.ok(home.includes("'CompleteSignup'"),
-  'home waiting card opens Complete Signup sheet');
-assert.ok(home.includes("section: 'menu'"), 'home menu exact');
+assert.ok(home.includes("'wrapup'"),
+  'home waiting card opens Wrap up on the detail');
+assert.ok(home.includes("'menu'"), 'home menu exact');
 assert.ok(!home.includes('Reply in Signups'), 'offers exact rows');
 const main = read('src/screens/MainScreens.tsx');
 assert.ok(main.includes('View Signup details'), 'card opens landing');
-assert.ok(main.includes("section: 'post'"), 'card post exact');
+assert.ok(main.includes("'post'"), 'card post exact');
 const invite = read('src/screens/InviteLinkScreens.tsx');
 assert.ok(invite.includes('View this Signup'), 'redeem lands exact');
 assert.ok(!invite.includes('See my Signups'), 'no list landing');
