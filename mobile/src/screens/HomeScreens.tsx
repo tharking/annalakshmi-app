@@ -20,6 +20,7 @@ import { OnboardingResumeCard } from './OnboardingWizardScreens';
 import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { ActionItemsList } from '../components/ActionItems';
+import { SubstituteCard } from '../components/SubstituteCard';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { LIST_POLL_MS } from '../utils/autoRefresh';
@@ -403,19 +404,9 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               onPress={() => navigation.navigate('Tabs',
                 { screen: 'Profile' })} />
           ) : null}
-          {!next.replacement_requested ? (
-            <Pressable accessibilityRole="button" disabled={busy}
-              accessibilityLabel="Can't make it? Find a substitute"
-              onPress={() => void requestReplacement()}
-              style={({ pressed }) => [{ alignItems: 'center',
-                minHeight: layout.buttonH, justifyContent: 'center' },
-                pressed && styles.pressed]}>
-              <Text style={{ fontFamily: fonts.semibold,
-                fontSize: layout.body, color: colors.purple }}>
-                {busy ? 'Asking…' : "Can't make it? Find a substitute"}
-              </Text>
-            </Pressable>
-          ) : null}
+          <SubstituteCard shiftId={next.shift_id}
+            offerId={next.offer_id} replacement={next.replacement}
+            onChanged={reload} />
         </>
       ) : (vol.help_signups ?? []).some((x) => x.open_roles?.length)
         && !(vol.waiting_for_pics_items ?? []).length

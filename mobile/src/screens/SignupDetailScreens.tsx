@@ -13,6 +13,7 @@ import { FamilyAvatar } from '../components/ProfilePicture';
 import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { InviteHistory } from '../components/InviteHistory';
 import { ActionItemsList } from '../components/ActionItems';
+import { SubstituteCard } from '../components/SubstituteCard';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -152,6 +153,7 @@ export function SignupDetailScreen({ route }: {
   const { shiftId, section } = route.params;
   const shift = useShift(shiftId);
   const s = shift.data;
+  const myOffers = useAsync(() => api.myOffers().catch(() => []), []);
   const openedSection = useRef<string | undefined>(undefined);
 
   // Linked shelter id -> primary Signup landing, same section.
@@ -369,6 +371,16 @@ export function SignupDetailScreen({ route }: {
         </Card>
       ) : null}
       {shareNote ? <Notice message={shareNote} /> : null}
+      {!isPast ? (
+        <SubstituteCard shiftId={s.primary_shift_id ?? s.id}
+          offerId={(myOffers.data ?? []).find((o) =>
+            String(o.primary_shift_id ?? o.shift?.id)
+              === String(s.primary_shift_id ?? s.id)
+            && o.status === 'accepted')?.id}
+          replacement={s.replacement} canManage={canManage}
+          onChanged={() => { void shift.reload();
+            void myOffers.reload(); }} />
+      ) : null}
       {next && !s.viewer_cancelled_invite ? (
         <Button title={next.title}
           onPress={() => next!.title === 'Complete Signup'
@@ -534,9 +546,17 @@ export function SignupPeopleScreen({ route }: {
           ))}
         </Card>
       ) : null}
+      <SubstituteCard shiftId={s.primary_shift_id ?? s.id}
+        offerId={myOffer?.id} replacement={s.replacement}
+        canManage={canManage}
+        onChanged={() => { void shift.reload();
+          void offers.reload(); }} />
       {myOffer ? (
         <Card>
-          <Text style={typography.heading}>Can't make it?</Text>
+          <Text style={typography.heading}>
+            {s.replacement ? 'Ask more families'
+              : "Can't make it?"}
+          </Text>
           <Text style={typography.small}>
             Pick contributors on this Signup, or search friends, to
             take over your role. Accepting assigns them. You keep
@@ -564,9 +584,10 @@ export function SignupPeopleScreen({ route }: {
             : 'Find a substitute'}
             onPress={() => {
               void api.requestReplacement(myOffer.id, undefined, picked)
-                .then(() => setNotice(picked.length
+                .then(() => { setNotice(picked.length
                   ? 'Asked. First to accept is assigned your role.'
-                  : 'We are looking for a substitute.'))
+                  : 'We are looking for a substitute.');
+                  void shift.reload(); void offers.reload(); })
                 .catch(() => setNotice('That did not go through.'));
             }} />
         </Card>
