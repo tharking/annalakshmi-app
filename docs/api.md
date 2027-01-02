@@ -249,8 +249,9 @@ within capacity/cap; idempotent).
 ### Cook-together (removed, folded into contributor)
 
 Removed Dec 28, 2026. Joining a hosted Signup is instant
-`POST /shifts/<id>/apply/` with `role: contributor` — unlimited
-contributors, no host approval, no guest spots. Menu, supplies,
+`POST /shifts/<id>/apply/` with `role: contributor` — instant
+while the host plan keeps contributor joins open and under any
+cap (Jan 1 2027), no host approval, no guest spots. Menu, supplies,
 PayPal/Venmo/Zelle, pics, and the host address (Signup team +
 organizers only) all live on the Signup. Legacy accepted guests
 were converted to contributors by migration; pending asks closed.
@@ -487,7 +488,7 @@ volunteer, capability matrix, documented behaviors).
 | `POST /shifts/<id>/assign/` `{family_id, role: cook\|delivery\|cook_delivery}` | coordinator/supervisor | Reassigns slot; syncs offer/run/party; family must be program member |
 | `POST /shifts/<id>/unassign/` `{role}` | coordinator/supervisor | Frees slot(s) |
 | `POST /shifts/<id>/unlink/` `{note?}` | host family or organizer (coordinator of removed/primary/promoted shelter, supervisor, admin) | Removes one shelter from a grouped Signup (host cannot cook that much): a linked shelter, or the primary itself — then the first linked Signup is promoted to primary and inherits party/delivery run/menu/pics/host details, remaining linked shelters unchanged. Removed Signup returns to Needs a family with host offer cancelled, organizers notified (host too when an organizer removed), party total + delivery/service records adjusted; returns `was_primary`, `promoted_shift_id`/`promoted_shelter_name`, `meals_removed`, `previous_total_meals`, `new_total_meals`, new primary `shift` + `unlinked_shift`. Solo or already-delivered Signups `409`, other families `403`, other program `404` |
-| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Instant confirmation for open role: `cook` (host), `contributor` (unlimited), `delivery`, `cook_delivery` (host+delivery). First team join clubs shelters within 10 miles. Blocked family 403, filled host/delivery 409 |
+| `POST /shifts/<id>/apply/` `{role, message?}` | volunteer member | Instant confirmation for open role: `cook` (host), `contributor` (instant while host plan open/under cap), `delivery`, `cook_delivery` (host+delivery). First team join clubs shelters within 10 miles. Blocked family 403, filled host/delivery 409 |
 | Home summary / attention / queues | organizer/volunteer | No `applications_pending`, `pending_applications`, or `party_join_pending` counts anywhere; `future_signups` carries open Signups only (no pending applications) |
 | `GET /shifts/<id>/invites/` | coordinator/supervisor | Invite dashboard: every invited family + status (pending/accepted+role/declined/cancelled/expired), stale-first suggestions excluding terminal/blocked/ineligible/same-date/team and test families (`is_demo` or only fictional 555 numbers), pending count vs target 3, `next_auto_candidates` (next 3 auto-eligible stale-first families auto-scheduling would invite while host or delivery is open; `open_role_intent` any/host/delivery + `auto_invite_role`), `invite_history` chronological timeline (date, family, source Auto/Organizer/Link/Signed up, invited role, reminders, outcome+date, auto-cancel event last; retained on cancelled Signups) |
 | Daily cron `run_auto_scheduling` | system | Auto-cancel past unfilled Signups at date+7 (grace week; reason `no_host_found`/`no_delivery_found`, pending invites expire silently, party/run cancel, no credit, one batched organizer summary; recorded service/pics/delivery/credit/waiting/ready/completed never auto-cancels, flagged instead), then expire/remind/top-up to 3 pending while host or delivery is open (Any / Host-intent / Delivery-intent). Shift payloads carry `cancel_reason(_label)`, `cancelled_at`, organizer-only `past_unfilled` grace label, `open_role_intent`; family detail `invites.history` is organizer/own-family only |
@@ -722,3 +723,26 @@ saves return the same Signup without double credit. Response
 `201 {shift_id, date, status, lifecycle_stage, derived_status,
 reused_existing, warnings, credited_family_ids, total_meals,
 shelter_ids}`.
+
+### Host plan
+
+`PATCH /shifts/<id>/host-plan/` — host family or organizer.
+Body (all optional): `{cooking_location_type: home|other,
+cooking_location_text, pickup_time, pickup_place, pickup_note,
+delivery_help_needed, delivery_open, contributors_open,
+contributor_cap (null = no cap), payment_scope:
+family_default|signup_only, signup_zelle_handle,
+signup_venmo_handle, signup_paypal_handle,
+signup_payment_display_name}`. Family-default handles change
+only when `payment_scope` is `family_default` and
+`zelle_handle`/`venmo_handle`/`paypal_handle`/
+`payment_display_name` are sent explicitly. Cap below current
+contributors is `400`. Material changes notify the team;
+closing delivery/contributor joins notifies organizers.
+Shift payloads carry `host_plan`: Ring 1 sees toggles, cap,
+counts, cooking home-vs-other, shelters/meals and handed-over;
+pickup time/place/note, other cooking place and payment scope
+are Ring 2/3 only. `payment_handles.scope` says which handles
+are shown. `POST /shifts/<id>/handed-over/`
+`{handed_over?: bool}` — host/organizer marks food handed over
+(team notified) or undoes it.

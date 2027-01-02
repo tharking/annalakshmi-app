@@ -166,6 +166,35 @@ class Shift(TimeStampedUUIDModel):
     # ticks for lines that still exist.
     supply_checks = models.JSONField(default=dict, blank=True)
     supply_list = models.JSONField(default=list, blank=True)
+    # Host plan (Kamal, Jan 1 2027): host owns cooking/pickup plan,
+    # whether delivery/contributor roles are open, contributor cap,
+    # and Signup-only payment handles vs the family default.
+    # Pickup place/note + other cooking location are Ring 2 only
+    # (serializer host_plan); toggles/cap/counts are Ring 1 facts.
+    cooking_location_type = models.CharField(
+        max_length=10, default="home",
+        choices=[("home", "Host home"), ("other", "Other place")])
+    cooking_location_text = models.CharField(max_length=255, blank=True)
+    pickup_time = models.TimeField(null=True, blank=True)
+    pickup_place = models.CharField(max_length=255, blank=True)
+    pickup_note = models.TextField(blank=True)
+    delivery_help_needed = models.BooleanField(default=True)
+    delivery_open = models.BooleanField(default=True)
+    contributors_open = models.BooleanField(default=True)
+    contributor_cap = models.PositiveIntegerField(null=True, blank=True)
+    payment_scope = models.CharField(
+        max_length=20, default="family_default",
+        choices=[("family_default", "Family default"),
+                 ("signup_only", "This Signup only")])
+    signup_zelle_handle = models.CharField(max_length=255, blank=True)
+    signup_venmo_handle = models.CharField(max_length=255, blank=True)
+    signup_paypal_handle = models.CharField(max_length=255, blank=True)
+    signup_payment_display_name = models.CharField(
+        max_length=255, blank=True)
+    handed_over_at = models.DateTimeField(null=True, blank=True)
+    handed_over_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="signup_handed_overs")
     notes = models.TextField(blank=True)
     # Nearby-shelter grouping: same-date shelters within 10 miles
     # share ONE primary Signup (the host-assigned shift). The primary

@@ -1800,13 +1800,25 @@ def payment_handles_payload(user, shift):
     host = slot_family(primary_of(shift), "cook")
     if host is None:
         return None
-    handles = {
-        "host_family": host.name,
-        "display_name": host.payment_display_name or "",
-        "zelle": host.zelle_handle or "",
-        "venmo": host.venmo_handle or "",
-        "paypal": host.paypal_handle or "",
-    }
+    primary = primary_of(shift)
+    if primary.payment_scope == "signup_only":
+        handles = {
+            "host_family": host.name,
+            "display_name": primary.signup_payment_display_name or "",
+            "zelle": primary.signup_zelle_handle or "",
+            "venmo": primary.signup_venmo_handle or "",
+            "paypal": primary.signup_paypal_handle or "",
+            "scope": "signup_only",
+        }
+    else:
+        handles = {
+            "host_family": host.name,
+            "display_name": host.payment_display_name or "",
+            "zelle": host.zelle_handle or "",
+            "venmo": host.venmo_handle or "",
+            "paypal": host.paypal_handle or "",
+            "scope": "family_default",
+        }
     if not (handles["zelle"] or handles["venmo"] or handles["paypal"]):
         return None
     return handles
@@ -1848,12 +1860,39 @@ def supply_claim_rows(primary):
 
 
 def slot_open(shift, role):
-    """True if `role` can still be taken. Contributors are
-    unlimited (Kamal, Dec 28 2026); host/delivery are single slots."""
+    """True if `role` can still be taken. Contributor joining is
+    instant while the host plan keeps it open and under any cap
+    (Kamal, Jan 1 2027, replacing unlimited); delivery joining
+    needs help wanted + delivery open. Host+delivery by one family
+    stays allowed when delivery is closed to others (host delivers)."""
+    primary = primary_of(shift)
     if role == ShiftOffer.Role.CONTRIBUTOR:
-        return True
-    return all(slot_family(shift, slot) is None
+        if not primary.contributors_open:
+            return False
+        return (primary.contributor_cap is None
+                or contributor_count(primary) < primary.contributor_cap)
+    if role == ShiftOffer.Role.DELIVERY:
+        if not (primary.delivery_open
+                and primary.delivery_help_needed):
+            return False
+        return slot_family(primary, "delivery") is None
+    return all(slot_family(primary, slot) is None
                for slot in SLOTS if role_covers(role, slot))
+
+
+def role_closed_reason(shift, role):
+    """Plain reason a role is closed by the host plan, or ''."""
+    primary = primary_of(shift)
+    if role == ShiftOffer.Role.CONTRIBUTOR:
+        if not primary.contributors_open:
+            return "The host has closed contributor joins for this Signup."
+        if (primary.contributor_cap is not None
+                and contributor_count(primary) >= primary.contributor_cap):
+            return "The contributor team is full for this Signup."
+    if role == ShiftOffer.Role.DELIVERY and not (
+            primary.delivery_open and primary.delivery_help_needed):
+        return "Delivery help is not open for this Signup."
+    return ""
 
 
 def has_terminal_invite(family, shift):
@@ -3866,7 +3905,8 @@ def confirm_self_signup(shift, family, role, actor=None, message="",
     if locked.status in (Shift.Status.COMPLETED, Shift.Status.CANCELLED):
         raise ValueError("This shift is no longer open.")
     if not slot_open(locked, role):
-        raise ValueError("That slot is already filled. Watch the "
+        raise ValueError(role_closed_reason(locked, role)
+                         or "That slot is already filled. Watch the "
                          "replacement list for openings.")
     assign_family(locked, family, role, actor=actor, source=source)
     application, _created = ShiftApplication.objects.update_or_create(

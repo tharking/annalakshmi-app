@@ -489,3 +489,13 @@ creation is never a feed event.
   strings, or bodies. 90-day retention.
 - `Consent.kind = diagnostics_off` — diagnostics opt-out;
   `granted=True` means off, enforced at ingest server-side.
+
+## Host plan fields (Shift, Jan 1 2027)
+
+`cooking_location_type/text`, `pickup_time/place/note`,
+`delivery_help_needed`, `delivery_open`, `contributors_open`,
+`contributor_cap` (null = no cap), `payment_scope`
+(`family_default`|`signup_only`) with `signup_*_handle` +
+`signup_payment_display_name`, `handed_over_at/by`. Stored on
+the primary Signup; linked shelters keep only shelter + meals.
+Pickup/other-location/payment values are Ring 2 in serializers.
