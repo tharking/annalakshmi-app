@@ -232,3 +232,88 @@ def set_handed_over(shift, actor, handed_over=True):
         primary.save(update_fields=[
             "handed_over_at", "handed_over_by", "updated_at"])
     return primary
+
+
+HOST_PENDING_INVITE_CAP = 10
+
+
+def team_invite_state(user, shift):
+    """Pending count only (Ring 1/2 fact). Named invite history,
+    declines and expiry stay Ring 3 organizer-only."""
+    from apps.core.test_families import show_test_data
+
+    primary = services.primary_of(shift)
+    pending = services.pending_invite_count(
+        primary, include_test=show_test_data(user))
+    host_pending = primary.offers.filter(
+        status="offered", source="host").count()
+    return {
+        "shift_id": str(primary.id),
+        "pending_invite_count": pending,
+        "host_pending_invite_count": host_pending,
+        "host_pending_invite_cap": HOST_PENDING_INVITE_CAP,
+        "contributor_open": services.slot_open(primary, "contributor"),
+        "delivery_open": services.slot_open(primary, "delivery"),
+        "contributors_open": primary.contributors_open,
+        "contributor_cap": primary.contributor_cap,
+        "contributor_count": services.contributor_count(primary),
+        "can_invite": can_edit_plan(user, primary),
+    }
+
+
+def invite_team_families(shift, actor, family_ids, role):
+    """Host/organizer named invites for contributor or delivery.
+
+    Respects the host plan (open toggles + contributor cap via
+    slot_open), caps pending host invites, and reuses the shared
+    eligibility gate (blocked/STOP-reachability, terminal invites
+    never re-invited, membership). Test families are skipped
+    unless the actor has debug test data ON. Nobody is added:
+    an invite only becomes a role when the family accepts.
+    Returns (created, skipped). Raises ValueError on bad input.
+    """
+    from apps.core.test_families import show_test_data
+    from apps.families.models import Family
+
+    from .models import ShiftOffer
+
+    if role not in (ShiftOffer.Role.CONTRIBUTOR,
+                    ShiftOffer.Role.DELIVERY):
+        raise ValueError("role must be contributor or delivery.")
+    if not isinstance(family_ids, list) or not family_ids:
+        raise ValueError("family_ids must be a non-empty list.")
+    primary = services.primary_of(shift)
+    if primary.date < timezone.localdate():
+        raise ValueError("That Signup has passed.")
+    if not services.slot_open(primary, role):
+        reason = services.role_closed_reason(primary, role)
+        raise ValueError(reason or "That role is already filled.")
+    host_pending = primary.offers.filter(
+        status=ShiftOffer.Status.OFFERED,
+        source=ShiftOffer.Source.HOST).count()
+    room = HOST_PENDING_INVITE_CAP - host_pending
+    if room <= 0:
+        raise ValueError(
+            f"{HOST_PENDING_INVITE_CAP} host invites are already "
+            "pending for this Signup. Wait for replies first.")
+    show_test = show_test_data(actor)
+    families, skipped = [], []
+    for family_id in family_ids[:room]:
+        family = Family.objects.filter(
+            pk=family_id, is_active=True).first()
+        if family is None:
+            skipped.append({"family_id": str(family_id),
+                            "reason": "membership_not_active"})
+        elif family.is_demo and not show_test:
+            skipped.append({"family_id": str(family_id),
+                            "reason": "test_family_hidden"})
+        else:
+            families.append(family)
+    for family_id in family_ids[room:]:
+        skipped.append({"family_id": str(family_id),
+                        "reason": "host_invite_cap"})
+    created, invite_skipped = services.invite_families(
+        primary, families, source=ShiftOffer.Source.HOST,
+        invited_by=actor, role=role)
+    # Host sees counts and plain skip reasons, never declines.
+    return created, skipped + invite_skipped

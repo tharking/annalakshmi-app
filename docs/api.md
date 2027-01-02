@@ -746,3 +746,19 @@ are Ring 2/3 only. `payment_handles.scope` says which handles
 are shown. `POST /shifts/<id>/handed-over/`
 `{handed_over?: bool}` — host/organizer marks food handed over
 (team notified) or undoes it.
+
+### Team invites
+
+`GET /shifts/<id>/team-invites/` — host family or organizer.
+Pending invite count and role-open state only; named invite
+history, declines and expiry stay organizer-only (Ring 3).
+`POST /shifts/<id>/team-invites/` `{family_ids, role:
+contributor|delivery}` — host/organizer named invites. Respects
+host-plan open toggles and contributor cap, caps pending host
+invites at 10, never invites blocked or (unless debug test data
+is ON) test families, and never re-invites a terminal invite.
+An invite is for that one role; nobody is added until the
+family accepts. When a pending invitee accepts as host, the
+other pending invitees are notified they may choose a remaining
+open role (contributor/delivery) or decline; they are not
+auto-added.

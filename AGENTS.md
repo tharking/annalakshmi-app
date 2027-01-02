@@ -199,6 +199,16 @@ Monorepo:
   scope, never a silent profile edit), and handed-over.
   Material changes notify the team; closing a role notifies
   organizers. Shelters/meals shown are the grouped Signup's.
+- **Host team invites (Kamal, Jan 1 2027):** host/organizer
+  invite named families as contributor/delivery via
+  `team-invites/`, respecting host-plan open/cap, pending host
+  invites capped at 10, never blocked/STOP-unreachable or test
+  families unless debug ON, declines stay Ring 3 (host sees
+  pending count only). Invite is for that one role; nobody is
+  auto-added anywhere. When a pending invitee accepts as host,
+  other pending invitees are notified they may choose a
+  remaining open role or decline, not auto-added as
+  contributors. Assign/unassign others stays organizer-only.
 - **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
   unset/in_app/outside_app; no auto-default menu until in_app.
   Team families claim supplies first-come with partial

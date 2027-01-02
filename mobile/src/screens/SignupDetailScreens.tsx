@@ -16,6 +16,7 @@ import { ActionItemsList } from '../components/ActionItems';
 import { SubstituteCard } from '../components/SubstituteCard';
 import { SignupWorkspace } from '../components/SignupWorkspace';
 import { HostPlanCard } from '../components/HostPlanCard';
+import { TeamInviteCard } from '../components/TeamInviteCard';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -441,7 +442,7 @@ export function SignupPeopleScreen({ route }: {
   route: { params: { shiftId: Id } };
 }) {
   const navigation = useNavigation<Nav>();
-  const { isOrganizer, organizerShelterIds } = useAuth();
+  const { isOrganizer, organizerShelterIds, user } = useAuth();
   const shift = useShift(route.params.shiftId);
   const offers = useAsync(() => api.myOffers().catch(() => []), []);
   const [picked, setPicked] = useState<string[]>([]);
@@ -546,6 +547,11 @@ export function SignupPeopleScreen({ route }: {
                 .catch(() => setNotice('That did not go through.'));
             }} />
         </Card>
+      ) : null}
+      {(canManage || (s.cook_family && user?.family_id
+        && String(s.cook_family.id) === String(user.family_id))) ? (
+        <TeamInviteCard s={s}
+          onChanged={() => void shift.reload()} />
       ) : null}
       {canManage ? (
         <Button title="Invite / assign families"
