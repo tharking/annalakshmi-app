@@ -169,13 +169,13 @@ from apps.shifts.feed_views import (
 )
 from apps.shifts.host_views import (
     ActivityLogView,
+    HandedOverView,
+    HostPlanView,
+    MessageTeamView,
     OrganizerAddShelterView,
     OrganizerCancelSignupView,
     OrganizerEditSignupView,
     RemoveTeamMemberView,
-    HandedOverView,
-    HostPlanView,
-    MessageTeamView,
     TeamInvitesView,
     ThankYouFlagPicView,
     ThankYouPreviewView,

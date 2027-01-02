@@ -215,13 +215,12 @@ Monorepo:
   Activity log is Ring 2 team + organizers: host plan, invite
   counts, presets, handed over. No handles/addresses/phones/
   minor names/declines in summaries.
-- **Wrap up (Kamal, Jan 1 2027):** host thank-you preview +
-  flag-a-pic (organizer still selects/edits/posts; flag does
-  not deselect). Host change requests for date/meals/cancel/
-  remove-contributor/shelters: host requests, organizer
-  decides; remove-contributor is never direct. Approved
-  date/meals/remove apply; cancel/shelters approved returns a
-  next step for existing organizer controls.
+- **Wrap up / organizer edits (Kamal, Jan 1 2027, Simplify):**
+  host thank-you preview + flag-a-pic (organizer posts). No
+  change requests: host messages organizers outside the app,
+  organizer edits date/meals/shelters/cancel/people directly
+  in the Signup rows (soft-cancel keeps history). Host removes
+  contributor/delivery directly with notify; organizer anyone.
 - **Simplify Signup (Kamal, Jan 1 2027 v2-v4):** one standard
   detail page, 7 rows (people/shelters/menu+supplies/cooking/
   delivery/pics/wrap-up); only host + shelter are required, an
