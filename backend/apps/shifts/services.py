@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 # Invite engine constants (fixed by spec, not organizer knobs).
 AUTO_PENDING_TARGET = 3
 AUTO_CANCEL_GRACE_DAYS = 7
-AUTO_COMPLETE_AFTER_DAYS = 8
+AUTO_COMPLETE_AFTER_DAYS = 1  # auto-close the day after service
 INVITE_EXPIRY_DAYS = 3
 INVITE_REMINDER_DAYS = (1, 2)
 # Anti-nagging guards for auto invites (Kamal, Dec 29 2026).
@@ -5365,9 +5365,9 @@ def mark_ready_without_pics(shift, actor, reason, family_name=""):
 # --- Complete Signup (Kamal, Dec 30 2026) -----------------------
 # One action: host OKs delivery + pics + volunteers in one sheet;
 # everything else defaults. Completion -> Ready for post; the
-# organizer thank-you post is the last action. After 8 days the
-# app auto-completes a signed-up Signup itself (no pics needed,
-# text thank-you from family names + shelter), visibly labelled
+# organizer thank-you post is the last action. The day after
+# service the app auto-closes a host-served Signup itself
+# (pics never block), visibly labelled
 # as an app action. Money is never auto-completed.
 
 def history_next_action(shift, *, is_host=False, is_organizer=False,
@@ -5703,10 +5703,11 @@ def signup_row_status(shift, *, viewer_family=None,
 @transaction.atomic
 def complete_signup(shift, actor=None, source="host",
                     absent_member_ids=(), today=None):
-    """Complete a Signup to Ready for post with defaults.
-
-    source: "host" / "organizer" (pics required, actor is the
-    human) or "app" (day-8 auto-complete, no pics required).
+    """Close a Signup with defaults. Pics never block (Kamal,
+    Jan 1 2027): consented pics -> Ready for post (organizer
+    thank-you queue); no pics -> Completed, no queue, no chase.
+    source: "host" / "organizer" / "app" (auto-close the day
+    after service when a host served; no host tap required).
     absent_member_ids: team members the host unchecked in the
     volunteers review; their hours are removed, family credit
     and roles stay. Idempotent: already Ready/Completed returns
@@ -5731,15 +5732,12 @@ def complete_signup(shift, actor=None, source="host",
         raise ValueError(
             "No host family is on this Signup, so there is "
             "nobody to complete it for.")
-    if _placeholder_family(primary):
+    has_pics = primary.photos.filter(
+        consent_confirmed=True).exists()
+    if has_pics and _placeholder_family(primary):
         raise ValueError(
             "Add the host family's real name first, so the "
             "thank-you post does not say 'My family'.")
-    if source != "app" and not primary.photos.filter(
-            consent_confirmed=True).exists():
-        raise ValueError(
-            "Add pics first: at least one picture with "
-            "confirmed consent is needed to complete.")
     grouped = grouped_shifts(primary)
     now = timezone.now()
     if primary.menu_mode == Shift.MenuMode.UNSET:
@@ -5758,7 +5756,9 @@ def complete_signup(shift, actor=None, source="host",
     primary.host_submitted_at = primary.host_submitted_at or now
     if actor is not None:
         primary.host_submitted_by = actor
-    primary.status = Shift.Status.READY_FOR_POST
+    final_status = (Shift.Status.READY_FOR_POST if has_pics
+                    else Shift.Status.COMPLETED)
+    primary.status = final_status
     primary.completion_source = source
     primary.completion_at = now
     primary.save(update_fields=[
@@ -5768,7 +5768,7 @@ def complete_signup(shift, actor=None, source="host",
         "completion_at", "updated_at"])
     Shift.objects.filter(pk__in=[g.pk for g in grouped]).exclude(
         pk=primary.pk).update(
-        status=Shift.Status.READY_FOR_POST,
+        status=final_status,
         completion_source=source, completion_at=now,
         updated_at=now)
     SupplyClaim.objects.filter(
@@ -5825,16 +5825,17 @@ def complete_signup(shift, actor=None, source="host",
     if source == "app":
         body = (
             f"{places} on {primary.date:%b %d} was "
-            "auto-completed by the app (8 days passed) and is "
-            "ready for the thank-you post"
-            + (" — no pics, text thank-you from family names "
-               "and shelter." if not primary.photos.filter(
-                   consent_confirmed=True).exists() else "."))
+            "auto-closed by the app after the service day"
+            + (" and is ready for the thank-you post."
+               if has_pics else
+               ". No pics, so no thank-you post is queued."))
     else:
         body = (
             f"{cook.name} completed the Signup for {places} on "
-            f"{primary.date:%b %d}. It is ready for the "
-            "thank-you post.")
+            f"{primary.date:%b %d}."
+            + (" It is ready for the thank-you post."
+               if has_pics else
+               " No pics, so no thank-you post is queued."))
     notify_organizers(
         primary.shelter.program, body, actor=actor,
         shelters=[g.shelter for g in grouped],
@@ -5843,16 +5844,19 @@ def complete_signup(shift, actor=None, source="host",
     from . import feed
     from .models import FeedEvent
 
-    feed.emit_thank_you(primary, FeedEvent.Kind.THANK_YOU_READY,
-                        actor=actor)
+    if has_pics:
+        feed.emit_thank_you(primary, FeedEvent.Kind.THANK_YOU_READY,
+                            actor=actor)
     return primary
 
 
 def auto_complete_past_signups(today=None, dry_run=False):
-    """Day-8 backstop: past Signups with a host that nobody
-    completed auto-complete to Ready for post, labelled as app
-    actions. Already Ready/Completed/cancelled and no-host
-    Signups (auto-cancel's job) are untouched."""
+    """Auto-close: the day after service, a Signup with a host
+    closes itself (pics -> thank-you queue, no pics ->
+    Completed). No host tap required; a still-open substitute
+    search closes with it (host of record served). Already
+    Ready/Completed/cancelled and no-host Signups
+    (auto-cancel's job) are untouched. Idempotent."""
     today = today or timezone.localdate()
     cutoff = today - timedelta(days=AUTO_COMPLETE_AFTER_DAYS)
     candidates = (Shift.objects.filter(
@@ -5889,11 +5893,11 @@ def undo_auto_completion(shift, actor=None):
     reversed, audit note kept. Only before the thank-you post."""
     primary = Shift.objects.select_for_update().get(
         pk=primary_of(shift).pk)
-    if primary.completion_source != "app" or \
-            primary.status != Shift.Status.READY_FOR_POST:
+    if primary.completion_source != "app" or primary.status not in (
+            Shift.Status.READY_FOR_POST, Shift.Status.COMPLETED):
         raise ValueError(
-            "Only an auto-completed Signup that is still ready "
-            "for post can be undone.")
+            "Only an auto-closed Signup can be undone, and only "
+            "before the thank-you post.")
     grouped = grouped_shifts(primary)
     ServiceRecord.objects.filter(shift__in=grouped).delete()
     ShiftOffer.objects.filter(

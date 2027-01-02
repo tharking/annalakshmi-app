@@ -109,7 +109,7 @@ class CompleteSignupTests(AnnalakshmiAPITestCase):
         self.assertEqual(ServiceRecord.objects.filter(
             shift=shift, family=self.host).count(), 1)
 
-    def test_host_complete_blocked_without_consented_pics(self):
+    def test_host_complete_without_consented_pics_not_blocked(self):
         shift = self.past()
         Photo.objects.create(
             shift=shift, image_url="https://example.com/p.jpg",
@@ -118,10 +118,10 @@ class CompleteSignupTests(AnnalakshmiAPITestCase):
         resp = self.client.post(
             f"/api/v1/shifts/{shift.id}/complete/", {},
             format="json")
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("Add pics first", resp.data["detail"])
+        # Pics never block: closes Completed, no thank-you queue.
+        self.assertEqual(resp.status_code, 200, resp.data)
         shift.refresh_from_db()
-        self.assertNotEqual(shift.status, Shift.Status.READY_FOR_POST)
+        self.assertEqual(shift.status, Shift.Status.COMPLETED)
 
     def test_contributor_cannot_complete(self):
         shift = self.past()
@@ -137,7 +137,7 @@ class CompleteSignupTests(AnnalakshmiAPITestCase):
             format="json")
         self.assertEqual(resp.status_code, 403)
 
-    def test_day8_auto_complete_no_pics_text_thank_you(self):
+    def test_auto_close_no_pics_completed_no_queue(self):
         shift = self.past(days=8)
         dry = auto_complete_past_signups(
             today=self.today, dry_run=True)
@@ -147,7 +147,7 @@ class CompleteSignupTests(AnnalakshmiAPITestCase):
         result = auto_complete_past_signups(today=self.today)
         self.assertEqual(result["completed"], [str(shift.id)])
         shift.refresh_from_db()
-        self.assertEqual(shift.status, Shift.Status.READY_FOR_POST)
+        self.assertEqual(shift.status, Shift.Status.COMPLETED)
         self.assertEqual(shift.completion_source, "app")
         self.assertIn("Auto-completed by app",
                       shift.completion_label)
@@ -161,7 +161,7 @@ class CompleteSignupTests(AnnalakshmiAPITestCase):
             today=self.today)["completed"], [])
         self.auth(self.organizer)
         resp = self.client.get(f"/api/v1/shifts/{shift.id}/")
-        self.assertTrue(resp.data["thank_you_no_pics"])
+        self.assertFalse(resp.data["thank_you_no_pics"])
         self.assertIn("Auto-completed by app",
                       resp.data["completion_label"])
 

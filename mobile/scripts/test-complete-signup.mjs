@@ -7,7 +7,7 @@ for (const label of ['1 · Food delivery completed',
   '2 · Pics reviewed', '3 · Volunteers reviewed',
   'Complete Signup', 'Tap to confirm consent', 'Delete pic',
   'Undo delete', 'Add pics', 'Take photo',
-  'Auto-completed by the app because 8 days passed',
+  'Auto-closed by the app after the service day',
   'No pics — text thank-you', 'Money is never completed']) {
   assert.ok(sheet.includes(label), `sheet ${label}`);
 }
