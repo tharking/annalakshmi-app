@@ -374,3 +374,5 @@ cd mobile && npm run typecheck
   mobile). WhatsApp templates cannot carry a per-Signup URL
   today (static URL button only); the mirrored inbox/push row
   carries the exact link — see docs/whatsapp-templates.md.
+
+- **Host priority (Kamal, Jan 2, 2027):** an open Signup with no host, or a live substitute search, shows only one join CTA: Join as Host for this Signup. No contributor/delivery join CTAs (card, invite link, apply, accept) until a host is set; the host then opens other roles. Auto-invite is host first; delivery auto-invites only after a host is mapped/set, and none while a substitute search is live.

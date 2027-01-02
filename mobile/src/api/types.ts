@@ -832,6 +832,8 @@ export interface Shift {
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
   menu_text?: string;
   row_status?: Partial<Record<SignupRowArea, SignupRowStatus>>;
+  contributors_open?: boolean; contributor_cap?: number | null;
+  delivery_help_needed?: boolean; delivery_open?: boolean;
   menu_mode?: MenuMode;
   supply_list?: string[];
   supplies_checklist?: SupplyLine[];

@@ -154,6 +154,8 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "cancellation_label", "thank_you_no_pics",
                   "next_action", "replacement", "action_items",
                   "pending_invite_count", "host_plan",
+                  "contributors_open", "contributor_cap",
+                  "delivery_help_needed", "delivery_open",
                   "is_test_family", "host_is_test_family",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",

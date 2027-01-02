@@ -1032,8 +1032,8 @@ export function ShiftManageScreen(
   };
 
   const openIntent = inviteData?.open_role_intent
-    ?? (hostOpen && deliveryOpen ? 'any'
-      : deliveryOpen ? 'delivery' : hostOpen ? 'host' : null);
+    ?? (hostOpen ? 'host'
+      : deliveryOpen ? 'delivery' : null);
   const showNextAuto = openIntent === 'any'
     ? role === 'cook' || role === 'any' || role === 'delivery'
     : openIntent === 'host' ? role === 'cook' || role === 'any'

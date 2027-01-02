@@ -1670,33 +1670,44 @@ def slot_family(shift, slot):
     return None
 
 
-def open_role_intent(shift):
-    """(intent, invite role) for the job(s) still open.
-
-    Both open = Any (cook_delivery invite, family picks on
-    accept); host filled = Delivery-intent; delivery filled =
-    Host-intent; both filled = (None, None). Contributor-only
-    Signups count as both open."""
+def host_needed(shift):
+    """Host priority (Kamal, Jan 2 2027): no host, or a live
+    substitute search, means the only join is Join as Host.
+    Contributor/delivery joins and delivery auto-invites wait
+    until a host is set; the host then opens other roles."""
     primary = primary_of(shift)
-    host_open = slot_family(primary, "cook") is None
-    delivery_open = slot_family(primary, "delivery") is None
-    if host_open and delivery_open:
-        return "any", ShiftOffer.Role.COOK_DELIVERY
-    if delivery_open:
-        return "delivery", ShiftOffer.Role.DELIVERY
-    if host_open:
+    if slot_family(primary, "cook") is None:
+        return True
+    return ReplacementRequest.objects.filter(
+        shift__in=grouped_shifts(primary),
+        status__in=[ReplacementRequest.Status.OPEN,
+                    ReplacementRequest.Status.CLAIMED]).exists()
+
+
+def open_role_intent(shift):
+    """(intent, invite role), host first (Kamal, Jan 2 2027):
+    host open = Host-intent even when delivery is also open;
+    delivery invites only after a host is mapped/set."""
+    primary = primary_of(shift)
+    if slot_family(primary, "cook") is None:
         return "host", ShiftOffer.Role.COOK
+    if slot_family(primary, "delivery") is None:
+        return "delivery", ShiftOffer.Role.DELIVERY
     return None, None
 
 
 def auto_invite_intent(shift):
-    """open_role_intent for auto invites. An ASSIGNED Signup with
-    neither job filled is inconsistent data, not an Any invite."""
+    """Auto invites follow host priority: host invites first,
+    delivery invites only after host set, and no auto invites
+    while a substitute search is live (that flow asks its own
+    families)."""
     primary = primary_of(shift)
-    intent, role = open_role_intent(primary)
-    if primary.status == Shift.Status.ASSIGNED and intent == "any":
+    if ReplacementRequest.objects.filter(
+            shift__in=grouped_shifts(primary),
+            status__in=[ReplacementRequest.Status.OPEN,
+                        ReplacementRequest.Status.CLAIMED]).exists():
         return None, None
-    return intent, role
+    return open_role_intent(primary)
 
 
 def has_recorded_service(shift):
@@ -1901,6 +1912,9 @@ def slot_open(shift, role):
     needs help wanted + delivery open. Host+delivery by one family
     stays allowed when delivery is closed to others (host delivers)."""
     primary = primary_of(shift)
+    if role in (ShiftOffer.Role.CONTRIBUTOR,
+                ShiftOffer.Role.DELIVERY) and host_needed(primary):
+        return False
     if role == ShiftOffer.Role.CONTRIBUTOR:
         if not primary.contributors_open:
             return False
@@ -1918,6 +1932,10 @@ def slot_open(shift, role):
 def role_closed_reason(shift, role):
     """Plain reason a role is closed by the host plan, or ''."""
     primary = primary_of(shift)
+    if role in (ShiftOffer.Role.CONTRIBUTOR,
+                ShiftOffer.Role.DELIVERY) and host_needed(primary):
+        return ("This Signup needs a host first. Join as host, "
+                "or wait until a host is set and opens other roles.")
     if role == ShiftOffer.Role.CONTRIBUTOR:
         if not primary.contributors_open:
             return "The host has closed contributor joins for this Signup."
