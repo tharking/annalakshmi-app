@@ -87,21 +87,21 @@ class HandedOverView(APIView):
 
 
 class MessageTeamView(APIView):
-    """POST shifts/{id}/message-team/ {preset} — host/organizer
-    preset update to the team, rate-limited."""
+    """POST shifts/{id}/message-team/ {text} — any team member
+    or organizer, free text to Messages list + push."""
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request, shift_id):
         shift = shift_or_404(request, shift_id)
-        if not host_workspace.can_edit_plan(request.user, shift):
+        if not host_workspace.can_message_team(request.user, shift):
             return Response(
-                {"detail": "Only the host family or an organizer "
+                {"detail": "Only this Signup team and organizers "
                            "can message the team."}, status=403)
         try:
             sent = host_workspace.message_team(
                 shift, request.user,
-                (request.data or {}).get("preset") or "")
+                (request.data or {}).get("text") or "")
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         payload = host_workspace.activity_payload(

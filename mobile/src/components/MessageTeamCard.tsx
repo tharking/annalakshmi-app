@@ -2,24 +2,24 @@ import React, { useEffect, useState } from 'react';
 import { Text } from 'react-native';
 import { api } from '../api/client';
 import type { Shift } from '../api/types';
-import { Button, Card, Chip, Notice } from './ui';
+import { Button, Card, Notice, TextField } from './ui';
 import { typography } from '../theme';
 
 type Activity = {
   activity: { id: string; kind: string; summary: string;
     actor_family?: string | null; created_at: string }[];
-  message_presets: { key: string; label: string; text: string }[];
   messages_remaining_today: number;
   can_message_team: boolean;
 };
 
-/** Message team + activity (Kamal, Jan 1 2027): preset updates
- * only, inbox and push, rate-limited. Activity log is team and
- * organizers only. */
+/** Message your team (Simplify 5, Kamal Jan 1 2027): free text
+ * from any team member or organizer, shown in each team
+ * family's Messages list with push. Ring 2 only, never Feed
+ * or WhatsApp. */
 export function MessageTeamCard({ s }: { s: Shift }) {
   const id = s.primary_shift_id ?? s.id;
   const [data, setData] = useState<Activity | undefined>();
-  const [preset, setPreset] = useState('menu_ready');
+  const [text, setText] = useState('');
   const [notice, setNotice] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const load = () => {
@@ -29,11 +29,14 @@ export function MessageTeamCard({ s }: { s: Shift }) {
   useEffect(load, [String(id)]);
   if (!data) return null;
   const send = async () => {
+    if (!text.trim()) return;
     setBusy(true); setNotice(undefined);
     try {
-      const r = await api.messageTeam(id, preset);
+      const r = await api.messageTeam(id, text.trim());
       setData(r);
-      setNotice('Message sent to your team.');
+      setText('');
+      setNotice('Message sent to your team. It shows in their '
+        + 'Messages list.');
     } catch (e) {
       setNotice(e instanceof Error ? e.message
         : 'Message could not be sent.');
@@ -41,36 +44,23 @@ export function MessageTeamCard({ s }: { s: Shift }) {
   };
   return (
     <Card>
-      <Text style={typography.heading}>Message team</Text>
+      <Text style={typography.heading}>Message your team</Text>
       {data.can_message_team ? (
         <>
+          <TextField label="Message" multiline value={text}
+            onChangeText={setText}
+            placeholder="Running 15 min late, pickup at 11:30" />
           <Text style={typography.small}>
-            Preset updates to your team, in the app and by push.
+            Goes to your Signup team in the app and by push.
             {' '}{data.messages_remaining_today} left today.
           </Text>
-          {data.message_presets.map((p) => (
-            <Chip key={p.key} selected={preset === p.key}
-              label={p.text} onPress={() => setPreset(p.key)} />
-          ))}
           {notice ? <Notice message={notice} /> : null}
           <Button title="Send to team" loading={busy}
             onPress={() => void send()} />
         </>
       ) : (
         <Text style={typography.small}>
-          The host can send preset updates to the team here.
-        </Text>
-      )}
-      <Text style={typography.heading}>Activity</Text>
-      {data.activity.length ? data.activity.map((a) => (
-        <Text key={a.id} style={typography.small}>
-          {a.summary}
-          {a.actor_family ? ` (${a.actor_family})` : ''}
-        </Text>
-      )) : (
-        <Text style={typography.small}>
-          No activity yet. Host plan changes, invites and team
-          messages will show here for the team.
+          Team members can message each other here.
         </Text>
       )}
     </Card>
