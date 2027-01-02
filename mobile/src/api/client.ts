@@ -735,17 +735,15 @@ export const api = {
   shiftActivity: (id: Id) => request<{
     activity: { id: string; kind: string; summary: string;
       actor_family?: string | null; created_at: string }[];
-    message_presets: { key: string; label: string; text: string }[];
     messages_remaining_today: number; can_message_team: boolean;
   }>(`shifts/${id}/activity/`),
-  messageTeam: (id: Id, preset: string) => request<{
+  messageTeam: (id: Id, text: string) => request<{
     activity: { id: string; kind: string; summary: string;
       actor_family?: string | null; created_at: string }[];
-    message_presets: { key: string; label: string; text: string }[];
     messages_remaining_today: number; can_message_team: boolean;
     sent_count: number;
   }>(`shifts/${id}/message-team/`,
-    { method: 'POST', body: { preset } }),
+    { method: 'POST', body: { text } }),
   thankYouPreview: (id: Id) => request<{
     caption: string; can_flag_pic: boolean; note: string;
     photos: { id: string; url?: string | null;

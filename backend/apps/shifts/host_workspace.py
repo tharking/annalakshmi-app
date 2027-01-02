@@ -329,18 +329,18 @@ def invite_team_families(shift, actor, family_ids, role):
     return created, skipped + invite_skipped
 
 
-MESSAGE_TEAM_PRESETS = {
-    "menu_ready": "Menu is ready. Open the app to see the menu "
-                  "and supplies list.",
-    "pickup_changed": "Pickup plan changed. Open the app for "
-                      "the current pickup time and place.",
-    "supplies_needed": "Some supplies still need claiming. "
-                       "Open the app to claim what you can bring.",
-    "running_late": "Running a little late. Thank you for "
-                    "your patience.",
-    "thank_you": "Thank you, team, for serving together.",
-}
-MESSAGE_TEAM_DAILY_LIMIT = 3
+MESSAGE_TEAM_DAILY_LIMIT = 10
+MESSAGE_TEAM_MAX_CHARS = 500
+
+
+def can_message_team(user, shift):
+    """Any team member (host/contributor/delivery) or organizer
+    (Simplify 5, Kamal Jan 1 2027). Browsing volunteers cannot.
+    Ring 2 only: never Feed, share, or WhatsApp free text."""
+    primary = services.primary_of(shift)
+    return bool(services.is_team_member(user, primary)
+                or is_coordinator(
+                    user, program=primary.shelter.program))
 
 
 def log_activity(shift, actor, kind, summary):
@@ -357,13 +357,16 @@ def log_activity(shift, actor, kind, summary):
 
 
 def activity_payload(user, shift):
-    """Team + organizers only. Caller checks permission."""
+    """Team + organizers only. Caller checks permission.
+    Message summaries are content-free; the text itself lives
+    only in team inbox rows."""
     primary = services.primary_of(shift)
     rows = primary.activities.select_related(
         "actor_family").order_by("-created_at", "-id")[:50]
+    fam = get_user_family(user)
     today_count = primary.activities.filter(
-        kind="message_team",
-        created_at__date=timezone.localdate()).count()
+        kind="message_team", actor_family=fam,
+        created_at__date=timezone.localdate()).count() if fam else 0
     return {
         "shift_id": str(primary.id),
         "activity": [{
@@ -373,43 +376,51 @@ def activity_payload(user, shift):
                              if r.actor_family else None),
             "created_at": r.created_at.isoformat(),
         } for r in rows],
-        "message_presets": [
-            {"key": k, "label": k.replace("_", " ").capitalize(),
-             "text": v}
-            for k, v in MESSAGE_TEAM_PRESETS.items()],
         "messages_sent_today": today_count,
         "messages_remaining_today": max(
             0, MESSAGE_TEAM_DAILY_LIMIT - today_count),
-        "can_message_team": can_edit_plan(user, primary),
+        "can_message_team": can_message_team(user, primary),
     }
 
 
-def message_team(shift, actor, preset):
-    """Preset update to the team: inbox + push (WhatsApp only
-    via the approved Utility signup_update template when
-    configured, never Marketing). Rate-limited per Signup.
-    Returns sent count. Raises ValueError."""
-    if preset not in MESSAGE_TEAM_PRESETS:
+def message_team(shift, actor, text):
+    """Free-text team message: inbox + push to every team
+    family, sender shown as family name. No WhatsApp free text
+    (approved Utility templates cannot carry it). 500 chars,
+    10/day per family per Signup. Returns sent count."""
+    text = " ".join(str(text or "").split())
+    if not text:
+        raise ValueError("Write a message first.")
+    if len(text) > MESSAGE_TEAM_MAX_CHARS:
         raise ValueError(
-            "preset must be one of "
-            f"{sorted(MESSAGE_TEAM_PRESETS)}.")
+            f"Keep it under {MESSAGE_TEAM_MAX_CHARS} characters.")
     primary = services.primary_of(shift)
+    fam = get_user_family(actor)
     sent_today = primary.activities.filter(
-        kind="message_team",
-        created_at__date=timezone.localdate()).count()
+        kind="message_team", actor_family=fam,
+        created_at__date=timezone.localdate()).count() if fam else 0
     if sent_today >= MESSAGE_TEAM_DAILY_LIMIT:
         raise ValueError(
             f"Message team is limited to "
-            f"{MESSAGE_TEAM_DAILY_LIMIT} a day for this Signup. "
-            "Try again tomorrow.")
-    text = MESSAGE_TEAM_PRESETS[preset]
+            f"{MESSAGE_TEAM_DAILY_LIMIT} a day per family for "
+            "this Signup. Try again tomorrow.")
+    sender = fam.name if fam else "Organizer"
     sent = services.notify_team_families(
         primary,
-        f"Team update for {primary.shelter.name} on "
-        f"{primary.date:%b %d}: {text}",
+        f"{sender}: {text} "
+        f"({primary.shelter.name}, {primary.date:%b %d})",
         actor=actor, reference_type="shift_message_team")
+    # Organizers who are not on the team also see it in Messages.
+    if not is_coordinator(actor, program=primary.shelter.program):
+        services.notify_organizers(
+            primary.shelter.program,
+            f"{sender}: {text} "
+            f"({primary.shelter.name}, {primary.date:%b %d})",
+            actor=actor, shelters=[primary.shelter],
+            reference_type="shift_message_team",
+            reference_id=primary.id)
     log_activity(primary, actor, "message_team",
-                 f"Message to team: {text}")
+                 f"{sender} sent a team message.")
     return sent
 
 

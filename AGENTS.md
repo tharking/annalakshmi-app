@@ -209,12 +209,10 @@ Monorepo:
   other pending invitees are notified they may choose a
   remaining open role or decline, not auto-added as
   contributors. Assign/unassign others stays organizer-only.
-- **Message team + activity (Kamal, Jan 1 2027):** host/
-  organizer preset messages only (no free text), inbox + push,
-  WhatsApp only via approved Utility template, 3/day/Signup.
-  Activity log is Ring 2 team + organizers: host plan, invite
-  counts, presets, handed over. No handles/addresses/phones/
-  minor names/declines in summaries.
+- **Message your team (Kamal, Jan 1 2027, Simplify):** free
+  text from any team member or organizer, Messages list + push,
+  500 chars, 10/day/family/Signup, Ring 2 only, never Feed or
+  WhatsApp free text. Activity summaries content-free.
 - **Wrap up / organizer edits (Kamal, Jan 1 2027, Simplify):**
   host thank-you preview + flag-a-pic (organizer posts). No
   change requests: host messages organizers outside the app,

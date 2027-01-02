@@ -214,37 +214,42 @@ class TeamInviteTests(HostPlanTests):
 
 
 class MessageTeamTests(HostPlanTests):
-    def test_preset_rate_limit_and_activity_ring(self):
+    def test_free_text_team_message_and_ring(self):
+        from apps.communications.models import AppNotification
+
         assign_family(self.shift, self.other, "contributor",
                       notify=False, group_nearby=False)
         resp = self.client.post(
             f"/api/v1/shifts/{self.shift.id}/message-team/",
-            {"preset": "menu_ready"}, format="json")
+            {"text": "Running 15 min late, pickup at 11:30"},
+            format="json")
         self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(resp.data["messages_remaining_today"], 2)
-        self.assertTrue(any(
-            a["kind"] == "message_team"
+        self.assertEqual(resp.data["messages_remaining_today"], 9)
+        self.assertNotIn("message_presets", resp.data)
+        # Text lands in team inbox; activity summary is
+        # content-free.
+        bodies = " ".join(AppNotification.objects.filter(
+            family=self.other).values_list("body", flat=True))
+        self.assertIn("Running 15 min late", bodies)
+        self.assertTrue(all(
+            "Running 15" not in a["summary"]
             for a in resp.data["activity"]))
-        resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/message-team/",
-            {"preset": "free text please"}, format="json")
-        self.assertEqual(resp.status_code, 400)
-        for preset in ("running_late", "thank_you"):
-            self.client.post(
-                f"/api/v1/shifts/{self.shift.id}/message-team/",
-                {"preset": preset}, format="json")
-        resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/message-team/",
-            {"preset": "thank_you"}, format="json")
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("limited", resp.data["detail"])
-        # Team member can read activity, browsing cannot.
+        # Contributor can send too; browsing cannot.
         token, _ = Token.objects.get_or_create(user=self.other_user)
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/message-team/",
+            {"text": "I will bring extra trays"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
         resp = self.client.get(
             f"/api/v1/shifts/{self.shift.id}/activity/")
-        self.assertEqual(resp.status_code, 200)
-        self.assertFalse(resp.data["can_message_team"])
+        self.assertTrue(resp.data["can_message_team"])
+        # Empty / overlong refused.
+        for bad in ("", "x" * 501):
+            resp = self.client.post(
+                f"/api/v1/shifts/{self.shift.id}/message-team/",
+                {"text": bad}, format="json")
+            self.assertEqual(resp.status_code, 400)
         third_user = User.objects.create_user(
             phone="+14255550921", name="Msg Third")
         third, _ = make_family(
@@ -253,6 +258,10 @@ class MessageTeamTests(HostPlanTests):
         join_program(third, self.program)
         token, _ = Token.objects.get_or_create(user=third_user)
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/message-team/",
+            {"text": "Hello team"}, format="json")
+        self.assertEqual(resp.status_code, 403)
         resp = self.client.get(
             f"/api/v1/shifts/{self.shift.id}/activity/")
         self.assertEqual(resp.status_code, 403)
