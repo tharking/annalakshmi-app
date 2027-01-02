@@ -54,8 +54,9 @@ import {
   ShelterDetailScreen, ShelterSectionScreen,
 } from '../screens/FamilyShelterDetailScreens';
 import {
-  SignupContributionsScreen, SignupDeliveryScreen,
-  SignupDetailScreen, SignupPeopleScreen,
+  SignupContributionsScreen, SignupCookingScreen,
+  SignupDeliveryScreen, SignupDetailScreen, SignupPeopleScreen,
+  SignupSheltersScreen,
 } from '../screens/SignupDetailScreens';
 import { CompleteSignupScreen } from '../screens/CompleteSignupScreen';
 import { ManualSignupScreen } from '../screens/ManualSignupScreen';
@@ -572,6 +573,8 @@ export function RootNavigator() {
           <MainStack.Screen name="CompleteSignup" component={CompleteSignupScreen} options={{ title: 'Complete Signup' }} />
           <MainStack.Screen name="ManualSignup" component={ManualSignupScreen} options={{ title: 'Record a Signup' }} />
           <MainStack.Screen name="SignupDelivery" component={SignupDeliveryScreen} options={{ title: 'Delivery' }} />
+          <MainStack.Screen name="SignupShelters" component={SignupSheltersScreen} options={{ title: 'Shelters' }} />
+          <MainStack.Screen name="SignupCooking" component={SignupCookingScreen} options={{ title: 'Cooking' }} />
           <MainStack.Screen name="SignupContributions" component={SignupContributionsScreen} options={{ title: 'Contributions' }} />
           <MainStack.Screen name="FamilyDetail" component={FamilyDetailScreen} options={{ title: 'Family' }} />
           <MainStack.Screen name="FamilySection" component={FamilySectionScreen} options={{ title: 'Family' }} />

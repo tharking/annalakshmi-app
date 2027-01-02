@@ -18,6 +18,6 @@ const coord = read('src/screens/CoordinatorScreens.tsx');
 assert.ok(coord.includes('Undo auto-completion'), 'undo in queue');
 assert.ok(coord.includes('No pics — text thank-you'), 'queue no pics');
 const main = read('src/screens/MainScreens.tsx');
-assert.ok(main.includes('Handled outside the app'), 'past menu closed');
+assert.ok(main.includes('Host arranging outside the app'), 'blank menu = outside app');
 assert.ok(!main.includes('Confirm, ready for post'), 'old confirm gone');
 console.log('complete-signup ok');

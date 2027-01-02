@@ -671,7 +671,7 @@ numbers/families can read but every write is `403`
 
 | Call | Who | Notes |
 | --- | --- | --- |
-| `GET /programs/<slug>/feed/?cursor=&page_size=` | program role | `{results, next_cursor}`; keyset cursor on `last_activity_at`/`id`, `page_size` default 20, max 50. First fetch lazily backfills recent safe activity (capped, idempotent) when the program has no cards yet |
+| `GET /programs/<slug>/feed/?cursor=&page_size=&shift=` | program role | `{results, next_cursor}`; keyset cursor on `last_activity_at`/`id`, `page_size` default 20, max 50. `shift=<id>` scopes to one Signup (linked id resolves to primary; unknown/other-program = empty). First fetch lazily backfills recent safe activity (capped, idempotent) when the program has no cards yet |
 | `GET /programs/<slug>/feed/<id>/` | program role | One card |
 | `DELETE /programs/<slug>/feed/<id>/` | organizer, Signup host, or person/family in activity; not blocked | `204`, soft delete for everyone; idempotent |
 | `PUT` / `DELETE /programs/<slug>/feed/<id>/heart/` | program role, not blocked | Idempotent; returns the updated card |

@@ -262,6 +262,28 @@ class FeedHeartsCommentsTests(FeedBase):
             self.client.delete(f"{self.feed_url}{event.id}/")
             .status_code, 403)
 
+    def test_feed_shift_filter_scopes_to_one_signup(self):
+        self.make_event("This Signup served")
+        other = Shift.objects.create(
+            shelter=self.shelter,
+            date=timezone.localdate() + timedelta(days=14))
+        feed.emit_event(
+            self.program, FeedEvent.Kind.HOST_JOINED,
+            "Another Signup served", "Detail", shift=other,
+            actor_family=self.other_family,
+            actor_user=self.other_user)
+        auth(self.client, self.user)
+        resp = self.client.get(
+            f"{self.feed_url}?shift={self.shift.id}")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(
+            [r["headline"] for r in resp.data["results"]],
+            ["This Signup served"])
+        resp = self.client.get(f"{self.feed_url}?shift=00000000-0000-0000-0000-000000000099")
+        self.assertEqual(resp.data["results"], [])
+        resp = self.client.get(f"{self.feed_url}?shift=abc")
+        self.assertEqual(resp.data["results"], [])
+
     def test_feed_keyset_pagination_and_bad_cursor(self):
         moment = timezone.now()
         for i in range(5):

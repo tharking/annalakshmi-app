@@ -13,9 +13,9 @@ import type {
 } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, EmptyState, ErrorState, Eyebrow,
-  FilterRow, ListRow, Loading, Notice, RecipeDetails, RoleTiles, Screen,
+  FilterRow, ListRow, Loading, Notice, RoleTiles, Screen,
   type ScreenHandle,
-  ResultCount, ScreenHeader, ShelterPicker, SuppliesChecklist, TextField, TextLink,
+  ResultCount, ScreenHeader, ShelterPicker, TextField, TextLink,
   ToggleRow,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
@@ -1767,354 +1767,171 @@ export function MenuSuppliesScreen(
   { route }: { route: { params?: { shiftId?: string | number;
     section?: 'menu' | 'supplies' | 'contributions' } } },
 ) {
+  // Simplify (Kamal, Jan 1 2027 v4): menu is one text box the
+  // host types; supplies are the real list, editable anytime
+  // except a cancelled Signup. No catalog picker, categories,
+  // serves-per-batch, or recipe view in the Signup flow.
   const shiftId = route.params?.shiftId;
-  const section = route.params?.section;
-  const menus = useAsync(() => api.menus(shiftId), [shiftId]);
   const shift = useAsync(
     () => (shiftId ? api.shift(shiftId) : Promise.resolve(undefined)),
     [shiftId]);
-  const [selected, setSelected] = useState<string[] | undefined>();
-  const [custom, setCustom] = useState('');
-  const [showAdd, setShowAdd] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newCategory, setNewCategory] = useState('main');
-  const [newDescription, setNewDescription] = useState('');
-  const [newServes, setNewServes] = useState('');
-  const [customServes, setCustomServes] = useState('');
-  const [menuQuery, setMenuQuery] = useState('');
-  const [menuCategory, setMenuCategory] = useState('all');
-  const [newPrepTime, setNewPrepTime] = useState('');
-  const [newIngredients, setNewIngredients] = useState('');
-  const [newSupplies, setNewSupplies] = useState('');
-  const [newPrepSteps, setNewPrepSteps] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [claimQty, setClaimQty] = useState<Record<string, string>>({});
-  const [supplyText, setSupplyText] = useState<string | undefined>();
   const { isOrganizer } = useAuth();
   const myFamily = useAsync(
     () => api.myFamily().catch(() => undefined), []);
-  const menuClosed = Boolean(shift.data && (
-    String(shift.data.date) < localTodayISO()
-    || ['ready_for_post', 'completed', 'cancelled'].includes(
-      shift.data.lifecycle_stage ?? '')));
-  const canEditMenu = !menuClosed && Boolean(isOrganizer
-    || (myFamily.data?.id
-    && shift.data?.cook_family?.id
-    && String(myFamily.data.id) === String(shift.data.cook_family.id)));
+  const [menuText, setMenuText] = useState<string | undefined>();
+  const [supplyText, setSupplyText] = useState<string | undefined>();
+  const [claimQty, setClaimQty] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const current = selected ?? (shift.data?.menu_items ?? []).map(String);
-  const toggle = (id: string) => setSelected(
-    current.includes(id) ? current.filter((x) => x !== id) : [...current, id]);
-  const addItem = async () => {
-    if (newName.trim().length < 2) {
-      setError('Give the new menu item a name first.'); return;
-    }
-    if (!(Number(newServes) > 0)) {
-      setError('How many meals does it serve each time you make it? This is required.');
-      return;
-    }
-    setAdding(true); setError(undefined); setNotice(undefined);
-    try {
-      const item = await api.createMenuItem({
-        name: newName.trim(), category: newCategory,
-        description: newDescription.trim() || undefined, shift_id: shiftId,
-        serves: Number(newServes),
-        prep_time_minutes: Number(newPrepTime) || undefined,
-        ingredients: newIngredients.trim() || undefined,
-        supplies: newSupplies.trim() || undefined,
-        prep_steps: newPrepSteps.trim() || undefined,
-      });
-      setSelected([...new Set([...current, String(item.id)])]);
-      setNewName(''); setNewDescription(''); setNewIngredients('');
-      setNewSupplies(''); setNewPrepSteps(''); setNewPrepTime('');
-      setShowAdd(false);
-      setNotice(`Added “${item.name}” to the menu list and selected it for this Signup. Tap Save to confirm.`);
-      await menus.reload();
-    } catch (e) {
-      const body = (e as { body?: { item?: { id: string | number; name?: string } } })?.body;
-      if (body?.item?.id) {
-        setSelected([...new Set([...current, String(body.item.id)])]);
-        setShowAdd(false);
-        setNotice(e instanceof Error ? e.message : 'That item already exists and is selected.');
-        await menus.reload();
-      } else {
-        setError(e instanceof Error ? e.message : 'Could not add the menu item.');
-      }
-    } finally { setAdding(false); }
-  };
-  const save = async () => {
-    if (!shiftId) { setError('Open this from your Signup to choose its menu.'); return; }
-    if (!current.length && !custom.trim()) {
-      setError('Pick at least one menu item, or write your own menu.'); return;
-    }
-    if (custom.trim() && !(Number(customServes) > 0)) {
-      setError('How many meals does your menu serve each time? This is required.');
-      return;
-    }
+  const s = shift.data;
+  const cancelled = s?.lifecycle_stage === 'cancelled';
+  const canEdit = Boolean(shiftId && !cancelled && (isOrganizer
+    || (myFamily.data?.id && s?.cook_family?.id
+      && String(myFamily.data.id) === String(s.cook_family.id))));
+  const save = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true); setError(undefined); setNotice(undefined);
-    try {
-      const saved = await api.setSignupMenu(shiftId, {
-        menu_item_ids: current, custom_menu: custom.trim() || undefined,
-        custom_serves: custom.trim() ? Number(customServes) : undefined,
-      });
-      setSelected((saved.menu_items ?? []).map(String));
-      setCustom('');
-      setNotice(`Menu saved: ${(saved.menu_names ?? []).join(', ')}. It now shows on your Signup.`);
-      await shift.reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save the menu.');
+    try { await fn(); setNotice(ok); await shift.reload(); }
+    catch (e) {
+      setError(e instanceof Error ? e.message : 'That did not save.');
     } finally { setBusy(false); }
   };
-  const menuCategories = ['all', ...new Set(
-    (menus.data ?? []).map((m) => m.category ?? 'main'))];
-  const visibleMenus = (menus.data ?? []).filter((m) =>
-    (menuCategory === 'all' || (m.category ?? 'main') === menuCategory)
-    && (!menuQuery.trim()
-      || (m.name ?? '').toLowerCase().includes(menuQuery.trim().toLowerCase())
-      || (m.description ?? '').toLowerCase()
-        .includes(menuQuery.trim().toLowerCase())));
-  const selectedCount = current.length + (custom.trim() ? 1 : 0);
   return (
-    <Screen footer={canEditMenu ? (
-      <Button title={`Save · ${selectedCount} selected`} loading={busy}
-        disabled={!selectedCount}
-        onPress={() => void save()} />
-    ) : undefined}>
+    <Screen onRefresh={() => void shift.reload()}
+      refreshing={shift.refreshing}>
       <Text style={typography.title}>Menu & supplies</Text>
-      {shift.data ? (
+      {s ? (
         <Text style={typography.body}>
-          {formatDate(shift.data.date)} · {shift.data.shelter?.name ?? 'Signup'}
-          {shift.data.meals_needed ? ` · ${shift.data.meals_needed} meals` : ''}
+          {formatDate(s.date)} · {s.shelter?.name ?? 'Signup'}
+          {s.meals_needed ? ` · ${s.meals_needed} meals` : ''}
         </Text>
       ) : null}
-      {shift.data?.menu_names?.length ? (
-        <Notice message={`Current menu: ${shift.data.menu_names.join(', ')}`} tone="success" />
-      ) : (
-        <Text style={typography.small}>
-          {menuClosed
-            ? 'Handled outside the app. This Signup has passed; '
-              + 'complete it from the Signup page instead of '
-              + 'choosing a menu.'
-            : 'No menu chosen yet. Pick items below, or write '
-              + 'your own (including a restaurant order), then save.'}
-        </Text>
-      )}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
-      {shift.data && shiftId ? (
+      {shift.loading && !s ? <Loading /> : null}
+      {s && shiftId ? (<>
         <Card>
-          <Text style={typography.heading}>Menu and supplies{section === 'supplies' ? ' · supplies below' : section === 'contributions' ? ' · contributions' : ''}</Text>
-          {section && section !== 'menu' ? (
-            <Notice message={section === 'supplies'
-              ? 'You opened supplies for this Signup. Claim lines under Claim supplies below.'
-              : 'You opened contributions for this Signup. Payment details are in this card when shared with the team.'} />
-          ) : null}
-          <Text style={typography.small}>
-            {shift.data.menu_mode === 'in_app'
-              ? 'Menu and supplies are set in the app. Contributors can claim supplies below.'
-              : shift.data.menu_mode === 'outside_app'
-                ? 'The host is handling menu and supplies outside the app.'
-                : 'The host has not decided yet. No menu is set automatically.'}
-          </Text>
-          {canEditMenu ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <Chip label="Set menu in the app"
-              selected={shift.data.menu_mode === 'in_app'}
-              onPress={() => void api.setSignupMenu(shiftId,
-                { menu_mode: 'in_app' })
-                .then(() => shift.reload())
-                .catch((e) => setError(e instanceof Error
-                  ? e.message : 'Only the host can decide this.'))} />
-            <Chip label="Handle outside the app"
-              selected={shift.data.menu_mode === 'outside_app'}
-              onPress={() => void api.setSignupMenu(shiftId,
-                { menu_mode: 'outside_app' })
-                .then(() => shift.reload())
-                .catch((e) => setError(e instanceof Error
-                  ? e.message : 'Only the host can decide this.'))} />
-          </View>
-          ) : null}
-          {shift.data.payment_handles ? (
+          <Text style={typography.heading}>Menu</Text>
+          {canEdit ? (<>
+            <TextField label="What is on the menu?" multiline
+              value={menuText ?? s.menu_text
+                ?? (s.menu_names ?? []).join(', ')}
+              onChangeText={setMenuText}
+              placeholder="Jeera rice, rajma masala, mixed vegetable sabzi" />
+            <Text style={typography.small}>
+              Leave blank if the host is arranging the menu
+              outside the app.
+            </Text>
+            <Button title="Save menu" loading={busy}
+              onPress={() => void save(
+                () => api.setSignupMenu(shiftId,
+                  { menu_text: (menuText ?? '').trim() }),
+                'Menu saved. It now shows on your Signup.')} />
+          </>) : (
             <Text style={typography.body}>
-              {`Pay ${shift.data.payment_handles.host_family} for supplies`
-                + (shift.data.payment_handles.display_name
-                  ? ` (${shift.data.payment_handles.display_name})` : '')
-                + [shift.data.payment_handles.zelle
-                    ? `\nZelle: ${shift.data.payment_handles.zelle}` : '',
-                   shift.data.payment_handles.venmo
-                    ? `\nVenmo: ${shift.data.payment_handles.venmo}` : '',
-                   shift.data.payment_handles.paypal
-                    ? `\nPayPal: ${shift.data.payment_handles.paypal}` : '',
+              {s.menu_text?.trim()
+                || (s.menu_names ?? []).join(', ')
+                || 'Host arranging outside the app'}
+            </Text>
+          )}
+          {s.payment_handles ? (
+            <Text style={typography.body}>
+              {`Pay ${s.payment_handles.host_family} for supplies`
+                + (s.payment_handles.display_name
+                  ? ` (${s.payment_handles.display_name})` : '')
+                + [s.payment_handles.zelle
+                    ? `\nZelle: ${s.payment_handles.zelle}` : '',
+                   s.payment_handles.venmo
+                    ? `\nVenmo: ${s.payment_handles.venmo}` : '',
+                   s.payment_handles.paypal
+                    ? `\nPayPal: ${s.payment_handles.paypal}` : '',
                   ].join('')}
             </Text>
-          ) : shift.data.contribute_cta ? (
+          ) : s.contribute_cta ? (
             <Text style={typography.small}>
-              {shift.data.contribute_cta.message}
+              {s.contribute_cta.message}
             </Text>
           ) : null}
         </Card>
-      ) : null}
-      {canEditMenu && shiftId ? (
-        <Card>
-          <Text style={typography.heading}>Supplies list</Text>
-          <Text style={typography.small}>One item per line. Contributors claim part or all.</Text>
-          <TextField label="Supplies needed" multiline
-            value={supplyText ?? (shift.data?.supply_list ?? []).join('\n')}
-            onChangeText={setSupplyText}
-            placeholder={'Rice 10 kg\nPaneer 5 kg\nFoil trays 10'} />
-          <Button title="Save supplies list" variant="secondary"
-            onPress={() => void api.setSupplyList(shiftId,
-              (supplyText ?? '').split('\n').map((x) => x.trim()).filter(Boolean))
-              .then(() => { setNotice('Supplies list saved. Contributors can claim items.'); return shift.reload(); })
-              .catch((e) => setError(e instanceof Error ? e.message : 'Could not save supplies.'))} />
-        </Card>
-      ) : null}
-      {shift.data?.supplies_checklist?.length && shiftId ? (
-        <Card>
-          <Text style={typography.heading}>Claim supplies</Text>
-          <Text style={typography.small}>
-            Claim part or all of a line. First come, first listed.
-          </Text>
-          {shift.data.supplies_checklist.map((line) => (
-            <View key={line.key} style={{ gap: 4 }}>
-              <Text style={typography.body}>{line.label}</Text>
-              {(line.claims ?? []).map((c) => (
-                <View key={c.id}
-                  style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  <Text style={typography.small}>
-                    {`${c.family_name}${c.quantity ? ` · ${c.quantity}` : ''}`
-                      + (c.status === 'brought' ? ' · brought' : '')}
-                  </Text>
-                  {String(c.family_id) === String(myFamily.data?.id) ? (<>
-                    {c.status === 'brought' ? (
-                      <TextLink title="Undo brought" onPress={() => void api
-                        .supplyClaimAction(shiftId, c.id, 'claimed')
-                        .then(() => shift.reload())} />
-                    ) : null}
-                    {c.status !== 'brought' ? (
-                      <TextLink title="Brought" onPress={() => void api
-                        .supplyClaimAction(shiftId, c.id, 'brought')
+        {canEdit ? (
+          <Card>
+            <Text style={typography.heading}>Supplies list</Text>
+            <Text style={typography.small}>
+              One item per line, with quantity. Add, edit or
+              remove lines anytime; contributors claim part or all.
+            </Text>
+            <TextField label="Supplies needed" multiline
+              value={supplyText ?? (s.supply_list ?? []).join('\n')}
+              onChangeText={setSupplyText}
+              placeholder={'Rice 10 kg\nPaneer 5 kg\nFoil trays 10'} />
+            <Button title="Save supplies list" variant="secondary"
+              loading={busy}
+              onPress={() => void save(
+                () => api.setSupplyList(shiftId,
+                  (supplyText ?? (s.supply_list ?? []).join('\n'))
+                    .split('\n').map((x) => x.trim()).filter(Boolean)),
+                'Supplies list saved. Contributors can claim items.')} />
+          </Card>
+        ) : null}
+        {s.supplies_checklist?.length ? (
+          <Card>
+            <Text style={typography.heading}>Claim supplies</Text>
+            <Text style={typography.small}>
+              Claim part or all of a line. First come, first listed.
+            </Text>
+            {s.supplies_checklist.map((line) => (
+              <View key={line.key} style={{ gap: 4 }}>
+                <Text style={typography.body}>{line.label}</Text>
+                {(line.claims ?? []).map((c) => (
+                  <View key={c.id}
+                    style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    <Text style={typography.small}>
+                      {`${c.family_name}${c.quantity ? ` · ${c.quantity}` : ''}`
+                        + (c.status === 'brought' ? ' · brought' : '')}
+                    </Text>
+                    {String(c.family_id) === String(myFamily.data?.id) ? (<>
+                      {c.status === 'brought' ? (
+                        <TextLink title="Undo brought" onPress={() => void api
+                          .supplyClaimAction(shiftId, c.id, 'claimed')
+                          .then(() => shift.reload())} />
+                      ) : (
+                        <TextLink title="Brought" onPress={() => void api
+                          .supplyClaimAction(shiftId, c.id, 'brought')
+                          .then(() => shift.reload())
+                          .catch((e) => setError(e instanceof Error
+                            ? e.message : 'Could not update claim.'))} />
+                      )}
+                      <TextLink title="Release" onPress={() => void api
+                        .supplyClaimAction(shiftId, c.id, 'release')
                         .then(() => shift.reload())
                         .catch((e) => setError(e instanceof Error
-                          ? e.message : 'Could not update claim.'))} />
-                    ) : null}
-                    <TextLink title="Release" onPress={() => void api
-                      .supplyClaimAction(shiftId, c.id, 'release')
-                      .then(() => shift.reload())
-                      .catch((e) => setError(e instanceof Error
-                        ? e.message : 'Could not release claim.'))} />
-                  </>) : null}
-                </View>
-              ))}
-              {shift.data?.is_team_member ? (
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <TextField label="Quantity you will bring"
-                      value={claimQty[line.key] ?? ''}
-                      placeholder="e.g. 2 kg, half, 10 trays"
-                      onChangeText={(v) => setClaimQty(
-                        (q) => ({ ...q, [line.key]: v }))} />
+                          ? e.message : 'Could not release claim.'))} />
+                    </>) : null}
                   </View>
-                  <Button title="Claim" variant="secondary"
-                    onPress={() => void api.claimSupply(
-                      shiftId, line.key, claimQty[line.key]?.trim() || 'All')
-                      .then(() => shift.reload())
-                      .catch((e) => setError(e instanceof Error
-                        ? e.message : 'Could not claim supplies.'))} />
-                </View>
-              ) : null}
-            </View>
-          ))}
-        </Card>
-      ) : null}
-      {shift.data?.supplies_checklist?.length && shiftId ? (
-        <SuppliesChecklist lines={shift.data.supplies_checklist}
-          onToggle={(key, checked) => {
-            void api.setSupplyCheck(shiftId, key, checked)
-              .then(() => shift.reload())
-              .catch((e) => setError(
-                e instanceof Error ? e.message : 'Could not save that tick.'));
-          }} />
-      ) : null}
-      {canEditMenu ? (<>
-      <TextField label="Search menu" value={menuQuery}
-        onChangeText={setMenuQuery} placeholder="e.g. rajma, salad, pizza" />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {menuCategories.map((c) => (
-          <Chip key={c} selected={menuCategory === c}
-            label={c === 'all' ? 'All' : c.replace(/^./, (x) => x.toUpperCase())}
-            onPress={() => setMenuCategory(c)} />
-        ))}
-      </View>
-      {menus.loading || shift.loading ? <Loading />
-        : menus.error ? <ErrorState message={menus.error} onRetry={menus.reload} />
-        : visibleMenus.length === 0
-          ? <EmptyState title="No menu items match"
-              message="Try another search, or write your own menu below, then Save." />
-          : visibleMenus.map((m) => (
-              <Card key={String(m.id)}>
-                <Text style={typography.heading}>{m.name ?? 'Menu'}</Text>
-                <RecipeDetails item={m} meals={shift.data?.meals_needed} />
-                <Chip selected={current.includes(String(m.id))}
-                  label={current.includes(String(m.id)) ? 'Selected — tap to remove' : 'Select for this Signup'}
-                  onPress={() => toggle(String(m.id))} />
-              </Card>))}
-      {showAdd ? (
-        <Card>
-          <Text style={typography.heading}>Add a menu item</Text>
-          <Text style={typography.small}>
-            Saved to the menu list for everyone to reuse.
-          </Text>
-          <TextField required label="Item name" value={newName} onChangeText={setNewName}
-            placeholder="e.g. Paneer Butter Masala" />
-          <Text style={typography.small}>Category</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {[['main', 'Main'], ['side', 'Side'], ['dessert', 'Dessert'],
-              ['drink', 'Drink'], ['restaurant', 'Restaurant'],
-              ['custom', 'Custom']].map(([value, label]) => (
-              <Chip key={value} label={label} selected={newCategory === value}
-                onPress={() => setNewCategory(value)} />))}
-          </View>
-          <TextField label="Description (optional)" value={newDescription}
-            onChangeText={setNewDescription}
-            placeholder="e.g. Mild, no onion/garlic" />
-          <TextField required label="Serves about how many meals each time?"
-            value={newServes}
-            onChangeText={setNewServes} keyboardType="numeric"
-            hint="Quantities below are for making it once; the app scales them to the Signup's meals." />
-          <TextField label="Prep time in minutes (optional)" value={newPrepTime}
-            onChangeText={setNewPrepTime} keyboardType="numeric" />
-          <TextField label="Ingredients (optional)" value={newIngredients}
-            onChangeText={setNewIngredients} multiline
-            placeholder={'One per line, e.g.\nPaneer 2 kg\nTomatoes 3 kg'} />
-          <TextField label="Supplies (optional)" value={newSupplies}
-            onChangeText={setNewSupplies} multiline
-            placeholder={'One per line, e.g.\n2 large foil trays'} />
-          <TextField label="Prep steps (optional)" value={newPrepSteps}
-            onChangeText={setNewPrepSteps} multiline
-            placeholder="How to cook it, step by step" />
-          <Button title="Add and select for this Signup" variant="secondary"
-            loading={adding} onPress={() => void addItem()} />
-          <Button title="Cancel" variant="ghost"
-            onPress={() => setShowAdd(false)} />
-        </Card>
-      ) : (
-        <Button title="Add a new menu item" variant="secondary"
-          onPress={() => setShowAdd(true)} />
-      )}
-      <TextField label="Or write your own menu / restaurant order"
-        value={custom} onChangeText={setCustom}
-        placeholder="e.g. Pizza and salad from a restaurant" />
-      {custom.trim() ? (
-        <TextField required label="Serves about how many meals each time?"
-          value={customServes} onChangeText={setCustomServes}
-          keyboardType="numeric" />
-      ) : null}
+                ))}
+                {s.is_team_member && !cancelled ? (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <TextField label="Quantity you will bring"
+                        value={claimQty[line.key] ?? ''}
+                        placeholder="e.g. 2 kg, half, 10 trays"
+                        onChangeText={(v) => setClaimQty(
+                          (q) => ({ ...q, [line.key]: v }))} />
+                    </View>
+                    <Button title="Claim" variant="secondary"
+                      onPress={() => void api.claimSupply(
+                        shiftId, line.key,
+                        claimQty[line.key]?.trim() || 'All')
+                        .then(() => shift.reload())
+                        .catch((e) => setError(e instanceof Error
+                          ? e.message : 'Could not claim supplies.'))} />
+                  </View>
+                ) : null}
+              </View>
+            ))}
+          </Card>
+        ) : null}
       </>) : null}
-      {/* Feedback at the button too: the top notice is off-screen
-          after scrolling the long menu library to Save. */}
       {notice ? <Notice message={notice} tone="success" /> : null}
       {error ? <Notice message={error} tone="error" /> : null}
     </Screen>

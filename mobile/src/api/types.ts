@@ -805,6 +805,10 @@ export interface ReplacementSummary {
   claimant_family_name?: string | null;
   asked_count: number; requested_at: string; is_mine: boolean;
 }
+export type RowStatusValue = 'ok' | 'attention' | 'blocking' | 'not_yet';
+export interface SignupRowStatus { status: RowStatusValue; summary: string }
+export type SignupRowArea = 'people' | 'shelters' | 'menu_supplies'
+  | 'cooking' | 'delivery' | 'pics' | 'wrap_up';
 export interface Shift {
   id: Id; shelter?: Shelter; shelter_name?: string; date?: string;
   start_time?: string; meals_needed?: number; status?: string; notes?: string;
@@ -826,6 +830,8 @@ export interface Shift {
   thank_you_caption_edited_by?: ThankYouEditedBy;
   thank_you_caption_edited_at?: string | null;
   menu_items?: Id[]; menu_items_detail?: Menu[]; menu_names?: string[];
+  menu_text?: string;
+  row_status?: Partial<Record<SignupRowArea, SignupRowStatus>>;
   menu_mode?: MenuMode;
   supply_list?: string[];
   supplies_checklist?: SupplyLine[];

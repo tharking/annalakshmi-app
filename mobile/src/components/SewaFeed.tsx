@@ -11,7 +11,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
 import type { FeedComment, FeedEvent, FeedPerson } from '../api/types';
 import type { MainStackParamList } from '../navigation/types';
-import { colors, fonts, radius } from '../theme';
+import { colors, fonts, radius, typography } from '../theme';
 import { formatDate } from '../utils/format';
 import {
   feedPersonName, mergeFeedPage, relativeTime, toggleHeart,
@@ -423,8 +423,11 @@ export interface SewaFeedHandle {
  * is the same path for anyone who does not scroll-trigger it.
  * refreshKey bumps on pull-to-refresh and resets to page one. */
 export const SewaFeed = forwardRef<SewaFeedHandle, {
-  slug: string; refreshKey: number;
-}>(function SewaFeed({ slug, refreshKey }, ref) {
+  slug: string; refreshKey?: number;
+  /** Signup Feed: only this Signup's events (Kamal, Jan 1 2027). */
+  shiftId?: string | number; heading?: string; emptyText?: string;
+}>(function SewaFeed({ slug, refreshKey = 0, shiftId, heading,
+  emptyText }, ref) {
   const layout = useFeedLayout();
   const [events, setEvents] = useState<FeedEvent[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -450,7 +453,7 @@ export const SewaFeed = forwardRef<SewaFeedHandle, {
     }
     setError(undefined); setMoreError(undefined);
     try {
-      const page = await api.feed(slug);
+      const page = await api.feed(slug, null, shiftId ? 3 : 10, shiftId);
       if (seq.current !== mySeq) return;
       setEvents((prev) => {
         if (mode === 'reset') return mergeFeedPage([], page.results);
@@ -479,7 +482,7 @@ export const SewaFeed = forwardRef<SewaFeedHandle, {
         setLoading(false); setLoadingMore(false);
       }
     }
-  }, [slug]);
+  }, [slug, shiftId]);
 
   const loadMore = useCallback(async (manual = false) => {
     // Auto (scroll) loads never retry a failed page in a loop;
@@ -491,7 +494,7 @@ export const SewaFeed = forwardRef<SewaFeedHandle, {
     busy.current = true;
     setLoadingMore(true); setMoreError(undefined);
     try {
-      const page = await api.feed(slug, pageCursor);
+      const page = await api.feed(slug, pageCursor, 10, shiftId);
       if (seq.current !== mySeq) return;
       setEvents((prev) => mergeFeedPage(prev, page.results));
       setCursor(page.next_cursor);
@@ -504,7 +507,7 @@ export const SewaFeed = forwardRef<SewaFeedHandle, {
         busy.current = false; setLoadingMore(false);
       }
     }
-  }, [slug]);
+  }, [slug, shiftId]);
 
   useImperativeHandle(ref, () => ({
     loadMore: () => { void loadMore(false); },
@@ -536,15 +539,18 @@ export const SewaFeed = forwardRef<SewaFeedHandle, {
       <Text accessibilityRole="header" style={{
         fontFamily: fonts.bold, color: colors.text,
         fontSize: layout.title, marginTop: layout.gap / 2,
-      }}>Sewa Feed</Text>
+      }}>{heading ?? 'Sewa Feed'}</Text>
       {loading ? <Loading />
         : error ? (
           <ErrorState message={error}
             onRetry={() => void loadFirst('reset')} />
         )
         : events.length === 0 ? (
+          emptyText ? (
+            <Text style={typography.small}>{emptyText}</Text>
+          ) : (
           <EmptyState title="No Sewa Feed posts yet"
-            message="When your Sewa family serves, hosts, delivers or shares pics, it will show up here." />
+            message="When your Sewa family serves, hosts, delivers or shares pics, it will show up here." />)
         ) : (<>
           {events.map((event) => (
             <FeedCard key={String(event.id)} slug={slug} event={event}

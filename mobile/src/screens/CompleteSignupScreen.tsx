@@ -20,6 +20,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { formatDate } from '../utils/format';
 import { isPlaceholderFamilyName } from '../utils/displayName';
 import { openSignup } from '../utils/openSignup';
+import { WrapUpCard } from '../components/WrapUpCard';
 
 const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong.';
@@ -330,6 +331,7 @@ export function CompleteSignupScreen({ navigation, route }: Props) {
           once. Money is never completed by the app.
         </Text>
       </>)}
+      <WrapUpCard s={shift} onChanged={() => void load()} />
       <Modal visible={preview !== null} transparent
         onRequestClose={() => setPreview(null)}>
         <Pressable style={{ flex: 1, backgroundColor: '#000000CC',
