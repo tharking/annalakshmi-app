@@ -117,7 +117,7 @@ def update_host_plan(shift, actor, data):
             updates["pickup_time"] = TimeField(
                 allow_null=True).run_validation(raw)
         except Exception:
-            raise ValueError("pickup_time must be HH:MM.")
+            raise ValueError("pickup_time must be HH:MM.") from None
     for field in ("delivery_help_needed", "delivery_open",
                   "contributors_open"):
         if field in data:
