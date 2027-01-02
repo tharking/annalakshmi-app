@@ -29,6 +29,12 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
             shelter=self.shelter, date=self.today + timedelta(days=14),
             meals_needed=30)
         token, _ = Token.objects.get_or_create(user=self.user)
+        self.host_user = User.objects.create_user(
+            phone="+14255550709", name="Workflow Host")
+        self.host, _ = make_family(
+            "Workflow Host Family", phone=self.host_user.phone,
+            user=self.host_user)
+        join_program(self.host, self.program)
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
 
     def test_expired_invite_cannot_accept(self):
@@ -47,6 +53,8 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
         alt = Shift.objects.create(
             shelter=self.shelter, date=self.today + timedelta(days=21),
             meals_needed=30)
+        services.assign_family(alt, self.host, "cook",
+                               notify=False, group_nearby=False)
         other = Shelter.objects.create(
             name="Other Shelter", program=self.program, meals_needed=30)
         same_day = Shift.objects.create(
@@ -63,6 +71,8 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
         self.assertEqual(accepted.role, "delivery")
 
     def test_contributor_unassign_one_family(self):
+        services.assign_family(self.shift, self.host, "cook",
+                               notify=False, group_nearby=False)
         services.confirm_self_signup(self.shift, self.family, "contributor")
         affected = services.unassign_slot(
             self.shift, "contributor", family_id=self.family.id,
@@ -76,9 +86,11 @@ class InviteWorkflowTests(AnnalakshmiAPITestCase):
     def test_alternates_show_next_three(self):
         offer = services.create_invite(self.shift, self.family, role="delivery")
         for weeks in (3, 4, 5, 6):
-            Shift.objects.create(
+            alt = Shift.objects.create(
                 shelter=self.shelter,
                 date=self.today + timedelta(days=7 * weeks), meals_needed=30)
+            services.assign_family(alt, self.host, "cook",
+                                   notify=False, group_nearby=False)
         first = self.client.get(f"/api/v1/offers/{offer.id}/alternates/")
         self.assertEqual(len(first.data["alternates"]), 3)
         self.assertTrue(first.data["has_more"])

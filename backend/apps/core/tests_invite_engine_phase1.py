@@ -26,8 +26,9 @@ class InviteEnginePhase1Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         join_program(family, self.program)
         return user, family
 
-    def test_contributor_first_join_clubs_and_host_can_still_join(self):
+    def test_host_first_join_clubs_and_contributor_can_still_join(self):
         base = self.shifts["Base Shelter"]
+        confirm_self_signup(base, self.host, "cook")
         confirm_self_signup(base, self.other, "contributor")
         near = Shift.objects.get(pk=self.shifts["Near Shelter"].pk)
         self.assertEqual(near.primary_shift_id, base.id)
@@ -36,13 +37,12 @@ class InviteEnginePhase1Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
             shift=base, family=self.other, status="accepted")
         self.assertEqual(offer.source, "manual")
         self.assertEqual(offer.accepted_role, "contributor")
-        # Host slot still open after contributor clubs shelters.
-        confirm_self_signup(base, self.host, "cook")
         self.assertEqual(slot_family(base, "cook"), self.host)
         self.assertEqual(contributor_count(base), 1)
 
     def test_contributor_unlimited(self):
         base = self.shifts["Base Shelter"]
+        confirm_self_signup(base, self.host, "cook")
         for i in range(8):
             _u, fam = self.make(f"Helper {chr(65+i)} Family",
                                 f"+142555504{i:02d}")
@@ -74,9 +74,10 @@ class InviteEnginePhase1Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
         self.assertEqual(invite.terminal_reason, "skipped")
         self.assertTrue(has_terminal_invite(self.other, base))
         self.assertIsNone(create_invite(base, self.other))
-        # Manual self-signup remains the family's own choice.
-        confirm_self_signup(base, self.other, "contributor")
-        self.assertEqual(contributor_count(base), 1)
+        # Manual self-signup remains the family's own choice
+        # (host first: no contributor join before a host).
+        confirm_self_signup(base, self.other, "cook_delivery")
+        self.assertEqual(slot_family(base, "cook"), self.other)
 
     def test_invite_accept_role_picker_first_host_wins(self):
         base = self.shifts["Base Shelter"]
@@ -106,6 +107,7 @@ class InviteEnginePhase1Tests(ShelterGroupingBase, AnnalakshmiAPITestCase):
 
     def test_apply_contributor_api(self):
         base = self.shifts["Base Shelter"]
+        confirm_self_signup(base, self.host, "cook")
         self.auth(self.other_user)
         resp = self.client.post(
             f"/api/v1/shifts/{base.id}/apply/",

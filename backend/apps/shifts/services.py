@@ -1702,6 +1702,10 @@ def auto_invite_intent(shift):
     while a substitute search is live (that flow asks its own
     families)."""
     primary = primary_of(shift)
+    if (primary.status == Shift.Status.ASSIGNED
+            and slot_family(primary, "cook") is None):
+        # Assigned with no host is inconsistent data, not an invite.
+        return None, None
     if ReplacementRequest.objects.filter(
             shift__in=grouped_shifts(primary),
             status__in=[ReplacementRequest.Status.OPEN,
