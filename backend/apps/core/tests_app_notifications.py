@@ -107,6 +107,30 @@ class AppNotificationTests(AnnalakshmiAPITestCase):
         self.assertEqual(
             _deep_link("signup_pics_needed", "shift",
                        str(self.shift.id))["params"]["section"], "photos")
+        # Action-named links land detail + that section; plain
+        # action words normalize (host/invite/pics/thankyou/
+        # complete/shelter), new sections pass through.
+        for section, want in [("host", "people"),
+                              ("invite", "invites"),
+                              ("pics", "photos"),
+                              ("thankyou", "post"),
+                              ("complete", "wrapup"),
+                              ("shelter", "shelters"),
+                              ("cooking", "cooking"),
+                              ("bogus", "overview")]:
+            self.assertEqual(
+                _deep_link("signup_update", "shift",
+                           str(self.shift.id),
+                           section=section)["params"]["section"],
+                want, section)
+        self.assertEqual(
+            _deep_link("signup_update", "shift_unlinked",
+                       str(self.shift.id))["params"]["section"],
+            "shelters")
+        self.assertEqual(
+            _deep_link("replacement", "shift",
+                       str(self.shift.id))["params"]["section"],
+            "substitute")
         # Unknown/deleted reference keeps the list fallback.
         self.assertEqual(
             _deep_link("offer", "shift_offer",

@@ -30,6 +30,7 @@ import { formatDate, formatTime, localTodayISO } from '../utils/format';
 import { storage } from '../utils/storage';
 import { isPlaceholderFamilyName } from '../utils/displayName';
 import { picsSharedLine } from '../utils/picsLabel';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 const useNav = () => useNavigation<Nav>();
@@ -292,8 +293,8 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               : 'Add pics and review delivery and volunteers in one place to complete this Signup.'}
           </Text>
           <Button title="Complete Signup"
-            onPress={() => navigation.navigate('CompleteSignup',
-              { shiftId: w.shift_id })} />
+            onPress={() => openSignup(
+              navigation, w.shift_id, 'wrapup')} />
         </Card>
         );
       })}
@@ -305,8 +306,8 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
           {vol.pending_offers.map((o) => (
             <Button key={o.shift_id} variant="secondary"
               title={`Reply: ${formatDate(o.date)} · ${o.shelter.name} · ${o.total_meals ?? o.meals_needed} meals${o.expires_at ? ` · by ${formatDate(o.expires_at.slice(0, 10))}` : ''}`}
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: o.shift_id, section: 'invites' })} />
+              onPress={() => openSignup(
+                navigation, o.shift_id, 'invites')} />
           ))}
         </Card>
       ) : null}
@@ -326,8 +327,7 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             </View>
             <Pressable accessibilityRole="button"
               accessibilityLabel="View Signup details"
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: next.shift_id })}
+              onPress={() => openSignup(navigation, next.shift_id)}
               style={({ pressed }) => [styles.rowBetween,
                 pressed && styles.pressed]}>
               <Text style={{ fontFamily: fonts.bold,
@@ -381,16 +381,16 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
             <View style={[styles.heroActions, { gap: layout.gap }]}>
               <HeroAction layout={layout} title="View Signup details"
                 variant="light"
-                onPress={() => navigation.navigate('SignupDetail',
-                  { shiftId: next.shift_id })} />
+                onPress={() => openSignup(
+                  navigation, next.shift_id)} />
               <HeroAction layout={layout} title="Menu"
                 variant="outline"
-                onPress={() => navigation.navigate('SignupDetail',
-                  { shiftId: next.shift_id, section: 'menu' })} />
+                onPress={() => openSignup(
+                  navigation, next.shift_id, 'menu')} />
               <HeroAction layout={layout} title="Invite others"
                 variant="outline"
-                onPress={() => navigation.navigate('SignupDetail',
-                  { shiftId: next.shift_id, section: 'invites' })} />
+                onPress={() => openSignup(
+                  navigation, next.shift_id, 'invites')} />
             </View>
           </HeroCard>
           {/* Home cleanup (Kamal, Dec 25/28): no Coming up section,
@@ -446,8 +446,8 @@ function VolunteerSection({ vol, reload, joinedShelterNames,
               return (
                 <Pressable key={x.shift_id} accessibilityRole="button"
                   accessibilityLabel={`${formatDate(x.date)}, ${x.shelter.name}. ${need}. Sign up`}
-                  onPress={() => navigation.navigate('SignupDetail',
-                    { shiftId: x.shift_id, section: 'invites' })}
+                  onPress={() => openSignup(
+                    navigation, x.shift_id, 'invites')}
                   style={styles.accentRow}>
                   <View style={styles.accentRowTop}>
                     <View style={styles.flex}>

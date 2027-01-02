@@ -69,8 +69,8 @@ for (const needle of [
   'onChange(original)', 'event.can_delete', 'event.can_comment',
   'event.can_heart', 'comment.can_delete', 'PlainAvatar',
   "title={moreError ? 'Try loading more again' : 'Load more'}",
-  'all caught up', 'View Signup', 'shiftId: signup.shift_id',
-  "'SignupDetail'",
+  'all caught up', 'View Signup', 'signup.shift_id',
+  'openSignup',
 ]) assert.ok(feed.includes(needle), `SewaFeed missing ${needle}`);
 assert.ok(!feed.includes('ProfileCharacterAvatar'));
 assert.ok(!feed.includes('FamilyAvatar'));
@@ -118,7 +118,7 @@ for (const needle of [
   'api.shelters(slug, true)', 'api.homeSummary(slug)',
   'Needs attention', 'On track', 'Closed',
   'Address missing — Add address',
-  "'SignupDetail'", "section: 'invites'", "'RecognitionQueue'",
+  'openSignup', "'invites'", "'RecognitionQueue'",
   'Add a shelter', 'isSupervisor', "'ShelterDetail'",
   'No organizer yet — Add organizer',
 ]) assert.ok(issues.includes(needle), `issues missing ${needle}`);

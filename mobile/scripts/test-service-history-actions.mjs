@@ -40,7 +40,7 @@ assert.deepEqual(historyChips({
 
 const card = read('src/components/HistorySignupCard.tsx');
 for (const label of ['View Signup details ›', 'Complete Signup',
-  'Review thank-you post', "'CompleteSignup'", "section: 'post'"]) {
+  'Review thank-you post', "'wrapup'", "'post'"]) {
   assert.ok(card.includes(label), `card ${label}`);
 }
 for (const screen of ['src/screens/FamilyShelterDetailScreens.tsx',

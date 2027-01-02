@@ -165,8 +165,9 @@ assert.ok(detail.includes("navigation.navigate('ThankYouPostEditor'"),
   'Signup detail post opens the editor');
 const nav = read('src/navigation/index.tsx');
 assert.ok(nav.includes('name="ThankYouPostEditor"'), 'editor route');
-assert.ok(nav.includes("ThankYouPostEditor: 'thank-you-post/:shiftId'"),
-  'editor deep link');
+assert.ok(!nav.includes("ThankYouPostEditor: 'thank-you-post"),
+  'no editor-alone deep link; thank-you-post resolves to '
+  + 'detail + section=post (signupDetailLink)');
 const upload = read('src/screens/VolunteerScreens.tsx');
 assert.ok(upload.includes('Back to thank-you post'),
   'Add pics returns to the editor');

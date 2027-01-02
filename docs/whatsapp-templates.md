@@ -148,3 +148,38 @@ Used after delivery completes and for the organizer pics nudge.
   friends" to these templates; that pushes them to Marketing.
 - Sunday-slot/replacement messages go only to registered, opted-in
   volunteers; that existing relationship is the utility basis.
+
+## Link targets: detail first, action on top (Kamal, Jan 1 2027)
+
+Every in-app and push/inbox link naming a Signup lands on the
+Signup detail page; a link naming an action (host/menu/shelter/
+delivery/pics/thank-you/complete/invite) lands on the detail
+with that action page open on top, so Back/Complete returns to
+the detail, never to a listing. Inbox/push carry this as
+`deep_link {route: signup_detail, params: {shift_id, section}}`
+(backend `app_notifications.signup_deep_link`, section derived
+from the notice kind/reference; plain action words normalize
+via the same alias table on backend and mobile). Web/native
+URLs use `/signup-detail/<id>?section=<section>` (or
+`/<section>` suffix); the legacy `/thank-you-post/<id>` action
+link resolves to detail + `section=post`. Generic invite links
+(`/invite/<token>`) stay the join landing; after joining, "View
+this Signup" opens the detail, and alternate dates open detail
++ `section=invites`.
+
+WhatsApp templates cannot carry that per-Signup target today:
+approved bodies are Meta-locked, body variables strip URLs
+(`template_param_text`), quick-reply buttons echo only the
+`annalakshmi:v1:<kind>:<action>:<reference_id>` payload back to
+the webhook (no app navigation), and the one URL button
+(`signup_invite` "Open Annalakshmi") is a static URL baked into
+the template with no variable suffix. So a WhatsApp tap opens
+the app (or answers in WhatsApp) and the mirrored inbox/push
+row for the same notice carries the exact detail+section link.
+To make a WhatsApp button land directly on detail+section, a
+new template version must be submitted with a dynamic URL
+button whose variable suffix is
+`signup-detail/<shift_id>?section=<section>`; the landing
+already resolves that section param (aliases included), and
+the provider would send the suffix as the button's `url`
+parameter. Do not put the URL in a body variable instead.

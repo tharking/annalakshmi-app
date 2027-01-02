@@ -222,6 +222,22 @@ Monorepo:
   decides; remove-contributor is never direct. Approved
   date/meals/remove apply; cancel/shelters approved returns a
   next step for existing organizer controls.
+- **One Signup destination (Kamal, Jan 1 2027):** every Signup
+  listing (Home, Feed, Signups, available/open, service history,
+  shelter history/Signups, notifications) opens the Signup
+  detail via `openSignup(navigation, shiftId, section?)`; an
+  action tap inside a listing (host/menu/shelter/delivery/pics/
+  thank-you/complete/invite) opens detail + that section so the
+  action page sits on top and Back/Complete returns to the
+  detail, never the listing. No screen outside the detail/action
+  screens navigates directly to SignupDetail/MenuSupplies/
+  PhotoUpload/CompleteSignup/ThankYouPostEditor/ShiftManage
+  (CI guard `mobile/scripts/test-signup-navigation.mjs`).
+  In-app/push/inbox links naming a Signup land on detail; naming
+  an action they carry its section (aliases normalize backend +
+  mobile). WhatsApp templates cannot carry a per-Signup URL
+  today (static URL button only); the mirrored inbox/push row
+  carries the exact link — see docs/whatsapp-templates.md.
 - **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
   unset/in_app/outside_app; no auto-default menu until in_app.
   Team families claim supplies first-come with partial

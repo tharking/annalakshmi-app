@@ -6,6 +6,7 @@ import type { MainStackParamList } from '../navigation/types';
 import { typography } from '../theme';
 import { historyChips, type HistoryChipInput } from '../utils/historyGroups';
 import { Button, Card, Chip } from './ui';
+import { openSignup } from '../utils/openSignup';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -33,7 +34,7 @@ export function HistorySignupCard({
       : 'no pics yet')
     : null;
   const openDetails = shiftId
-    ? () => navigation.navigate('SignupDetail', { shiftId })
+    ? () => openSignup(navigation, shiftId)
     : undefined;
   return (
     <Card>
@@ -57,18 +58,15 @@ export function HistorySignupCard({
       {children}
       {shiftId && row.nextAction === 'complete_signup' ? (
         <Button title="Complete Signup"
-          onPress={() => navigation.navigate('CompleteSignup',
-            { shiftId })} />
+          onPress={() => openSignup(navigation, shiftId, 'wrapup')} />
       ) : null}
       {shiftId && row.nextAction === 'review_thank_you' ? (
         <Button title="Review thank-you post"
-          onPress={() => navigation.navigate('SignupDetail',
-            { shiftId, section: 'post' })} />
+          onPress={() => openSignup(navigation, shiftId, 'post')} />
       ) : null}
       {shiftId ? (
         <Button title="View Signup details ›" variant="secondary"
-          onPress={() => navigation.navigate('SignupDetail',
-            { shiftId })} />
+          onPress={() => openSignup(navigation, shiftId)} />
       ) : null}
     </Card>
   );

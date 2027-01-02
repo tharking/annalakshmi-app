@@ -172,8 +172,7 @@ onPress: manage('edit'),
           + 'still need a family in the next 8 weeks'
           + (nextSlot ? ` · next ${formatDate(nextSlot.date)}` : ''),
         onPress: nextSlot
-          ? () => navigation.navigate('SignupDetail',
-            { shiftId: nextSlot.shift_id, section: 'invites' })
+          ? () => openSignup(navigation, nextSlot.shift_id, 'invites')
           : () => navigation.navigate('Tabs', {
             screen: 'Shifts',
             params: {

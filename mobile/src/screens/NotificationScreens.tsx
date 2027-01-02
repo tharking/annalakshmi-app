@@ -17,6 +17,7 @@ import type {
   MainStackParamList, VolunteerFilter,
 } from '../navigation/types';
 import { asSignupSection } from '../utils/signupDetailLink';
+import { openSignup } from '../utils/openSignup';
 import {
   asFamilySection, asShelterSection,
 } from '../utils/detailLink';
@@ -50,11 +51,10 @@ export function openDeepLinkTarget(
   const params = deepLink?.params ?? {};
   const shiftId = params.shift_id ?? params.shiftId;
   if ((route === 'signup_detail' || route === 'signups') && shiftId) {
-    navigation.navigate('SignupDetail', {
-      shiftId: String(shiftId),
-      section: asSignupSection(
-        typeof params.section === 'string' ? params.section : undefined),
-    });
+    // Inbox/push link naming a Signup -> detail; naming an
+    // action (section) -> detail with that action page on top.
+    openSignup(navigation, String(shiftId), asSignupSection(
+      typeof params.section === 'string' ? params.section : undefined));
   } else if (route === 'signups') {
     navigation.navigate('Tabs', {
       screen: 'Shifts',

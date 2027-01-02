@@ -34,12 +34,12 @@ assert.equal(merged.served[0].shiftId, 's1');
 
 // Every surface that names a Signup opens it exact.
 for (const [file, needles] of Object.entries({
-  'src/components/SewaFeed.tsx': ["'SignupDetail'", 'signup.shift_id'],
+  'src/components/SewaFeed.tsx': ['openSignup', 'signup.shift_id'],
   'src/screens/NotificationScreens.tsx': ["route === 'signup_detail'"],
-  'src/screens/HomeScreens.tsx': ["'SignupDetail'", "'CompleteSignup'"],
+  'src/screens/HomeScreens.tsx': ['openSignup', "'wrapup'"],
   'src/screens/VolunteerScreens.tsx': ['HistorySignupCard', 'row.shiftId'],
   'src/screens/RoleScreens.tsx': ['HistorySignupCard', 'group.shiftId'],
-  'src/components/HistorySignupCard.tsx': ["'SignupDetail'", 'View Signup details'],
+  'src/components/HistorySignupCard.tsx': ['openSignup', 'View Signup details'],
   'src/screens/ShelterIssuesScreen.tsx': ['firstMenu.shift_id'],
   'src/screens/InviteLinkScreens.tsx': ['View this Signup', 'alt.shift_id'],
   'src/screens/CoordinatorScreens.tsx': [

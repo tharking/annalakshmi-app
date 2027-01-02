@@ -35,6 +35,7 @@ import {
   cardMenuLine, confirmDialogDetailLines,
 } from '../utils/menuDisplay';
 import { picsSharedLine, waitingStageLabel } from '../utils/picsLabel';
+import { openSignup } from '../utils/openSignup';
 import {
   firstMatchingMonth, matchingMonthTarget, skipsMonth,
   stepCalendarMonth,
@@ -337,12 +338,10 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       onPress={() => void confirmServe(chosenSignupRole, 'accept')} />;
   } else if (hostSubmit) {
     primary = <Button loading={busy} title="Complete Signup"
-      onPress={() => navigation.navigate('CompleteSignup',
-        { shiftId: s.id })} />;
+      onPress={() => openSignup(navigation, s.id, 'wrapup')} />;
   } else if (readyManage) {
     primary = <Button title="Review thank-you post" loading={busy}
-      onPress={() => navigation.navigate('SignupDetail',
-        { shiftId: s.id, section: 'post' })} />;
+      onPress={() => openSignup(navigation, s.id, 'post')} />;
   } else if (replacementClaimed && replacement) {
     primary = <Button title="Confirm substitute" loading={busy}
       onPress={() => void confirmThen('Confirm this substitute?',
@@ -378,16 +377,14 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     && !s.past_unfilled.recorded_service) {
     primary = <Button loading={busy}
       title="Record service / assign"
-      onPress={() => navigation.navigate('SignupDetail',
-        { shiftId: s.id })} />;
+      onPress={() => openSignup(navigation, s.id)} />;
   } else if (canManage && !isPast && stage !== 'completed'
     && stage !== 'cancelled'
     && (!s.cook_family || !s.delivery_family)) {
     // Organizer primary is organizing; own signup/join live in Details.
     primary = <Button loading={busy}
       title="Assign family"
-      onPress={() => navigation.navigate('SignupDetail',
-        { shiftId: s.id, section: 'invites' })} />;
+      onPress={() => openSignup(navigation, s.id, 'invites')} />;
   } else if (canSignUp && chosenSignupRole) {
     primary = <Button loading={busy}
       title={chosenSignupRole === 'contributor'
@@ -395,8 +392,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       onPress={() => void confirmServe(chosenSignupRole, 'signup')} />;
   } else if (stage === 'confirmed' && !isPast && (isHost || canManage)) {
     primary = <Button title="Invite others" loading={busy}
-      onPress={() => navigation.navigate('SignupDetail',
-        { shiftId: s.id, section: 'invites' })} />;  } else {
+      onPress={() => openSignup(navigation, s.id, 'invites')} />;  } else {
     primary = null;
   }
 
@@ -437,8 +433,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     <Card accent={accent}>
       <Pressable accessibilityRole="button"
         accessibilityLabel={`View Signup, ${s.shelter?.name ?? 'Signup'}, ${formatDate(s.date)}`}
-        onPress={() => navigation.navigate('SignupDetail',
-          { shiftId: s.id })}
+        onPress={() => openSignup(navigation, s.id)}
         style={{ gap: layout.gap * 1.2 }}>
       <View style={{ gap: layout.gap }}>
         <View style={{ gap: layout.gap * 0.6 }}>
@@ -552,8 +547,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="View signup photos"
-          onPress={() => navigation.navigate('SignupDetail',
-            { shiftId: s.id, section: 'photos' })}          style={{ flexDirection: 'row', gap: layout.gap }}>
+          onPress={() => openSignup(navigation, s.id, 'photos')}          style={{ flexDirection: 'row', gap: layout.gap }}>
           {s.photo_thumbnails.slice(0, 4).map((uri, i) => (
             <Image key={`${uri}-${i}`} source={{ uri }}
               style={{ width: layout.thumb, height: layout.thumb,
@@ -737,22 +731,18 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       {(isHost || isContributor || s.is_team_member || canManage)
         && actions.uploadPics ? (
         <TextLink title={`Upload pics${s.consented_photo_count ? ` (${s.consented_photo_count} shared)` : ''}`}
-          onPress={() => navigation.navigate('SignupDetail',
-            { shiftId: s.id, section: 'photos' })} />      ) : null}
+          onPress={() => openSignup(navigation, s.id, 'photos')} />      ) : null}
       {/* State secondary actions */}
       {stage === 'confirmed' && !isPast
         && (isHost || canManage || s.is_team_member
           || s.contribute_cta) ? (
         <TextLink title="Menu & supplies"
-          onPress={() => navigation.navigate('SignupDetail',
-            { shiftId: s.id, section: 'menu' })} />) : null}      {!isPast && stage === 'confirmed'
+          onPress={() => openSignup(navigation, s.id, 'menu')} />) : null}      {!isPast && stage === 'confirmed'
         && (isDelivery || isHost || canManage) ? (
         <TextLink title="Delivery"
-          onPress={() => navigation.navigate('SignupDetail',
-            { shiftId: s.id, section: 'delivery' })} />) : null}
+          onPress={() => openSignup(navigation, s.id, 'delivery')} />) : null}
       <TextLink title="View Signup details"
-        onPress={() => navigation.navigate('SignupDetail',
-          { shiftId: s.id })} />
+        onPress={() => openSignup(navigation, s.id)} />
       {!detailOpen ? (
         <TextLink title="More actions on this card"
           onPress={() => setDetailOpen(true)} />
@@ -787,8 +777,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           </>) : null}
           {(isHost || canManage) && s.cook_family && actions.menu ? (
             <TextLink title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: s.id, section: 'menu' })} />          ) : null}
+              onPress={() => openSignup(navigation, s.id, 'menu')} />          ) : null}
           {!isPast && (replacement
             || (offer?.status === 'accepted'
               && actions.substitute)) ? (
@@ -831,8 +820,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
           </>) : null}
           {canManage ? (
             <TextLink title="Invite / assign families"
-              onPress={() => navigation.navigate('SignupDetail',
-                { shiftId: s.id, section: 'invites' })} />
+              onPress={() => openSignup(navigation, s.id, 'invites')} />
           ) : null}
           {readyManage ? (
             <Text style={typography.small}>
