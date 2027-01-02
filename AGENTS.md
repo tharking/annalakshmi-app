@@ -215,6 +215,13 @@ Monorepo:
   Activity log is Ring 2 team + organizers: host plan, invite
   counts, presets, handed over. No handles/addresses/phones/
   minor names/declines in summaries.
+- **Wrap up (Kamal, Jan 1 2027):** host thank-you preview +
+  flag-a-pic (organizer still selects/edits/posts; flag does
+  not deselect). Host change requests for date/meals/cancel/
+  remove-contributor/shelters: host requests, organizer
+  decides; remove-contributor is never direct. Approved
+  date/meals/remove apply; cancel/shelters approved returns a
+  next step for existing organizer controls.
 - **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
   unset/in_app/outside_app; no auto-default menu until in_app.
   Team families claim supplies first-come with partial

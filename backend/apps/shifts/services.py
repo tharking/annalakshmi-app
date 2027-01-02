@@ -4477,6 +4477,10 @@ def post_photo_payloads(shift, user=None):
                     and ph.uploaded_by_id == user.id)),
             "selected": ph.id in order,
             "sort_order": order.get(ph.id),
+            "flagged_for_removal": bool(
+                getattr(ph, "flagged_for_removal_at", None)),
+            "flagged_for_removal_reason":
+                getattr(ph, "flagged_for_removal_reason", "") or "",
             "caption": ph.caption or "",
             "created_at": ph.created_at.isoformat(),
         })

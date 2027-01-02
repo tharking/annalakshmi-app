@@ -694,6 +694,12 @@ class Photo(TimeStampedUUIDModel):
     # null = not ordered yet (sorts after ordered pics by upload).
     selected_for_post = models.BooleanField(default=True)
     post_sort_order = models.PositiveIntegerField(null=True, blank=True)
+    # Host thank-you preview flag (Kamal, Jan 1 2027): host asks
+    # for a pic to be removed; organizer still decides selection.
+    flagged_for_removal_at = models.DateTimeField(
+        null=True, blank=True)
+    flagged_for_removal_reason = models.CharField(
+        max_length=255, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -1246,3 +1252,61 @@ class ShiftActivity(TimeStampedUUIDModel):
 
     def __str__(self):
         return f"{self.kind}: {self.summary}"
+
+
+class ShiftChangeRequest(TimeStampedUUIDModel):
+    """Host request for an organizer-only change (Kamal, Jan 1
+    2027): date, meals, cancel, remove a contributor, shelters.
+    Host requests, organizer decides. Remove-contributor is a
+    request, never a direct host removal."""
+
+    class Kind(models.TextChoices):
+        DATE = "date", "Change date"
+        MEALS = "meals", "Change meals"
+        CANCEL = "cancel", "Cancel Signup"
+        REMOVE_CONTRIBUTOR = "remove_contributor", \
+            "Remove a contributor"
+        SHELTERS = "shelters", "Change shelters"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        DECLINED = "declined", "Declined"
+
+    shift = models.ForeignKey(
+        Shift, on_delete=models.CASCADE,
+        related_name="change_requests")
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="shift_change_requests")
+    requested_by_family = models.ForeignKey(
+        "families.Family", null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="shift_change_requests")
+    kind = models.CharField(max_length=30, choices=Kind.choices,
+                            db_index=True)
+    detail = models.CharField(max_length=1000, blank=True)
+    proposed_date = models.DateField(null=True, blank=True)
+    proposed_meals = models.PositiveIntegerField(
+        null=True, blank=True)
+    target_family = models.ForeignKey(
+        "families.Family", null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="shift_change_request_targets")
+    status = models.CharField(
+        max_length=20, choices=Status.choices,
+        default=Status.PENDING, db_index=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="shift_change_decisions")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.CharField(max_length=1000, blank=True)
+    applied = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.kind} ({self.status}) for {self.shift}"

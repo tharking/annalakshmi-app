@@ -169,10 +169,14 @@ from apps.shifts.feed_views import (
 )
 from apps.shifts.host_views import (
     ActivityLogView,
+    ChangeRequestDecideView,
+    ChangeRequestsView,
     HandedOverView,
     HostPlanView,
     MessageTeamView,
     TeamInvitesView,
+    ThankYouFlagPicView,
+    ThankYouPreviewView,
 )
 from apps.shifts.invite_link_views import (
     InviteLinkActionView,
@@ -577,6 +581,19 @@ api = [
          MessageTeamView.as_view(), name="shift-message-team"),
     path("shifts/<uuid:shift_id>/activity/",
          ActivityLogView.as_view(), name="shift-activity"),
+    path("shifts/<uuid:shift_id>/thank-you-preview/",
+         ThankYouPreviewView.as_view(),
+         name="shift-thank-you-preview"),
+    path("shifts/<uuid:shift_id>/thank-you-preview/flag-pic/",
+         ThankYouFlagPicView.as_view(),
+         name="shift-thank-you-flag-pic"),
+    path("shifts/<uuid:shift_id>/change-requests/",
+         ChangeRequestsView.as_view(),
+         name="shift-change-requests"),
+    path("shifts/<uuid:shift_id>/change-requests/"
+         "<uuid:request_id>/decide/",
+         ChangeRequestDecideView.as_view(),
+         name="shift-change-request-decide"),
     path("shifts/<uuid:shift_id>/handed-over/",
          HandedOverView.as_view(), name="shift-handed-over"),
     path("shifts/<uuid:shift_id>/menu/",

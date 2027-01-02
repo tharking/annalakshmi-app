@@ -18,6 +18,7 @@ import { SignupWorkspace } from '../components/SignupWorkspace';
 import { HostPlanCard } from '../components/HostPlanCard';
 import { TeamInviteCard } from '../components/TeamInviteCard';
 import { MessageTeamCard } from '../components/MessageTeamCard';
+import { WrapUpCard } from '../components/WrapUpCard';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -320,6 +321,10 @@ export function SignupDetailScreen({ route }: {
       <HostPlanCard s={s} onChanged={() => void shift.reload()} />
       {(s.is_team_member || canManage) ? (
         <MessageTeamCard s={s} />
+      ) : null}
+      {(isHost || canManage) ? (
+        <WrapUpCard s={s}
+          onChanged={() => void shift.reload()} />
       ) : null}
       {s.completion_source === 'app' ? (
         <Notice message={`Auto-completed by the app because 8 days passed. The host did not confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />

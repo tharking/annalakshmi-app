@@ -411,3 +411,229 @@ def message_team(shift, actor, preset):
     log_activity(primary, actor, "message_team",
                  f"Message to team: {text}")
     return sent
+
+
+def thank_you_preview(user, shift):
+    """Host/organizer preview. Organizer still selects, edits
+    and posts; host can only flag a pic for removal."""
+    primary = services.primary_of(shift)
+    state = services.thank_you_caption_state(primary)
+    photos = [p for p in services.post_photo_payloads(
+        primary, user=user) if p["selected"]]
+    return {
+        "shift_id": str(primary.id),
+        "status": primary.status,
+        "caption": state["caption"],
+        "photos": photos,
+        "organizer_posts": True,
+        "can_flag_pic": is_host(user, primary),
+        "note": "Preview only. An organizer reviews, edits and "
+                "posts the thank-you. Flag a pic if it should "
+                "not be used.",
+    }
+
+
+def flag_thank_you_pic(shift, actor, photo_id, reason=""):
+    primary = services.primary_of(shift)
+    photo = primary.photos.filter(pk=photo_id).first()
+    if photo is None:
+        raise ValueError("That pic is not on this Signup.")
+    photo.flagged_for_removal_at = timezone.now()
+    photo.flagged_for_removal_reason = _clean_text(reason)
+    photo.save(update_fields=[
+        "flagged_for_removal_at", "flagged_for_removal_reason",
+        "updated_at"])
+    log_activity(primary, actor, "thank_you_flag",
+                 "Host flagged a thank-you pic for removal. "
+                 "Organizer to decide.")
+    services.notify_organizers(
+        primary.shelter.program,
+        f"The host flagged a thank-you pic for removal for "
+        f"{primary.shelter.name} on {primary.date:%b %d}. "
+        "Please review before posting.",
+        actor=actor, shelters=[primary.shelter],
+        reference_type="shift_thank_you_flag",
+        reference_id=primary.id,
+        dedupe_prefix=f"thank_you_flag:{photo.id}")
+    return photo
+
+
+def _change_request_row(req):
+    return {
+        "id": str(req.id), "kind": req.kind,
+        "detail": req.detail,
+        "proposed_date": (req.proposed_date.isoformat()
+                          if req.proposed_date else None),
+        "proposed_meals": req.proposed_meals,
+        "target_family_id": (str(req.target_family_id)
+                             if req.target_family_id else None),
+        "target_family": (req.target_family.name
+                          if req.target_family else None),
+        "status": req.status, "applied": req.applied,
+        "decision_note": req.decision_note,
+        "created_at": req.created_at.isoformat(),
+        "decided_at": (req.decided_at.isoformat()
+                       if req.decided_at else None),
+    }
+
+
+def change_requests_payload(user, shift):
+    primary = services.primary_of(shift)
+    rows = primary.change_requests.select_related(
+        "target_family").order_by("-created_at", "-id")[:50]
+    return {
+        "shift_id": str(primary.id),
+        "change_requests": [_change_request_row(r) for r in rows],
+        "can_request": is_host(user, primary),
+        "can_decide": bool(is_coordinator(
+            user, program=primary.shelter.program)),
+    }
+
+
+def create_change_request(shift, actor, data):
+    from datetime import date as date_cls
+
+    from apps.families.models import Family
+
+    from .models import ShiftChangeRequest
+
+    primary = services.primary_of(shift)
+    kind = (data or {}).get("kind") or ""
+    if kind not in ShiftChangeRequest.Kind.values:
+        raise ValueError(
+            "kind must be one of "
+            f"{ShiftChangeRequest.Kind.values}.")
+    if primary.change_requests.filter(
+            kind=kind, status="pending").exists():
+        raise ValueError(
+            "A pending request of this kind already exists. "
+            "Wait for the organizer decision.")
+    proposed_date = None
+    if kind == "date":
+        try:
+            proposed_date = date_cls.fromisoformat(
+                str(data.get("proposed_date") or ""))
+        except ValueError:
+            raise ValueError(
+                "proposed_date must be YYYY-MM-DD.") from None
+        if proposed_date < timezone.localdate():
+            raise ValueError("proposed_date cannot be in the past.")
+    proposed_meals = None
+    if kind == "meals":
+        proposed_meals = data.get("proposed_meals")
+        if isinstance(proposed_meals, bool) or not isinstance(
+                proposed_meals, int) or not (
+                1 <= proposed_meals <= 1000):
+            raise ValueError("proposed_meals must be 1-1000.")
+    target = None
+    if kind == "remove_contributor":
+        target = Family.objects.filter(
+            pk=data.get("target_family_id")).first()
+        if target is None or target.id not in {
+                f.id for f in services.contributor_families(
+                    primary)}:
+            raise ValueError(
+                "target_family_id must be a contributor family "
+                "on this Signup.")
+    req = ShiftChangeRequest.objects.create(
+        shift=primary, requested_by=actor,
+        requested_by_family=get_user_family(actor), kind=kind,
+        detail=_clean_text(data.get("detail"), 1000),
+        proposed_date=proposed_date,
+        proposed_meals=proposed_meals, target_family=target)
+    label = dict(ShiftChangeRequest.Kind.choices)[kind]
+    log_activity(primary, actor, "change_request",
+                 f"Host requested organizer change: {label}.")
+    services.notify_organizers(
+        primary.shelter.program,
+        f"Host change request ({label}) for "
+        f"{primary.shelter.name} on {primary.date:%b %d}. "
+        "Open the Signup to approve or decline.",
+        actor=actor, shelters=[primary.shelter],
+        reference_type="shift_change_request",
+        reference_id=req.id,
+        dedupe_prefix=f"change_request:{req.id}")
+    return req
+
+
+def decide_change_request(shift, actor, request_id, decision,
+                          note=""):
+    """Organizer decides. Date/meals/remove-contributor apply
+    on approval; cancel/shelters are recorded as approved and
+    the organizer finishes with the existing cancel/unlink
+    controls (no destructive auto-apply)."""
+    from .models import Shift, ShiftChangeRequest
+
+    primary = services.primary_of(shift)
+    req = primary.change_requests.filter(pk=request_id).first()
+    if req is None:
+        raise ValueError("Change request not found.")
+    if req.status != "pending":
+        raise ValueError("That request was already decided.")
+    if decision not in ("approve", "decline"):
+        raise ValueError("decision must be approve or decline.")
+    applied = False
+    next_step = ""
+    if decision == "approve":
+        if req.kind == "date":
+            grouped = services.grouped_shifts(primary)
+            for g in grouped:
+                if Shift.objects.filter(
+                        shelter=g.shelter,
+                        date=req.proposed_date).exclude(
+                        pk__in=[x.pk for x in grouped]).exists():
+                    raise ValueError(
+                        f"{g.shelter.name} already has a Signup "
+                        f"on {req.proposed_date}. Decline or pick "
+                        "another date first.")
+            for g in grouped:
+                g.date = req.proposed_date
+                g.save(update_fields=["date", "updated_at"])
+            applied = True
+        elif req.kind == "meals":
+            primary.meals_needed = req.proposed_meals
+            primary.save(update_fields=["meals_needed",
+                                        "updated_at"])
+            applied = True
+        elif req.kind == "remove_contributor":
+            affected = services.unassign_slot(
+                primary, "contributor", actor=actor,
+                family_id=req.target_family_id)
+            applied = bool(affected)
+            if not applied:
+                raise ValueError(
+                    "That contributor is no longer on this Signup.")
+        elif req.kind == "cancel":
+            next_step = ("Approved. Use the organizer cancel "
+                         "controls to cancel this Signup.")
+        elif req.kind == "shelters":
+            next_step = ("Approved. Use the shelter unlink/add "
+                         "controls to finish this change.")
+    req.status = ("approved" if decision == "approve"
+                  else "declined")
+    req.decided_by = actor
+    req.decided_at = timezone.now()
+    req.decision_note = _clean_text(note, 1000)
+    req.applied = applied
+    req.save(update_fields=[
+        "status", "decided_by", "decided_at", "decision_note",
+        "applied", "updated_at"])
+    label = dict(ShiftChangeRequest.Kind.choices)[req.kind]
+    log_activity(
+        primary, actor, "change_request",
+        f"Organizer {req.status} host change request: {label}."
+        + (" Applied." if applied else ""))
+    host = services.slot_family(primary, "cook")
+    if host is not None:
+        services.notify_family(
+            host,
+            f"Your change request ({label}) for "
+            f"{primary.shelter.name} was {req.status}."
+            + (f" {next_step}" if next_step else "")
+            + " Open the app for details.",
+            program=primary.shelter.program,
+            reference_id=req.id, shift=primary,
+            dedupe_key=f"change_request_decided:{req.id}")
+    payload = _change_request_row(req)
+    payload["next_step"] = next_step
+    return payload

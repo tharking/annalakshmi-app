@@ -266,3 +266,110 @@ class MessageTeamTests(HostPlanTests):
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(any(
             a["kind"] == "host_plan" for a in resp.data["activity"]))
+
+
+class WrapUpTests(HostPlanTests):
+    def _organizer(self):
+        user = User.objects.create_user(
+            phone="+14255550931", name="Wrap Organizer")
+        user.is_staff = True
+        user.save(update_fields=["is_staff"])
+        token, _ = Token.objects.get_or_create(user=user)
+        return user, token.key
+
+    def test_thank_you_preview_and_flag_pic(self):
+        from .models import Photo
+
+        photo = Photo.objects.create(
+            shift=self.shift, image_url="https://example.org/p.jpg",
+            consent_confirmed=True, selected_for_post=True)
+        resp = self.client.get(
+            f"/api/v1/shifts/{self.shift.id}/thank-you-preview/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["organizer_posts"])
+        self.assertTrue(resp.data["can_flag_pic"])
+        self.assertEqual(len(resp.data["photos"]), 1)
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}"
+            "/thank-you-preview/flag-pic/",
+            {"photo_id": str(photo.id), "reason": "Blurry"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(
+            resp.data["photos"][0]["flagged_for_removal"])
+        photo.refresh_from_db()
+        # Flagging does not deselect: organizer decides.
+        self.assertTrue(photo.selected_for_post)
+        token, _ = Token.objects.get_or_create(user=self.other_user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.get(
+            f"/api/v1/shifts/{self.shift.id}/thank-you-preview/")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_change_request_meals_and_remove_contributor(self):
+        assign_family(self.shift, self.other, "contributor",
+                      notify=False, group_nearby=False)
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/change-requests/",
+            {"kind": "meals", "proposed_meals": 40,
+             "detail": "Shelter asked for more"}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        req_id = resp.data["change_requests"][0]["id"]
+        # Host cannot decide own request.
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/change-requests/"
+            f"{req_id}/decide/", {"decision": "approve"},
+            format="json")
+        self.assertEqual(resp.status_code, 403)
+        _org, key = self._organizer()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {key}")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/change-requests/"
+            f"{req_id}/decide/", {"decision": "approve"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertTrue(resp.data["decided"]["applied"])
+        self.shift.refresh_from_db()
+        self.assertEqual(self.shift.meals_needed, 40)
+        # Remove contributor: request, not direct removal.
+        token, _ = Token.objects.get_or_create(user=self.host_user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/change-requests/",
+            {"kind": "remove_contributor",
+             "target_family_id": str(self.other.id)},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertTrue(ShiftOffer.objects.filter(
+            shift=self.shift, family=self.other,
+            role="contributor", status="accepted").exists())
+        req_id = resp.data["change_requests"][0]["id"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {key}")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/change-requests/"
+            f"{req_id}/decide/", {"decision": "approve"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(ShiftOffer.objects.filter(
+            shift=self.shift, family=self.other,
+            role="contributor", status="accepted").exists())
+
+    def test_change_request_cancel_approved_not_auto_applied(self):
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/change-requests/",
+            {"kind": "cancel", "detail": "Family emergency"},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        req_id = resp.data["change_requests"][0]["id"]
+        _org, key = self._organizer()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {key}")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/change-requests/"
+            f"{req_id}/decide/", {"decision": "approve"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(resp.data["decided"]["applied"])
+        self.assertIn("cancel controls",
+                      resp.data["decided"]["next_step"])
+        self.shift.refresh_from_db()
+        self.assertNotEqual(self.shift.status, "cancelled")
