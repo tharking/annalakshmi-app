@@ -777,7 +777,7 @@ invite counts, message-team presets, handed over) with actor
 family and time. No payment handles, addresses, phones, minor
 names, or invite decline history in the log.
 
-### Wrap up: thank-you preview and change requests
+### Wrap up preview; organizer direct edits (Simplify 4)
 
 `GET /shifts/<id>/thank-you-preview/` — host family or
 organizer: effective caption and selected consented pics.
@@ -785,15 +785,17 @@ Preview only; an organizer still selects, edits and posts.
 `POST /shifts/<id>/thank-you-preview/flag-pic/` `{photo_id,
 reason?}` — host flags a pic for removal; the flag shows in the
 organizer post editor and does not deselect the pic.
-`GET/POST /shifts/<id>/change-requests/` — host requests an
-organizer change (`date` with `proposed_date`, `meals` with
-`proposed_meals`, `cancel`, `remove_contributor` with
-`target_family_id`, `shelters`, plus optional `detail`); one
-pending request per kind. Removing a contributor is a request,
-never a direct host removal.
-`POST /shifts/<id>/change-requests/<request_id>/decide/`
-`{decision: approve|decline, note?}` — organizer only. Approved
-date/meals/remove-contributor apply at once (date conflicts
-refuse); approved cancel/shelters return a `next_step` for the
-existing organizer cancel/unlink controls instead of
-auto-applying a destructive change. Host is notified either way.
+No change requests (Kamal, Jan 1 2027): host messages
+organizers outside the app; organizer edits directly.
+`PATCH /shifts/<id>/organizer-edit/` `{date?, meals_needed?,
+shelter_shift_id?}` organizer only: date moves the grouped
+Signup (conflict 409 plain), meals edits one shelter row,
+team notified. `POST /shifts/<id>/add-shelter/` `{shelter_id,
+meals_needed?}` organizer only: reuse that day's unassigned
+Signup (pending invites cancelled) or create one; refuse 409
+if it already has a family. `POST /shifts/<id>/cancel/`
+organizer only: soft-cancel grouped Signup (history/pics
+stay, offers close, team notified); hard delete remains
+`DELETE /shifts/<id>/`. `POST /shifts/<id>/remove-team-member/`
+`{family_id, role}`: host removes contributor/delivery (never
+host/self), organizer removes anyone; removed family notified.

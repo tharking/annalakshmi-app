@@ -40,9 +40,6 @@ export function HostPlanCard({ s, onChanged }: {
     } finally { setBusy(false); }
   };
 
-  const toggle = (key: 'delivery_open' | 'contributors_open'
-    | 'delivery_help_needed', value: boolean) =>
-    void save({ [key]: value });
 
   return (
     <Card>
@@ -67,40 +64,12 @@ export function HostPlanCard({ s, onChanged }: {
           team and organizers only.
         </Text>
       ) : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Chip label={plan.delivery_help_needed
-          ? (plan.delivery_open ? 'Delivery help open'
-            : 'Delivery help closed')
-          : 'No delivery help needed'} />
-        <Chip label={plan.contributors_open
-          ? `Contributors open (${plan.contributor_count}`
-            + `${plan.contributor_cap != null
-              ? ` of ${plan.contributor_cap}` : ''})`
-          : 'Contributor joins closed'} />
-        {plan.handed_over ? <Chip label="✓ Handed over" /> : null}
-        {plan.payment_scope ? (
-          <Chip label={plan.payment_scope === 'signup_only'
-            ? 'Payment: this Signup only'
-            : 'Payment: family default'} />
-        ) : null}
-      </View>
+      {plan.handed_over ? (
+        <Chip label="✓ Handed over" />
+      ) : null}
       {notice ? <Notice message={notice} /> : null}
       {plan.can_edit ? (
         <>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <Chip selected={plan.delivery_help_needed}
-              label="Delivery help needed"
-              onPress={() => toggle('delivery_help_needed',
-                !plan.delivery_help_needed)} />
-            <Chip selected={plan.delivery_open}
-              label="Delivery role open"
-              onPress={() => toggle('delivery_open',
-                !plan.delivery_open)} />
-            <Chip selected={plan.contributors_open}
-              label="Contributor joins open"
-              onPress={() => toggle('contributors_open',
-                !plan.contributors_open)} />
-          </View>
           {!editing ? (
             <Button title="Edit cooking & pickup" variant="secondary"
               onPress={() => setEditing(true)} />
@@ -131,11 +100,6 @@ export function HostPlanCard({ s, onChanged }: {
               <TextField label="Note to team (team only)"
                 value={get('pickupNote', plan.pickup_note ?? '')}
                 onChangeText={(v) => set('pickupNote', v)} />
-              <TextField label="Contributor cap (blank = no cap)"
-                value={get('cap', plan.contributor_cap != null
-                  ? String(plan.contributor_cap) : '')}
-                onChangeText={(v) => set('cap', v)}
-                keyboardType="number-pad" />
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <Chip selected={get('scope',
                   plan.payment_scope ?? 'family_default')
@@ -182,10 +146,6 @@ export function HostPlanCard({ s, onChanged }: {
                     plan.pickup_place ?? ''),
                   pickup_note: get('pickupNote',
                     plan.pickup_note ?? ''),
-                  contributor_cap: get('cap',
-                    plan.contributor_cap != null
-                      ? String(plan.contributor_cap) : '').trim()
-                    ? Number(get('cap', '')) : null,
                   payment_scope: get('scope',
                     plan.payment_scope ?? 'family_default'),
                   ...(get('scope', plan.payment_scope ?? '')
