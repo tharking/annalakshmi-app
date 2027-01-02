@@ -60,6 +60,8 @@ export type MainStackParamList = {
    * deep link opens that action subpage directly. */
   SignupDetail: { shiftId: Id; section?: SignupSection };
   SignupPeople: { shiftId: Id };
+  SignupShelters: { shiftId: Id };
+  SignupCooking: { shiftId: Id };
   CompleteSignup: { shiftId: Id };
   ManualSignup: undefined;
   /** One Family details landing: summary rows to subpages.

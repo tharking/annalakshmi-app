@@ -64,7 +64,7 @@ assert.ok(home.includes('setFeedRefreshKey'));
 // optimistic heart with rollback, hide/delete gates, plain avatar.
 const feed = read('src/components/SewaFeed.tsx');
 for (const needle of [
-  'api.feed(slug)', 'api.feed(slug, pageCursor)', 'mergeFeedPage',
+  'api.feed(slug, null, shiftId ? 3 : 10, shiftId)', 'api.feed(slug, pageCursor, 10, shiftId)', 'mergeFeedPage',
   'seq.current !== mySeq', 'toggleHeart(event)',
   'onChange(original)', 'event.can_delete', 'event.can_comment',
   'event.can_heart', 'comment.can_delete', 'PlainAvatar',

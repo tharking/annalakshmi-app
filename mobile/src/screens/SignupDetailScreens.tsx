@@ -4,7 +4,7 @@ import { Image, Pressable, Share, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { api } from '../api/client';
-import type { Id, Shift } from '../api/types';
+import type { Id, Shift, SignupRowArea } from '../api/types';
 import {
   Button, Card, Chip, confirmAction, ErrorState, ListRow, Loading, Notice,
   RoleTiles, Screen, TextField, TextLink,
@@ -14,11 +14,11 @@ import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { InviteHistory } from '../components/InviteHistory';
 import { ActionItemsList } from '../components/ActionItems';
 import { SubstituteCard } from '../components/SubstituteCard';
-import { SignupWorkspace } from '../components/SignupWorkspace';
 import { HostPlanCard } from '../components/HostPlanCard';
 import { TeamInviteCard } from '../components/TeamInviteCard';
 import { MessageTeamCard } from '../components/MessageTeamCard';
-import { WrapUpCard } from '../components/WrapUpCard';
+import { SignupRows, attentionCount } from '../components/SignupRows';
+import { SewaFeed } from '../components/SewaFeed';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -154,8 +154,9 @@ export function SignupDetailScreen({ route }: {
   route: { params: { shiftId: Id; section?: SignupSection } };
 }) {
   const navigation = useNavigation<Nav>();
-  const { isOrganizer, organizerShelterIds, user } = useAuth();
+  const { isOrganizer, organizerShelterIds, user, currentProgram } = useAuth();
   const { shiftId, section } = route.params;
+  const [showMessage, setShowMessage] = useState(false);
   const shift = useShift(shiftId);
   const s = shift.data;
   const myOffers = useAsync(() => api.myOffers().catch(() => []), []);
@@ -215,12 +216,13 @@ export function SignupDetailScreen({ route }: {
       if (canManage) navigation.navigate('ShiftManage', { shiftId: id });
       else if (isHost) void shareInvite(data);
       else navigation.navigate('SignupPeople', { shiftId: id });
-    } else if (target === 'shelters' || target === 'substitute') {
-      // Shelters (add/unlink) and substitute live on this detail
-      // page itself; landing here is the action page.
-    } else if (target === 'cooking' || target === 'delivery') {
-      // Cooking/pickup facts ride the Delivery page (pickup
-      // card + route); editing pickup stays in Host plan here.
+    } else if (target === 'shelters') {
+      navigation.navigate('SignupShelters', { shiftId: id });
+    } else if (target === 'substitute') {
+      navigation.navigate('SignupPeople', { shiftId: id });
+    } else if (target === 'cooking') {
+      navigation.navigate('SignupCooking', { shiftId: id });
+    } else if (target === 'delivery') {
       navigation.navigate('SignupDelivery', { shiftId: id });
     } else if (target === 'wrapup') {
       navigation.navigate('CompleteSignup', { shiftId: id });
@@ -274,67 +276,31 @@ export function SignupDetailScreen({ route }: {
     );
   }
 
-  const supplies = s.supplies_checklist ?? [];
-  const claimed = supplies.filter(
-    (line) => (line.claims ?? []).some(
-      (c) => c.status === 'claimed' || c.status === 'brought')).length;
-  const handles = s.payment_handles;
-  const handleKinds = handles ? [
-    handles.zelle ? 'Zelle' : null,
-    handles.venmo ? 'Venmo' : null,
-    handles.paypal ? 'PayPal' : null,
-  ].filter(Boolean).join(' / ') : '';
-  const peopleCount = s.contributor_count
-    ?? s.contributors?.length ?? 0;
-
-  // One next action, by lifecycle and role.
-  let next: { title: string; section: SignupSection } | null = null;
-  if (!isPast && stage === 'unassigned') {
-    next = canManage
-      ? { title: 'Assign a family', section: 'invites' }
-      : { title: 'Sign up / invite', section: 'invites' };
-  } else if (!isPast && stage === 'confirmed'
-    && (isHost || canManage) && !s.menu_names?.length
-    && s.menu_mode !== 'outside_app') {
-    next = { title: 'Choose the menu', section: 'menu' };
-  } else if ((stage === 'waiting_for_pics'
-      || stage === 'confirmed')
-      && s.cook_family && (isHost || canManage)
-      && String(s.date) <= localTodayISO()) {
-    next = { title: 'Complete Signup', section: 'photos' };
-  } else if (stage === 'waiting_for_pics') {
-    next = { title: 'Add pics / confirm details', section: 'photos' };
-  } else if (stage === 'ready_for_post' && canManage) {
-    next = { title: 'Review thank-you post', section: 'post' };
-  } else if (!isPast && stage === 'confirmed'
-    && (isHost || canManage)) {
-    next = { title: 'Invite others', section: 'invites' };
-  }
-
+  const needs = attentionCount(s);
+  const onRow = (area: SignupRowArea) => {
+    const id = s.primary_shift_id ?? s.id;
+    if (area === 'people') navigation.navigate('SignupPeople', { shiftId: id });
+    else if (area === 'shelters') navigation.navigate('SignupShelters', { shiftId: id });
+    else if (area === 'menu_supplies') navigation.navigate('MenuSupplies', { shiftId: id });
+    else if (area === 'cooking') navigation.navigate('SignupCooking', { shiftId: id });
+    else if (area === 'delivery') navigation.navigate('SignupDelivery', { shiftId: id });
+    else if (area === 'pics') navigation.navigate('PhotoUpload', { shiftId: id });
+    else if (canManage && stage === 'ready_for_post') {
+      navigation.navigate('ThankYouPostEditor', { shiftId: id });
+    } else navigation.navigate('CompleteSignup', { shiftId: id });
+  };
+  const feedSlug = currentProgram?.slug ?? s.shelter?.program_slug;
   return (
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
       <Header s={s} canManage={canManage} />
-      {!s.viewer_cancelled_invite ? (
-        <SignupWorkspace s={s}
-          roleLabel={canManage ? 'Organizer view'
-            : isHost ? 'Host view'
-            : s.is_team_member ? 'Team view' : 'Volunteer view'}
-          onSection={(section) => openSection(
-            section === 'plan' ? 'menu'
-              : section === 'team' ? 'people'
-              : section === 'delivery' ? 'delivery'
-              : canManage && stage === 'ready_for_post'
-                ? 'post' : 'photos', s)} />
-      ) : null}
-      <HostPlanCard s={s} onChanged={() => void shift.reload()} />
-      {(s.is_team_member || canManage) ? (
-        <MessageTeamCard s={s} />
-      ) : null}
-      {(isHost || canManage) ? (
-        <WrapUpCard s={s}
-          onChanged={() => void shift.reload()} />
-      ) : null}
+      <Text style={typography.bodyStrong}>
+        {s.viewer_cancelled_invite ? ''
+          : needs ? `${needs} thing${needs === 1 ? '' : 's'} need attention`
+          : 'All set ✓'}
+        {canManage ? ' · Organizer' : isHost ? ' · You are hosting'
+          : s.is_team_member ? ' · Your family is on this Signup' : ''}
+      </Text>
       {s.completion_source === 'app' ? (
         <Notice message={`Auto-completed by the app because 8 days passed. The host did not confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />
       ) : null}
@@ -344,8 +310,69 @@ export function SignupDetailScreen({ route }: {
       {s.viewer_cancelled_invite ? (
         <Notice tone="error" message={s.viewer_cancelled_invite.message} />
       ) : null}
-      {/* Shelters row target (section=shelters): always on the
-          detail, read-only when past; add/unlink stay gated. */}
+      {shareNote ? <Notice message={shareNote} /> : null}
+      {!s.viewer_cancelled_invite ? (
+        <SignupRows s={s} onRow={onRow} />
+      ) : null}
+      {(s.is_team_member || canManage) ? (<>
+        <Button title="Message your team" variant="secondary"
+          onPress={() => setShowMessage((v) => !v)} />
+        {showMessage ? <MessageTeamCard s={s} /> : null}
+      </>) : null}
+      {canManage && s.past_unfilled ? (
+        <Card>
+          <Text style={typography.heading}>{s.past_unfilled.label}</Text>
+          <Text style={typography.small}>
+            {s.cook_family
+              ? 'A host signed up, so the app auto-completes this after 8 days. Complete it now to review pics and volunteers.'
+              : s.past_unfilled.recorded_service
+              ? 'Service is recorded, so this will not auto-cancel. Please review and finish recording it.'
+              : 'Record the service or assign the family who served before it auto-cancels.'}
+          </Text>
+          <Button title="Record service"
+            onPress={() => openSection('photos', s)} />
+          {!s.past_unfilled.recorded_service ? (
+            <Button title="Assign" variant="secondary"
+              onPress={() => openSection('invites', s)} />
+          ) : null}
+        </Card>
+      ) : null}
+      {feedSlug ? (
+        <SewaFeed slug={feedSlug} shiftId={s.primary_shift_id ?? s.id}
+          heading="Feed — this Signup only"
+          emptyText="Activity for this Signup will show here." />
+      ) : null}
+    </Screen>
+  );
+}
+
+
+/** Shelters row page: one line per shelter, add/unlink here
+ * (Kamal, Jan 1 2027: "where is edit or add shelters" — here). */
+export function SignupSheltersScreen({ route }: {
+  route: { params: { shiftId: Id } };
+}) {
+  const { isOrganizer, organizerShelterIds, user } = useAuth();
+  const shift = useShift(route.params.shiftId);
+  const s = shift.data;
+  if (shift.loading && !s) return <Screen><Loading /></Screen>;
+  if (!s) {
+    return <Screen><ErrorState
+      message={shift.error ?? 'Signup not found.'}
+      onRetry={() => void shift.reload()} /></Screen>;
+  }
+  const canManage = Boolean(isOrganizer && s.shelter?.id
+    && (organizerShelterIds.length === 0
+      || organizerShelterIds.map(String).includes(String(s.shelter.id))));
+  const isHost = Boolean(s.cook_family && user?.family_id
+    && String(s.cook_family.id) === String(user.family_id));
+  const isPast = String(s.date) < localTodayISO();
+  const stage = s.lifecycle_stage;
+  return (
+    <Screen onRefresh={() => void shift.reload()}
+      refreshing={shift.refreshing}>
+      <Text style={typography.title}>Shelters</Text>
+      <Header s={s} canManage={canManage} />
       {stage !== 'cancelled' ? (
         <Card>
           <Text style={typography.heading}>Shelters on this Signup</Text>
@@ -360,21 +387,21 @@ export function SignupDetailScreen({ route }: {
               {!isPast && (s.linked_shifts?.length ?? 0) > 0
                 && (isHost || canManage) ? (
                 <Pressable accessibilityRole="button"
-                  accessibilityLabel={`Unlink ${g.name}`}
+                  accessibilityLabel={`Remove ${g.name}`}
                   onPress={() => { void (async () => {
-                    if (await confirmAction(`Unlink ${g.name}?`,
+                    if (await confirmAction(`Remove ${g.name}?`,
                       `Remove ${g.name} (${g.meals_needed} meals)? `
                       + 'It becomes its own Signup needing a family. '
                       + 'Organizers will be notified and '
                       + 'volunteer invitations will start for it.',
-                      `Unlink ${g.name}`)) {
+                      `Remove ${g.name}`)) {
                       await api.unlinkLinkedShift(g.shift_id);
                       await shift.reload();
                     }
                   })(); }}
                   style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
                   <Text style={{ color: colors.danger,
-                    fontFamily: fonts.semibold }}>×</Text>
+                    fontFamily: fonts.semibold }}>Remove</Text>
                 </Pressable>
               ) : null}
             </View>
@@ -398,63 +425,37 @@ export function SignupDetailScreen({ route }: {
               })(); }} />
             </View>
           ))}
-        </Card>
-      ) : null}
-      {shareNote ? <Notice message={shareNote} /> : null}
-      {!isPast ? (
-        <SubstituteCard shiftId={s.primary_shift_id ?? s.id}
-          offerId={(myOffers.data ?? []).find((o) =>
-            String(o.primary_shift_id ?? o.shift?.id)
-              === String(s.primary_shift_id ?? s.id)
-            && o.status === 'accepted')?.id}
-          replacement={s.replacement} canManage={canManage} onDetail
-          onChanged={() => { void shift.reload();
-            void myOffers.reload(); }} />
-      ) : null}
-      {next && !s.viewer_cancelled_invite ? (
-        <Button title={next.title}
-          onPress={() => next!.title === 'Complete Signup'
-            ? navigation.navigate('CompleteSignup',
-              { shiftId: s.primary_shift_id ?? s.id })
-            : openSection(next!.section, s)} />
-      ) : null}
-      {canManage && s.past_unfilled ? (
-        <Card>
-          <Text style={typography.heading}>
-            {s.past_unfilled.label}
-          </Text>
-          <Text style={typography.small}>
-            {s.cook_family
-              ? 'A host signed up, so the app auto-completes '
-                + 'this after 8 days. Complete it now to review '
-                + 'pics and volunteers.'
-              : s.past_unfilled.recorded_service
-              ? 'Service is recorded, so this will not auto-cancel. '
-                + 'Please review and finish recording it.'
-              : 'Record the service or assign the family who '
-                + 'served before it auto-cancels.'}
-          </Text>
-          <Button title="Record service"
-            onPress={() => openSection('photos', s)} />
-          {!s.past_unfilled.recorded_service ? (
-            <Button title="Assign" variant="secondary"
-              onPress={() => openSection('invites', s)} />
+          {!isPast && (isHost || canManage)
+            && !(s.addable_shelters ?? []).length ? (
+            <Text style={typography.small}>
+              No other shelter is open to add on this date.
+            </Text>
           ) : null}
         </Card>
       ) : null}
-      {canManage && (s.invite_history ?? s.invites) ? (
-        <InviteHistory rows={s.invite_history ?? s.invites ?? []} />
-      ) : null}
-      {s.photo_thumbnails?.length ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {s.photo_thumbnails.slice(0, 4).map((uri, i) => (
-            <Image key={`${uri}-${i}`} source={{ uri }}
-              style={{ width: 76, height: 76, borderRadius: 12 }}
-              accessibilityLabel="Signup photo" />
-          ))}
-        </View>
-      ) : null}
-      <SignupAttendanceCard shiftId={s.primary_shift_id ?? s.id} />
+    </Screen>
+  );
+}
+
+/** Cooking row page: where cooking happens + pickup (Ring 2).
+ * The old Host plan card lives here now, not on the detail. */
+export function SignupCookingScreen({ route }: {
+  route: { params: { shiftId: Id } };
+}) {
+  const shift = useShift(route.params.shiftId);
+  const s = shift.data;
+  if (shift.loading && !s) return <Screen><Loading /></Screen>;
+  if (!s) {
+    return <Screen><ErrorState
+      message={shift.error ?? 'Signup not found.'}
+      onRetry={() => void shift.reload()} /></Screen>;
+  }
+  return (
+    <Screen onRefresh={() => void shift.reload()}
+      refreshing={shift.refreshing}>
+      <Text style={typography.title}>Cooking</Text>
+      <Header s={s} />
+      <HostPlanCard s={s} onChanged={() => void shift.reload()} />
     </Screen>
   );
 }
@@ -579,6 +580,10 @@ export function SignupPeopleScreen({ route }: {
           onPress={() => navigation.navigate('ShiftManage',
             { shiftId: s.primary_shift_id ?? s.id })} />
       ) : null}
+      {canManage && (s.invite_history ?? s.invites) ? (
+        <InviteHistory rows={s.invite_history ?? s.invites ?? []} />
+      ) : null}
+      <SignupAttendanceCard shiftId={s.primary_shift_id ?? s.id} />
     </Screen>
   );
 }
@@ -757,7 +762,7 @@ export function SignupContributionsScreen({ route }: {
         <Card>
           <Text style={typography.heading}>Family-default payment details</Text>
           <Text style={typography.small}>
-            Family default: saved on your family profile and shown on all your Signups. For different details on this Signup only, use Host plan on the Signup workspace.
+            Family default: saved on your family profile and shown on all your Signups. For different details on this Signup only, use Cooking on the Signup page.
           </Text>
           <TextField label="Zelle (optional)"
             value={zelle ?? family.data?.zelle_handle ?? ''}

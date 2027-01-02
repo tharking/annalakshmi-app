@@ -377,10 +377,12 @@ export const api = {
   homeSummary: (slug: string) =>
     request<HomeSummary>(`programs/${enc(slug)}/home-summary/`),
   /** Sewa Feed timeline: cursor pages, newest activity first. */
-  feed: (slug: string, cursor?: string | null, pageSize = 10) =>
+  feed: (slug: string, cursor?: string | null, pageSize = 10,
+    shiftId?: Id) =>
     request<FeedPage<FeedEvent>>(
       `programs/${enc(slug)}/feed/${qs({
-        cursor: cursor ?? undefined, page_size: pageSize })}`),
+        cursor: cursor ?? undefined, page_size: pageSize,
+        shift: shiftId ? String(shiftId) : undefined })}`),
   feedEvent: (slug: string, eventId: Id) =>
     request<FeedEvent>(
       `programs/${enc(slug)}/feed/${enc(String(eventId))}/`),
@@ -984,6 +986,7 @@ export const api = {
     prep_steps?: string; prep_time_minutes?: number;
   }) => request<Menu>('menus/', { method: 'POST', body }),
   setSignupMenu: (id: Id, body: {
+    menu_text?: string;
     menu_item_ids?: Id[]; custom_menu?: string; custom_serves?: number;
     menu_mode?: 'unset' | 'in_app' | 'outside_app';
   }) =>

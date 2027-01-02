@@ -31,10 +31,10 @@ for (const route of ['SignupDetail', 'SignupPeople', 'SignupDelivery',
 }
 assert.ok(nav.includes('pendingSignupDetail'), 'captured link routing');
 
-const detail = read('src/screens/SignupDetailScreens.tsx');
-for (const label of ['People & roles', 'Menu & supplies',
-  'Contributions', 'Invites', 'Delivery', 'Photos',
-  'Thank-you post']) {
+const detail = read('src/screens/SignupDetailScreens.tsx')
+  + read('src/components/SignupRows.tsx');
+for (const label of ['People & roles', 'Shelters',
+  'Menu & supplies', 'Cooking', 'Delivery', 'Pics', 'Wrap up']) {
   assert.ok(detail.includes(label), `landing row ${label}`);
 }
 // Section opens subpage on top of landing (back returns to landing).

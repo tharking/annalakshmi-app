@@ -74,10 +74,26 @@ class FeedListView(_FeedBase):
         # Lazy, idempotent backfill so Home has a timeline on the
         # very first fetch; a no-op once any card exists.
         feed.backfill_feed(ctx["program"])
+        qs = feed.feed_queryset(
+            ctx["program"], show_test=ctx.get("show_test", False))
+        # Signup Feed (Kamal, Jan 1 2027): ?shift=<id> scopes to
+        # one Signup. Events are stored on the primary, so a
+        # linked shelter id resolves to its primary; an unknown
+        # or other-program id is an empty page, never a leak.
+        shift_param = request.query_params.get("shift")
+        if shift_param:
+            from . import services
+            from .models import Shift
+            try:
+                shift = Shift.objects.filter(
+                    pk=shift_param,
+                    shelter__program=ctx["program"]).first()
+            except Exception:  # bad UUID shape
+                shift = None
+            qs = (qs.filter(shift=services.primary_of(shift))
+                  if shift is not None else qs.none())
         rows, next_cursor, err = self.page(
-            request, feed.feed_queryset(
-                ctx["program"], show_test=ctx.get("show_test", False)),
-            "last_activity_at")
+            request, qs, "last_activity_at")
         if err:
             return err
         return Response({

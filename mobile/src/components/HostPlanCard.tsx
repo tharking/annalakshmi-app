@@ -46,7 +46,7 @@ export function HostPlanCard({ s, onChanged }: {
 
   return (
     <Card>
-      <Text style={typography.heading}>Host plan</Text>
+      <Text style={typography.heading}>Cooking & pickup</Text>
       <Text style={typography.small}>
         Cooking: {plan.cooking_location_type === 'other'
           ? (plan.cooking_location_text || 'other place')
@@ -102,7 +102,7 @@ export function HostPlanCard({ s, onChanged }: {
                 !plan.contributors_open)} />
           </View>
           {!editing ? (
-            <Button title="Edit host plan" variant="secondary"
+            <Button title="Edit cooking & pickup" variant="secondary"
               onPress={() => setEditing(true)} />
           ) : (
             <>
@@ -170,7 +170,7 @@ export function HostPlanCard({ s, onChanged }: {
                   Contributions, and apply to all your Signups.
                 </Text>
               )}
-              <Button title="Save host plan" loading={busy}
+              <Button title="Save cooking & pickup" loading={busy}
                 onPress={() => void save({
                   cooking_location_type: get('loc',
                     plan.cooking_location_type),

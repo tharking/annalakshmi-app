@@ -17,7 +17,8 @@ assert.ok(!home.includes('label="Looking for a substitute"'));
 
 // Detail landing: same flag list atop the page.
 const detail = read('src/screens/SignupDetailScreens.tsx');
-assert.match(detail, /<SignupWorkspace s=\{s\}/); // workspace renders ActionItemsList
+assert.match(detail, /<SignupRows s=\{s\}/); // 7-row list carries row_status
+assert.ok(!detail.includes('Signup workspace'));
 
 // Flag component: All set, +N more, pics/complete -> Wrap up
 // section on the detail (openSignup), never the sheet directly.
