@@ -17,7 +17,7 @@ assert.ok(!home.includes('label="Looking for a substitute"'));
 
 // Detail landing: same flag list atop the page.
 const detail = read('src/screens/SignupDetailScreens.tsx');
-assert.match(detail, /<ActionItemsList items=\{s\.action_items\}/);
+assert.match(detail, /<SignupWorkspace s=\{s\}/); // workspace renders ActionItemsList
 
 // Flag component: All set, +N more, pics -> Complete Signup.
 const flags = read('src/components/ActionItems.tsx');

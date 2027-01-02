@@ -14,6 +14,7 @@ import { FamilyLink, ShelterLink } from '../components/EntityLinks';
 import { InviteHistory } from '../components/InviteHistory';
 import { ActionItemsList } from '../components/ActionItems';
 import { SubstituteCard } from '../components/SubstituteCard';
+import { SignupWorkspace } from '../components/SignupWorkspace';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -301,12 +302,17 @@ export function SignupDetailScreen({ route }: {
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
       <Header s={s} canManage={canManage} />
-      {(s.action_items?.length ?? 0) > 0
-        && !s.viewer_cancelled_invite ? (
-        <Card>
-          <ActionItemsList items={s.action_items}
-            shiftId={s.primary_shift_id ?? s.id} max={6} />
-        </Card>
+      {!s.viewer_cancelled_invite ? (
+        <SignupWorkspace s={s}
+          roleLabel={canManage ? 'Organizer view'
+            : isHost ? 'Host view'
+            : s.is_team_member ? 'Team view' : 'Volunteer view'}
+          onSection={(section) => openSection(
+            section === 'plan' ? 'menu'
+              : section === 'team' ? 'people'
+              : section === 'delivery' ? 'delivery'
+              : canManage && stage === 'ready_for_post'
+                ? 'post' : 'photos', s)} />
       ) : null}
       {s.completion_source === 'app' ? (
         <Notice message={`Auto-completed by the app because 8 days passed. The host did not confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />
@@ -411,59 +417,6 @@ export function SignupDetailScreen({ route }: {
               onPress={() => openSection('invites', s)} />
           ) : null}
         </Card>
-      ) : null}
-      <ListRow icon="people" title="People & roles"
-        subtitle={[
-          s.cook_family
-            ? `Host ${displayName(s.cook_family.name, 'host family')}`
-            : isPast ? 'No host found' : 'Needs host',
-          s.delivery_family
-            ? `Delivery ${displayName(s.delivery_family.name, 'delivery family')}`
-            : isPast ? 'No delivery found' : 'Needs delivery',
-          peopleCount ? `${peopleCount} contributing` : null,
-        ].filter(Boolean).join(' · ')}
-        onPress={() => openSection('people', s)} />
-      <ListRow icon="restaurant" title="Menu & supplies"
-        subtitle={s.menu_names?.length
-          ? `${s.menu_names.join(', ')}${supplies.length
-            ? ` · supplies claimed ${claimed} of ${supplies.length}` : ''}`
-          : s.menu_mode === 'outside_app'
-            ? 'Handled outside the app'
-            : 'Menu not chosen yet'}
-        onPress={() => openSection('menu', s)} />
-      <ListRow icon="heart" title="Contributions"
-        subtitle={handleKinds
-          ? `${handleKinds} open to the Signup team`
-          : s.contribute_cta
-            ? 'Join the team to contribute'
-            : 'No payment details yet'}
-        onPress={() => openSection('contributions', s)} />
-      <ListRow icon="mail" title="Invites"
-        subtitle={canManage
-          ? 'Invite or assign families, share invitation link'
-          : isHost
-            ? 'Share the invitation link; joining as contributor is instant'
-            : 'See who is on this Signup'}
-        onPress={() => openSection('invites', s)} />
-      <ListRow icon="car" title="Delivery"
-        subtitle={s.delivery_family
-          ? `${displayName(s.delivery_family.name, 'delivery family')} delivers`
-          : isPast ? 'No delivery found' : 'Needs delivery'}
-        onPress={() => openSection('delivery', s)} />
-      <ListRow icon="camera" title="Photos"
-        subtitle={(s.consented_photo_count ?? s.photo_count)
-          ? `${s.consented_photo_count ?? s.photo_count} pics shared`
-          : 'No pics yet'}
-        onPress={() => openSection('photos', s)} />
-      {canManage ? (
-        <ListRow icon="megaphone" title="Thank-you post"
-          subtitle={stage === 'ready_for_post'
-            ? 'Ready to post — select pics, edit message'
-            : stage === 'waiting_for_pics'
-              ? 'Waiting for pics / details — prepare the draft'
-              : stage === 'completed'
-                ? 'Posted — view the final post' : 'After service'}
-          onPress={() => openSection('post', s)} />
       ) : null}
       {canManage && (s.invite_history ?? s.invites) ? (
         <InviteHistory rows={s.invite_history ?? s.invites ?? []} />
