@@ -767,9 +767,25 @@ export interface SupplyLine {
   claims?: SupplyClaim[];
 }
 export type MenuMode = 'unset' | 'in_app' | 'outside_app';
+export interface HostPlan {
+  cooking_location_type: 'home' | 'other';
+  cooking_location_text?: string;
+  pickup_time?: string | null; pickup_place?: string;
+  pickup_note?: string;
+  delivery_help_needed: boolean; delivery_open: boolean;
+  contributors_open: boolean; contributor_cap?: number | null;
+  contributor_count: number; contributors_full?: boolean;
+  shelters?: { shift_id: string; name: string;
+    meals_needed: number }[];
+  total_meals?: number;
+  handed_over: boolean; handed_over_at?: string | null;
+  can_edit: boolean;
+  payment_scope?: 'family_default' | 'signup_only' | null;
+}
 export interface PaymentHandles {
   host_family: string; display_name?: string;
   zelle?: string; venmo?: string; paypal?: string;
+  scope?: 'family_default' | 'signup_only';
 }
 export interface ContributeCta {
   can_contribute_supplies: boolean; can_pay_for_supplies: boolean;
@@ -816,6 +832,7 @@ export interface Shift {
   supply_claims?: SupplyClaim[];
   /** Team + organizers only; null for everyone else. */
   payment_handles?: PaymentHandles | null;
+  host_plan?: HostPlan;
   contribute_cta?: ContributeCta | null;
   is_team_member?: boolean;
   assigned_family?: PublicFamily | null;

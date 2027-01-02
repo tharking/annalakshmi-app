@@ -716,6 +716,12 @@ export const api = {
     limit?: number; offset?: number;
   }) => list<Shift>(`shifts/${qs({ program: programSlug, ...query })}`),
   shift: (id: Id) => request<Shift>(`shifts/${id}/`),
+  updateHostPlan: (id: Id, body: Record<string, unknown>) =>
+    request<Shift>(`shifts/${id}/host-plan/`,
+      { method: 'PATCH', body }),
+  setHandedOver: (id: Id, handedOver = true) =>
+    request<Shift>(`shifts/${id}/handed-over/`,
+      { method: 'POST', body: { handed_over: handedOver } }),
   /** Months with a Signup matching the Signups filters (#79 pager). */
   shiftMonths: (programSlug?: string, query?: {
     needs?: string; mine?: string; shelter?: string; when?: string;

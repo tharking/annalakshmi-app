@@ -79,8 +79,11 @@ Monorepo:
    with Preview as Volunteer/Team/Organizer; own choice only,
    defaults favor coordination, no silent widening. Joining
    discloses the Ring 1 to Ring 2 unlock on the button.
-   Joining as a contributor is instant and unlimited (Dec 28
-   2026); no host approval or cap. Serializers enforce rings
+   Joining as a contributor is instant while the host plan
+   keeps contributor joins open and under any host cap
+   (Kamal, Jan 1 2027, replacing unlimited); no host approval
+   queue. Delivery joining likewise follows the host plan
+   toggles (help needed + delivery open). Serializers enforce rings
    (null fields); `tests_privacy_rings.py` is the role-matrix
    spec — update docs/privacy.md + that test in the same PR
    as any visibility change. Do not widen any of this without
@@ -187,6 +190,15 @@ Monorepo:
   auto-cancel labelled "Auto-cancelled by app". Completion/
   cancellation source stored; organizer can undo an auto-completion
   before posting.
+- **Host plan (Kamal, Jan 1 2027):** host/organizer edits
+  cooking location (home/other), pickup time/place/note (Ring
+  2), delivery help needed, delivery/contributor open-close
+  toggles, contributor cap (enforced on instant join, invite
+  and link redeem; never below current contributors),
+  Signup-only payment handles vs family default (explicit
+  scope, never a silent profile edit), and handed-over.
+  Material changes notify the team; closing a role notifies
+  organizers. Shelters/meals shown are the grouped Signup's.
 - **Menu/supplies/payment (Phase 3):** host sets `menu_mode`
   unset/in_app/outside_app; no auto-default menu until in_app.
   Team families claim supplies first-come with partial
@@ -215,9 +227,10 @@ Monorepo:
   pics → Ready for post → Completed.
 - **No asks to serve / no host approval** (Kamal, Dec 28 2026):
   signing up for an open role confirms instantly; joining a
-  hosted Signup as a contributor is instant and unlimited
-  (cook-together folded into contributor; no guest/contributor
-  cap, blocked/past/filled host-delivery guards stay). Old
+  hosted Signup as a contributor is instant while the host
+  plan keeps joins open and under any host cap (Kamal, Jan 1
+  2027; cook-together folded into contributor; blocked/past/
+  filled host-delivery guards stay). Old
   application list/approve/reject/withdraw, party, and host join
   accept/decline/withdraw endpoints return 410 (parties list
   returns []). Legacy accepted guests converted to contributors

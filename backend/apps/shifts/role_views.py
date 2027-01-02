@@ -480,8 +480,9 @@ class ShiftApplyView(APIView):
                             status=409)
         if not services.slot_open(shift, role):
             return Response(
-                {"detail": "That slot is already filled. Watch the "
-                           "replacement list for openings."}, status=409)
+                {"detail": services.role_closed_reason(shift, role)
+                 or "That slot is already filled. Watch the "
+                 "replacement list for openings."}, status=409)
         try:
             application = services.confirm_self_signup(
                 shift, family, role, actor=request.user,

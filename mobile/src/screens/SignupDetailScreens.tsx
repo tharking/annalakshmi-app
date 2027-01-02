@@ -15,6 +15,7 @@ import { InviteHistory } from '../components/InviteHistory';
 import { ActionItemsList } from '../components/ActionItems';
 import { SubstituteCard } from '../components/SubstituteCard';
 import { SignupWorkspace } from '../components/SignupWorkspace';
+import { HostPlanCard } from '../components/HostPlanCard';
 import { useAuth } from '../context/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import type {
@@ -314,6 +315,7 @@ export function SignupDetailScreen({ route }: {
               : canManage && stage === 'ready_for_post'
                 ? 'post' : 'photos', s)} />
       ) : null}
+      <HostPlanCard s={s} onChanged={() => void shift.reload()} />
       {s.completion_source === 'app' ? (
         <Notice message={`Auto-completed by the app because 8 days passed. The host did not confirm this Signup.${s.thank_you_no_pics ? ' No pics — the thank-you post uses family names and shelter.' : ''}`} />
       ) : null}
@@ -726,9 +728,9 @@ export function SignupContributionsScreen({ route }: {
       </Card>
       {isHost ? (
         <Card>
-          <Text style={typography.heading}>Your payment details</Text>
+          <Text style={typography.heading}>Family-default payment details</Text>
           <Text style={typography.small}>
-            Saved on your family profile and shown on your Signups.
+            Family default: saved on your family profile and shown on all your Signups. For different details on this Signup only, use Host plan on the Signup workspace.
           </Text>
           <TextField label="Zelle (optional)"
             value={zelle ?? family.data?.zelle_handle ?? ''}

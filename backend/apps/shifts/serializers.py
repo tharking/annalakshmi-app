@@ -119,6 +119,7 @@ class ShiftSerializer(serializers.ModelSerializer):
     replacement = serializers.SerializerMethodField()
     action_items = serializers.SerializerMethodField()
     pending_invite_count = serializers.SerializerMethodField()
+    host_plan = serializers.SerializerMethodField()
     is_test_family = serializers.SerializerMethodField()
     host_is_test_family = serializers.SerializerMethodField()
 
@@ -149,7 +150,7 @@ class ShiftSerializer(serializers.ModelSerializer):
                   "completion_label", "cancellation_source",
                   "cancellation_label", "thank_you_no_pics",
                   "next_action", "replacement", "action_items",
-                  "pending_invite_count",
+                  "pending_invite_count", "host_plan",
                   "is_test_family", "host_is_test_family",
                   "created_at", "updated_at"]
         read_only_fields = ["id", "status", "group_basis",
@@ -464,8 +465,12 @@ class ShiftSerializer(serializers.ModelSerializer):
         party = self._group_party(obj)
         cook_scrubbed = self._scrubbed(cook)
         pickup_address = ("" if cook_scrubbed else
-                          (party.address if party and party.address
-                           else (cook.home_address if cook else "")))
+                          (primary.pickup_place
+                           or (primary.cooking_location_text
+                               if primary.cooking_location_type == "other"
+                               else "")
+                           or (party.address if party and party.address
+                               else (cook.home_address if cook else ""))))
         host_contact = None
         if cook is not None and not cook_scrubbed:
             member = cook.members.exclude(phone="").exclude(
@@ -483,8 +488,14 @@ class ShiftSerializer(serializers.ModelSerializer):
                 "host_family_id": (None if cook_scrubbed
                                    else str(cook.id) if cook else None),
                 "address": pickup_address or None,
-                "time": (primary.start_time.isoformat()
-                         if primary.start_time else None),
+                "time": ((primary.pickup_time or primary.start_time)
+                         .isoformat()
+                         if (primary.pickup_time or primary.start_time)
+                         else None),
+                "note": primary.pickup_note or "",
+                "cooking_location_type":
+                    primary.cooking_location_type,
+                "handed_over": primary.handed_over_at is not None,
                 "host_contact": host_contact,
             },
             "dropoffs": [{
@@ -530,6 +541,11 @@ class ShiftSerializer(serializers.ModelSerializer):
 
         return pending_invite_count(
             self._primary(obj), include_test=self._show_test())
+
+    def get_host_plan(self, obj) -> dict:
+        from .host_workspace import host_plan_payload
+
+        return host_plan_payload(self._request_user(), obj)
 
     def get_host_attendees(self, obj) -> str:
         """Ring 2 (Signup team + organizers) only: attendee text
