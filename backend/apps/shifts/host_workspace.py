@@ -188,6 +188,8 @@ def update_host_plan(shift, actor, data):
         }
         what = ", ".join(sorted({labels.get(f, "host plan")
                                  for f in changed})) or "payment details"
+        log_activity(primary, actor, "host_plan",
+                     f"Host plan changed: {what}.")
         services.notify_team_families(
             primary,
             f"Host plan update for {primary.shelter.name} on "
@@ -220,6 +222,8 @@ def set_handed_over(shift, actor, handed_over=True):
         primary.handed_over_by = actor
         primary.save(update_fields=[
             "handed_over_at", "handed_over_by", "updated_at"])
+        log_activity(primary, actor, "handed_over",
+                     "Food handed over for delivery.")
         services.notify_team_families(
             primary,
             f"Food handed over for {primary.shelter.name} on "
@@ -315,5 +319,95 @@ def invite_team_families(shift, actor, family_ids, role):
     created, invite_skipped = services.invite_families(
         primary, families, source=ShiftOffer.Source.HOST,
         invited_by=actor, role=role)
+    if created:
+        log_activity(
+            primary, actor, "team_invite",
+            f"Invited {len(created)} "
+            f"{'family' if len(created) == 1 else 'families'} "
+            f"as {role}.")
     # Host sees counts and plain skip reasons, never declines.
     return created, skipped + invite_skipped
+
+
+MESSAGE_TEAM_PRESETS = {
+    "menu_ready": "Menu is ready. Open the app to see the menu "
+                  "and supplies list.",
+    "pickup_changed": "Pickup plan changed. Open the app for "
+                      "the current pickup time and place.",
+    "supplies_needed": "Some supplies still need claiming. "
+                       "Open the app to claim what you can bring.",
+    "running_late": "Running a little late. Thank you for "
+                    "your patience.",
+    "thank_you": "Thank you, team, for serving together.",
+}
+MESSAGE_TEAM_DAILY_LIMIT = 3
+
+
+def log_activity(shift, actor, kind, summary):
+    """Best-effort team-visible log entry (Ring 2)."""
+    from .models import ShiftActivity
+
+    try:
+        return ShiftActivity.objects.create(
+            shift=services.primary_of(shift), actor_user=actor,
+            actor_family=get_user_family(actor) if actor else None,
+            kind=kind, summary=summary[:500])
+    except Exception:
+        return None
+
+
+def activity_payload(user, shift):
+    """Team + organizers only. Caller checks permission."""
+    primary = services.primary_of(shift)
+    rows = primary.activities.select_related(
+        "actor_family").order_by("-created_at", "-id")[:50]
+    today_count = primary.activities.filter(
+        kind="message_team",
+        created_at__date=timezone.localdate()).count()
+    return {
+        "shift_id": str(primary.id),
+        "activity": [{
+            "id": str(r.id), "kind": r.kind,
+            "summary": r.summary,
+            "actor_family": (r.actor_family.name
+                             if r.actor_family else None),
+            "created_at": r.created_at.isoformat(),
+        } for r in rows],
+        "message_presets": [
+            {"key": k, "label": k.replace("_", " ").capitalize(),
+             "text": v}
+            for k, v in MESSAGE_TEAM_PRESETS.items()],
+        "messages_sent_today": today_count,
+        "messages_remaining_today": max(
+            0, MESSAGE_TEAM_DAILY_LIMIT - today_count),
+        "can_message_team": can_edit_plan(user, primary),
+    }
+
+
+def message_team(shift, actor, preset):
+    """Preset update to the team: inbox + push (WhatsApp only
+    via the approved Utility signup_update template when
+    configured, never Marketing). Rate-limited per Signup.
+    Returns sent count. Raises ValueError."""
+    if preset not in MESSAGE_TEAM_PRESETS:
+        raise ValueError(
+            "preset must be one of "
+            f"{sorted(MESSAGE_TEAM_PRESETS)}.")
+    primary = services.primary_of(shift)
+    sent_today = primary.activities.filter(
+        kind="message_team",
+        created_at__date=timezone.localdate()).count()
+    if sent_today >= MESSAGE_TEAM_DAILY_LIMIT:
+        raise ValueError(
+            f"Message team is limited to "
+            f"{MESSAGE_TEAM_DAILY_LIMIT} a day for this Signup. "
+            "Try again tomorrow.")
+    text = MESSAGE_TEAM_PRESETS[preset]
+    sent = services.notify_team_families(
+        primary,
+        f"Team update for {primary.shelter.name} on "
+        f"{primary.date:%b %d}: {text}",
+        actor=actor, reference_type="shift_message_team")
+    log_activity(primary, actor, "message_team",
+                 f"Message to team: {text}")
+    return sent

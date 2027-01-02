@@ -762,3 +762,16 @@ family accepts. When a pending invitee accepts as host, the
 other pending invitees are notified they may choose a remaining
 open role (contributor/delivery) or decline; they are not
 auto-added.
+
+### Message team and activity
+
+`POST /shifts/<id>/message-team/` `{preset}` — host family or
+organizer. Presets only (`menu_ready`, `pickup_changed`,
+`supplies_needed`, `running_late`, `thank_you`), inbox + push
+(WhatsApp only via the approved Utility `signup_update`
+template when configured, never Marketing), limited to 3 a day
+per Signup. `GET /shifts/<id>/activity/` — Signup team and
+organizers only (Ring 2): material changes (host plan, team
+invite counts, message-team presets, handed over) with actor
+family and time. No payment handles, addresses, phones, minor
+names, or invite decline history in the log.

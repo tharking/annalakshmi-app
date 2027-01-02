@@ -730,6 +730,20 @@ export const api = {
       skipped: { family_id: string; reason: string }[] }>(
       `shifts/${id}/team-invites/`,
       { method: 'POST', body: { family_ids: familyIds, role } }),
+  shiftActivity: (id: Id) => request<{
+    activity: { id: string; kind: string; summary: string;
+      actor_family?: string | null; created_at: string }[];
+    message_presets: { key: string; label: string; text: string }[];
+    messages_remaining_today: number; can_message_team: boolean;
+  }>(`shifts/${id}/activity/`),
+  messageTeam: (id: Id, preset: string) => request<{
+    activity: { id: string; kind: string; summary: string;
+      actor_family?: string | null; created_at: string }[];
+    message_presets: { key: string; label: string; text: string }[];
+    messages_remaining_today: number; can_message_team: boolean;
+    sent_count: number;
+  }>(`shifts/${id}/message-team/`,
+    { method: 'POST', body: { preset } }),
   setHandedOver: (id: Id, handedOver = true) =>
     request<Shift>(`shifts/${id}/handed-over/`,
       { method: 'POST', body: { handed_over: handedOver } }),
