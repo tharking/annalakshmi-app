@@ -43,6 +43,7 @@ import { useShelters } from './OnboardingScreens';
 import { GenerateSignupsButton } from '../components/GenerateSundays';
 import { AutoSchedulingStatusCard } from '../components/guardrails';
 import { LegalProfileRows } from '../components/LegalLinks';
+import { SubstituteCard } from '../components/SubstituteCard';
 import {
   FamilyInviteShareCard, OnboardingResumeCard,
 } from './OnboardingWizardScreens';
@@ -788,34 +789,27 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
             <TextLink title={s.menu_names?.length ? 'Change menu' : 'Choose menu'}
               onPress={() => navigation.navigate('SignupDetail',
                 { shiftId: s.id, section: 'menu' })} />          ) : null}
-          {offer?.status === 'accepted' && !replacement && actions.substitute ? (
-            <TextLink title="Can't make it? Find a substitute" disabled={busy}
-              onPress={() => void confirmThen('Find a substitute?',
-                'Your family keeps this Signup until another family confirms they can take it.',
-                'Find a substitute', () => api.requestReplacement(offer.id),
-                'We are looking for a substitute. You keep this Signup until another family confirms.')} />
-          ) : null}
-          {replacementClaimed && replacement ? (
-            <TextLink danger title="Decline substitute" disabled={busy}
-              onPress={() => void confirmThen('Decline this substitute?',
-                'We will keep looking for another family for this Signup.',
-                'Decline', () => api.declineReplacementClaim(replacement.id),
-                'Declined. We are still looking for a substitute.')} />
-          ) : null}
-          {(replacement?.is_mine || replacement?.can_coordinate_shelter)
-            && replacement.status !== 'confirmed' ? (
-            <TextLink title={replacement.is_mine
-              ? 'Cancel — we can serve after all'
-              : 'Cancel substitute request'} disabled={busy}
-              onPress={() => void confirmThen('Cancel looking for a substitute?',
-                replacement.is_mine
-                  ? 'Your family keeps this Signup.'
-                  : 'The family who requested a substitute keeps this Signup.',
-                replacement.is_mine ? 'Keep our Signup' : 'Cancel request',
-                () => api.cancelReplacement(replacement.id),
-                replacement.is_mine
-                  ? 'Cancelled. Your family keeps this Signup.'
-                  : 'Substitute request cancelled.')} />
+          {!isPast && (replacement
+            || (offer?.status === 'accepted'
+              && actions.substitute)) ? (
+            <SubstituteCard shiftId={s.id}
+              offerId={offer?.status === 'accepted'
+                ? offer.id : undefined}
+              replacement={replacement ? {
+                id: replacement.id, status: replacement.status,
+                role: replacement.role ?? '',
+                requested_by_family_id: String(
+                  replacement.requested_by_family?.id ?? ''),
+                requested_by_family_name:
+                  replacement.requested_by_family?.name ?? 'A family',
+                claimant_family_name:
+                  replacement.claimed_by_family?.name ?? null,
+                asked_count: 0, requested_at: '',
+                is_mine: Boolean(replacement.is_mine),
+              } : s.replacement}
+              canManage={Boolean(canManage
+                || replacement?.can_coordinate_shelter)}
+              onChanged={() => void onDone()} />
           ) : null}
           {canSignUp && canManage && chosenSignupRole ? (<>
             <Text style={typography.small}>Your family can also sign up:</Text>

@@ -14,7 +14,7 @@
     "test:permissions": "node scripts/test-permissions.mjs",
     "test:profile-character": "node scripts/test-profile-character.mjs",
     "test:release": "node scripts/test-release.mjs",
-    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label && npm run test:auto-refresh && npm run test:telemetry && npm run test:hooks-order && npm run test:phone-lock && npm run test:profile-back && npm run test:onboarding-join-family && npm run test:signup-months && npm run test:signup-date && npm run test:home-menu && npm run test:sewa-feed && npm run test:manage-ia && npm run test:assign-redesign && npm run test:profile-ia && npm run test:volunteers-filters && npm run test:assign-unify && npm run test:signup-detail && npm run test:view-signup && npm run test:nearby-shelters && npm run test:no-asks && npm run test:cook-together-fold && npm run test:family-shelter-details && npm run test:auto-cancel-invite-history && npm run test:thankyou-editor && npm run test:force-update && npm run test:merge-duplicate-family && npm run test:complete-signup && npm run test:service-history-actions && npm run test:member-age && npm run test:invite-me-to-serve && npm run test:manage-volunteers-invites && npm run test:legal-links && npm run test:privacy-rings && npm run test:hide-test-families && npm run test:manual-signup && npm run test:next-signup-flags",
+    "test:scripts": "npm run test:permissions && npm run test:profile-character && npm run test:release && npm run test:accessibility && npm run test:menu-display && npm run test:pics-label && npm run test:auto-refresh && npm run test:telemetry && npm run test:hooks-order && npm run test:phone-lock && npm run test:profile-back && npm run test:onboarding-join-family && npm run test:signup-months && npm run test:signup-date && npm run test:home-menu && npm run test:sewa-feed && npm run test:manage-ia && npm run test:assign-redesign && npm run test:profile-ia && npm run test:volunteers-filters && npm run test:assign-unify && npm run test:signup-detail && npm run test:view-signup && npm run test:nearby-shelters && npm run test:no-asks && npm run test:cook-together-fold && npm run test:family-shelter-details && npm run test:auto-cancel-invite-history && npm run test:thankyou-editor && npm run test:force-update && npm run test:merge-duplicate-family && npm run test:complete-signup && npm run test:service-history-actions && npm run test:member-age && npm run test:invite-me-to-serve && npm run test:manage-volunteers-invites && npm run test:legal-links && npm run test:privacy-rings && npm run test:hide-test-families && npm run test:manual-signup && npm run test:next-signup-flags && npm run test:substitute-card",
     "test:e2e": "playwright test",
     "test:accessibility": "node scripts/test-accessibility.mjs",
     "test:menu-display": "node scripts/test-menu-display.mjs",
@@ -53,7 +53,8 @@
     "test:signup-date": "node scripts/test-signup-date.mjs",
     "test:hide-test-families": "node scripts/test-hide-test-families.mjs",
     "test:manual-signup": "node scripts/test-manual-signup.mjs",
-    "test:next-signup-flags": "node scripts/test-next-signup-flags.mjs"
+    "test:next-signup-flags": "node scripts/test-next-signup-flags.mjs",
+    "test:substitute-card": "node scripts/test-substitute-card.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
