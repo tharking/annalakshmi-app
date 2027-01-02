@@ -5,5 +5,5 @@ const w=read('src/components/SignupWorkspace.tsx');
 for(const x of ['Signup workspace','Team','Menu','Supplies','Delivery','Pics','Plan','Wrap up','ActionItemsList']) assert.ok(w.includes(x),x);
 const d=read('src/screens/SignupDetailScreens.tsx');
 assert.ok(d.includes('<SignupWorkspace'));
-assert.ok(!d.includes('title="People & roles"'));
+assert.ok(!d.includes('<ListRow icon="people"'));
 console.log('signup workspace tests passed');
