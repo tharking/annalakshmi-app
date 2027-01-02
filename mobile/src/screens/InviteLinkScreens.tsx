@@ -66,8 +66,10 @@ export function InviteLandingScreen(
   const openRoles = data?.open_roles ?? [];
   const choices = !data ? []
     : intent !== 'any' && openRoles.includes(intent) ? [intent]
-    : intent !== 'any' ? ['contributor']
-      : openRoles;
+    : intent !== 'any' && openRoles.includes('contributor')
+      ? ['contributor']
+      : intent !== 'any' ? []
+        : openRoles;
   useEffect(() => {
     if (choices.length && (!role || !choices.includes(role))) {
       setRole(choices[0]);

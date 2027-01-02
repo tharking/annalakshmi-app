@@ -201,14 +201,13 @@ class AutoCancelInviteHistoryTests(AnnalakshmiAPITestCase):
         self.assertEqual(resp.data["auto_invite_role"], "delivery")
         self.assertEqual(len(resp.data["next_auto_candidates"]), 1)
 
-    def test_both_open_any_and_delivery_filled_host_intent(self):
+    def test_both_open_host_first_and_delivery_filled_host_intent(self):
         future = Shift.objects.create(
             shelter=self.shelter,
             date=self.today + timedelta(days=7), meals_needed=30)
         self.make_auto("Any Family", "+14255550720")
         created, _ = top_up_auto_invites(future, today=self.today)
-        self.assertEqual(created[0].role,
-                         ShiftOffer.Role.COOK_DELIVERY)
+        self.assertEqual(created[0].role, ShiftOffer.Role.COOK)
         ShiftOffer.objects.all().delete()
         driver = self.make_auto("Driver Family", "+14255550721")
         assign_family(future, driver, "delivery", notify=False)

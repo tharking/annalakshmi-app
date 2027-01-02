@@ -296,3 +296,72 @@ class SimplifyBackendTests(AnnalakshmiAPITestCase):
         self.assertTrue(all(
             r == {"status": "not_yet", "summary": "Cancelled"}
             for r in rows.values()))
+
+
+class HostPriorityTests(AnnalakshmiAPITestCase):
+    """Kamal, Jan 2 2027: no host or substitute search = only
+    Join as Host; auto-invite host first, delivery after host."""
+
+    def setUp(self):
+        self.program = get_default_program()
+        self.shelter = Shelter.objects.create(
+            name="Priority Shelter", program=self.program,
+            meals_needed=40)
+        self.today = timezone.localdate()
+        self.user = User.objects.create_user(
+            phone="+14255550911", name="Priority Joiner")
+        self.family, _ = make_family(
+            "Priority Joiner Family", phone=self.user.phone,
+            user=self.user)
+        join_program(self.family, self.program)
+        self.shift = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=7),
+            meals_needed=40)
+
+    def apply(self, role):
+        auth(self.client, self.user)
+        return self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/apply/",
+            {"role": role}, format="json")
+
+    def test_no_host_only_host_join_and_host_auto_invite(self):
+        from .services import auto_invite_intent, slot_open
+        self.assertEqual(auto_invite_intent(self.shift)[0], "host")
+        self.assertFalse(slot_open(self.shift, "contributor"))
+        self.assertFalse(slot_open(self.shift, "delivery"))
+        for role in ("contributor", "delivery"):
+            resp = self.apply(role)
+            self.assertEqual(resp.status_code, 409, resp.data)
+            self.assertIn("host first", resp.data["detail"])
+        resp = self.apply("cook_delivery")
+        self.assertEqual(resp.status_code, 201, resp.data)
+
+    def test_delivery_auto_invite_only_after_host_set(self):
+        from .services import auto_invite_intent
+        host_user = User.objects.create_user(
+            phone="+14255550912", name="Priority Host")
+        host, _ = make_family("Priority Host Family",
+                              phone=host_user.phone, user=host_user)
+        join_program(host, self.program)
+        assign_family(self.shift, host, "cook", notify=False,
+                      group_nearby=False)
+        self.assertEqual(auto_invite_intent(self.shift)[0],
+                         "delivery")
+
+    def test_substitute_search_pauses_other_joins_and_auto(self):
+        from .models import ShiftOffer
+        from .services import auto_invite_intent, slot_open
+        host_user = User.objects.create_user(
+            phone="+14255550913", name="Priority Leaving Host")
+        host, _ = make_family("Priority Leaving Family",
+                              phone=host_user.phone, user=host_user)
+        join_program(host, self.program)
+        offer = assign_family(self.shift, host, "cook_delivery",
+                              notify=False, group_nearby=False)
+        self.assertIsInstance(offer, ShiftOffer)
+        request_replacement(offer)
+        self.assertEqual(auto_invite_intent(self.shift),
+                         (None, None))
+        self.assertFalse(slot_open(self.shift, "contributor"))
+        resp = self.apply("contributor")
+        self.assertEqual(resp.status_code, 409, resp.data)

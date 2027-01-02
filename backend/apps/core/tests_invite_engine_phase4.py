@@ -69,6 +69,13 @@ class Phase4Base(AnnalakshmiAPITestCase):
             join_program(family, self.program)
         return user, family
 
+    def add_host(self, shift=None):
+        # Host priority: contributor/delivery redeem needs a host.
+        _u, host = self.make_member("Priority Host", "+14255550198")
+        assign_family(shift or self.shift, host, "cook",
+                      notify=False, group_nearby=False)
+        return host
+
     def create_link(self, user=None, shift=None, **body):
         auth(self.client, user or self.organizer)
         return self.client.post(
@@ -259,6 +266,7 @@ class PublicLandingTests(Phase4Base):
 
 class RedeemTests(Phase4Base):
     def test_existing_member_one_tap_lands_in_team_source_link(self):
+        self.add_host()
         user, family = self.make_member("Existing", "+14255550116")
         token = self.create_link(role_intent="delivery").data["token"]
         # Intent supplies the role: no role pick needed.
@@ -302,6 +310,7 @@ class RedeemTests(Phase4Base):
         self.assertTrue(audit.joined_program)
 
     def test_removed_membership_reactivated_on_redeem(self):
+        self.add_host()
         user, family = self.make_member("Returning", "+14255550118")
         ProgramMembership.objects.filter(family=family).update(
             status="removed")
@@ -318,8 +327,8 @@ class RedeemTests(Phase4Base):
         resp = self.redeem(token, user)
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.data["code"], "role_required")
-        self.assertEqual(resp.data["open_roles"],
-                         ["host", "contributor", "delivery"])
+        # Host priority: only host is open until a host is set.
+        self.assertEqual(resp.data["open_roles"], ["host"])
         self.assertEqual(SignupInviteLink.objects.get().uses, 0)
 
     def test_specific_intent_rejects_other_role(self):
@@ -383,6 +392,7 @@ class RedeemTests(Phase4Base):
         self.assertEqual(SignupInviteLink.objects.get().uses, 1)
 
     def test_contributor_unlimited_beyond_old_cap(self):
+        self.add_host()
         for index in range(8):
             _user, family = self.make_member(
                 f"Helper{index}", f"+1425555013{index}")
@@ -397,6 +407,7 @@ class RedeemTests(Phase4Base):
         self.assertEqual(SignupInviteLink.objects.get().uses, 1)
 
     def test_expired_and_exhausted_links_refuse(self):
+        self.add_host()
         user, _family = self.make_member("First", "+14255550141")
         second, _family2 = self.make_member("Second", "+14255550142")
         token = self.create_link(max_uses=1).data["token"]
@@ -421,6 +432,7 @@ class RedeemTests(Phase4Base):
                          ["accepted", "link_inactive", "link_inactive"])
 
     def test_organizer_list_shows_redemptions(self):
+        self.add_host()
         user, _family = self.make_member("Joiner", "+14255550143")
         token = self.create_link(label="Neighbours").data["token"]
         self.redeem(token, user, role="contributor")
@@ -517,6 +529,7 @@ class SharedLinkTests(Phase4Base):
         self.assertEqual(resp.data["role_intent"], "any")
 
     def test_unlimited_uses_redeem_beyond_old_cap(self):
+        self.add_host()
         resp = self.share()
         token = resp.data["token"]
         # Well past the old 10-use default cap: still active.
@@ -535,6 +548,7 @@ class SharedLinkTests(Phase4Base):
         self.assertEqual(landing.data["status"], "active")
 
     def test_revoke_kills_it_and_next_tap_mints_fresh(self):
+        self.add_host()
         first = self.share()
         auth(self.client, self.organizer)
         revoke = self.client.post(

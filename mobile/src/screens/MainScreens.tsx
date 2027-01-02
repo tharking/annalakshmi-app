@@ -246,16 +246,23 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
     if (await confirmAction(title, message, label)) await act(fn, done);
   };
 
+  // Host priority (Kamal, Jan 2 2027): no host, or a substitute
+  // search, means the only join CTA is Join as Host for this
+  // Signup. Contributor/delivery joins appear only after a host
+  // is set and opens those roles.
+  const hostNeeded = !s.cook_family
+    || replacement?.status === 'open'
+    || replacement?.status === 'claimed';
   const openRoles: ShiftRole[] = [];
-  if (!s.cook_family && !s.delivery_family) openRoles.push('cook_delivery');
-  if (!s.cook_family) openRoles.push('cook');
-  openRoles.push('contributor');
-  if (!s.delivery_family) openRoles.push('delivery');
-  // Default signup role is Cook (contributor on a hosted Signup),
-  // never cook+delivery by surprise.
+  if (hostNeeded) {
+    openRoles.push(s.delivery_family ? 'cook' : 'cook_delivery');
+  } else {
+    if (s.contributors_open) openRoles.push('contributor');
+    if (!s.delivery_family && s.delivery_help_needed
+      && s.delivery_open) openRoles.push('delivery');
+  }
   const chosenSignupRole = signupRole && openRoles.includes(signupRole)
-    ? signupRole : s.cook_family ? 'contributor'
-      : openRoles.includes('cook') ? 'cook' : openRoles[0];
+    ? signupRole : openRoles[0];
   const confirmServe = async (
     role: ShiftRole, action: 'accept' | 'signup') => {
     setBusy(true); setError(undefined);
@@ -349,7 +356,7 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
         () => api.confirmReplacement(replacement.id),
         'Substitute confirmed. This Signup has moved to the new family.')} />;
   } else if (replacementOpen && replacement) {
-    primary = <Button title="We can take this Signup" loading={busy}
+    primary = <Button title="Join as Host for this Signup" loading={busy}
       onPress={() => void confirmThen('Take this Signup?',
         `Your family would serve on ${formatDate(s.date)}${s.shelter?.name ? ` at ${s.shelter.name}` : ''}. The other family keeps it until the swap is confirmed.`,
         'We can take it', () => api.claimReplacement(replacement.id),
@@ -387,8 +394,9 @@ function SignupCard({ s, extras, canManage, canManageShelter, isHost,
       onPress={() => openSignup(navigation, s.id, 'invites')} />;
   } else if (canSignUp && chosenSignupRole) {
     primary = <Button loading={busy}
-      title={chosenSignupRole === 'contributor'
-        ? 'Join as contributor' : 'Sign up'}
+      title={hostNeeded ? 'Join as Host for this Signup'
+        : chosenSignupRole === 'contributor'
+          ? 'Join as contributor' : 'Sign up'}
       onPress={() => void confirmServe(chosenSignupRole, 'signup')} />;
   } else if (stage === 'confirmed' && !isPast && (isHost || canManage)) {
     primary = <Button title="Invite others" loading={busy}
