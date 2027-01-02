@@ -69,8 +69,7 @@ export function TeamInviteCard({ s, onChanged }: {
           {'. Delivery '}
           {plan.delivery_open && plan.delivery_help_needed
             ? 'open' : 'closed'}
-          {'. Change cap or close joins in Host plan on the '
-            + 'Signup workspace.'}
+          {'. Open/close roles above on this page.'}
         </Text>
       ) : null}
       <Chip selected={role === 'contributor'}

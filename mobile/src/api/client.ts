@@ -757,30 +757,22 @@ export const api = {
         flagged_for_removal?: boolean }[] }>(
       `shifts/${id}/thank-you-preview/flag-pic/`,
       { method: 'POST', body: { photo_id: photoId, reason } }),
-  changeRequests: (id: Id) => request<{
-    can_request: boolean; can_decide: boolean;
-    change_requests: { id: string; kind: string; status: string;
-      detail: string; applied: boolean;
-      target_family?: string | null }[];
-    decided?: { next_step?: string };
-  }>(`shifts/${id}/change-requests/`),
-  createChangeRequest: (id: Id, body: Record<string, unknown>) =>
-    request<{ can_request: boolean; can_decide: boolean;
-      change_requests: { id: string; kind: string; status: string;
-        detail: string; applied: boolean;
-        target_family?: string | null }[];
-      decided?: { next_step?: string } }>(
-      `shifts/${id}/change-requests/`,
-      { method: 'POST', body }),
-  decideChangeRequest: (id: Id, requestId: Id,
-    decision: 'approve' | 'decline') =>
-    request<{ can_request: boolean; can_decide: boolean;
-      change_requests: { id: string; kind: string; status: string;
-        detail: string; applied: boolean;
-        target_family?: string | null }[];
-      decided?: { next_step?: string } }>(
-      `shifts/${id}/change-requests/${requestId}/decide/`,
-      { method: 'POST', body: { decision } }),
+  organizerEditSignup: (id: Id, body: {
+    date?: string; meals_needed?: number;
+    shelter_shift_id?: Id;
+  }) => request<Shift>(`shifts/${id}/organizer-edit/`,
+    { method: 'PATCH', body }),
+  organizerAddShelter: (id: Id, shelterId: Id,
+    mealsNeeded?: number) =>
+    request<{ shift: Shift }>(`shifts/${id}/add-shelter/`,
+      { method: 'POST', body: { shelter_id: shelterId,
+        ...(mealsNeeded ? { meals_needed: mealsNeeded } : {}) } }),
+  organizerCancelSignup: (id: Id, reason = '') =>
+    request<Shift>(`shifts/${id}/cancel/`,
+      { method: 'POST', body: { reason } }),
+  removeTeamMember: (id: Id, familyId: Id, role: string) =>
+    request<Shift>(`shifts/${id}/remove-team-member/`,
+      { method: 'POST', body: { family_id: familyId, role } }),
   setHandedOver: (id: Id, handedOver = true) =>
     request<Shift>(`shifts/${id}/handed-over/`,
       { method: 'POST', body: { handed_over: handedOver } }),

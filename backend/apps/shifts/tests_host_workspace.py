@@ -306,70 +306,95 @@ class WrapUpTests(HostPlanTests):
             f"/api/v1/shifts/{self.shift.id}/thank-you-preview/")
         self.assertEqual(resp.status_code, 403)
 
-    def test_change_request_meals_and_remove_contributor(self):
+    def test_organizer_direct_edits_no_change_requests(self):
         assign_family(self.shift, self.other, "contributor",
                       notify=False, group_nearby=False)
+        # Change requests are gone.
         resp = self.client.post(
             f"/api/v1/shifts/{self.shift.id}/change-requests/",
-            {"kind": "meals", "proposed_meals": 40,
-             "detail": "Shelter asked for more"}, format="json")
-        self.assertEqual(resp.status_code, 201, resp.data)
-        req_id = resp.data["change_requests"][0]["id"]
-        # Host cannot decide own request.
-        resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/change-requests/"
-            f"{req_id}/decide/", {"decision": "approve"},
-            format="json")
+            {"kind": "meals", "proposed_meals": 40}, format="json")
+        self.assertEqual(resp.status_code, 404)
+        # Host cannot organizer-edit; organizer can, directly.
+        resp = self.client.patch(
+            f"/api/v1/shifts/{self.shift.id}/organizer-edit/",
+            {"meals_needed": 40}, format="json")
         self.assertEqual(resp.status_code, 403)
         _org, key = self._organizer()
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {key}")
-        resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/change-requests/"
-            f"{req_id}/decide/", {"decision": "approve"},
+        new_date = self.today + timedelta(days=14)
+        resp = self.client.patch(
+            f"/api/v1/shifts/{self.shift.id}/organizer-edit/",
+            {"meals_needed": 40, "date": new_date.isoformat()},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertTrue(resp.data["decided"]["applied"])
         self.shift.refresh_from_db()
         self.assertEqual(self.shift.meals_needed, 40)
-        # Remove contributor: request, not direct removal.
+        self.assertEqual(self.shift.date, new_date)
+        # Date conflict is a plain 409.
+        Shift.objects.create(
+            shelter=self.shelter,
+            date=self.today + timedelta(days=21))
+        resp = self.client.patch(
+            f"/api/v1/shifts/{self.shift.id}/organizer-edit/",
+            {"date": (self.today + timedelta(days=21)).isoformat()},
+            format="json")
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("already has a Signup", resp.data["detail"])
+        # Host removes contributor directly; not the host.
         token, _ = Token.objects.get_or_create(user=self.host_user)
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
         resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/change-requests/",
-            {"kind": "remove_contributor",
-             "target_family_id": str(self.other.id)},
+            f"/api/v1/shifts/{self.shift.id}/remove-team-member/",
+            {"family_id": str(self.host.id), "role": "cook"},
             format="json")
-        self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertTrue(ShiftOffer.objects.filter(
-            shift=self.shift, family=self.other,
-            role="contributor", status="accepted").exists())
-        req_id = resp.data["change_requests"][0]["id"]
-        self.client.credentials(HTTP_AUTHORIZATION=f"Token {key}")
+        self.assertEqual(resp.status_code, 409)
         resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/change-requests/"
-            f"{req_id}/decide/", {"decision": "approve"},
-            format="json")
+            f"/api/v1/shifts/{self.shift.id}/remove-team-member/",
+            {"family_id": str(self.other.id),
+             "role": "contributor"}, format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertFalse(ShiftOffer.objects.filter(
             shift=self.shift, family=self.other,
             role="contributor", status="accepted").exists())
 
-    def test_change_request_cancel_approved_not_auto_applied(self):
-        resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/change-requests/",
-            {"kind": "cancel", "detail": "Family emergency"},
-            format="json")
-        self.assertEqual(resp.status_code, 201, resp.data)
-        req_id = resp.data["change_requests"][0]["id"]
+    def test_organizer_add_shelter_and_soft_cancel(self):
         _org, key = self._organizer()
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {key}")
+        extra = Shelter.objects.create(
+            name="Extra Shelter", program=self.program,
+            meals_needed=25)
+        # No Signup that day: organizer add creates + links it.
         resp = self.client.post(
-            f"/api/v1/shifts/{self.shift.id}/change-requests/"
-            f"{req_id}/decide/", {"decision": "approve"},
+            f"/api/v1/shifts/{self.shift.id}/add-shelter/",
+            {"shelter_id": str(extra.id)}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["shift"]["total_meals"], 55)
+        # Already on the Signup: plain refusal.
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/add-shelter/",
+            {"shelter_id": str(extra.id)}, format="json")
+        self.assertEqual(resp.status_code, 409)
+        # Hosted shelter that day: refuse, do not steal it.
+        hosted = Shelter.objects.create(
+            name="Hosted Shelter", program=self.program,
+            meals_needed=20)
+        other_shift = Shift.objects.create(
+            shelter=hosted, date=self.shift.date, meals_needed=20)
+        assign_family(other_shift, self.other, "cook",
+                      notify=False, group_nearby=False)
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/add-shelter/",
+            {"shelter_id": str(hosted.id)}, format="json")
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("already has a family", resp.data["detail"])
+        # Soft cancel keeps the row, closes offers.
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/cancel/", {},
             format="json")
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertFalse(resp.data["decided"]["applied"])
-        self.assertIn("cancel controls",
-                      resp.data["decided"]["next_step"])
         self.shift.refresh_from_db()
-        self.assertNotEqual(self.shift.status, "cancelled")
+        self.assertEqual(self.shift.status, "cancelled")
+        self.assertEqual(self.shift.cancellation_source,
+                         "organizer")
+        self.assertFalse(ShiftOffer.objects.filter(
+            shift=self.shift, status="accepted").exists())

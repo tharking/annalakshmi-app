@@ -347,6 +347,96 @@ export function SignupDetailScreen({ route }: {
 }
 
 
+
+/** Organizer direct edits (Simplify 4): date, meals per
+ * shelter, add any shelter, cancel — no change requests. */
+function OrganizerSignupTools({ s, onChanged }: {
+  s: Shift; onChanged: () => void;
+}) {
+  const { currentProgram } = useAuth();
+  const slug = currentProgram?.slug ?? s.shelter?.program_slug;
+  const shelters = useAsync(
+    () => (slug ? api.shelters(slug) : Promise.resolve([])), [slug]);
+  const [date, setDate] = useState<string | undefined>();
+  const [meals, setMeals] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | undefined>();
+  const pid = s.primary_shift_id ?? s.id;
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try { await fn(); setNotice(ok); onChanged(); }
+    catch (e) {
+      setNotice(e instanceof Error ? e.message
+        : 'That did not go through.');
+    }
+  };
+  const grouped = [{ shift_id: String(s.id),
+      name: s.shelter?.name ?? 'Shelter',
+      meals_needed: s.meals_needed ?? 0 },
+    ...(s.linked_shifts ?? [])];
+  const onSignup = new Set(grouped.map((g) => g.name));
+  return (
+    <Card>
+      <Text style={typography.heading}>Organizer edits</Text>
+      <Text style={typography.small}>
+        Changes apply directly and notify the team. Hosts
+        message organizers outside the app for changes.
+      </Text>
+      {notice ? <Notice message={notice} /> : null}
+      <TextField label="Date (YYYY-MM-DD)"
+        value={date ?? String(s.date ?? '')}
+        onChangeText={setDate} autoCapitalize="none" />
+      <Button title="Save date" variant="secondary"
+        onPress={() => void act(
+          () => api.organizerEditSignup(pid,
+            { date: (date ?? '').trim() }),
+          'Date saved. Team notified.')} />
+      {grouped.map((g) => (
+        <View key={g.shift_id} style={{ gap: 4 }}>
+          <TextField label={`${g.name} meals`}
+            value={meals[g.shift_id] ?? String(g.meals_needed)}
+            onChangeText={(v) => setMeals(
+              (m) => ({ ...m, [g.shift_id]: v }))}
+            keyboardType="number-pad" />
+          <TextLink title={`Save ${g.name} meals`}
+            onPress={() => void act(
+              () => api.organizerEditSignup(pid, {
+                meals_needed: Number(meals[g.shift_id]),
+                shelter_shift_id: g.shift_id }),
+              'Meals saved. Team notified.')} />
+        </View>
+      ))}
+      <Text style={typography.heading}>Add a shelter</Text>
+      {(shelters.data ?? [])
+        .filter((sh) => sh.is_active !== false
+          && !onSignup.has(sh.name))
+        .map((sh) => (
+          <TextLink key={String(sh.id)}
+            title={`Add ${sh.name}${sh.meals_needed ? ` (${sh.meals_needed} meals)` : ''}`}
+            onPress={() => void (async () => {
+              if (await confirmAction(`Add ${sh.name}?`,
+                `Add ${sh.name} to this Signup? If it has its `
+                + 'own Signup that day with no family, it joins '
+                + 'this one and its pending invites are cancelled.',
+                `Add ${sh.name}`)) {
+                await act(
+                  () => api.organizerAddShelter(pid, sh.id),
+                  `${sh.name} added.`);
+              }
+            })()} />
+        ))}
+      <Button title="Cancel Signup" variant="secondary"
+        onPress={() => void (async () => {
+          if (await confirmAction('Cancel this Signup?',
+            'The team will be notified. History and pics stay; '
+            + 'this does not delete the Signup.',
+            'Cancel Signup')) {
+            await act(() => api.organizerCancelSignup(pid),
+              'Signup cancelled. Team notified.');
+          }
+        })()} />
+    </Card>
+  );
+}
+
 /** Shelters row page: one line per shelter, add/unlink here
  * (Kamal, Jan 1 2027: "where is edit or add shelters" — here). */
 export function SignupSheltersScreen({ route }: {
@@ -433,6 +523,10 @@ export function SignupSheltersScreen({ route }: {
           ) : null}
         </Card>
       ) : null}
+      {canManage && stage !== 'cancelled' ? (
+        <OrganizerSignupTools s={s}
+          onChanged={() => void shift.reload()} />
+      ) : null}
     </Screen>
   );
 }
@@ -471,6 +565,7 @@ export function SignupPeopleScreen({ route }: {
   const [friendQ, setFriendQ] = useState('');
   const [friends, setFriends] = useState<{id: Id; name: string}[]>([]);
   const [notice, setNotice] = useState('');
+  const [cap, setCap] = useState<string | undefined>();
   const s = shift.data;
   if (shift.loading && !s) return <Screen><Loading /></Screen>;
   if (!s) {
@@ -490,6 +585,29 @@ export function SignupPeopleScreen({ route }: {
       .map((c) => [String(c.family_id), c])).values());
   const toggle = (id: string) => setPicked((cur) =>
     cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+  const isHost = Boolean(s.cook_family && user?.family_id
+    && String(s.cook_family.id) === String(user.family_id));
+  const plan = s.host_plan;
+  const pid = s.primary_shift_id ?? s.id;
+  const actPeople = async (fn: () => Promise<unknown>,
+    ok: string) => {
+    try { await fn(); setNotice(ok); await shift.reload(); }
+    catch (e) {
+      setNotice(e instanceof Error ? e.message
+        : 'That did not go through.');
+    }
+  };
+  const removePerson = (familyId: Id, name: string, role: string) => {
+    void (async () => {
+      if (await confirmAction(`Remove ${name}?`,
+        `${name} will be removed as ${role} and notified.`,
+        `Remove ${name}`)) {
+        await actPeople(
+          () => api.removeTeamMember(pid, familyId, role),
+          `${name} removed.`);
+      }
+    })();
+  };
   return (
     <Screen onRefresh={() => void shift.reload()}
       refreshing={shift.refreshing}>
@@ -511,6 +629,69 @@ export function SignupPeopleScreen({ route }: {
           </Text>
         )}
       </Card>
+      {(isHost || canManage) && plan ? (
+        <Card>
+          <Text style={typography.heading}>Open roles</Text>
+          <Text style={typography.small}>
+            {s.pending_invite_count
+              ? `${s.pending_invite_count} invite${s.pending_invite_count === 1 ? '' : 's'} pending. `
+              : ''}
+            Roles you do not open stay with the host: host
+            delivers, no other roles needed.
+          </Text>
+          <Chip selected={plan.contributors_open}
+            label={`Contributor joins ${plan.contributors_open ? 'open' : 'closed'} (${plan.contributor_count} joined${plan.contributor_cap != null ? ` of ${plan.contributor_cap}` : ''})`}
+            onPress={() => void actPeople(
+              () => api.updateHostPlan(pid,
+                { contributors_open: !plan.contributors_open }),
+              'Contributor joins updated.')} />
+          <Chip selected={plan.delivery_help_needed
+            && plan.delivery_open}
+            label={`Delivery help ${plan.delivery_help_needed && plan.delivery_open ? 'open' : 'closed'}`}
+            onPress={() => {
+              const open = !(plan.delivery_help_needed
+                && plan.delivery_open);
+              void actPeople(
+                () => api.updateHostPlan(pid, {
+                  delivery_help_needed: open,
+                  delivery_open: open }),
+                open ? 'Delivery help is open.'
+                  : 'Delivery help closed. Host delivers.');
+            }} />
+          <TextField label="Contributor cap (blank = no cap)"
+            value={cap ?? (plan.contributor_cap != null
+              ? String(plan.contributor_cap) : '')}
+            onChangeText={setCap} keyboardType="number-pad" />
+          <Button title="Save cap" variant="secondary"
+            onPress={() => void actPeople(
+              () => api.updateHostPlan(pid, {
+                contributor_cap: (cap ?? '').trim()
+                  ? Number(cap) : null }),
+              'Contributor cap saved.')} />
+          {notice ? <Notice message={notice} /> : null}
+          <Text style={typography.heading}>Remove people</Text>
+          {contributorFamilies.map((c) => (
+            <TextLink key={String(c.family_id)}
+              title={`Remove ${c.family_name ?? c.name} (contributor)`}
+              onPress={() => removePerson(c.family_id!,
+                c.family_name ?? c.name, 'contributor')} />
+          ))}
+          {s.delivery_family
+            && String(s.delivery_family.id)
+              !== String(s.cook_family?.id ?? '') ? (
+            <TextLink
+              title={`Remove ${s.delivery_family.name} (delivery)`}
+              onPress={() => removePerson(s.delivery_family!.id!,
+                s.delivery_family!.name, 'delivery')} />
+          ) : null}
+          {canManage && s.cook_family ? (
+            <TextLink
+              title={`Remove ${s.cook_family.name} (host)`}
+              onPress={() => removePerson(s.cook_family!.id!,
+                s.cook_family!.name, 'cook')} />
+          ) : null}
+        </Card>
+      ) : null}
       {linked.length ? (
         <Card>
           <Text style={typography.heading}>Grouped shelters</Text>

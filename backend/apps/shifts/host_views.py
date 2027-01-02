@@ -173,44 +173,10 @@ class ThankYouFlagPicView(APIView):
             request.user, shift))
 
 
-class ChangeRequestsView(APIView):
-    """GET/POST shifts/{id}/change-requests/ — host requests,
-    organizer sees and decides."""
-
+class _OrganizerOnly(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self, request, shift_id):
-        shift = shift_or_404(request, shift_id)
-        if not host_workspace.can_edit_plan(request.user, shift):
-            return Response(
-                {"detail": "Change requests are for the host "
-                           "family and organizers only."},
-                status=403)
-        return Response(host_workspace.change_requests_payload(
-            request.user, shift))
-
-    def post(self, request, shift_id):
-        shift = shift_or_404(request, shift_id)
-        if not host_workspace.is_host(request.user, shift):
-            return Response(
-                {"detail": "Only the host family can request an "
-                           "organizer change."}, status=403)
-        try:
-            host_workspace.create_change_request(
-                shift, request.user, request.data or {})
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=400)
-        return Response(host_workspace.change_requests_payload(
-            request.user, shift), status=201)
-
-
-class ChangeRequestDecideView(APIView):
-    """POST shifts/{id}/change-requests/{request_id}/decide/
-    {decision: approve|decline, note?} — organizer only."""
-
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, shift_id, request_id):
+    def organizer_shift(self, request, shift_id):
         from apps.core.permissions import is_coordinator
 
         from . import services
@@ -219,17 +185,90 @@ class ChangeRequestDecideView(APIView):
         primary = services.primary_of(shift)
         if not is_coordinator(
                 request.user, program=primary.shelter.program):
-            return Response(
-                {"detail": "Only an organizer can decide a "
-                           "change request."}, status=403)
+            return None, Response(
+                {"detail": "Only an organizer can do this. "
+                           "Message an organizer outside the app "
+                           "if a change is needed."}, status=403)
+        return primary, None
+
+
+class OrganizerEditSignupView(_OrganizerOnly):
+    """PATCH shifts/{id}/organizer-edit/ {date?, meals_needed?,
+    shelter_shift_id?} — direct, no change request."""
+
+    def patch(self, request, shift_id):
+        primary, err = self.organizer_shift(request, shift_id)
+        if err:
+            return err
         try:
-            row = host_workspace.decide_change_request(
-                shift, request.user, request_id,
-                (request.data or {}).get("decision") or "",
-                (request.data or {}).get("note") or "")
+            primary = host_workspace.organizer_edit_signup(
+                primary, request.user, request.data or {})
         except ValueError as exc:
-            return Response({"detail": str(exc)}, status=400)
-        payload = host_workspace.change_requests_payload(
-            request.user, shift)
-        payload["decided"] = row
-        return Response(payload)
+            return Response({"detail": str(exc)}, status=409)
+        return Response(ShiftSerializer(
+            primary, context={"request": request}).data)
+
+
+class OrganizerAddShelterView(_OrganizerOnly):
+    """POST shifts/{id}/add-shelter/ {shelter_id, meals_needed?}."""
+
+    def post(self, request, shift_id):
+        primary, err = self.organizer_shift(request, shift_id)
+        if err:
+            return err
+        meals = (request.data or {}).get("meals_needed")
+        if meals is not None and (isinstance(meals, bool)
+                                  or not isinstance(meals, int)
+                                  or not (1 <= meals <= 1000)):
+            return Response(
+                {"detail": "meals_needed must be 1-1000."},
+                status=400)
+        try:
+            summary = host_workspace.organizer_add_shelter(
+                primary, request.user,
+                (request.data or {}).get("shelter_id"), meals)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=409)
+        primary.refresh_from_db()
+        summary = dict(summary)
+        summary["shift"] = ShiftSerializer(
+            primary, context={"request": request}).data
+        return Response(summary, status=201)
+
+
+class OrganizerCancelSignupView(_OrganizerOnly):
+    """POST shifts/{id}/cancel/ {reason?} — soft-cancel."""
+
+    def post(self, request, shift_id):
+        primary, err = self.organizer_shift(request, shift_id)
+        if err:
+            return err
+        try:
+            primary = host_workspace.organizer_cancel_signup(
+                primary, request.user,
+                (request.data or {}).get("reason") or "")
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=409)
+        return Response(ShiftSerializer(
+            primary, context={"request": request}).data)
+
+
+class RemoveTeamMemberView(APIView):
+    """POST shifts/{id}/remove-team-member/ {family_id, role} —
+    host removes contributor/delivery; organizer anyone."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, shift_id):
+        shift = shift_or_404(request, shift_id)
+        try:
+            primary = host_workspace.remove_team_member(
+                shift, request.user,
+                (request.data or {}).get("family_id"),
+                (request.data or {}).get("role") or "")
+        except PermissionError as exc:
+            return Response({"detail": str(exc)}, status=403)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=409)
+        return Response(ShiftSerializer(
+            primary, context={"request": request}).data)
