@@ -383,6 +383,7 @@ class ShiftOffer(TimeStampedUUIDModel):
         ORGANIZER = "organizer", "Organizer invite"
         AUTO = "auto", "Volunteer invitation"
         LINK = "link", "Invite link"
+        HOST = "host", "Host invite"
         UNKNOWN = "unknown", "Unknown (before invite engine)"
 
     class TerminalReason(models.TextChoices):

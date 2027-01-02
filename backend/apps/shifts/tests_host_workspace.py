@@ -125,3 +125,89 @@ class HostPlanTests(AnnalakshmiAPITestCase):
         self.assertTrue(ShiftOffer.objects.filter(
             shift=self.shift, family=self.host,
             status="accepted").exists())
+
+
+class TeamInviteTests(HostPlanTests):
+    def _family(self, name, phone):
+        user = User.objects.create_user(phone=phone, name=name)
+        fam, _ = make_family(name + " Family", phone=phone, user=user)
+        join_program(fam, self.program)
+        return user, fam
+
+    def test_host_invites_contributor_pending_count_only(self):
+        _u, friend = self._family("Team Friend", "+14255550911")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/team-invites/",
+            {"family_ids": [str(friend.id)], "role": "contributor"},
+            format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["created_count"], 1)
+        self.assertEqual(resp.data["pending_invite_count"], 1)
+        self.assertNotIn("invites", resp.data)
+        self.assertNotIn("invite_history", resp.data)
+        offer = ShiftOffer.objects.get(
+            shift=self.shift, family=friend)
+        self.assertEqual(offer.source, "host")
+        self.assertEqual(offer.status, "offered")
+        # Nobody auto-added.
+        self.assertFalse(ShiftOffer.objects.filter(
+            shift=self.shift, family=friend,
+            status="accepted").exists())
+        # Non-host cannot invite.
+        token, _ = Token.objects.get_or_create(user=self.other_user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/team-invites/",
+            {"family_ids": [str(friend.id)], "role": "delivery"},
+            format="json")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_closed_role_and_test_family_skipped(self):
+        _u, friend = self._family("Team Closed", "+14255550912")
+        self.client.patch(
+            f"/api/v1/shifts/{self.shift.id}/host-plan/",
+            {"contributors_open": False}, format="json")
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/team-invites/",
+            {"family_ids": [str(friend.id)], "role": "contributor"},
+            format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.client.patch(
+            f"/api/v1/shifts/{self.shift.id}/host-plan/",
+            {"contributors_open": True}, format="json")
+        _u2, demo = self._family("Team Demo", "+14255550913")
+        demo.is_demo = True
+        demo.save(update_fields=["is_demo"])
+        resp = self.client.post(
+            f"/api/v1/shifts/{self.shift.id}/team-invites/",
+            {"family_ids": [str(demo.id)], "role": "contributor"},
+            format="json")
+        self.assertEqual(resp.data["created_count"], 0)
+        self.assertEqual(resp.data["skipped"][0]["reason"],
+                         "test_family_hidden")
+
+    def test_host_accept_notifies_pending_not_auto_adds(self):
+        from apps.communications.models import AppNotification
+
+        from .services import accept_offer, create_invite
+
+        shift2 = Shift.objects.create(
+            shelter=self.shelter,
+            date=self.today + timedelta(days=14), meals_needed=30)
+        _u1, first = self._family("Auto First", "+14255550914")
+        _u2, second = self._family("Auto Second", "+14255550915")
+        offer1 = create_invite(shift2, first, role="cook",
+                               source="auto")
+        offer2 = create_invite(shift2, second, role="cook",
+                               source="auto")
+        accept_offer(offer1, group_nearby=False, role="cook")
+        offer2.refresh_from_db()
+        self.assertEqual(offer2.status, "offered")
+        self.assertFalse(ShiftOffer.objects.filter(
+            shift=shift2, family=second,
+            status="accepted").exists())
+        bodies = " ".join(AppNotification.objects.filter(
+            family=second).values_list("body", flat=True))
+        self.assertIn("may choose", bodies)
+        self.assertIn("Nothing is assigned unless you accept",
+                      bodies)

@@ -830,6 +830,11 @@ def accept_offer(offer, group_nearby=True, role=None):
         raise AcceptOfferError(
             "This invite has expired. Other Signups are open "
             "in the app.", code="offer_expired")
+    if locked_offer.source == ShiftOffer.Source.HOST \
+            and chosen != locked_offer.role:
+        raise AcceptOfferError(
+            "This invite is for one role. Open the app to see "
+            "other open Signups.", code="invite_role_only")
     if not slot_open(primary, chosen):
         raise AcceptOfferError(
             "That role is already filled. Contributor or another "
@@ -848,6 +853,35 @@ def accept_offer(offer, group_nearby=True, role=None):
                    + " Reminders will follow.",
                    reference_id=offer.id, program=shift.shelter.program,
                    template_kind="confirmed", shift=shift)
+    if role_covers(chosen, "cook"):
+        # Auto-invite correction (Kamal, Jan 1 2027): the other
+        # pending invitees are NOT auto-added as contributors.
+        # They are told a host is confirmed and may choose a
+        # remaining open role on this Signup, or decline.
+        open_roles = [r for r in ("contributor", "delivery")
+                      if slot_open(primary, r)]
+        for pending in ShiftOffer.objects.filter(
+                shift__in=grouped_shifts(primary),
+                status=ShiftOffer.Status.OFFERED).select_related(
+                "family"):
+            if pending.family_id == offer.family_id:
+                continue
+            choices = (" or ".join(open_roles) if open_roles
+                       else "no other role")
+            try:
+                notify_family(
+                    pending.family,
+                    f"A host family is confirmed for "
+                    f"{primary.shelter.name} on "
+                    f"{primary.date:%b %d}. Your invite is still "
+                    f"open: you may choose {choices} on this "
+                    "Signup in the app, or decline. Nothing is "
+                    "assigned unless you accept.",
+                    program=primary.shelter.program,
+                    reference_id=pending.id, shift=primary,
+                    dedupe_key=f"host_filled_choice:{pending.id}")
+            except Exception:
+                logger.exception("host-filled notify failed")
     notify_organizers(
         shift.shelter.program,
         f"{offer.family.name} accepted the invite "
@@ -2268,6 +2302,7 @@ def send_invite_notification(offer, reminder=False):
     ask = {
         ShiftOffer.Role.DELIVERY: "deliver for",
         ShiftOffer.Role.COOK: "host for",
+        ShiftOffer.Role.CONTRIBUTOR: "contribute to",
     }.get(offer.role, "serve for")
     pick = {
         ShiftOffer.Role.DELIVERY:
@@ -2276,6 +2311,9 @@ def send_invite_notification(offer, reminder=False):
         ShiftOffer.Role.COOK:
             "Open the app to accept hosting, choose another "
             "date, or skip. ",
+        ShiftOffer.Role.CONTRIBUTOR:
+            "Open the app to accept as a contributor, choose "
+            "another date, or skip. ",
     }.get(offer.role,
           "Open the app to pick host, contributor or delivery, "
           "choose another date, or skip. ")

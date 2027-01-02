@@ -719,6 +719,17 @@ export const api = {
   updateHostPlan: (id: Id, body: Record<string, unknown>) =>
     request<Shift>(`shifts/${id}/host-plan/`,
       { method: 'PATCH', body }),
+  teamInvites: (id: Id) =>
+    request<{ pending_invite_count: number;
+      host_pending_invite_count: number;
+      contributor_open: boolean; delivery_open: boolean }>(
+      `shifts/${id}/team-invites/`),
+  inviteTeam: (id: Id, familyIds: Id[],
+    role: 'contributor' | 'delivery') =>
+    request<{ pending_invite_count: number; created_count: number;
+      skipped: { family_id: string; reason: string }[] }>(
+      `shifts/${id}/team-invites/`,
+      { method: 'POST', body: { family_ids: familyIds, role } }),
   setHandedOver: (id: Id, handedOver = true) =>
     request<Shift>(`shifts/${id}/handed-over/`,
       { method: 'POST', body: { handed_over: handedOver } }),
