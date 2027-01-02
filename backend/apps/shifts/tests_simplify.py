@@ -1,0 +1,298 @@
+"""Simplify PR1 backend (Kamal, Jan 1 2027): menu is a text box,
+supplies editable anytime except cancelled, row_status encodes
+only-host+shelter-required defaults. Fictional data only."""
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework.authtoken.models import Token
+
+from apps.accounts.models import User
+from apps.core.tests import AnnalakshmiAPITestCase, join_program, make_family
+from apps.programs.models import ProgramSupervisor, get_default_program
+from apps.shelters.models import Shelter
+
+from .models import MenuItem, Photo, Shift
+from .serializers import ShiftSerializer
+from .services import assign_family, request_replacement, signup_row_status
+
+
+def auth(client, user):
+    token, _ = Token.objects.get_or_create(user=user)
+    client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+
+class SimplifyBackendTests(AnnalakshmiAPITestCase):
+    def setUp(self):
+        self.program = get_default_program()
+        self.shelter = Shelter.objects.create(
+            name="Simplify Shelter", program=self.program,
+            meals_needed=40)
+        self.today = timezone.localdate()
+        self.host_user = User.objects.create_user(
+            phone="+14255550901", name="Simplify Host")
+        self.host, _ = make_family(
+            "Simplify Host Family", phone=self.host_user.phone,
+            user=self.host_user)
+        join_program(self.host, self.program)
+        self.other_user = User.objects.create_user(
+            phone="+14255550902", name="Simplify Other")
+        self.other, _ = make_family(
+            "Simplify Other Family", phone=self.other_user.phone,
+            user=self.other_user)
+        join_program(self.other, self.program)
+        self.org_user = User.objects.create_user(
+            phone="+14255550903", name="Simplify Organizer")
+        ProgramSupervisor.objects.create(
+            program=self.program, user=self.org_user)
+        self.shift = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=7),
+            meals_needed=40)
+        assign_family(self.shift, self.host, "cook_delivery",
+                      notify=False, group_nearby=False)
+        self.shift.refresh_from_db()
+
+    def menu_url(self, shift=None):
+        return f"/api/v1/shifts/{(shift or self.shift).id}/menu/"
+
+    def supplies_url(self, shift=None):
+        return f"/api/v1/shifts/{(shift or self.shift).id}/supplies/"
+
+    # -- menu_text -------------------------------------------------
+    def test_host_sets_and_clears_menu_text(self):
+        auth(self.client, self.host_user)
+        resp = self.client.post(
+            self.menu_url(),
+            {"menu_text": "  Jeera rice, rajma masala\nMixed sabzi  "},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["menu_text"],
+                         "Jeera rice, rajma masala\nMixed sabzi")
+        self.assertEqual(resp.data["menu_names"],
+                         ["Jeera rice, rajma masala\nMixed sabzi"])
+        resp = self.client.post(
+            self.menu_url(), {"menu_text": ""}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["menu_text"], "")
+        self.assertEqual(resp.data["menu_names"], [])
+        self.shift.refresh_from_db()
+        self.assertEqual(self.shift.menu_text, "")
+
+    def test_menu_text_anytime_except_cancelled(self):
+        # Past + completed: still editable by host.
+        Shift.objects.filter(pk=self.shift.pk).update(
+            date=self.today - timedelta(days=3),
+            status=Shift.Status.COMPLETED)
+        auth(self.client, self.host_user)
+        resp = self.client.post(
+            self.menu_url(), {"menu_text": "What we served"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        # Cancelled: refused, nothing saved.
+        Shift.objects.filter(pk=self.shift.pk).update(
+            status=Shift.Status.CANCELLED)
+        resp = self.client.post(
+            self.menu_url(), {"menu_text": "Nope"}, format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.shift.refresh_from_db()
+        self.assertEqual(self.shift.menu_text, "What we served")
+
+    def test_menu_text_organizer_without_host_and_permissions(self):
+        unassigned = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=9),
+            meals_needed=40)
+        auth(self.client, self.other_user)
+        resp = self.client.post(
+            self.menu_url(unassigned), {"menu_text": "Sneaky"},
+            format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+        auth(self.client, self.org_user)
+        resp = self.client.post(
+            self.menu_url(unassigned), {"menu_text": "Organizer menu"},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["menu_text"], "Organizer menu")
+        # Validation: non-text and overlong and mixed payloads.
+        for payload in ({"menu_text": 42},
+                        {"menu_text": "x" * 2001},
+                        {"menu_text": "ok", "menu_mode": "in_app"}):
+            resp = self.client.post(
+                self.menu_url(unassigned), payload, format="json")
+            self.assertEqual(resp.status_code, 400, resp.data)
+
+    def test_serializer_menu_names_fallback_and_legacy(self):
+        dal = MenuItem.objects.create(name="Simplify Dal")
+        self.shift.menu_items.set([dal])
+        Shift.objects.filter(pk=self.shift.pk).update(
+            menu_mode="in_app", menu_text="")
+        self.shift.refresh_from_db()
+        data = ShiftSerializer(
+            self.shift, context={"user": self.host_user}).data
+        self.assertEqual(data["menu_names"], ["Simplify Dal"])
+        Shift.objects.filter(pk=self.shift.pk).update(
+            menu_text="Typed menu")
+        self.shift.refresh_from_db()
+        data = ShiftSerializer(
+            self.shift, context={"user": self.host_user}).data
+        self.assertEqual(data["menu_text"], "Typed menu")
+        self.assertEqual(data["menu_names"], ["Typed menu"])
+        # Legacy catalog save supersedes typed text.
+        auth(self.client, self.host_user)
+        resp = self.client.post(
+            self.menu_url(), {"menu_item_ids": [str(dal.id)]},
+            format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["menu_text"], "")
+        self.assertEqual(resp.data["menu_names"], ["Simplify Dal"])
+
+    # -- supplies anytime ------------------------------------------
+    def test_supplies_lines_editable_past_but_not_cancelled(self):
+        Shift.objects.filter(pk=self.shift.pk).update(
+            date=self.today - timedelta(days=2),
+            status=Shift.Status.COMPLETED)
+        auth(self.client, self.host_user)
+        resp = self.client.post(
+            self.supplies_url(),
+            {"lines": ["Foil trays", "Napkins"]}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["supply_list"],
+                         ["Foil trays", "Napkins"])
+        Shift.objects.filter(pk=self.shift.pk).update(
+            status=Shift.Status.CANCELLED)
+        resp = self.client.post(
+            self.supplies_url(), {"lines": ["Changed"]},
+            format="json")
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.shift.refresh_from_db()
+        self.assertEqual(self.shift.supply_list,
+                         ["Foil trays", "Napkins"])
+        # Non-host still refused.
+        auth(self.client, self.other_user)
+        resp = self.client.post(
+            self.supplies_url(), {"lines": ["Sneaky"]}, format="json")
+        self.assertEqual(resp.status_code, 403, resp.data)
+
+    # -- row_status --------------------------------------------------
+    def rows(self, shift=None, **kwargs):
+        kwargs.setdefault("viewer_family", self.host)
+        kwargs.setdefault("today", self.today)
+        return signup_row_status(shift or self.shift, **kwargs)
+
+    def test_row_status_defaults_all_assumed_ok(self):
+        rows = self.rows()
+        self.assertEqual(
+            list(rows),
+            ["people", "shelters", "menu_supplies", "cooking",
+             "delivery", "pics", "wrap_up"])
+        self.assertEqual(rows["people"],
+                         {"status": "ok", "summary": "Host set"})
+        self.assertEqual(rows["shelters"]["status"], "ok")
+        self.assertIn("Simplify Shelter", rows["shelters"]["summary"])
+        self.assertEqual(
+            rows["menu_supplies"],
+            {"status": "ok",
+             "summary": "Host arranging outside the app"})
+        self.assertEqual(rows["cooking"],
+                         {"status": "ok", "summary": "At host home"})
+        self.assertEqual(rows["delivery"],
+                         {"status": "ok", "summary": "Host delivering"})
+        self.assertEqual(rows["pics"]["status"], "not_yet")
+        self.assertEqual(rows["wrap_up"]["status"], "not_yet")
+        self.assertIn("Auto-closes after",
+                      rows["wrap_up"]["summary"])
+        # Serializer carries the same rows.
+        data = ShiftSerializer(
+            self.shift, context={"user": self.host_user}).data
+        self.assertEqual(data["row_status"]["delivery"]["status"],
+                         "ok")
+
+    def test_row_status_no_host_blocking_pics_never_block(self):
+        unassigned = Shift.objects.create(
+            shelter=self.shelter, date=self.today - timedelta(days=1),
+            meals_needed=40)
+        rows = self.rows(unassigned, viewer_family=self.other)
+        self.assertEqual(rows["people"],
+                         {"status": "blocking",
+                          "summary": "No host yet"})
+        self.assertEqual(rows["shelters"]["status"], "ok")
+        self.assertEqual(rows["menu_supplies"]["status"], "ok")
+        self.assertEqual(rows["delivery"]["status"], "not_yet")
+        # Past, no pics: still ok, never a debt.
+        self.assertEqual(rows["pics"],
+                         {"status": "ok",
+                          "summary": "No pics — host's choice"})
+        self.assertEqual(rows["wrap_up"]["status"], "blocking")
+
+    def test_row_status_opt_in_supplies_and_delivery(self):
+        # Cook only, delivery help open (defaults), supplies posted.
+        cook_only = Shift.objects.create(
+            shelter=self.shelter, date=self.today + timedelta(days=8),
+            meals_needed=40, menu_text="Rice and dal",
+            supply_list=["Foil trays", "Napkins"])
+        assign_family(cook_only, self.host, "cook", notify=False,
+                      group_nearby=False)
+        rows = self.rows(cook_only)
+        self.assertEqual(rows["delivery"],
+                         {"status": "attention",
+                          "summary": "Delivery help open"})
+        self.assertEqual(rows["menu_supplies"]["status"], "attention")
+        self.assertIn("supplies 0 of 2 claimed",
+                      rows["menu_supplies"]["summary"])
+        # Day before, still 0 claimed + delivery unfilled: blocking,
+        # fallback stated.
+        Shift.objects.filter(pk=cook_only.pk).update(
+            date=self.today + timedelta(days=1))
+        cook_only.refresh_from_db()
+        rows = self.rows(cook_only)
+        self.assertEqual(rows["menu_supplies"]["status"], "blocking")
+        self.assertEqual(rows["delivery"]["status"], "blocking")
+        self.assertIn("host delivers if nobody joins",
+                      rows["delivery"]["summary"])
+        # Host closes delivery help: assumed host delivering, ok.
+        Shift.objects.filter(pk=cook_only.pk).update(
+            delivery_help_needed=False, delivery_open=False,
+            supply_list=[])
+        cook_only.refresh_from_db()
+        rows = self.rows(cook_only)
+        self.assertEqual(rows["delivery"],
+                         {"status": "ok", "summary": "Host delivering"})
+        self.assertEqual(rows["menu_supplies"],
+                         {"status": "ok", "summary": "Rice and dal"})
+
+    def test_row_status_substitute_scoped_and_urgent(self):
+        Shift.objects.filter(pk=self.shift.pk).update(
+            date=self.today + timedelta(days=2))
+        self.shift.refresh_from_db()
+        offer = self.shift.offers.get(
+            family=self.host, status="accepted")
+        request_replacement(offer, candidate_families=[self.other])
+        rows = self.rows()
+        self.assertEqual(rows["people"],
+                         {"status": "blocking",
+                          "summary": "Looking for a substitute"})
+        # Browsing volunteer (Ring 1) sees no substitute detail.
+        rows = self.rows(viewer_family=self.other)
+        self.assertEqual(rows["people"]["status"], "ok")
+
+    def test_row_status_pics_wrapup_and_cancelled(self):
+        Photo.objects.create(
+            shift=self.shift, consent_confirmed=True,
+            image_url="https://example.invalid/pic.jpg")
+        rows = self.rows()
+        self.assertEqual(rows["pics"],
+                         {"status": "ok",
+                          "summary": "1 pic · 1 with consent"})
+        Shift.objects.filter(pk=self.shift.pk).update(
+            date=self.today - timedelta(days=1),
+            status=Shift.Status.READY_FOR_POST)
+        self.shift.refresh_from_db()
+        self.assertEqual(self.rows()["wrap_up"]["status"], "ok")
+        self.assertEqual(
+            self.rows(is_organizer=True)["wrap_up"]["status"],
+            "attention")
+        Shift.objects.filter(pk=self.shift.pk).update(
+            status=Shift.Status.CANCELLED)
+        self.shift.refresh_from_db()
+        rows = self.rows()
+        self.assertTrue(all(
+            r == {"status": "not_yet", "summary": "Cancelled"}
+            for r in rows.values()))

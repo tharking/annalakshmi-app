@@ -499,3 +499,12 @@ creation is never a feed event.
 `signup_payment_display_name`, `handed_over_at/by`. Stored on
 the primary Signup; linked shelters keep only shelter + meals.
 Pickup/other-location/payment values are Ring 2 in serializers.
+
+## Simplify fields (Shift, Jan 1 2027)
+
+`menu_text` (host-typed menu, Ring 1, blank = arranging outside
+the app; migration 0034 backfills it from chosen `menu_items`
+names on `menu_mode=in_app` Signups only, so a hidden stored
+menu is never revealed). `supply_list` lines are editable
+anytime except a cancelled Signup. `row_status` is computed on
+read (not stored) per detail row; see `docs/api.md`.
